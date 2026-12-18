@@ -4,6 +4,7 @@ import { formatClock } from "../lib/format.js";
 import "./FloatingBar.css";
 
 const symbols = {
+  dictation: <><rect x="8.5" y="2" width="7" height="13" rx="3.5" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4" /></>,
   meeting: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 19.5v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 5a3.3 3.3 0 0 1 0 6.4m2 2.4a5 5 0 0 1 3.5 4.7v1" /></>,
   mark: <path d="M6 20V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v15l-6-4-6 4ZM9.5 9H14.5M12 6.5v5" />,
   expand: <path d="M14 4h6v6m0-6-6.5 6.5M10 20H4v-6m0 6 6.5-6.5" />,
@@ -71,7 +72,8 @@ export function FloatingBar({ state, onAction }: Props) {
   const showMode = live && mode !== "recorder";
   const copied = state.copyStatus === "copied";
   const issue = state.audioIssue && issueLabels[state.audioIssue];
-  const meetingLabel = state.mic && !state.system ? "Meeting · Mic only" : "Meeting";
+  const micOnly = meeting && state.mic && !state.system;
+  const meetingLabel = micOnly ? "Meeting · Mic only" : "Meeting";
   const labels = {
     idle: state.canStart ? "Ready" : "Check audio sources in the recorder",
     starting: "Connecting…",
@@ -123,6 +125,7 @@ export function FloatingBar({ state, onAction }: Props) {
         <div className="fb-readout" title={input}>
           {issue && (
             <span className="fb-warning" role="alert" title={`${issue}. Open recorder for details.`}>
+              {showMode && icon(meeting ? "meeting" : "dictation")}
               {issue}
             </span>
           )}
@@ -131,7 +134,12 @@ export function FloatingBar({ state, onAction }: Props) {
             <>
               {!issue && <Meter key={phase} level={live ? level : 0} elapsedMs={elapsedMs} />}
               <span className="fb-time">
-                {showMode && <span role="status" className="fb-mode">{labels[phase]}</span>}
+                {showMode && (
+                  <span role="status" className="fb-mode">
+                    <span className={issue ? "fb-sr" : undefined}>{labels[phase]}</span>
+                    {issue && micOnly && <span aria-hidden="true">Mic only</span>}
+                  </span>
+                )}
                 <span className="fb-clock" role="timer">{clock.startsWith("00:") ? clock.slice(3) : clock}</span>
               </span>
             </>

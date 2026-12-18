@@ -46,9 +46,9 @@ export default function App() {
         {!previewBar && (
           <header className="app-bar">
             <div className="app-brand">
-              <svg width="25" height="25" aria-hidden viewBox="0 0 26 26" fill="none"
-                stroke="currentColor" strokeWidth="3" strokeLinecap="round">
-                <path d="M3 11v4m5-9v14M13 3v20m5-15v10m5-7v4" />
+              <svg width="24" height="24" aria-hidden viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="3.2" strokeLinecap="round">
+                <path d="M2.4 10v4M7.2 6v12M12 2.5v19M16.8 8v8M21.6 10.5v3" />
               </svg>
               <h1>Cross Recorder</h1>
             </div>
@@ -69,12 +69,12 @@ export default function App() {
                   navigate("record");
                   desktop.setCompactMode(true);
                 }}>
-                <CompactIcon />
+                <CompactIcon aria-hidden />
               </button>
               <button type="button" aria-label="Settings" title="Settings"
                 aria-current={page === "settings" || page === "setup" ? "page" : undefined}
                 onClick={() => navigate(page === "settings" ? "record" : "settings")}>
-                <SettingsIcon />
+                <SettingsIcon aria-hidden />
               </button>
             </div>
           </header>
@@ -106,6 +106,7 @@ function RecorderLink() {
   if (!active) return <>Recorder</>;
   return (
     <span className="inline-flex items-center gap-2 tabular-nums text-recording" title="Return to recording">
+      <span className="sr-only">Recorder</span>
       <span className="size-1.5 rounded-full bg-current" />
       {elapsed}
     </span>

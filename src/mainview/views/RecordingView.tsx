@@ -17,7 +17,10 @@ import { useRecording } from "../hooks/useRecording.js";
 import { useAudioLevel } from "../hooks/useAudioLevel.js";
 import { RecordButton } from "../components/recording/RecordButton.js";
 import { AudioSourceControls } from "../components/recording/AudioSourceControls.js";
-import { RecordingWaveform } from "../components/recording/RecordingWaveform.js";
+import {
+  IdleScale,
+  RecordingWaveform,
+} from "../components/recording/RecordingWaveform.js";
 import { PostRecordingPlayer } from "../components/recording/PostRecordingPlayer.js";
 import { cn } from "@/lib/utils.js";
 import {
@@ -249,7 +252,8 @@ export function RecordingView({
     <div
       className="capture-stage"
       data-meeting={meetingReady || hasMeeting}
-      data-dense={meetingLive || hasResult}
+      data-live={isRecording}
+      data-dense={isRecording || hasResult}
     >
       <div className="capture-content">
         <div className="capture-mode-row">
@@ -344,6 +348,7 @@ export function RecordingView({
           ) : (
             <>
               <div className="capture-control">
+                {isIdle && !hasResult && !recordButtonDisabled && <IdleScale />}
                 {isRecording && showMeters && (
                   <RecordingWaveform
                     micLevel={
@@ -363,48 +368,60 @@ export function RecordingView({
                   onClick={handleRecordClick}
                 />
               </div>
-              {!recordButtonDisabled && (
-                <p className="capture-shortcut">
-                  {isAcquiring
-                    ? "Cancel"
-                    : isRecording
-                    ? "Stop"
-                    : meetingReady
-                    ? "Start meeting"
-                    : preview
-                    ? "Record"
-                    : "Record locally"}
-                  <Keycaps shortcut={shortcut} />
-                </p>
-              )}
+              <div className="capture-hints">
+                {!recordButtonDisabled && (
+                  <p className="capture-shortcut">
+                    {isAcquiring
+                      ? "Cancel"
+                      : isRecording
+                      ? "Stop"
+                      : meetingReady
+                      ? "Start meeting"
+                      : preview
+                      ? "Record"
+                      : "Record locally"}
+                    <Keycaps shortcut={shortcut} />
+                  </p>
+                )}
+                {showDictation &&
+                  (dictationReady ? (
+                    <p className="capture-shortcut">
+                      <span title="Focus a text field in another app first">
+                        Dictate
+                        <span className="sr-only">
+                          {" "}
+                          in a focused text field
+                        </span>
+                      </span>
+                      <Keycaps shortcut={accelerator} />
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      className="capture-setup"
+                      onClick={onSetup}
+                    >
+                      Set up dictation
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 16 16"
+                        aria-hidden
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M2 8h11M9 4l4 4-4 4" />
+                      </svg>
+                    </button>
+                  ))}
+              </div>
             </>
           )}
         </div>
 
-        {showDictation &&
-          (dictationReady ? (
-            <p className="capture-shortcut">
-              <span>Dictate in a focused text field</span>{" "}
-              <Keycaps shortcut={accelerator} />
-            </p>
-          ) : (
-            <button type="button" className="capture-setup" onClick={onSetup}>
-              Set up dictation
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 16 16"
-                aria-hidden
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M2 8h11M9 4l4 4-4 4" />
-              </svg>
-            </button>
-          ))}
         {meetingLive && <MeetingNotesEditor />}
         <MeetingNotesRecovery />
         {recordingError && (

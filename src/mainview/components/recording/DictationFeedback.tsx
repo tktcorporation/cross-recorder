@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { normalizePreferences } from "@shared/dictationPreferences.js";
 import { loadPreferences, saveCorrection } from "../../lib/dictationPreferences.js";
 import { rpc } from "../../rpc.js";
@@ -6,14 +6,12 @@ import { useDictationStore } from "../../stores/dictationStore.js";
 import { Button } from "../ui/button.js";
 
 const reasons: Record<string, string> = {
-  "focus-changed":
-    "Field or cursor changed. Copy the text, then paste it where you want.",
-  permission:
-    "Allow accessibility access, or copy the text and paste it manually.",
-  unsupported: "Selection or field unsupported. Copy the text, then paste at the cursor.",
-  failed: "Check the field first. If the text is missing, copy it and paste.",
-  timeout: "No response. Check the field before you copy and paste.",
-  "unsafe-text": "Review the text before you copy and paste.",
+  "focus-changed": "The field or cursor changed.",
+  permission: "Allow Accessibility access to insert text automatically.",
+  unsupported: "This field or selection doesn’t support insertion.",
+  failed: "Check the field before pasting to avoid duplicates.",
+  timeout: "No response. Check the field before pasting.",
+  "unsafe-text": "Review the text before pasting.",
 };
 
 function CopyText({ text }: { text: string }) {
@@ -42,7 +40,7 @@ function CopyText({ text }: { text: string }) {
         size="sm"
         onClick={copy}
         disabled={feedback === "copying"}
-        className="h-7 px-2 text-xs text-playback"
+        className="h-7 min-w-20 px-2 text-xs text-playback"
       >
         <span aria-live="polite">
           {feedback === "copied" ? "Copied" : feedback === "copying" ? "Copying…" : "Copy text"}
@@ -119,7 +117,8 @@ function moveCaret(event: React.KeyboardEvent<HTMLTextAreaElement>) {
   else field.setSelectionRange(Math.min(anchor, next), Math.max(anchor, next), next < anchor ? "backward" : "forward");
 }
 
-function SelectableText({ text, label, hint }: { text: string; label: string; hint?: boolean }) {
+function SelectableText({ text, label }: { text: string; label: string }) {
+  const hintId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const [phrase, setPhrase] = useState("");
   const [editing, setEditing] = useState(false);
@@ -145,8 +144,8 @@ function SelectableText({ text, label, hint }: { text: string; label: string; hi
   }, [editing]);
 
   return (
-    <div className="mt-2">
-      <textarea ref={field} readOnly rows={2} onKeyDown={moveCaret} aria-label={label} value={text}
+    <div className="group/transcript mt-2">
+      <textarea aria-describedby={editing || phrase || saved ? undefined : hintId} ref={field} readOnly rows={2} onKeyDown={moveCaret} aria-label={label} value={text}
         className="block max-h-28 w-full resize-none select-text overflow-y-auto bg-transparent text-sm leading-relaxed [field-sizing:content] focus-visible:outline-ring" />
       {editing ? (
         <CorrectionForm from={phrase} close={(didSave) => {
@@ -158,14 +157,20 @@ function SelectableText({ text, label, hint }: { text: string; label: string; hi
             setPhrase("");
           }
         }} />
-      ) : phrase ? (
-        <Button size="sm" variant="link" className="h-6 px-0" onClick={() => setEditing(true)}>
-          Add to dictionary
-        </Button>
-      ) : (saved || hint) && (
-        <p role="status" className="text-xs leading-6 text-muted-foreground">
-          {saved ? "Saved to your dictionary." : "Select a phrase to add it to your dictionary."}
-        </p>
+      ) : (
+        <div className="flex min-h-6 items-center text-xs text-muted-foreground">
+          {phrase ? (
+            <Button size="sm" variant="link" className="h-6 px-0" onClick={() => setEditing(true)}>
+              Add to dictionary
+            </Button>
+          ) : saved ? (
+            <p role="status">Saved to your dictionary.</p>
+          ) : (
+            <p id={hintId} className="invisible group-focus-within/transcript:visible">
+              Select a phrase to add it to your dictionary.
+            </p>
+          )}
+        </div>
       )}
     </div>
   );
@@ -188,6 +193,8 @@ export function DictationFeedback({
     /permission|accessibility|denied|not allowed|not authorized/i.test(
       reason ?? "",
     );
+  const uncertain = reason === "failed" || reason === "timeout";
+  const warn = uncertain || permission || reason === "unsafe-text";
   const copy = text ? <CopyText key={result.recordingId} text={text} /> : null;
 
   return (
@@ -197,7 +204,7 @@ export function DictationFeedback({
           {status === "inserted"
             ? "Text inserted"
             : status === "copy"
-            ? reason === "failed" || reason === "timeout" ? "Check insertion" : "Not inserted"
+            ? uncertain ? "Check field" : "Not inserted"
             : "Dictation failed"}
         </h3>
         {copy}
@@ -211,9 +218,8 @@ export function DictationFeedback({
         </Button>
       </div>
       {status === "copy" && (
-        <p className="mt-1 text-xs leading-relaxed text-amber-300">
-          {reasons[reason ?? ""] ??
-            "Automatic insertion unavailable. Copy the text to paste it manually."}
+        <p className={`mt-1 text-xs leading-relaxed ${warn ? "text-amber-300" : "text-muted-foreground"}`}>
+          {reasons[reason ?? ""] ?? "Paste the text manually."}
         </p>
       )}
       {status === "error" && (
@@ -249,13 +255,13 @@ export function DictationFeedback({
       )}
       {text && (
         <div className="mt-2 border-t border-border">
-          <SelectableText key={result.recordingId} text={text} label="Dictated text" hint />
+          <SelectableText key={result.recordingId} text={text} label="Dictated text" />
         </div>
       )}
       {raw && raw !== text && (
         <details className="mt-2 text-xs text-muted-foreground">
           <summary className="cursor-pointer py-1">Original transcript</summary>
-          <SelectableText key={result.recordingId} text={raw} label="Original transcript" hint={!text} />
+          <SelectableText key={result.recordingId} text={raw} label="Original transcript" />
         </details>
       )}
     </section>

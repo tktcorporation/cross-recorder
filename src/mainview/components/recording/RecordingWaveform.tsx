@@ -1,5 +1,39 @@
 import { useEffect, useRef } from "react";
 
+// Static scale, deliberately separate from metering. Heights are ordered
+// from the microphone out to the edge, mirrored for the opposite side.
+const tickHeights = [
+  10, 16, 26, 19, 32, 50, 38, 22, 30, 18, 12, 8, 14, 21, 34, 26, 15, 20, 12, 7,
+  10, 14, 24, 17, 11, 7, 5, 9, 14, 18, 10, 7, 5, 8, 12, 8, 6, 4, 6, 8, 5, 4, 3,
+  4, 3, 2, 2, 2,
+];
+
+export function IdleScale() {
+  return (
+    <div className="capture-scale" aria-hidden>
+      {["left", "right"].map((side) => (
+        <svg
+          key={side}
+          viewBox="0 0 240 60"
+          preserveAspectRatio="none"
+          strokeLinecap="round"
+        >
+          {tickHeights.map((height, index) => (
+            <line
+              key={index}
+              x1={index * 5 + 2}
+              x2={index * 5 + 2}
+              y1={30 - height / 2}
+              y2={30 + height / 2}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+        </svg>
+      ))}
+    </div>
+  );
+}
+
 type RecordingWaveformProps = {
   micLevel: number;
   systemLevel: number;

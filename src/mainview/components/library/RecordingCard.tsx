@@ -16,17 +16,18 @@ type Props = {
 };
 
 export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Props) {
-  const { recording, title, time, copy } = entry;
+  const { recording, title, time, copy, formatted } = entry;
   const search = useMemo(() => searchDetails(entry, query), [entry, query]);
   const [jumpQuery, setJumpQuery] = useState<string | null>(null);
   const moment = search.note && formatDurationMs(search.note.atMs);
   const { meeting, transcription, tracks } = recording;
+  const matchesOriginal = Boolean(formatted && entry.transcripts.includes(formatted));
   const systemOnly = tracks?.length === 1 && tracks[0]?.trackKind === "system";
 
   return (
     <div
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)_2.75rem] items-center rounded-xl px-2 transition-colors sm:px-3",
+        "grid grid-cols-[minmax(0,1fr)_2.75rem] sm:grid-cols-[minmax(0,1fr)_9rem] items-center rounded-xl px-2 transition-colors sm:px-3",
         isExpanded ? "bg-surface ring-1 ring-border" : "hover:bg-surface",
       )}
     >
@@ -52,6 +53,11 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
             <rect x="4" y="4" width="16" height="17" rx="3" />
             <path d="M8 2v4m8-4v4M8 11h8m-8 4h5" />
           </svg>
+        ) : formatted ? (
+          <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="size-5 shrink-0 text-recording">
+            <path d="M8 17H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-5l-5 4z" />
+            <path d="M8 9v3m4-5v7m4-5v3" />
+          </svg>
         ) : systemOnly ? (
           <SpeakerIcon className="size-5 shrink-0 text-muted-foreground" />
         ) : (
@@ -65,6 +71,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
             <span>{time}</span>
             <span>·</span>
             <span>{formatDurationMs(recording.durationMs)}</span>
+            {formatted && <span className="text-recording">Dictation</span>}
             {meeting && <span className="text-playback">Meeting</span>}
             {transcription?.status === "transcribing" && <span>Transcribing…</span>}
             {transcription?.status === "error" && (
@@ -79,7 +86,8 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
           )}
         />
       </button>
-      {!isExpanded && copy && (
+      {formatted && <CopyText compact dictation label="Copy formatted" text={formatted} />}
+      {!formatted && !isExpanded && copy && (
         <CopyText compact label={meeting ? "Copy minutes" : "Copy transcript"} text={copy} />
       )}
       {(!isExpanded || search.transcript) && search.snippet && (
@@ -95,8 +103,10 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
             >
               Open at {moment}
             </button>
+          ) : search.formatted ? (
+            <span className="text-xs">Formatted</span>
           ) : search.transcript ? (
-            <span className="text-xs">Transcript</span>
+            <span className="text-xs">{formatted ? "Original" : "Transcript"}</span>
           ) : null}
           <span className="min-w-0 flex-[1_1_10rem] wrap-anywhere">
             <Highlights parts={search.snippet} />
@@ -105,7 +115,20 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
       )}
       {isExpanded && (
         <div className="col-span-2 border-t border-border p-2 sm:p-4">
+          {formatted && (
+            <div className="mb-4">
+              <p className="mb-1 text-xs font-medium text-muted-foreground">
+                {matchesOriginal ? "Formatted text matches the original transcript." : "Formatted text · This session only"}
+              </p>
+              {!matchesOriginal && (
+                <p tabIndex={0} className="max-h-40 select-text overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
+                  {formatted}
+                </p>
+              )}
+            </div>
+          )}
           <ExpandedPlayer
+            dictation={Boolean(formatted)}
             recording={recording}
             search={search}
             initialJump={jumpQuery === query}

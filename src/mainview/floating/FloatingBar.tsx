@@ -4,6 +4,7 @@ import { formatClock } from "../lib/format.js";
 import "./FloatingBar.css";
 
 const symbols = {
+  local: <path d="M12 3v11m-4.5-4.5L12 14l4.5-4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />,
   dictation: <><rect x="8.5" y="2" width="7" height="13" rx="3.5" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4" /></>,
   meeting: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 19.5v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 5a3.3 3.3 0 0 1 0 6.4m2 2.4a5 5 0 0 1 3.5 4.7v1" /></>,
   mark: <path d="M6 20V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v15l-6-4-6 4ZM9.5 9H14.5M12 6.5v5" />,
@@ -68,14 +69,16 @@ export function FloatingBar({ state, onAction }: Props) {
   const idle = phase === "idle";
   const live = phase === "recording";
   const meeting = mode === "meeting";
-  const finished = phase === "retry" || phase === "inserted" || phase === "saved" || phase === "error" || phase === "copy";
+  const finished = phase === "local-saved" || phase === "retry" || phase === "inserted" || phase === "saved" || phase === "error" || phase === "copy";
   const startLabel = state.needsPicker ? "Open recorder to share system audio" : "Start recording";
   const clock = formatClock(elapsedMs);
   const showMode = live && mode !== "recorder";
   const copied = state.copyStatus === "copied";
   const issue = state.audioIssue && issueLabels[state.audioIssue];
-  const micOnly = meeting && state.mic && !state.system;
-  const meetingLabel = micOnly ? "Meeting · Mic only" : "Meeting";
+  const singleSource = state.mic === state.system ? null : state.mic ? "Mic only" : "System only";
+  const meetingLabel = singleSource ? `Meeting · ${singleSource}` : "Meeting";
+  const stopLabel = phase === "starting" ? "Cancel connection"
+    : mode === "dictation" ? "Stop and transcribe" : "Stop recording";
   const labels = {
     idle: state.canStart ? "Ready" : "Check audio sources in the recorder",
     starting: "Connecting…",
@@ -88,6 +91,7 @@ export function FloatingBar({ state, onAction }: Props) {
     copy: copied ? "Copied" : state.copyStatus === "pending" ? "Copying…"
       : state.copyStatus === "failed" ? "Copy failed" : state.checkField ? "Check field" : "Not inserted",
     saved: "Saved",
+    "local-saved": "Audio saved",
   };
   const input = [state.mic && "Microphone", state.system && "System audio"].filter(Boolean).join(" + ");
 
@@ -116,13 +120,12 @@ export function FloatingBar({ state, onAction }: Props) {
       <div className="fb-pill electrobun-webkit-app-region-drag" role="group"
         aria-label="Floating recorder" data-phase={phase} data-mode={mode} data-issue={state.audioIssue}>
         {idle || live || phase === "starting" ? (
-          button(idle ? "start" : "stop", idle ? startLabel : "Stop recording",
-            <span className="fb-record" />, idle ? (state.canStart ? `${startLabel} · ${input}` : labels.idle) :
-              phase === "starting" ? "Cancel connection" : "Stop recording")
+          button(idle ? "start" : "stop", idle ? startLabel : stopLabel,
+            <span className="fb-record" />, idle ? (state.canStart ? `${startLabel} · ${input}` : labels.idle) : stopLabel)
         ) : phase === "copy" && !copied ? (
           button("copy", "Copy text", <>{icon("copy")}<span>Copy text</span></>)
         ) : (
-          <span className="fb-indicator">{icon(issue ? "error" : phase === "inserted" || copied ? "saved" : finished ? phase : "busy")}</span>
+          <span className="fb-indicator">{icon(issue ? "error" : phase === "inserted" || phase === "local-saved" || copied ? "saved" : finished ? phase : "busy")}</span>
         )}
         <div className="fb-readout" title={input}>
           {issue && (
@@ -139,7 +142,7 @@ export function FloatingBar({ state, onAction }: Props) {
                 {showMode && (
                   <span role="status" className="fb-mode">
                     <span className={issue ? "fb-sr" : undefined}>{labels[phase]}</span>
-                    {issue && micOnly && <span aria-hidden="true">Mic only</span>}
+                    {issue && meeting && singleSource && <span aria-hidden="true">{singleSource}</span>}
                   </span>
                 )}
                 <span className="fb-clock" role="timer">{clock.startsWith("00:") ? clock.slice(3) : clock}</span>
@@ -147,6 +150,8 @@ export function FloatingBar({ state, onAction }: Props) {
             </>
           )}
         </div>
+        {live && mode === "dictation" && button("save-local", "Save audio only", icon("local"),
+          "Save audio only · No transcription or insertion")}
         {live && meeting ? (
           button("mark", "Mark timestamp", <>
             {icon("mark")}
@@ -156,7 +161,7 @@ export function FloatingBar({ state, onAction }: Props) {
             </span>
           </>, `Mark timestamp · ${noteCount} marked`)
         ) : (idle || live) && button("meeting", "Meeting mode", icon("meeting"),
-          live ? (state.mic && !state.system ? "Switch to meeting mode · Mic only" : "Switch to meeting mode") : meeting ? "Turn off meeting mode" : "Turn on meeting mode")}
+          live ? (singleSource ? `Switch to meeting mode · ${singleSource}` : "Switch to meeting mode") : meeting ? "Turn off meeting mode" : "Turn on meeting mode")}
         {phase === "saved" && meeting && button("minutes", "Open minutes", icon("minutes"))}
         {phase === "transcribing" && button("cancel", "Cancel insertion", icon("close"))}
         {finished && button("dismiss", "Dismiss", icon("close"))}

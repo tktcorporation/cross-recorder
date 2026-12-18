@@ -17,6 +17,7 @@ type DictationState = {
   enabled: boolean;
   phase: "idle" | "recording" | "transcribing";
   result: DictationResult | null;
+  formattedById: ReadonlyMap<string, string>;
   setEnabled: (enabled: boolean) => void;
   begin: (request: Transport) => void;
   waitForTarget: () => Promise<boolean>;
@@ -27,6 +28,7 @@ type DictationState = {
 };
 
 const preference = "cross-recorder-dictation";
+const historyLimit = 50;
 
 function loadPreference() {
   if (typeof window === "undefined") return false;
@@ -44,6 +46,18 @@ export const useDictationStore = create<DictationState>((set, get) => {
   // on cancellation, including while the target RPC is still in flight.
   let job: Job | undefined;
 
+  // Library deletion also revokes an outstanding result for that recording.
+  useRecordingStore.subscribe(({ recordings }, previous) => {
+    if (recordings === previous.recordings) return;
+    const { formattedById, result } = get();
+    if (!formattedById.size && !result && !job?.pending) return;
+    const ids = new Set(recordings.map(({ id }) => id));
+    if (job?.pending && !ids.has(job.pending.recordingId)) get().cancel();
+    if (result && !ids.has(result.recordingId)) get().dismiss();
+    const retained = new Map([...formattedById].filter(([id]) => ids.has(id)));
+    if (retained.size !== formattedById.size) set({ formattedById: retained });
+  });
+
   function discard(owner: Job) {
     void owner.target.then(async (token) => {
       if (token) await owner.request.discardDictation({ token });
@@ -57,6 +71,7 @@ export const useDictationStore = create<DictationState>((set, get) => {
     enabled: loadPreference(),
     phase: "idle",
     result: null,
+    formattedById: new Map(),
     setEnabled(enabled) {
       if (!enabled) get().cancel();
       set({ enabled });
@@ -121,10 +136,24 @@ export const useDictationStore = create<DictationState>((set, get) => {
       });
     },
     receive(result) {
-      if (!job?.pending || job.pending.token !== result.token ||
+      if (!job?.pending || job.pending.token === undefined || job.pending.token !== result.token ||
           job.pending.recordingId !== result.recordingId) return;
       job = undefined;
-      set({ phase: "idle", result });
+      if (!useRecordingStore.getState().recordings.some(({ id }) => id === result.recordingId)) {
+        set({ phase: "idle", result: null });
+        return;
+      }
+      if ((result.status !== "inserted" && result.status !== "copy") || !result.text.trim()) {
+        set({ phase: "idle", result });
+        return;
+      }
+      // Keep only the delivered string in memory. Library metadata owns the raw transcript.
+      const formattedById = new Map(get().formattedById);
+      formattedById.delete(result.recordingId);
+      formattedById.set(result.recordingId, result.text);
+      const oldest = formattedById.keys().next();
+      if (formattedById.size > historyLimit && !oldest.done) formattedById.delete(oldest.value);
+      set({ phase: "idle", result, formattedById });
     },
     cancel() {
       const owner = job;

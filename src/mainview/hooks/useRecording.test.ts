@@ -185,8 +185,15 @@ describe("useRecording lifecycle", () => {
     useRecordingStore.getState().updateStatus(1250, 1024);
     useMeetingStore.getState().addNote("Decision");
     useMeetingStore.getState().setDraft("Follow up");
+    useRecordingStore.getState().updateStatus(2900, 2048);
     useMeetingStore.getState().mark();
+    useRecordingStore.getState().updateStatus(7500, 4096);
     const snapshot = useMeetingStore.getState().snapshot();
+    expect(snapshot?.notes).toEqual([
+      { atMs: 1250, text: "Decision" },
+      { atMs: 1250, text: "Follow up" },
+      { atMs: 2900, text: "Bookmark" },
+    ]);
     if (outcome === "failed") fixtures.manager.stop.mockRejectedValueOnce(new Error("Disk full"));
     if (outcome === "missing") fixtures.manager.stop.mockResolvedValueOnce({ id: "s1", tracks: [] });
     if (outcome === "empty") fixtures.manager.stop.mockResolvedValueOnce({
@@ -248,6 +255,44 @@ describe("useRecording lifecycle", () => {
       return actions;
     }
 
+    it.each([true, false])("revokes insertion before a local-only save (success=%s)", async (success) => {
+      const saved = vi.fn();
+      vi.stubGlobal("window", new EventTarget());
+      try {
+        window.addEventListener("dictation-audio-saved", saved);
+        const actions = dictate();
+        actions.saveLocally();
+        expect(useRecordingStore.getState().sessionState.type).toBe("acquiring");
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        fixtures.manager.stop.mockImplementationOnce(async ({ finalizeRecording }) => {
+          expect(useDictationStore.getState().phase).toBe("idle");
+          if (!success) throw new Error("Disk full");
+          return finalizeRecording({ sessionId: "s1" });
+        });
+        actions.saveLocally();
+        expect(useDictationStore.getState().phase).toBe("idle");
+        expect(useRecordingStore.getState().sessionState.type).toBe("stopping");
+        expect(saved).not.toHaveBeenCalled();
+        actions.saveLocally();
+        actions.stopRecording();
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe(success ? "idle" : "error"));
+        fixtures.handlers.get("dictation-result")?.(result);
+        expect(useDictationStore.getState()).toMatchObject({ enabled: true, phase: "idle", result: null });
+        expect(fixtures.manager.stop).toHaveBeenCalledOnce();
+        expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "target" });
+        expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+        if (success) {
+          expect(useRecordingStore.getState().recordings[0]?.id).toBe("saved-s1");
+          expect(saved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: { recordingId: "saved-s1" } }));
+        } else {
+          expect(saved).not.toHaveBeenCalled();
+          expect(useRecordingStore.getState().recordings).toHaveLength(0);
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("gives an armed meeting priority for one shortcut start, then restores dictation", async () => {
       useRecordingStore.getState().setMicEnabled(false);
       useRecordingStore.getState().setSystemAudioEnabled(true);
@@ -292,6 +337,7 @@ describe("useRecording lifecycle", () => {
       const promote = fixtures.handlers.get("promote-meeting");
       useRecordingStore.getState().updateStatus(1250, 1024);
       promote?.({});
+      actions.saveLocally();
       expect(useDictationStore.getState()).toMatchObject({ phase: "idle", enabled: true });
       useRecordingStore.getState().updateStatus(1500, 2048);
       promote?.({});
@@ -318,6 +364,7 @@ describe("useRecording lifecycle", () => {
         micEnabled: true, systemAudioEnabled: false, nativeSystemAudio: false,
       }));
       actions.stopRecording();
+      actions.saveLocally();
       await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledExactlyOnceWith({
         token: "target", recordingId: "saved-s1", preferences: { cleanup: true, replacements: [] },
       }));

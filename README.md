@@ -73,7 +73,12 @@ Rules apply locally after recognition, before insertion or copying from the dict
 
 ## Finding a recording
 
-In **Library**, press **Cmd+F** on macOS or **Ctrl+F** on Windows or Linux to search filenames, meeting notes and original transcripts. When both kinds are present, filter by **Meetings** or **Recordings**. Copy available text from the row, or open it to listen. Select the timestamp of a matching note to jump to it. Playback waits for you to press Play. Library transcripts keep the original recognition output, including any words your dictionary changes for insertion.
+While dictating, choose **Save audio only** in the recorder or use the down arrow in the floating bar to stop without transcribing or inserting text. The audio stays in **Library**. Once transcription starts, **Cancel insertion** can still prevent the paste.
+
+In **Library**, press **Cmd+F** on macOS or **Ctrl+F** on Windows or Linux to search filenames, meeting notes, original transcripts and formatted text. When several types are available, filter by **Dictations**, **Meetings** or **Recordings**. Select a matching note’s timestamp to jump to it, then press Play to listen.
+
+Use **Copy formatted** on a dictation row to reuse the text, even after dismissing the result or starting another recording. Expand the row and choose **Copy original** to get the recognition output before dictionary changes. The app keeps up to 50 recent formatted results in memory. Deleting a recording clears its result. Reloading or quitting clears all formatted results, and the recordings appear under **Recordings** with their original transcripts.
+
 
 ## Switch from dictation to meeting notes
 
@@ -81,7 +86,7 @@ During dictation, click **Switch to meeting** or the people icon in the floating
 
 - The same microphone recording continues from the original start time. Switching cancels text insertion for this recording, including the part before the switch.
 - To include system audio, choose **Meeting** and select your sources before starting. Switching during a regular recording also keeps its original sources.
-- Add timestamped notes with **Enter** or **Add note**. Stopping saves the current draft and restores the usual shortcut behavior for the next recording.
+- Press **Enter** or **Add note** to save a note. Its timestamp marks when you started typing, even if you add a bookmark before finishing. Clear the draft to reset the timestamp. Stopping saves the current draft and restores the usual shortcut behavior for the next recording.
 - Choose **Open minutes** after stopping or expand the meeting in **Library**. Click a timestamp to listen, or use **Copy minutes** to copy notes and available transcripts. Use **Transcribe** for each source you want included. This covers the entire recording, including audio before the switch. Switching and stopping do not automatically upload meeting audio.
 - If saving fails, use **Copy notes** before closing the app. Unsaved notes, bookmarks and drafts stay in memory until dismissed or the app closes. This cannot restore missing audio.
 

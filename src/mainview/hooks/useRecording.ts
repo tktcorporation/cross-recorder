@@ -33,7 +33,7 @@ export function useRecording() {
   const managerRef = useRef<AudioCaptureManager | null>(null);
   const acquisitionRef = useRef<AbortController | null>(null);
   const finalization = useRef<{ meeting?: MeetingNotes }>({});
-  const manualDictationStop = useRef(false);
+  const dictationStop = useRef<"automatic" | "insert" | "local">("automatic");
   const captureStopped = useRef(false);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -282,6 +282,8 @@ export function useRecording() {
     stopStatusTimer();
     const meeting = useMeetingStore.getState().snapshot();
     const payload = finalization.current;
+    const destination = dictationStop.current;
+    let localRecordingId: string | undefined;
     let notesSaved = false;
     try {
       if (managerRef.current) {
@@ -296,8 +298,10 @@ export function useRecording() {
         }
         const dictation = useDictationStore.getState();
         addRecording(metadata);
-        if (sessionRef.current === session && dictation.phase === "recording" && manualDictationStop.current) {
+        if (sessionRef.current === session && dictation.phase === "recording" && destination === "insert") {
           dictation.finish(metadata.id);
+        } else if (destination === "local") {
+          localRecordingId = metadata.id;
         }
       }
       session.dispatch({ type: "FINALIZED" });
@@ -308,6 +312,9 @@ export function useRecording() {
     } finally {
       delete payload.meeting;
       if (meeting && !notesSaved) useMeetingStore.getState().keepUnsavedMeeting(meeting);
+    }
+    if (localRecordingId && sessionRef.current === session && session.getState().type === "idle") {
+      window.dispatchEvent(new CustomEvent("dictation-audio-saved", { detail: { recordingId: localRecordingId } }));
     }
   }
 
@@ -320,7 +327,7 @@ export function useRecording() {
         clearTimeout(retryTimer.current);
         captureStopped.current = false;
         useMeetingStore.getState().beginIfArmed();
-        manualDictationStop.current = false;
+        dictationStop.current = "automatic";
         clearRecordingLimits();
         pendingTrackLimitsRef.current = [];
         pendingNativeRef.current = [];
@@ -341,7 +348,7 @@ export function useRecording() {
         captureStopped.current = true;
         // Lost tracks, writer failures and WAV limits also cause automatic
         // finalization. Only an explicit stop can authorize text insertion.
-        if (!manualDictationStop.current) useDictationStore.getState().cancel();
+        if (dictationStop.current !== "insert") useDictationStore.getState().cancel();
         setNativeSystemReceiveState(null);
         setNativeSystemLevel(0);
         handleStopping();
@@ -480,9 +487,17 @@ export function useRecording() {
   const stopRecording = useCallback(() => {
     const session = sessionRef.current;
     if (session?.getState().type === "recording" && useDictationStore.getState().phase === "recording") {
-      manualDictationStop.current = true;
+      dictationStop.current = "insert";
     }
     session?.dispatch({ type: "STOP" });
+  }, []);
+
+  const saveLocally = useCallback(() => {
+    const session = sessionRef.current;
+    if (session?.getState().type !== "recording" || useDictationStore.getState().phase !== "recording") return;
+    dictationStop.current = "local";
+    // STOP synchronously enters stopping and revokes the target before the audio flush.
+    session.dispatch({ type: "STOP" });
   }, []);
 
   // Global shortcut callbacks have no key-up or repeat flag. Measure from
@@ -530,5 +545,5 @@ export function useRecording() {
 
   const recordingState = selectRecordingState(sessionState);
 
-  return { recordingState, sessionState, startRecording, stopRecording };
+  return { recordingState, sessionState, startRecording, stopRecording, saveLocally };
 }

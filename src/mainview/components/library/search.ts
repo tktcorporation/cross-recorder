@@ -97,14 +97,16 @@ export function searchDetails(entry: LibraryEntry, query: string) {
   const moments = complete.length ? complete : partial;
   const first = moments[0];
   const note = first === undefined ? undefined : notes[first];
-  const transcript = !note ? entry.transcripts.find(matches) : undefined;
+  const formatted = entry.formatted && matches(entry.formatted) ? entry.formatted : undefined;
+  const transcript = !note && !formatted ? entry.transcripts.find(matches) : undefined;
   const source =
     note?.text ??
+    formatted ??
     transcript ??
     notes.find((item) => matches(item.text))?.text ??
     [entry.title, entry.recording.fileName, entry.day, entry.time].find(matches);
   const snippet = source ? highlight(source, terms, true) : null;
-  return { terms, moments, snippet, note, transcript };
+  return { terms, moments, snippet, note, transcript, formatted };
 }
 
 export type SearchDetails = ReturnType<typeof searchDetails>;

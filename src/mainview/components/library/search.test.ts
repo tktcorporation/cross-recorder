@@ -74,3 +74,15 @@ it("waits for a decoded duration and consumes only the latest request once", () 
   expect(takeSeek(pending, 10800)).toBeNull();
   expect(takeSeek({ current: 0 }, 4500)).toBe(0);
 });
+
+it("distinguishes formatted excerpts from terms found only in the original", () => {
+  const dictation = libraryEntry({
+    ...entry.recording,
+    meeting: undefined,
+    transcripts: { mic: "ぎっとはぶ の予定" },
+  }, "確認事項\nＧｉｔＨｕｂの予定");
+  const result = searchDetails(dictation, "github");
+  expect(result.formatted).toBe(dictation.formatted);
+  expect(result.snippet?.find((part) => part.hit)?.text).toBe("ＧｉｔＨｕｂ");
+  expect(searchDetails(dictation, "ぎっとはぶ").transcript).toBe("ぎっとはぶ の予定");
+});

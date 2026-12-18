@@ -28,6 +28,7 @@ const live = { type: "recording", sessionId: "clip", activeTracks: ["mic"], star
 const options = {
   startRecording: vi.fn(),
   stopRecording: vi.fn(),
+  saveLocally: vi.fn(),
   onOpenMinutes: vi.fn(),
   desktop: {
     compact: true, pending: false, error: null, shortcutEnabled: false,
@@ -51,6 +52,56 @@ describe("floating recorder", () => {
     useDictationStore.setState(useDictationStore.getInitialState(), true);
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("routes save-local only for the current live dictation revision", () => {
+    const { onAction } = useFloatingRecorder(options);
+    onAction("save-local");
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    onAction("save-local");
+    const revision = latest()?.revision;
+    useDictationStore.setState({ phase: "recording" });
+    window.dispatchEvent(new CustomEvent("floating-action", { detail: { action: "save-local", revision } }));
+    expect(options.saveLocally).not.toHaveBeenCalled();
+    window.dispatchEvent(new CustomEvent("floating-action", {
+      detail: { action: "save-local", revision: latest()?.revision },
+    }));
+    expect(options.saveLocally).toHaveBeenCalledOnce();
+    expect(latest()?.phase).toBe("recording");
+    onAction("meeting");
+    onAction("save-local");
+    expect(options.saveLocally).toHaveBeenCalledOnce();
+    expect(options.stopRecording).not.toHaveBeenCalled();
+    expect(fixture.copy).not.toHaveBeenCalled();
+  });
+
+  it.each(["success", "failure", "missing", "cancelled"])("checks local finalization before feedback (%s)", (outcome) => {
+    useFloatingRecorder(options);
+    const confirm = (recordingId: string) => window.dispatchEvent(
+      new CustomEvent("dictation-audio-saved", { detail: { recordingId } }),
+    );
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
+    confirm("clip");
+    expect(latest()?.phase).toBe("saving");
+    if (outcome !== "missing") recorder().addRecording({
+      id: "clip", durationMs: 1400, tracks: [], fileName: "private.wav", createdAt: "",
+      filePath: "", fileSizeBytes: 100,
+      config: { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null },
+    });
+    if (outcome === "failure") recorder().setRecordingError("Write failed");
+    if (outcome === "cancelled") recorder().setSessionState({ type: "cancelling" });
+    recorder().setSessionState({ type: "idle" });
+    confirm("stale");
+    expect(latest()?.phase).not.toBe("local-saved");
+    confirm("clip");
+    expect(latest()?.phase).toBe(outcome === "success" ? "local-saved" : outcome === "failure" ? "error" : "idle");
+    expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/private|clip/);
+    if (outcome === "success") {
+      vi.advanceTimersByTime(1400);
+      confirm("clip");
+      expect(latest()?.phase).toBe("idle");
+    }
   });
 
   it("gates delayed window actions on the current session and unsubscribes on unmount", () => {

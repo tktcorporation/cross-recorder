@@ -28,7 +28,7 @@ export function reconcileSelectedMic(
   }
 
   const defaultDev = list.find((d) => d.isDefault);
-  return defaultDev ? defaultDev.deviceId : list[0]!.deviceId;
+  return defaultDev?.deviceId ?? list[0]?.deviceId ?? currentSelectedMicId;
 }
 
 export function useAudioDevices() {
@@ -51,34 +51,21 @@ export function useAudioDevices() {
       }
     };
 
-    const enumerate = async () => {
-      let list = await MicrophoneCapture.enumerateDevices();
-
-      if (list.length === 0) {
-        // Request mic permission to get labeled devices
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-          });
-          for (const track of stream.getTracks()) {
-            track.stop();
-          }
-          list = await MicrophoneCapture.enumerateDevices();
-        } catch {
-          // Permission denied; leave list empty
-        }
-      }
-
-      applyDeviceList(list);
+    // Do not prompt for access on launch. Refresh device names once the
+    // first explicit microphone capture has unlocked them.
+    let revision = 0;
+    const enumerate = () => {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      const request = ++revision;
+      void MicrophoneCapture.enumerateDevices().then((list) => {
+        if (request === revision) applyDeviceList(list.filter((device) => device.deviceId));
+      }, () => { /* The OS may restrict enumeration before capture. */ });
     };
-
     enumerate();
-
-    const onChange = () => {
-      enumerate();
-    };
-
-    navigator.mediaDevices.addEventListener("devicechange", onChange);
+    const unsubscribe = useRecordingStore.subscribe((next, prev) => {
+      if (next.micAnalyser && !prev.micAnalyser) enumerate();
+    });
+    navigator.mediaDevices?.addEventListener("devicechange", enumerate);
 
     // Listen for device list changes from bun process
     const onDeviceListChanged = (e: Event) => {
@@ -90,7 +77,9 @@ export function useAudioDevices() {
     window.addEventListener("device-list-changed", onDeviceListChanged);
 
     return () => {
-      navigator.mediaDevices.removeEventListener("devicechange", onChange);
+      revision++;
+      unsubscribe();
+      navigator.mediaDevices?.removeEventListener("devicechange", enumerate);
       window.removeEventListener("device-list-changed", onDeviceListChanged);
     };
   }, [setDevices]);

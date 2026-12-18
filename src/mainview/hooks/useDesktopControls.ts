@@ -20,7 +20,7 @@ function sendChange(request: ReturnType<typeof useRpc>["request"], change: Chang
 
 function getWarning(change: Change, snapshot: Snapshot): string | null {
   if (change.type === "compact" && snapshot.compact !== change.enabled) {
-    return "Exit full screen or restore the window first.";
+    return "Floating controls could not open. Try again.";
   }
   if (change.type === "meeting" && Boolean(snapshot.meetingShortcutEnabled) !== change.enabled) {
     if (!snapshot.shortcutEnabled) return "Enable the global shortcut first.";

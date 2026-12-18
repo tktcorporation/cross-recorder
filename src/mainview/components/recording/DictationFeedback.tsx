@@ -13,7 +13,7 @@ const reasons: Record<string, string> = {
   "unsafe-text": "Review the text before pasting.",
 };
 
-function CopyText({ text, compact }: { text: string; compact: boolean }) {
+function CopyText({ text }: { text: string }) {
   const [feedback, setFeedback] = useState<"ready" | "copied" | "failed">(
     "ready",
   );
@@ -34,14 +34,10 @@ function CopyText({ text, compact }: { text: string; compact: boolean }) {
         className="h-7 px-2 text-xs text-playback"
       >
         <span aria-live="polite">
-          {feedback === "copied"
-            ? "Copied"
-            : feedback === "failed" && compact
-            ? "Expand to copy"
-            : "Copy text"}
+          {feedback === "copied" ? "Copied" : "Copy text"}
         </span>
       </Button>
-      {!compact && feedback === "failed" && (
+      {feedback === "failed" && (
         <span role="alert" className="w-full text-xs text-amber-300">
           Select the text below and copy it manually.
         </span>
@@ -50,22 +46,15 @@ function CopyText({ text, compact }: { text: string; compact: boolean }) {
   );
 }
 
-export function DictationFeedback({ compact = false }: { compact?: boolean }) {
+export function DictationFeedback() {
   const result = useDictationStore((s) => s.result);
   const dismiss = useDictationStore((s) => s.dismiss);
   if (!result) return null;
   const { status, text, reason } = result;
-  const copy = text ? (
-    <CopyText key={result.recordingId} text={text} compact={compact} />
-  ) : null;
-
-  if (compact) return copy;
+  const copy = text ? <CopyText key={result.recordingId} text={text} /> : null;
 
   return (
-    <section
-      aria-label="Dictation result"
-      className="w-full rounded-xl border border-border bg-card px-4 py-3 shadow-card"
-    >
+    <section aria-label="Dictation result" className="w-full py-2">
       <div className="flex flex-wrap items-center gap-2">
         <h3 role="status" className="mr-auto text-sm font-medium">
           {status === "inserted"
@@ -103,7 +92,7 @@ export function DictationFeedback({ compact = false }: { compact?: boolean }) {
                 reason && reason !== "failed"
                   ? reason
                   : "Couldn’t transcribe your voice."
-              } Check Library → Settings, then retry transcription from the saved recording.`}
+              } Check Settings, then retry transcription in Library.`}
         </p>
       )}
       {text && (

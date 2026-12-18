@@ -27,6 +27,7 @@ export default {
     },
     copy: {
       "dist/index.html": "views/mainview/index.html",
+      "dist/floating.html": "views/mainview/floating.html",
       "dist/assets": "views/mainview/assets",
       "build/native": "native",
     },

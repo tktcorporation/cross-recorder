@@ -77,8 +77,8 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
   }, [listening, disabled, target, duplicateMessage]);
 
   return (
-    <div className="mt-2">
-      <div className="flex items-center gap-2">
+    <div className="max-w-full sm:w-[14rem]">
+      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
         <button
           type="button"
           aria-label={`Change ${target} shortcut`}
@@ -86,10 +86,10 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
           aria-describedby={description}
           disabled={disabled}
           className={cn(
-            "flex h-8 min-w-0 flex-1 items-center justify-between gap-1 rounded-md border bg-background px-2 text-xs outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+            "flex min-h-8 min-w-0 items-center justify-between gap-3 rounded-md border bg-surface px-2.5 py-1.5 text-xs outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
             listening
               ? "border-playback text-playback"
-              : "border-border hover:border-muted-foreground",
+              : "border-border hover:border-muted-foreground hover:text-playback",
           )}
           onClick={(event) => {
             if (listening) return cancel();
@@ -138,29 +138,33 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
             "Press a shortcut…"
           ) : (
             <>
-              <kbd className="truncate font-sans font-medium">
+              <kbd className="wrap-anywhere text-left font-sans font-medium">
                 {formatShortcut(current, mac)}
               </kbd>
-              <span className="text-muted-foreground">Change</span>
+              {current === defaultKey && (
+                <span className="text-muted-foreground">Change</span>
+              )}
             </>
           )}
         </button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="px-2 text-xs text-muted-foreground"
-          aria-label={`Reset ${target} shortcut`}
-          title={`Reset to ${formatShortcut(defaultKey, mac)}`}
-          onClick={() => apply(defaultKey)}
-          disabled={disabled || current === defaultKey}
-        >
-          Reset
-        </Button>
+        {current !== defaultKey && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="px-2 text-xs text-muted-foreground"
+            aria-label={`Reset ${target} shortcut`}
+            title={`Reset to ${formatShortcut(defaultKey, mac)}`}
+            onClick={() => apply(defaultKey)}
+            disabled={disabled}
+          >
+            Reset
+          </Button>
+        )}
       </div>
       <p
         id={description}
         role="status"
-        className="mt-1 text-xs text-muted-foreground empty:hidden"
+        className="mt-1 text-xs text-muted-foreground empty:hidden sm:text-right"
       >
         {message || (listening ? "Press Esc to cancel." : "")}
       </p>

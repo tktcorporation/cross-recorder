@@ -1,4 +1,7 @@
-import { BrowserView } from "electrobun/main";
+import type { FloatingState } from "../shared/floating.js";
+import type { PermissionKind } from "../shared/permissions.js";
+import { permissionSettingsUrl } from "./services/PermissionSettings.js";
+import { BrowserView, Utils } from "electrobun/main";
 import { Effect } from "effect";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 import type {
@@ -37,6 +40,11 @@ export function disposeDictation() {
   dictation.dispose();
 }
 
+let publishFloatingState: ((state: FloatingState) => void) | undefined;
+export function setFloatingPublisher(publish: (state: FloatingState) => void) {
+  publishFloatingState = publish;
+}
+
 export const desktopControls = new DesktopControlsService();
 const nativeCapture = new NativeSystemAudioCapture();
 
@@ -62,6 +70,10 @@ function notifyTrackLimit(
 export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {
+      openPermissionSettings: async ({ kind }: { kind: PermissionKind }) => {
+        const url = permissionSettingsUrl(process.platform, kind);
+        return { success: url !== null && Utils.openExternal(url) };
+      },
       beginDictation: async () => {
         if (!desktopControls.getState().shortcutEnabled || performance.now() - shortcutAt > 2500) {
           throw new Error("Start dictation with the global recording shortcut.");
@@ -299,6 +311,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
     },
 
     messages: {
+      floatingState: (state: FloatingState) => publishFloatingState?.(state),
       logFromRenderer: (payload: { level: string; message: string }) => {
         console.log(`[renderer:${payload.level}]`, payload.message);
       },

@@ -10,12 +10,9 @@ afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
 function launch(registers = true) {
   const window = {
-    getFrame: vi.fn(() => ({ x: -300, y: 150, width: 980, height: 720 })),
-    setFrame: vi.fn(),
-    isAlwaysOnTop: vi.fn(() => false),
-    setAlwaysOnTop: vi.fn(),
-    isFullScreen: vi.fn(() => false),
-    isMaximized: vi.fn(() => false),
+    pinned: false,
+    setPinned(enabled: boolean) { this.pinned = enabled; },
+    dispose: vi.fn(),
   };
   const toggle = vi.fn();
   const shortcut = {
@@ -258,31 +255,11 @@ describe("custom shortcut keys", () => {
   });
 });
 
-describe("compact window", () => {
-  it("restores exact frame and on-top state without replacing them on repeated requests", () => {
-    const { service, window } = launch();
-    expect(service.setCompactMode(true).compact).toBe(true);
-    service.setCompactMode(true);
-    expect(window.setFrame).toHaveBeenCalledExactlyOnceWith(-300, 150, 380, 170);
-    expect(window.setAlwaysOnTop).toHaveBeenCalledExactlyOnceWith(true);
-    expect(service.setCompactMode(false).compact).toBe(false);
-    expect(window.setFrame).toHaveBeenLastCalledWith(-300, 150, 980, 720);
-    expect(window.setAlwaysOnTop).toHaveBeenLastCalledWith(false);
-  });
-
-  it.each(["isFullScreen", "isMaximized"] as const)("leaves managed frames alone (%s)", (check) => {
-    const { service, window } = launch();
-    window[check].mockReturnValue(true);
-    expect(service.setCompactMode(true).compact).toBe(false);
-    expect(window.setFrame).not.toHaveBeenCalled();
-    expect(window.setAlwaysOnTop).not.toHaveBeenCalled();
-  });
-
-  it("rolls back dimensions if pinning fails", () => {
-    const { service, window } = launch();
-    window.setAlwaysOnTop.mockImplementationOnce(() => { throw new Error("Cannot pin"); });
-    expect(() => service.setCompactMode(true)).toThrow("Cannot pin");
-    expect(service.getState().compact).toBe(false);
-    expect(window.setFrame).toHaveBeenLastCalledWith(-300, 150, 980, 720);
-  });
+it("reports the actual panel state, including native closure, and disposes it on shutdown", () => {
+  const { service, window } = launch();
+  expect(service.setCompactMode(true).compact).toBe(true);
+  window.pinned = false;
+  expect(service.getState().compact).toBe(false);
+  service.dispose();
+  expect(window.dispose).toHaveBeenCalledOnce();
 });

@@ -1,0 +1,46 @@
+.app-bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 64px;
+  flex: none;
+  padding-inline: clamp(12px, 3vw, 30px);
+  background: hsl(var(--background));
+  border-bottom: 1px solid hsl(var(--foreground) / .065);
+}
+.app-brand, .app-bar nav, .app-actions, .app-bar button {
+  display: flex;
+  align-items: center;
+}
+.app-brand { gap: 10px; }
+.app-brand svg { color: hsl(var(--recording)); }
+.app-brand h1 { font-size: 14px; font-weight: 620; letter-spacing: -.035em; }
+.app-actions { justify-self: end; gap: 4px; }
+.app-bar nav { gap: 2px; }
+.app-bar button {
+  justify-content: center;
+  min-height: 36px;
+  border-radius: 10px;
+  color: hsl(var(--muted-foreground));
+  transition: color 120ms, background-color 120ms;
+}
+.app-bar nav button { padding-inline: 16px; font-size: 13px; font-weight: 510; }
+.app-actions button { width: 36px; }
+.app-actions svg { width: 19px; height: 19px; }
+.app-bar button:is(:hover,[aria-current]) {
+  color: hsl(var(--foreground));
+  background-color: hsl(var(--foreground) / .07);
+}
+.app-bar button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.app-pages { -webkit-app-region: no-drag; scrollbar-width: thin; scrollbar-color: hsl(var(--border)) transparent; }
+@media (max-width: 660px) {
+  .app-brand h1 { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .app-bar { grid-template-columns: 1fr auto 1fr; height: 56px; }
+  .app-bar nav button { padding-inline: 10px; }
+}
+@media (max-width: 420px) {
+  .app-bar { display: flex; justify-content: space-between; padding-inline: 8px; }
+  .app-actions { gap: 0; }
+  .app-brand svg { width: 21px; }
+  .app-bar nav button { padding-inline: 8px; }
+}

@@ -1,30 +1,34 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 
-/**
- * 録音中に表示される横スクロール波形ビジュアライザ。
- * iOS Voice Memosの録音画面を参考に、右側に新しいバーが追加され左へスクロールする。
- *
- * 100msごとにmicLevel+systemLevelの合成値をサンプリングし、バー配列に追加。
- * サンプリング時だけCanvas描画を行い、devicePixelRatioに対応した
- * クリスプなレンダリングを実現する。
- *
- * 最大200本のバーを保持し、それ以上は古いものから破棄する。
- */
 type RecordingWaveformProps = {
   micLevel: number;
   systemLevel: number;
   isRecording: boolean;
 };
 
-/** バーの描画パラメータ */
-const BAR_WIDTH = 3;
-const BAR_GAP = 2;
-const MAX_BARS = 200;
-const SAMPLE_INTERVAL_MS = 100;
-const CANVAS_HEIGHT = 64;
-
-/** recording CSS変数から取得した色のフォールバック値 */
-const FALLBACK_BAR_COLOR = "hsl(0, 84%, 60%)";
+// Idle is a static dotted illustration. A live trace always uses measured audio.
+function drawIdle(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+) {
+  const mid = height / 2;
+  const points = Math.floor(width / 4);
+  for (let i = 0; i <= points; i++) {
+    const x = i / points;
+    const envelope = Math.sin(Math.PI * x) ** 3;
+    for (let j = 0; j < 11; j++) {
+      const t = (j - 5) / 5;
+      const wave = Math.sin(x * 13.5 + t * 2.2) * Math.cos(9 * x - t * 1.4);
+      const y = mid + mid * envelope * (wave * 0.72 + 0.21 * t + 0.09);
+      ctx.globalAlpha =
+        (0.04 + 0.96 * Math.sin(Math.PI * x)) * (1 - 0.72 * Math.abs(t));
+      ctx.beginPath();
+      ctx.arc(width * x, y, 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
 
 export function RecordingWaveform({
   micLevel,
@@ -32,102 +36,81 @@ export function RecordingWaveform({
   isRecording,
 }: RecordingWaveformProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const barsRef = useRef<number[]>([]);
-  /** 最新のレベル値をref経由で参照（タイマーコールバック用） */
-  const levelsRef = useRef({ mic: 0, system: 0 });
-  const barColorRef = useRef<string>(FALLBACK_BAR_COLOR);
-
-  levelsRef.current = { mic: micLevel, system: systemLevel };
-
-  /** CSS変数から録音色を取得 */
-  const resolveBarColor = useCallback(() => {
-    const root = document.documentElement;
-    const hsl = getComputedStyle(root).getPropertyValue("--recording").trim();
-    if (hsl) {
-      barColorRef.current = `hsl(${hsl})`;
-    }
-  }, []);
-
-  /** Canvas描画 */
-  const draw = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    const displayWidth = canvas.clientWidth;
-    const displayHeight = CANVAS_HEIGHT;
-
-    // Canvas の幅は整数。125% 表示などで毎回再確保しないよう丸めて比較。
-    const pixelWidth = Math.round(displayWidth * dpr);
-    const pixelHeight = Math.round(displayHeight * dpr);
-    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-      ctx.scale(dpr, dpr);
-    }
-
-    ctx.clearRect(0, 0, displayWidth, displayHeight);
-
-    const bars = barsRef.current;
-    const totalBarWidth = BAR_WIDTH + BAR_GAP;
-    const visibleBars = Math.min(
-      bars.length,
-      Math.floor(displayWidth / totalBarWidth),
-    );
-
-    // 右端から描画、新しいバーが右側
-    const startIndex = bars.length - visibleBars;
-
-    ctx.fillStyle = barColorRef.current;
-
-    for (let i = 0; i < visibleBars; i++) {
-      const level = bars[startIndex + i] ?? 0;
-      // 最小バー高さ 2px、最大はキャンバス高さの90%
-      const barHeight = Math.max(2, level * displayHeight * 0.9);
-      const x = displayWidth - (visibleBars - i) * totalBarWidth;
-      const y = (displayHeight - barHeight) / 2;
-
-      ctx.beginPath();
-      // 小さな角丸
-      const radius = Math.min(1.5, barHeight / 2);
-      ctx.roundRect(x, y, BAR_WIDTH, barHeight, radius);
-      ctx.fill();
-    }
-  }, []);
+  const peak = useRef(0);
+  const latest = useRef(0);
+  latest.current = Math.max(micLevel, systemLevel);
+  peak.current = Math.max(peak.current, latest.current);
 
   useEffect(() => {
-    if (!isRecording) {
-      barsRef.current = [];
-      return;
-    }
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    const history = new Float32Array(100);
 
-    resolveBarColor();
+    const draw = () => {
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      if (width < 4 || !height) return;
+      ctx.clearRect(0, 0, width, height);
+      const color = getComputedStyle(canvas).color;
+      ctx.fillStyle = color;
 
-    // サンプリングタイマー: 100msごとにレベルをバー配列に追加
-    const sampleTimer = setInterval(() => {
-      const { mic, system } = levelsRef.current;
-      // 両ソースの合成値（最大値ベース）
-      const combined = Math.sqrt(Math.max(0, mic, system));
-      barsRef.current.push(combined);
-      if (barsRef.current.length > MAX_BARS) {
-        barsRef.current.shift();
+      if (!isRecording) {
+        drawIdle(ctx, width, height);
+        return;
       }
+
+      // Each peak travels outwards from the center. Silence is a dotted baseline.
+      const count = Math.floor(width / 10);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = "round";
+      for (let i = -count; i <= count; i++) {
+        const age = Math.abs(i);
+        const taper = Math.cos((Math.PI * age) / (2 * (count + 1)));
+        const amplitude = Math.sqrt(history[age] ?? 0) * taper;
+        const x = width / 2 + i * 5;
+        const half = Math.max(0.1, amplitude * height * 0.46);
+        ctx.globalAlpha = 0.15 + 0.85 * taper;
+        ctx.beginPath();
+        ctx.moveTo(x, height / 2 - half);
+        ctx.lineTo(x, height / 2 + half);
+        ctx.stroke();
+      }
+    };
+
+    const resize = () => {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(canvas.clientWidth * dpr);
+      canvas.height = Math.round(canvas.clientHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       draw();
-    }, SAMPLE_INTERVAL_MS);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+    resize();
 
-    return () => clearInterval(sampleTimer);
-  }, [isRecording, draw, resolveBarColor]);
-
-  if (!isRecording) return null;
+    const timer = isRecording
+      ? setInterval(() => {
+          history.copyWithin(1, 0);
+          history[0] = Math.min(1, peak.current);
+          peak.current = latest.current;
+          draw();
+        }, 50)
+      : undefined;
+    return () => {
+      observer.disconnect();
+      clearInterval(timer);
+      peak.current = 0;
+    };
+  }, [isRecording]);
 
   return (
     <canvas
       ref={canvasRef}
-      className="w-full"
-      style={{ height: CANVAS_HEIGHT }}
-      aria-label="Recording waveform"
+      className="audio-trace"
+      aria-label={isRecording ? "Recording waveform" : undefined}
+      aria-hidden={!isRecording}
     />
   );
 }

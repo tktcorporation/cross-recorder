@@ -29,6 +29,7 @@ describe("native RPC window events", () => {
       constructor(public type: string, public options: { detail: object }) {}
       get detail() { return this.options.detail; }
     });
+    messages.floatingAction({ action: "mark" });
     messages.promoteMeeting({});
     messages.toggleRecording({});
     messages.nativeSystemAudioError({ sessionId: "old-session", reason: "EOF" });
@@ -36,6 +37,7 @@ describe("native RPC window events", () => {
     messages.nativeSystemAudioReceiveState({ sessionId: "current-session", status: "receiving" });
     messages.nativeSystemAudioLevel({ sessionId: "old-session", level: 0.8 });
     expect(transport.dispatchEvent.mock.calls.map(([event]) => ({ type: event.type, detail: event.detail }))).toEqual([
+      { type: "floating-action", detail: { action: "mark" } },
       { type: "promote-meeting", detail: {} },
       { type: "toggle-recording", detail: {} },
       { type: "native-system-audio-error", detail: { sessionId: "old-session", reason: "EOF" } },

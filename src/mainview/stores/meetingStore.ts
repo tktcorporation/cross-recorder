@@ -12,6 +12,7 @@ type MeetingState = (
   promoteToMeeting: () => void;
   setDraft: (text: string) => void;
   addNote: (text: string) => void;
+  mark: () => void;
   snapshot: () => MeetingNotes | null;
   reset: () => void;
 };
@@ -61,6 +62,11 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
     if (meeting && recording() && text.trim()) {
       set({ ...idle, meeting: append(meeting, text) });
     }
+  },
+  mark() {
+    const { meeting, draft } = get();
+    if (!meeting || !recording()) return;
+    set({ armed: false, meeting: append(meeting, "Bookmark"), draft });
   },
   snapshot() {
     const { meeting, draft } = get();

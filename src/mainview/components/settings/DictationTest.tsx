@@ -24,10 +24,12 @@ export function DictationTest({
   chord,
   preview,
   platform,
+  onTested,
 }: {
   chord: string;
   preview: boolean;
   platform: string;
+  onTested: (inserted: boolean) => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const phase = useDictationStore((s) => s.phase);
@@ -55,6 +57,10 @@ export function DictationTest({
       field.removeEventListener("selectionchange", checkSelection);
     };
   }, []);
+
+  useEffect(() => {
+    if (testing && result) onTested(result.status === "inserted");
+  }, [testing, result, onTested]);
 
   // An uncontrolled input keeps native accessibility edits intact. Never
   // insert a transcript from a previous shortcut or a different application.

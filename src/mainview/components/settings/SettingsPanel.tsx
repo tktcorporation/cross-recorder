@@ -1,6 +1,16 @@
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import type { TranscriptionConfig } from "@shared/types.js";
-import { omitNullishEntries } from "@/lib/utils.js";
+import {
+  apiReady,
+  defaults,
+  serviceHost,
+  setupStatus,
+  speechAction,
+  speechConfig,
+} from "./setupStatus.js";
+import { useMicrophonePermission } from "./useSetupStatus.js";
+import { MicrophoneHelp } from "./MicrophoneHelp.js";
+import { DesktopExit } from "./DesktopExit.js";
 import type { DesktopControls } from "../../hooks/useDesktopControls.js";
 import { useRpc } from "../../hooks/useRpc.js";
 import { useDictationStore } from "../../stores/dictationStore.js";
@@ -13,14 +23,6 @@ import { DictationTest } from "./DictationTest.js";
 import { formatShortcut } from "@shared/shortcuts.js";
 import { PermissionHelp } from "./PermissionHelp.js";
 import { ShortcutEditor } from "./ShortcutEditor.js";
-
-const defaults: TranscriptionConfig = {
-  apiKey: "",
-  apiBaseUrl: "https://api.openai.com/v1",
-  model: "whisper-1",
-  language: "ja",
-  useNative: true,
-};
 
 // Keep the short codes shared by the API and NativeTranscription.toBcp47.
 // Existing region-specific tags are user choices and must round-trip verbatim.
@@ -36,26 +38,6 @@ const languages = [
   ["pt", "Portuguese Português"],
   ["ru", "Russian Русский"],
 ] as const;
-
-// Render only the host, never credentials or query strings from a custom URL.
-function serviceHost(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:"
-      ? url.host
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function apiReady(config: TranscriptionConfig) {
-  return Boolean(
-    config.apiKey.trim() &&
-      config.model.trim() &&
-      serviceHost(config.apiBaseUrl)
-  );
-}
 
 function SettingRow({
   id,
@@ -119,12 +101,10 @@ export function SettingsPanel({
   desktop: DesktopControls;
   setup?: boolean;
 }) {
-  const [step, setStep] = useState(0);
+  const [chosenStep, setStep] = useState<number | null>(null);
+  const [tested, setTested] = useState(false);
+  const [reload, setReload] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (!setup) setStep(0);
-    else if (step !== 3) heading.current?.focus();
-  }, [step, setup]);
   const platform = useRecordingStore((s) => s.platform);
   const enabled = useDictationStore((s) => s.enabled);
   const setEnabled = useDictationStore((s) => s.setEnabled);
@@ -148,21 +128,18 @@ export function SettingsPanel({
       .getTranscriptionConfig({})
       .then(({ nativeAvailable, ...values }) => {
         if (!active) return;
-        const current = { ...defaults, ...omitNullishEntries(values) };
+        const current = speechConfig(values);
         setConfig(current);
         setSaved(current);
         setNativeAvailable(nativeAvailable);
       })
       .catch(() => {
-        if (active)
-          setError(
-            "Couldn’t load speech settings. Reopen Settings to try again."
-          );
+        if (active) setError("Couldn’t load speech settings.");
       });
     return () => {
       active = false;
     };
-  }, [platform, preview, request]);
+  }, [platform, preview, request, reload]);
 
   const native = nativeAvailable && saved?.useNative;
   const api = !nativeAvailable || !config.useNative;
@@ -190,17 +167,61 @@ export function SettingsPanel({
       (!setup && desktop.meetingShortcutAvailable === false) ||
       Boolean(desktop.error?.toLowerCase().includes("shortcut")));
   const dirty = saved !== config;
-  const setupHint = !desktop.shortcutEnabled
-    ? "Turn on the global shortcut first."
-    : !saved
-    ? "Check speech settings below."
-    : dirty
-    ? "Save or cancel your speech changes first."
-    : native && !saved.language.trim()
-    ? "Choose a language in Speech recognition."
-    : !native && !apiReady(saved)
-    ? "Add an API key in Speech recognition."
-    : null;
+  const microphone = useMicrophonePermission(Boolean(platform) && !preview);
+  const speech = saved
+    ? speechAction(saved, nativeAvailable)
+    : "Check speech settings";
+  const status = setupStatus(speech, desktop, enabled, microphone);
+  const setupHint =
+    dirty && saved
+      ? "Save or cancel your speech changes first."
+      : !saved
+      ? "Check speech settings below."
+      : speech
+      ? speech + " in Speech recognition."
+      : !status.completed[1]
+      ? "Enable an available global shortcut first."
+      : null;
+  const loading = !platform || (!preview && !saved && !error);
+  const firstStep = preview || (saved && dirty) ? 0 : status.step;
+  const step = chosenStep ?? firstStep;
+  const blocked = !preview && status.blocked;
+  const canStart = !loading && !desktop.pending;
+  useEffect(() => {
+    if (!setup || blocked) {
+      setStep(null);
+      return;
+    }
+    // Pin the initial step: changing a switch must not move focus away from it.
+    if (chosenStep === null && canStart) setStep(firstStep);
+  }, [setup, chosenStep, blocked, canStart, firstStep]);
+  useEffect(() => {
+    if (setup && !blocked && chosenStep !== null && chosenStep !== 3)
+      heading.current?.focus();
+  }, [setup, chosenStep, blocked]);
+  useEffect(() => {
+    setTested(false);
+  }, [desktop.accelerator, desktop.shortcutEnabled, enabled, saved]);
+
+  const speechLoading = error ? (
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      <p role="alert">{error}</p>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          setError(null);
+          setReload((value) => value + 1);
+        }}
+      >
+        Retry
+      </Button>
+    </div>
+  ) : (
+    <p role="status" className="py-4 text-sm text-muted-foreground">
+      Loading speech settings…
+    </p>
+  );
 
   function edit(update: Partial<TranscriptionConfig>) {
     setError(null);
@@ -428,11 +449,14 @@ export function SettingsPanel({
   );
 
   if (setup) {
+    if (blocked) return <MicrophoneHelp platform={platform} />;
+    if (chosenStep === null)
+      return <div className="mx-auto max-w-[41rem] p-8">{speechLoading}</div>;
+    const completed = [...status.completed, tested && status.step === 3];
     const ready =
       step === 0
         ? !languageError && (preview || (saved && (!api || apiReady(config))))
-        : preview ||
-          (step === 1 ? desktop.shortcutEnabled : enabled && !setupHint);
+        : preview || (step === 1 ? status.completed[1] : enabled && !setupHint);
     const needsSave = !preview && step === 0 && dirty;
     const chord = formatShortcut(desktop.accelerator, mac);
     const hints = [
@@ -441,11 +465,18 @@ export function SettingsPanel({
         : nativeAvailable
         ? "Turn off Apple speech recognition to connect a speech API."
         : "Connect an OpenAI-compatible speech API and choose the language you’ll speak.",
-      "Pick a combination that other apps don’t use, then turn it on.",
+      conflict
+        ? "This shortcut is unavailable. Choose Change, press a different combination, then enable it."
+        : !desktop.accelerator
+        ? "Desktop controls are unavailable. Restart Cross Recorder to reconnect."
+        : "Pick a combination that other apps don’t use, then turn it on.",
       "The shortcut will use your microphone. The record button keeps your usual audio sources.",
       preview
         ? "Try typing in the practice field. Voice input requires the desktop app."
-        : "Keep the field focused. Press the shortcut, say a short sentence, then press it again to insert the text.",
+        : (microphone === "prompt"
+            ? "Allow microphone access when prompted. "
+            : "") +
+          "Keep the field focused. Press the shortcut, say a short sentence, then press it again to insert the text.",
     ];
     async function advance() {
       if (step === 3) {
@@ -453,7 +484,8 @@ export function SettingsPanel({
         return;
       }
       if (needsSave && !(await save())) return;
-      setStep(step + 1);
+      if (preview) setStep(step + 1);
+      else setStep(!status.completed[1] ? 1 : !enabled ? 2 : 3);
     }
     return (
       <section
@@ -467,17 +499,36 @@ export function SettingsPanel({
           Set up dictation
         </h2>
         <ol aria-label="Setup progress" className="my-6 flex gap-2">
-          {steps.map((name, i) => (
-            <li
-              key={name}
-              aria-current={step === i ? "step" : undefined}
-              className={`min-w-0 flex-1 border-t-2 pt-2 text-xs font-medium ${
-                i <= step ? "border-playback" : "border-border"
-              } ${i === step ? "text-playback" : "text-muted-foreground"}`}
-            >
-              {name}
-            </li>
-          ))}
+          {steps.map((name, i) => {
+            const done = !preview && completed[i];
+            const reachable =
+              preview || (i <= status.step && (!dirty || i === 0));
+            return (
+              <li key={name} className="min-w-0 flex-1">
+                <button
+                  type="button"
+                  aria-current={step === i ? "step" : undefined}
+                  disabled={busy || saving || desktop.pending || !reachable}
+                  onClick={() => setStep(i)}
+                  className={`flex min-h-9 w-full items-center gap-1 border-t-2 text-xs font-medium focus-visible:outline-ring ${
+                    step === i
+                      ? "border-playback text-playback"
+                      : "border-border text-muted-foreground enabled:hover:text-foreground"
+                  }`}
+                >
+                  {done && (
+                    <>
+                      <span aria-hidden className="text-playback">
+                        ✓
+                      </span>
+                      <span className="sr-only">Complete </span>
+                    </>
+                  )}
+                  {name}
+                </button>
+              </li>
+            );
+          })}
         </ol>
         <h3
           ref={heading}
@@ -500,17 +551,16 @@ export function SettingsPanel({
             {languageField}
           </div>
         )}
-        {step === 0 &&
-          !preview &&
-          (speechFields || (
-            <p role="status" className="text-sm">
-              {error || "Loading speech settings…"}
-            </p>
-          ))}
+        {step === 0 && !preview && (speechFields || speechLoading)}
         {step === 1 && shortcutRow}
         {step === 2 && dictationRow}
         {step === 3 && (
-          <DictationTest chord={chord} preview={preview} platform={platform} />
+          <DictationTest
+            chord={chord}
+            preview={preview}
+            platform={platform}
+            onTested={setTested}
+          />
         )}
         <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border py-5">
           {step === 0 ? (
@@ -571,10 +621,15 @@ export function SettingsPanel({
         <Button
           variant="link"
           size="sm"
-          disabled={saving || busy}
+          disabled={saving || busy || !canStart}
           onClick={() => window.dispatchEvent(new Event("show-setup"))}
         >
-          Set up dictation
+          {preview
+            ? "Set up dictation"
+            : dirty && saved
+            ? "Review speech changes"
+            : status.action || "Test dictation"}
+          <span aria-hidden>→</span>
         </Button>
       </div>
       {preview && (
@@ -612,11 +667,7 @@ export function SettingsPanel({
         </SettingRow>
       </div>
       <PermissionHelp platform={platform} conflict={conflict} />
-      {!preview && !saved && (
-        <p role="status" className="py-4 text-sm text-muted-foreground">
-          {error || "Loading speech settings…"}
-        </p>
-      )}
+      {!preview && !saved && speechLoading}
       {saved && (
         <details className="group border-t border-border">
           <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
@@ -636,6 +687,7 @@ export function SettingsPanel({
         </details>
       )}
       <DictionaryEditor />
+      {platform && !preview && <DesktopExit saving={saving} />}
     </section>
   );
 }

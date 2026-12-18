@@ -283,8 +283,12 @@ describe("useRecording lifecycle", () => {
       expect(useRecordingStore.getState().sessionState.type).toBe("acquiring");
       expect(fixtures.manager.start).not.toHaveBeenCalled();
       expect(fixtures.request.beginDictation).toHaveBeenCalledOnce();
+      useRecordingStore.getState().setSelectedMicId("rotated");
       resolve({ token: "late" });
       await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({
+        micDeviceId: "rotated", micEnabled: true, systemAudioEnabled: false,
+      }));
       const promote = fixtures.handlers.get("promote-meeting");
       useRecordingStore.getState().updateStatus(1250, 1024);
       promote?.({});
@@ -496,12 +500,41 @@ describe("useRecording lifecycle", () => {
     }
   });
 
+  it.each(["button", "shortcut", "meeting"])("uses current microphone and toggles on %s", async (mode) => {
+    const actions = mount();
+    useRecordingStore.getState().setSelectedMicId("studio");
+    useRecordingStore.getState().setSystemAudioEnabled(true);
+    if (mode === "meeting") useMeetingStore.getState().setArmed(true);
+    if (mode === "button") actions.startRecording();
+    else fixtures.handlers.get("toggle-recording")?.({});
+    await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({
+      micDeviceId: "studio", micEnabled: true, systemAudioEnabled: true, nativeSystemAudio: true,
+    })));
+  });
+
+  it("routes a system shortcut requiring a screen picker back to the owner", async () => {
+    const actions = mount();
+    await vi.waitFor(() => expect(useRecordingStore.getState().platform).toBe("linux"));
+    useRecordingStore.getState().setPlatform("win32");
+    useRecordingStore.getState().setNativeSystemAudioAvailable(false);
+    useRecordingStore.getState().setSystemAudioEnabled(true);
+    fixtures.handlers.get("toggle-recording")?.({});
+    await vi.waitFor(() => expect(useRecordingStore.getState().recordingError).toContain("share"));
+    expect(fixtures.manager.start).not.toHaveBeenCalled();
+    actions.startRecording();
+    await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledOnce());
+    expect(useRecordingStore.getState().recordingError).toBeNull();
+  });
+
   it("requires a selected audio source for the global shortcut", async () => {
     useRecordingStore.getState().setMicEnabled(false);
     mount();
     fixtures.handlers.get("toggle-recording")?.({});
     expect(useRecordingStore.getState().sessionState.type).toBe("idle");
     expect(fixtures.manager.start).not.toHaveBeenCalled();
+    expect(useRecordingStore.getState().recordingError).toContain("Turn on");
+    useRecordingStore.getState().setMicEnabled(true);
+    expect(useRecordingStore.getState().recordingError).toBeNull();
   });
 
   it("cancels before the lazy module loads without prompting for a device", async () => {

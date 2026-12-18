@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FloatingState } from "@shared/floating.js";
-import { useRecordingStore } from "../stores/recordingStore.js";
+import { NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, useRecordingStore } from "../stores/recordingStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { useFloatingRecorder } from "./useFloatingRecorder.js";
@@ -93,6 +93,35 @@ describe("floating recorder", () => {
     expect(latest()?.needsPicker).toBe(false);
     onAction("start");
     expect(options.startRecording).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [NO_SOURCES_ERROR, "no-input"],
+    [PICKER_REQUIRED_ERROR, "share-required"],
+  ] as const)("repeats the setup cue and opens the recorder for %s", (message, audioIssue) => {
+    recorder().setPlatform("win32");
+    recorder().setMicEnabled(false);
+    recorder().setSystemAudioEnabled(audioIssue === "share-required");
+    const show = vi.fn();
+    window.addEventListener("show-recorder", show);
+    const { onAction } = useFloatingRecorder(options);
+    recorder().setRecordingError("private failure");
+    expect(latest()?.phase).toBe("idle");
+    recorder().setRecordingError(message);
+    expect(latest()).toMatchObject({ phase: "error", audioIssue, canStart: false });
+    vi.advanceTimersByTime(6000);
+    expect(latest()?.phase).toBe("idle");
+    recorder().setRecordingError(null);
+    recorder().setRecordingError(message);
+    expect(latest()).toMatchObject({ phase: "error", audioIssue });
+    onAction("expand");
+    expect(show).toHaveBeenCalledOnce();
+    expect(options.desktop.setCompactMode).toHaveBeenCalledExactlyOnceWith(false);
+    expect(options.startRecording).not.toHaveBeenCalled();
+    expect(latest()?.phase).toBe("idle");
+    const sent = JSON.stringify(fixture.send.mock.calls);
+    expect(sent).not.toContain(message);
+    expect(sent).not.toContain("private failure");
   });
 
   it("can start a browser preview system capture directly in the same window", () => {

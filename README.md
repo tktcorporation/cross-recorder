@@ -38,6 +38,14 @@ Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 
 The Vite browser preview keeps recordings in memory until reload. Window pinning, global shortcuts and transcription require the desktop app.
 
+## Choose inputs and keep recording in the background
+
+Choose a microphone below the record button. The app saves the device and the microphone and system audio switches locally as you change them. Choose the default option to follow the OS default. A disconnected microphone stays selected. Reconnect it or choose another device. If device IDs change, the app can match a unique, non-generic device name. Dictation always uses the selected microphone, even when the microphone switch is off for regular recordings.
+
+Closing the desktop window keeps the app running and preserves active recordings. Enable **Global shortcut** to start and stop while the window is closed. The floating bar shows recording activity. If system audio needs a screen picker, start from the recorder and select a source there.
+
+Reopen from the tray menu, the macOS Dock or the floating bar. On systems without a usable tray or Dock, closing minimizes to the taskbar. To stop background operation, finish your recording and choose **Quit Cross Recorder** from Settings or the app menu. This does not start the app automatically at login.
+
 ## Customize shortcuts
 
 In the desktop app, open **Settings**. Choose **Change** next to the recording or meeting shortcut, then press and release the new combination. Press **Esc** to cancel or **Reset** to restore that action’s default. Changes are saved across restarts, even if you turn a shortcut off.
@@ -48,7 +56,7 @@ Use different keys for the two actions. If the operating system rejects a replac
 
 ## Dictate into another app
 
-1. Choose **Set up dictation** on the recorder or in **Settings**. Choose macOS Speech Recognition or save your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, dictation never falls back to the configured API.
+1. Follow the suggested action on the recorder or at the top of **Settings**. Setup opens at the first missing step. You can revisit a completed step to change macOS Speech Recognition or your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, dictation never falls back to the configured API.
 2. Turn on **Global shortcut** and **Dictation**. Both switches take effect immediately. Try the shortcut in the practice field. Clearing the field leaves the test recording in Library. Dictation uses just the microphone. The recorder button and Space still use the selected recording sources.
 3. Place the cursor in a writable field in another app. Press your global shortcut, speak, and press again to stop. Keep that field focused and leave the caret in place with no text selected. Cross Recorder cleans up filler words, spacing and punctuation locally, then inserts text without pressing Enter.
 4. If the field or caret changes, the app cannot verify an empty selection, the target expires after two minutes, or insertion is unsupported, choose **Copy text** on the bar or in the recorder. If the bar says **Check field**, check for text before pasting to avoid duplicates. The clipboard changes only when you choose to copy. **Cancel insertion** stops pending input. Transcription may still finish. Audio and original transcripts remain in the library until you delete the recording.

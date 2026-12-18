@@ -11,7 +11,7 @@ export type FloatingState = {
   level: number;
   canStart: boolean;
   needsPicker?: boolean;
-  audioIssue?: "system-gap" | "mic-stopped" | "system-stopped" | "mic-limit" | "system-limit" | "both-limit" | "interrupted";
+  audioIssue?: "system-gap" | "mic-stopped" | "system-stopped" | "mic-limit" | "system-limit" | "both-limit" | "interrupted" | "no-input" | "share-required";
   revision: number;
   noteCount: number;
   mic: boolean;

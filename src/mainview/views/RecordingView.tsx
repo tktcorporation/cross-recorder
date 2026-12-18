@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useRecorderSetup } from "../components/settings/useSetupStatus.js";
 import { useFloatingRecorder } from "../hooks/useFloatingRecorder.js";
 import { FloatingBar } from "../floating/FloatingBar.js";
 import "../components/recording/recorder.css";
@@ -84,6 +85,11 @@ export function RecordingView({
   const clock = useRecordingStore((s) => formatClock(s.elapsedMs));
   const recordings = useRecordingStore((s) => s.recordings);
   const preview = platform === "browser-preview";
+  const setup = useRecorderSetup(
+    visible && Boolean(platform) && !preview,
+    desktop,
+    dictationEnabled,
+  );
   const micEnabled = useRecordingStore((s) => s.micEnabled);
   const systemAudioEnabled = useRecordingStore((s) => s.systemAudioEnabled);
   const recordingError = useRecordingStore((s) => s.recordingError);
@@ -246,7 +252,6 @@ export function RecordingView({
     !meetingReady &&
     !hasResult &&
     !recordingError;
-  const dictationReady = desktop.shortcutEnabled && dictationEnabled;
 
   return (
     <div
@@ -384,7 +389,8 @@ export function RecordingView({
                   </p>
                 )}
                 {showDictation &&
-                  (dictationReady ? (
+                  setup &&
+                  (!setup.action ? (
                     <p className="capture-shortcut">
                       <span title="Focus a text field in another app first">
                         Dictate
@@ -401,7 +407,7 @@ export function RecordingView({
                       className="capture-setup"
                       onClick={onSetup}
                     >
-                      Set up dictation
+                      {setup.action}
                       <svg
                         width="15"
                         height="15"
@@ -430,7 +436,10 @@ export function RecordingView({
             {/permission|denied|notallowed|not allowed/i.test(
               recordingError,
             ) && (
-              <button className="ml-2 underline" onClick={onSettings}>
+              <button
+                className="ml-2 underline"
+                onClick={setup?.blocked ? onSetup : onSettings}
+              >
                 Permissions
               </button>
             )}

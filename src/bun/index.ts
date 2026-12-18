@@ -1,15 +1,19 @@
-import Electrobun, { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/main";
+import { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/main";
 import { canPromoteMeeting, desktopControls, disposeDictation, onRecordingShortcut, rpc, setFloatingPublisher } from "./rpc.js";
 import { FloatingWindow } from "./services/FloatingWindow.js";
+import { installResidentWindow } from "./services/ResidentWindow.js";
 import * as UpdateService from "./services/UpdateService.js";
 
 ApplicationMenu.setApplicationMenu([
   {
     label: "Cross Recorder",
     submenu: [
+      { label: "Open Cross Recorder", action: "open-recorder" },
+      { label: "Close Window", action: "close-recorder", accelerator: "CommandOrControl+W" },
+      { type: "separator" },
       {
         label: "Quit Cross Recorder",
-        role: "quit",
+        action: "quit-recorder",
         accelerator: "CommandOrControl+Q",
       },
     ],
@@ -42,15 +46,17 @@ const mainWindow = new BrowserWindow({
 
 const floating = new FloatingWindow(mainWindow, (action, revision) => rpc.send.floatingAction({ action, revision }));
 setFloatingPublisher((state) => floating.publish(state));
-desktopControls.attach(floating, GlobalShortcut, onRecordingShortcut, () => {
+desktopControls.attach(floating, GlobalShortcut, () => {
+  floating.watchShortcut();
+  onRecordingShortcut();
+}, () => {
   if (canPromoteMeeting()) rpc.send.promoteMeeting({});
 });
 function disposeControls() {
   disposeDictation();
   desktopControls.dispose();
 }
-mainWindow.on("close", disposeControls);
-Electrobun.events.on("before-quit", disposeControls);
+installResidentWindow(mainWindow, floating, disposeControls);
 
 UpdateService.init((payload) => {
   rpc.send.updateStatus(payload);

@@ -1,5 +1,15 @@
 # cross-recorder
 
+## 0.14.0
+
+### Minor Changes
+
+- [#89](https://github.com/tktcorporation/cross-recorder/pull/89) [`5b52435`](https://github.com/tktcorporation/cross-recorder/commit/5b52435abf6a789e06e21a08d452bc2e7181c8a6) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 録音と議事録をタイトルバーのない小窓で操作できるようにしました。録音を続けたまま会議へ切り替え、時刻を記録できます。設定画面に OS 別の権限とショートカットの案内を追加しました。
+
+- [#91](https://github.com/tktcorporation/cross-recorder/pull/91) [`ccf63d7`](https://github.com/tktcorporation/cross-recorder/commit/ccf63d7e30d9497afebc9c9b4749815b43a0b367) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力のセットアップと個人辞書を追加しました。挿入できなかった文章は録音バーからコピーでき、履歴をメモや文字起こしで検索できます。
+
+  カーソル位置が変わった場合の自動挿入を抑止し、マイク録音の冒頭が欠ける問題を修正しました。保存に失敗した会議のメモをコピーでき、検索結果の時刻から聞き直せます。
+
 ## 0.13.0
 
 ### Minor Changes

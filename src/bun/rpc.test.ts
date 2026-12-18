@@ -35,7 +35,7 @@ vi.mock("./services/NativeSystemAudioCapture.js", () => ({
   },
 }));
 vi.mock("./services/RecordingManager.js", () => ({}));
-vi.mock("./services/TranscriptionService.js", () => ({}));
+vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn() }));
 vi.mock("./services/UpdateService.js", () => ({}));
 
 import { rpc } from "./rpc.js";

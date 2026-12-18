@@ -9,9 +9,18 @@ class PcmRecorderProcessor extends AudioWorkletProcessor {
       this.buffers.push(new Float32Array(WORKLET_BUFFER_SIZE));
     }
     this.writeIndex = 0;
+    this.finished = false;
+    this.port.onmessage = ({ data }) => {
+      if (data !== "finish" || this.finished) return;
+      this.finished = true;
+      if (this.writeIndex > 0) this.flush();
+      // FIFO on the same port guarantees all PCM arrives before this marker.
+      this.port.postMessage("finished");
+    };
   }
 
   process(inputs) {
+    if (this.finished) return false;
     const input = inputs[0];
     // 入力が空でも無音フレームを書き込む。スキップすると WAV の総サンプル数が
     // 実際の録音時間より短くなり、再生速度が速くなる原因になる。
@@ -36,16 +45,16 @@ class PcmRecorderProcessor extends AudioWorkletProcessor {
   }
 
   flush() {
-    const totalSamples = WORKLET_BUFFER_SIZE * this.channelCount;
+    const totalSamples = this.writeIndex * this.channelCount;
     const interleaved = new Int16Array(totalSamples);
 
     if (this.channelCount === 1) {
-      for (let i = 0; i < WORKLET_BUFFER_SIZE; i++) {
+      for (let i = 0; i < this.writeIndex; i++) {
         const sample = Math.max(-1, Math.min(1, this.buffers[0][i]));
         interleaved[i] = sample * 32767;
       }
     } else {
-      for (let i = 0; i < WORKLET_BUFFER_SIZE; i++) {
+      for (let i = 0; i < this.writeIndex; i++) {
         const l = Math.max(-1, Math.min(1, this.buffers[0][i]));
         const r = Math.max(-1, Math.min(1, this.buffers[1][i]));
         interleaved[i * 2] = l * 32767;
@@ -55,10 +64,6 @@ class PcmRecorderProcessor extends AudioWorkletProcessor {
 
     this.port.postMessage(interleaved.buffer, [interleaved.buffer]);
 
-    this.buffers = [];
-    for (let i = 0; i < this.channelCount; i++) {
-      this.buffers.push(new Float32Array(WORKLET_BUFFER_SIZE));
-    }
     this.writeIndex = 0;
   }
 }

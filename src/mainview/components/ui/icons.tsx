@@ -140,3 +140,20 @@ export function ChevronDownIcon(props: IconProps) {
     </Base>
   );
 }
+
+export function CompactIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <rect x="11" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none" />
+    </Base>
+  );
+}
+
+export function ExpandIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />
+    </Base>
+  );
+}

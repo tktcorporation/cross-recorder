@@ -4,6 +4,15 @@ import { rpc } from "../rpc.js";
 export function useRpc() {
   const request = useMemo(
     () => ({
+      beginDictation: (params: Record<string, never>) => rpc.request.beginDictation(params),
+      finishDictation: (params: { token: string; recordingId: string }) => rpc.request.finishDictation(params),
+      discardDictation: (params: { token: string }) => rpc.request.discardDictation(params),
+      getDesktopControls: () => rpc.request.getDesktopControls({}),
+      setCompactMode: (enabled: boolean) => rpc.request.setCompactMode({ enabled }),
+      setMeetingShortcut: (enabled: boolean) => rpc.request.setMeetingShortcut({ enabled }),
+      setShortcutKey: (target: "recording" | "meeting", accelerator: string) =>
+        rpc.request.setShortcutKey({ target, accelerator }),
+      setGlobalShortcut: (enabled: boolean) => rpc.request.setGlobalShortcut({ enabled }),
       getPlatform: (params: Parameters<typeof rpc.request.getPlatform>[0]) =>
         rpc.request.getPlatform(params),
       checkSystemAudioPermission: (params: Parameters<typeof rpc.request.checkSystemAudioPermission>[0]) =>

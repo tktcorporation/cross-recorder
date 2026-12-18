@@ -9,6 +9,7 @@ const { mockPipeline, mockMicCapture, mockSystemCapture, mockChunkWriter } =
     mockPipeline: {
       initialize: vi.fn().mockResolvedValue(undefined),
       addTrack: vi.fn(),
+      finish: vi.fn().mockResolvedValue([]),
       stop: vi.fn(),
       stopTrack: vi.fn(),
       getAnalyserForTrack: vi.fn().mockReturnValue(null),
@@ -39,6 +40,7 @@ vi.mock("./RecordingPipeline.js", () => {
     RecordingPipeline: class {
       initialize = mockPipeline.initialize;
       addTrack = mockPipeline.addTrack;
+      finish = mockPipeline.finish;
       stop = mockPipeline.stop;
       stopTrack = mockPipeline.stopTrack;
       getAnalyserForTrack = mockPipeline.getAnalyserForTrack;
@@ -141,7 +143,7 @@ describe("AudioCaptureManager", () => {
     mockChunkWriter.discard.mockReset().mockResolvedValue(undefined);
   });
 
-  it("cleans up and cancels session when system audio capture fails", async () => {
+  it("releases devices before opening files when system audio capture fails", async () => {
     mockSystemCapture.start.mockRejectedValue(
       new DOMException("Permission denied", "NotAllowedError"),
     );
@@ -155,16 +157,15 @@ describe("AudioCaptureManager", () => {
       }),
     ).rejects.toThrow();
 
-    expect(rpc.cancelRecording).toHaveBeenCalledWith({
-      sessionId: "test-session-id",
-    });
+    expect(rpc.startRecordingSession).not.toHaveBeenCalled();
+    expect(rpc.cancelRecording).not.toHaveBeenCalled();
     expect(mockMicCapture.stop).toHaveBeenCalled();
     expect(mockSystemCapture.stop).toHaveBeenCalled();
     expect(mockPipeline.stop).toHaveBeenCalled();
     expect(manager.getSessionId()).toBeNull();
   });
 
-  it("cleans up and cancels session when mic capture fails", async () => {
+  it("releases devices before opening files when mic capture fails", async () => {
     mockMicCapture.start.mockRejectedValue(
       new DOMException("Permission denied", "NotAllowedError"),
     );
@@ -178,17 +179,18 @@ describe("AudioCaptureManager", () => {
       }),
     ).rejects.toThrow();
 
-    expect(rpc.cancelRecording).toHaveBeenCalledWith({
-      sessionId: "test-session-id",
-    });
+    expect(rpc.startRecordingSession).not.toHaveBeenCalled();
+    expect(rpc.cancelRecording).not.toHaveBeenCalled();
     expect(mockPipeline.stop).toHaveBeenCalled();
     expect(manager.getSessionId()).toBeNull();
   });
 
-  it("waits for mic writes before canceling when the second capture fails to start", async () => {
+  it("waits for mic writes before canceling when the second pipeline connection fails", async () => {
     let discarded!: () => void;
     mockChunkWriter.discard.mockImplementationOnce(() => new Promise<void>((resolve) => { discarded = resolve; }));
-    mockSystemCapture.start.mockRejectedValueOnce(new Error("System capture failed"));
+    mockPipeline.addTrack.mockImplementationOnce(() => {}).mockImplementationOnce(() => {
+      throw new Error("System capture failed");
+    });
     const manager = new AudioCaptureManager(rpc);
     const start = manager.start({ micEnabled: true, systemAudioEnabled: true });
     // Attach the rejection handler immediately, before driving the cleanup.
@@ -260,6 +262,82 @@ describe("AudioCaptureManager", () => {
     expect(manager.getSessionId()).toBeNull();
   });
 
+  it("aborting a pending microphone prompt skips display capture and file creation", async () => {
+    const controller = new AbortController();
+    mockMicCapture.start.mockImplementationOnce(async () => {
+      controller.abort(new Error("cancelled"));
+      return { getTracks: () => [] };
+    });
+    const manager = new AudioCaptureManager(rpc);
+    await expect(manager.start({
+      micEnabled: true, systemAudioEnabled: true, signal: controller.signal,
+    })).rejects.toThrow("cancelled");
+    expect(mockSystemCapture.start).not.toHaveBeenCalled();
+    expect(rpc.startRecordingSession).not.toHaveBeenCalled();
+    expect(mockMicCapture.stop).toHaveBeenCalledOnce();
+  });
+
+  it("accepts the last PCM until the worklet confirms finish, then drains writes", async () => {
+    const manager = new AudioCaptureManager(rpc);
+    await manager.start({ micEnabled: true, systemAudioEnabled: false });
+    const pcm = mockPipeline.addTrack.mock.calls[0]?.[3];
+    if (!pcm) throw new Error("Missing PCM handler");
+    let finish!: () => void;
+    mockPipeline.finish.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve([]);
+    }));
+    const pending = manager.stop();
+    expect(mockPipeline.stop).not.toHaveBeenCalled();
+    expect(mockChunkWriter.flush).not.toHaveBeenCalled();
+    const tail = new ArrayBuffer(256);
+    pcm(tail);
+    expect(mockChunkWriter.enqueue).toHaveBeenCalledWith("test-session-id", "mic", tail);
+    finish();
+    await pending;
+    pcm(tail);
+    expect(mockChunkWriter.enqueue).toHaveBeenCalledOnce();
+    expect(mockPipeline.stop).toHaveBeenCalledOnce();
+    expect(mockChunkWriter.flush).toHaveBeenCalledOnce();
+    expect(rpc.finalizeRecording).toHaveBeenCalledOnce();
+  });
+
+  it("joins repeated stop requests without cancelling a save in progress", async () => {
+    const manager = new AudioCaptureManager(rpc);
+    await manager.start({ micEnabled: true, systemAudioEnabled: false });
+    const [first, second] = await Promise.all([manager.stop(), manager.stop(), manager.cancel()]);
+    expect(first).toBe(second);
+    expect(mockPipeline.stop).toHaveBeenCalledOnce();
+    expect(rpc.finalizeRecording).toHaveBeenCalledOnce();
+    expect(rpc.cancelRecording).not.toHaveBeenCalled();
+  });
+
+  it("reports a missing tail but saves the available audio", async () => {
+    const manager = new AudioCaptureManager(rpc);
+    const warning = vi.fn();
+    manager.onError(warning);
+    await manager.start({ micEnabled: true, systemAudioEnabled: false });
+    mockPipeline.finish.mockResolvedValueOnce(["mic"]);
+    await manager.stop();
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("end of the recording"));
+    expect(rpc.finalizeRecording).toHaveBeenCalledOnce();
+    expect(mockPipeline.stop).toHaveBeenCalledOnce();
+  });
+
+  it.each(["initialize", "preflight", "start"] as const)("releases resources after %s failure", async (step) => {
+    const manager = new AudioCaptureManager(rpc);
+    const failure = new Error("failed");
+    if (step === "initialize") mockPipeline.initialize.mockRejectedValueOnce(failure);
+    if (step === "preflight") rpc.checkSystemAudioPermission.mockRejectedValueOnce(failure);
+    if (step === "start") rpc.startRecordingSession.mockRejectedValueOnce(failure);
+    await expect(manager.start({
+      micEnabled: true, systemAudioEnabled: true, nativeSystemAudio: true,
+    })).rejects.toBe(failure);
+    expect(manager.getSessionId()).toBeNull();
+    expect(mockPipeline.stop).toHaveBeenCalledOnce();
+    expect(mockMicCapture.stop).toHaveBeenCalledOnce();
+    expect(rpc.cancelRecording).not.toHaveBeenCalled();
+  });
+
   it("stop waits for the writer to drain before finalizing the files", async () => {
     let drained!: () => void;
     mockChunkWriter.flush.mockImplementationOnce(() => new Promise<void>((resolve) => { drained = resolve; }));
@@ -267,6 +345,7 @@ describe("AudioCaptureManager", () => {
     await manager.start({ micEnabled: true, systemAudioEnabled: true });
     const stop = manager.stop();
     expect(rpc.finalizeRecording).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mockChunkWriter.flush).toHaveBeenCalledOnce());
     drained();
     await stop;
     expect(rpc.finalizeRecording).toHaveBeenCalledOnce();

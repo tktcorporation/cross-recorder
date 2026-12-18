@@ -1,0 +1,111 @@
+import { afterAll, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
+import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
+import { canPromoteMeeting, desktopControls, disposeDictation, onRecordingShortcut, rpc } from "./rpc.js";
+
+const fixture = await vi.hoisted(async () => {
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const os = await vi.importActual<typeof import("node:os")>("node:os");
+  const path = await vi.importActual<typeof import("node:path")>("node:path");
+  return {
+    home: fs.mkdtempSync(path.join(os.tmpdir(), "dictation-flow-")),
+    insert: vi.fn(async (_text: string) => "inserted"),
+    result: vi.fn(),
+  };
+});
+
+vi.mock("node:os", () => ({ homedir: () => fixture.home }));
+vi.mock("electrobun/bun", () => ({
+  BrowserView: {
+    defineRPC: (options: object) => ({
+      ...options, send: { toggleRecording: vi.fn(), dictationResult: fixture.result },
+    }),
+  },
+}));
+vi.mock("./services/DictationService.js", async (original) => {
+  const { DictationService } = await original<typeof import("./services/DictationService.js")>();
+  return { dictation: new DictationService(() => ({ insert: fixture.insert, cancel: vi.fn() })) };
+});
+
+type Requests = CrossRecorderRPC["bun"]["requests"];
+type Handlers = { [K in keyof Requests]: (params: Requests[K]["params"]) => Promise<Requests[K]["response"]> };
+const request = (rpc as unknown as { handlers: { requests: Handlers } }).handlers.requests;
+afterAll(() => {
+  disposeDictation();
+  vi.restoreAllMocks();
+  fs.rmSync(fixture.home, { force: true, recursive: true });
+});
+
+it("binds one global shortcut to one saved mic clip and inserts the cleaned transcription once", async (context) => {
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      const file = (await req.formData()).get("file");
+      if (!(file instanceof File) || file.size !== 48) return new Response("Invalid WAV", { status: 400 });
+      return new Response("えっと、明日 は 東京 に 行く 。");
+    },
+  });
+  context.onTestFinished(() => server.stop(true));
+  vi.spyOn(desktopControls, "getState").mockReturnValue({
+    shortcutEnabled: true, shortcutAvailable: true, compact: false, accelerator: "CommandOrControl+Shift+R",
+  });
+  await request.setTranscriptionConfig({
+    apiBaseUrl: server.url.href, apiKey: "fixture", language: "ja", model: "whisper-1", useNative: false,
+  });
+  await expect(request.beginDictation({})).rejects.toThrow("shortcut");
+  onRecordingShortcut();
+  const { token } = await request.beginDictation({});
+  await expect(request.beginDictation({})).rejects.toThrow("shortcut");
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16,
+    micEnabled: true, systemAudioEnabled: false, micDeviceId: null,
+  };
+  const sessionId = "speech";
+  await request.startRecordingSession({ sessionId, config, tracks: [{ trackKind: "mic", channels: 1 }] });
+  await request.saveRecordingChunk({ sessionId, trackKind: "mic", chunkIndex: 0, pcmData: "AQIDBA==" });
+  const finish = { token, recordingId: sessionId };
+  await expect(request.finishDictation(finish)).rejects.toThrow("current dictation");
+  await request.finalizeRecording({ sessionId, config, totalChunks: { mic: 1, system: 0 } });
+  await expect(request.finishDictation({ ...finish, recordingId: "other" })).rejects.toThrow("current dictation");
+  await request.finishDictation(finish);
+  await expect(request.finishDictation(finish)).rejects.toThrow("current dictation");
+  await vi.waitFor(() => expect(fixture.result).toHaveBeenCalledOnce());
+  expect(fixture.insert).toHaveBeenCalledExactlyOnceWith("明日は東京に行く。");
+  expect(fixture.result).toHaveBeenCalledWith({
+    ...finish, status: "inserted", text: "明日は東京に行く。", raw: "えっと、明日 は 東京 に 行く 。",
+  });
+  expect((await request.getRecordings({}))[0]?.transcripts?.mic).toBe("えっと、明日 は 東京 に 行く 。");
+});
+
+it("keeps the original WAV and meeting notes but revokes insertion even without a discard notification", async () => {
+  vi.spyOn(desktopControls, "getState").mockReturnValue({
+    shortcutEnabled: true, shortcutAvailable: true, compact: false, accelerator: "CommandOrControl+Shift+R",
+  });
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16,
+    micEnabled: true, systemAudioEnabled: false, micDeviceId: null,
+  };
+  const sessionId = "meeting";
+  onRecordingShortcut();
+  const { token } = await request.beginDictation({});
+  expect(canPromoteMeeting()).toBe(false);
+  await request.startRecordingSession({ sessionId, config, tracks: [{ trackKind: "mic", channels: 1 }] });
+  expect(canPromoteMeeting()).toBe(true);
+  for (const chunkIndex of [0, 1]) {
+    await request.saveRecordingChunk({
+      sessionId, trackKind: "mic", chunkIndex,
+      pcmData: Buffer.alloc(96_000, chunkIndex + 1).toString("base64"),
+    });
+  }
+  const meeting = { startedAtMs: 1000, notes: [{ atMs: 1500, text: "来週リリース" }] };
+  const recorded = await request.finalizeRecording({ sessionId, config, totalChunks: { mic: 2, system: 0 }, meeting });
+  expect(canPromoteMeeting()).toBe(false);
+  expect(recorded.durationMs).toBe(2000);
+  const saved = (await request.getRecordings({})).filter((clip) => clip.id === sessionId);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]?.meeting).toEqual(meeting);
+  const data = fs.readFileSync(recorded.tracks[0]?.filePath ?? "");
+  expect(data[44]).toBe(1);
+  expect(data[44 + 96_000]).toBe(2);
+  await expect(request.finishDictation({ token, recordingId: sessionId })).rejects.toThrow("current dictation");
+});

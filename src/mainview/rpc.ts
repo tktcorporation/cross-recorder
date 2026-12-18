@@ -2,9 +2,21 @@ import Electrobun, { Electroview } from "electrobun/view";
 import type { CrossRecorderRPC } from "@shared/rpc-schema.js";
 
 const rpc = Electroview.defineRPC<CrossRecorderRPC>({
+  // Native capture may spend 10 s starting and 3 s cleaning up a failure.
+  // Keep the RPC alive through both phases so the session retains its owner.
+  maxRequestTime: 30_000,
   handlers: {
     requests: {},
     messages: {
+      dictationResult: (detail) => {
+        window.dispatchEvent(new CustomEvent("dictation-result", { detail }));
+      },
+      promoteMeeting: (detail) => {
+        window.dispatchEvent(new CustomEvent("promote-meeting", { detail }));
+      },
+      toggleRecording: (data) => {
+        window.dispatchEvent(new CustomEvent("toggle-recording", { detail: data }));
+      },
       recordingStatus: (data) => {
         window.dispatchEvent(
           new CustomEvent("recording-status", { detail: data }),

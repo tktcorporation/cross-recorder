@@ -1,6 +1,9 @@
 import type { TrackKind } from "@shared/types.js";
 
+const FINISH_TIMEOUT_MS = 1000;
+
 type TrackState = {
+  finish?: (saved: boolean) => void;
   source: MediaStreamAudioSourceNode;
   analyser: AnalyserNode;
   worklet: AudioWorkletNode;
@@ -64,10 +67,6 @@ export class RecordingPipeline {
       },
     );
 
-    worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-      onPcmData(event.data);
-    };
-
     worklet.addEventListener("processorerror", (event) => {
       console.error(`[RecordingPipeline] Worklet error for ${trackKind}:`, event);
       this.onWorkletError?.(trackKind);
@@ -83,11 +82,33 @@ export class RecordingPipeline {
     worklet.connect(silentGain);
     silentGain.connect(this.audioContext.destination);
 
-    this.tracks.set(trackKind, { source, analyser, worklet, silentGain });
+    const track: TrackState = { source, analyser, worklet, silentGain };
+    worklet.port.onmessage = ({ data }: MessageEvent<ArrayBuffer | "finished">) => {
+      if (data === "finished") track.finish?.(true);
+      else onPcmData(data);
+    };
+    this.tracks.set(trackKind, track);
   }
 
   getAnalyserForTrack(trackKind: TrackKind): AnalyserNode | null {
     return this.tracks.get(trackKind)?.analyser ?? null;
+  }
+
+  // Ask all active processors to stop at once, before detaching their ports.
+  // A suspended audio context must not prevent saving the other tracks.
+  async finish(): Promise<TrackKind[]> {
+    const results = await Promise.all(Array.from(this.tracks, ([kind, track]) =>
+      new Promise<TrackKind | null>((resolve) => {
+        const timer = setTimeout(() => track.finish?.(false), FINISH_TIMEOUT_MS);
+        track.finish = (saved) => {
+          clearTimeout(timer);
+          delete track.finish;
+          resolve(saved ? null : kind);
+        };
+        track.worklet.port.postMessage("finish");
+      }),
+    ));
+    return results.filter((kind): kind is TrackKind => kind !== null);
   }
 
   stop(): void {
@@ -102,6 +123,7 @@ export class RecordingPipeline {
   stopTrack(trackKind: TrackKind): void {
     const track = this.tracks.get(trackKind);
     if (!track) return;
+    track.finish?.(false);
     track.worklet.port.onmessage = null;
     track.worklet.port.close();
     track.worklet.disconnect();

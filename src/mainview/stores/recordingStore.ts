@@ -1,9 +1,11 @@
 import { create } from "zustand";
+import { transcriptTexts } from "@shared/transcripts.js";
 import type {
   AudioDevice,
   RecordingMetadata,
   RecordingState,
   TrackKind,
+  TranscriptionResult,
 } from "@shared/types.js";
 import type { SessionState } from "../audio/types.js";
 
@@ -36,6 +38,12 @@ type RecordingStore = {
   setDevices: (devices: AudioDevice[]) => void;
   setRecordings: (recordings: RecordingMetadata[]) => void;
   addRecording: (recording: RecordingMetadata) => void;
+  transcribe: (
+    id: string,
+    trackKind: TrackKind,
+    request: (params: { recordingId: string; trackKind: TrackKind }) => Promise<TranscriptionResult>,
+  ) => Promise<void>;
+  finishTranscription: (id: string, result: TranscriptionResult) => void;
   removeRecording: (id: string) => void;
   updateStatus: (elapsedMs: number, fileSizeBytes: number) => void;
   setCurrentSessionId: (id: string | null) => void;
@@ -83,12 +91,13 @@ export function selectRecordingState(state: SessionState): RecordingState {
     case "recording":
     case "degraded":
       return "recording";
+    case "cancelling":
     case "stopping":
       return "stopping";
   }
 }
 
-export const useRecordingStore = create<RecordingStore>((set) => ({
+export const useRecordingStore = create<RecordingStore>((set, get) => ({
   ...initialState,
 
   setSessionState: (state) => set({ sessionState: state }),
@@ -99,6 +108,43 @@ export const useRecordingStore = create<RecordingStore>((set) => ({
   setRecordings: (recordings) => set({ recordings }),
   addRecording: (recording) =>
     set((s) => ({ recordings: [recording, ...s.recordings] })),
+  transcribe: async (id, trackKind, request) => {
+    const recording = get().recordings.find((r) => r.id === id);
+    if (!recording?.tracks?.some((t) => t.trackKind === trackKind) ||
+        recording.transcription?.status === "transcribing") return;
+
+    // Publish before the RPC. A reopened card must see the same pending job.
+    const pending: TranscriptionResult = { status: "transcribing", trackKind };
+    set((s) => ({
+      recordings: s.recordings.map((r) => r.id === id
+        ? { ...r, transcripts: transcriptTexts(r), transcription: pending }
+        : r),
+    }));
+    const response = await request({ recordingId: id, trackKind }).catch(
+      (error): TranscriptionResult => ({ status: "error", trackKind, error: String(error) }),
+    );
+    // A final event may have arrived before this acknowledgement, or another
+    // request may already own the same track after a retry.
+    if (get().recordings.find((r) => r.id === id)?.transcription === pending) {
+      get().finishTranscription(id, response);
+    }
+  },
+  finishTranscription: (id, result) => {
+    if (result.status !== "done" && result.status !== "error") return;
+    const pending = get().recordings.find((r) => r.id === id)?.transcription;
+    if (pending?.status !== "transcribing" ||
+        (result.trackKind && pending.trackKind !== result.trackKind)) return;
+    const transcription = { ...result, trackKind: result.trackKind ?? pending.trackKind };
+    set((s) => ({
+      recordings: s.recordings.map((r) => {
+        if (r.id !== id) return r;
+        const transcripts = transcription.status === "done" && transcription.trackKind
+          ? { ...r.transcripts, [transcription.trackKind]: transcription.text ?? "" }
+          : r.transcripts;
+        return { ...r, transcription, transcripts };
+      }),
+    }));
+  },
   removeRecording: (id) =>
     set((s) => ({ recordings: s.recordings.filter((r) => r.id !== id) })),
   updateStatus: (elapsedMs, fileSizeBytes) =>

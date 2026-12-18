@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RecordingTrackLimit } from "@shared/types.js";
+import type { DictationResult, RecordingTrackLimit } from "@shared/types.js";
 
 const fixtures = vi.hoisted(() => ({
   effects: [] as Array<() => void | (() => void)>,
-  handlers: new Map<string, (notification: RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void>(),
+  handlers: new Map<string, (notification: Record<string, never> | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void>(),
   sessionId: "s1",
+  request: {
+    finalizeRecording: vi.fn(),
+    beginDictation: vi.fn(),
+    finishDictation: vi.fn(),
+    discardDictation: vi.fn(),
+  },
   manager: {
     start: vi.fn(),
     stop: vi.fn(),
@@ -33,17 +39,18 @@ vi.mock("../stores/recordingStore.js", async (original) => {
   return { ...store, useRecordingStore: Object.assign(useStore, store.useRecordingStore) };
 });
 vi.mock("./useRpc.js", () => ({
-  useRpc: () => ({ request: { getPlatform: vi.fn().mockResolvedValue({ platform: "linux", nativeSystemAudioAvailable: true }) } }),
+  useRpc: () => ({ request: { ...fixtures.request, getPlatform: vi.fn().mockResolvedValue({ platform: "linux", nativeSystemAudioAvailable: true }) } }),
 }));
 vi.mock("./useWindowEvent.js", () => ({
-  useWindowEvent: (name: string, handler: (notification: RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void) => {
+  useWindowEvent: (name: string, handler: (notification: Record<string, never> | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void) => {
     fixtures.handlers.set(name, handler);
   },
 }));
 vi.mock("@audio/AudioCaptureManager.js", () => ({
   AudioCaptureManager: class {
     start = fixtures.manager.start;
-    stop = fixtures.manager.stop;
+    constructor(private transport: object) {}
+    stop() { return fixtures.manager.stop(this.transport); }
     stopTrack = fixtures.manager.stopTrack;
     cancel = fixtures.manager.cancel;
     getSessionId = fixtures.manager.getSessionId;
@@ -57,9 +64,11 @@ vi.mock("@audio/AudioCaptureManager.js", () => ({
 }));
 
 import { useRecording } from "./useRecording.js";
+import { useMeetingStore } from "../stores/meetingStore.js";
+import { useDictationStore } from "../stores/dictationStore.js";
 import { useRecordingStore } from "../stores/recordingStore.js";
 
-describe("useRecording track limit lifecycle", () => {
+describe("useRecording lifecycle", () => {
   const cleanups: Array<() => void> = [];
 
   function mount() {
@@ -89,11 +98,341 @@ describe("useRecording track limit lifecycle", () => {
     useRecordingStore.getState().reset();
     fixtures.manager.getSessionId.mockImplementation(() => fixtures.sessionId);
     fixtures.manager.start.mockResolvedValue("s1");
-    fixtures.manager.stop.mockResolvedValue({ id: "saved-s1", tracks: [] });
+    fixtures.manager.stop.mockImplementation(({ finalizeRecording }) =>
+      finalizeRecording({ sessionId: fixtures.sessionId }));
+    fixtures.request.finalizeRecording.mockImplementation(async ({ meeting }) => ({
+      id: "saved-s1", tracks: [], meeting,
+    }));
     fixtures.manager.cancel.mockResolvedValue(undefined);
   });
 
   afterEach(() => { unmount(); });
+
+  it("switches the current recording to meeting mode without replacing its sources or clock", async () => {
+    useRecordingStore.getState().setSystemAudioEnabled(true);
+    const actions = mount();
+    actions.startRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+    fixtures.handlers.get("promote-meeting")?.({});
+    expect(useMeetingStore.getState().meeting).toBeNull();
+    useRecordingStore.getState().updateStatus(1750.5, 1024);
+    useMeetingStore.getState().promoteToMeeting();
+    expect(useRecordingStore.getState().elapsedMs).toBe(1750.5);
+    expect(useRecordingStore.getState().sessionState).toMatchObject({ activeTracks: ["mic", "system"] });
+    expect(fixtures.manager.start).toHaveBeenCalledOnce();
+    expect(fixtures.manager.stop).not.toHaveBeenCalled();
+    useRecordingStore.getState().updateStatus(2010, 2048);
+    useMeetingStore.getState().addNote("   ");
+    useMeetingStore.getState().setDraft("check");
+    useMeetingStore.getState().addNote("  check  ");
+    expect(useMeetingStore.getState().draft).toBe("");
+    useRecordingStore.getState().updateStatus(4010, 4096);
+    useMeetingStore.getState().setDraft("Follow up");
+    fixtures.handlers.get("toggle-recording")?.({});
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+    const meeting = {
+      startedAtMs: 1750,
+      notes: [{ atMs: 2010, text: "check" }, { atMs: 4010, text: "Follow up" }],
+    };
+    expect(fixtures.request.finalizeRecording).toHaveBeenCalledExactlyOnceWith({ sessionId: "s1", meeting });
+    expect(useRecordingStore.getState().recordings[0]?.meeting).toEqual(meeting);
+    expect(useMeetingStore.getState()).toMatchObject({ armed: false, meeting: null, draft: "" });
+    expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+  });
+
+  it("keeps an immutable snapshot for a delayed save even if the view closes", async () => {
+    const actions = mount();
+    useMeetingStore.getState().setArmed(true);
+    actions.startRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+    useMeetingStore.getState().setDraft("Last note");
+    fixtures.manager.stop.mockImplementationOnce(async ({ finalizeRecording }) => {
+      await Promise.resolve();
+      return finalizeRecording({ sessionId: "s1" });
+    });
+    actions.stopRecording();
+    useMeetingStore.getState().setDraft("Late edit");
+    unmount();
+    await vi.waitFor(() => expect(fixtures.request.finalizeRecording).toHaveBeenCalledExactlyOnceWith({
+      sessionId: "s1", meeting: { startedAtMs: 0, notes: [{ atMs: 0, text: "Last note" }] },
+    }));
+    expect(useMeetingStore.getState().meeting).toBeNull();
+  });
+
+  it("clears meeting mode when acquisition is cancelled or finalization fails", async () => {
+    const actions = mount();
+    useMeetingStore.getState().setArmed(true);
+    actions.startRecording();
+    actions.stopRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+    expect(useMeetingStore.getState()).toMatchObject({ armed: false, meeting: null });
+    actions.startRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+    useMeetingStore.getState().promoteToMeeting();
+    useMeetingStore.getState().setDraft("Temporary note");
+    fixtures.manager.stop.mockRejectedValueOnce(new Error("Disk full"));
+    actions.stopRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("error"));
+    expect(useMeetingStore.getState()).toMatchObject({ armed: false, meeting: null, draft: "" });
+  });
+
+  describe("opt-in shortcut dictation", () => {
+    const result: DictationResult = {
+      token: "target", recordingId: "saved-s1", status: "copy", text: "Hello.", raw: "um hello",
+    };
+
+    beforeEach(() => {
+      fixtures.request.beginDictation.mockResolvedValue({ token: "target" });
+      fixtures.request.finishDictation.mockResolvedValue({ success: true });
+      fixtures.request.discardDictation.mockResolvedValue({ success: true });
+      useDictationStore.getState().setEnabled(true);
+    });
+
+    afterEach(() => {
+      useDictationStore.getState().setEnabled(false);
+      useDictationStore.getState().dismiss();
+    });
+
+    function dictate() {
+      const actions = mount();
+      fixtures.handlers.get("toggle-recording")?.({});
+      return actions;
+    }
+
+    it("gives an armed meeting priority for one shortcut start, then restores dictation", async () => {
+      useRecordingStore.getState().setMicEnabled(false);
+      useRecordingStore.getState().setSystemAudioEnabled(true);
+      useMeetingStore.getState().setArmed(true);
+      const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+      try {
+        const actions = dictate();
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        expect(fixtures.request.beginDictation).not.toHaveBeenCalled();
+        expect(useRecordingStore.getState().sessionState).toMatchObject({ activeTracks: ["system"] });
+        actions.stopRecording();
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+        expect(useRecordingStore.getState().recordings[0]?.meeting).toEqual({ startedAtMs: 0, notes: [] });
+        clock.mockReturnValue(1200);
+        fixtures.handlers.get("toggle-recording")?.({});
+        expect(fixtures.request.beginDictation).toHaveBeenCalledOnce();
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState).toMatchObject({
+          type: "recording", activeTracks: ["mic"],
+        }));
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it("revokes even a late dictation target when promoted by shortcut", async () => {
+      let resolve!: (target: { token: string }) => void;
+      fixtures.request.beginDictation.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+      useRecordingStore.getState().setSystemAudioEnabled(true);
+      const actions = dictate();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      const promote = fixtures.handlers.get("promote-meeting");
+      useRecordingStore.getState().updateStatus(1250, 1024);
+      promote?.({});
+      expect(useDictationStore.getState()).toMatchObject({ phase: "idle", enabled: true });
+      useRecordingStore.getState().updateStatus(1500, 2048);
+      promote?.({});
+      expect(useRecordingStore.getState().sessionState).toMatchObject({ activeTracks: ["mic"] });
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      expect(fixtures.manager.stop).not.toHaveBeenCalled();
+      actions.stopRecording();
+      resolve({ token: "late" });
+      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "late" }));
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(useRecordingStore.getState().recordings[0]?.meeting?.startedAtMs).toBe(1250);
+      expect(useRecordingStore.getState().systemAudioEnabled).toBe(true);
+      promote?.({});
+      expect(useMeetingStore.getState().meeting).toBeNull();
+    });
+
+    it("binds shortcut speech to its target, preserving the raw transcript and normal input choices", async () => {
+      useRecordingStore.getState().setMicEnabled(false);
+      useRecordingStore.getState().setSystemAudioEnabled(true);
+      const actions = dictate();
+      expect(fixtures.request.beginDictation).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({
+        micEnabled: true, systemAudioEnabled: false, nativeSystemAudio: false,
+      }));
+      actions.stopRecording();
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledExactlyOnceWith({
+        token: "target", recordingId: "saved-s1",
+      }));
+      actions.startRecording();
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      const receive = fixtures.handlers.get("dictation-result");
+      receive?.({ ...result, token: "stale" });
+      receive?.({ ...result, recordingId: "another" });
+      expect(useDictationStore.getState().phase).toBe("transcribing");
+      receive?.(result);
+      expect(useDictationStore.getState()).toMatchObject({ phase: "idle", result });
+      expect(useRecordingStore.getState().recordings[0]?.transcripts).toEqual({ mic: "um hello" });
+      expect(useRecordingStore.getState()).toMatchObject({ micEnabled: false, systemAudioEnabled: true });
+      actions.startRecording();
+      await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenLastCalledWith(expect.objectContaining({
+        micEnabled: false, systemAudioEnabled: true,
+      })));
+      expect(fixtures.request.beginDictation).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the recording retryable when dictation submission fails", async () => {
+      fixtures.request.finishDictation.mockResolvedValueOnce({ success: false });
+      const actions = dictate();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      actions.stopRecording();
+      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledOnce());
+      expect(useDictationStore.getState()).toMatchObject({ phase: "idle", result: { status: "error" } });
+      expect(useRecordingStore.getState().recordings[0]).toMatchObject({
+        id: "saved-s1", transcription: { status: "error" },
+      });
+    });
+
+    it("revokes a late target after cancelling during acquisition", async () => {
+      let resolve!: (target: { token: string }) => void;
+      fixtures.request.beginDictation.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+      dictate().stopRecording();
+      resolve({ token: "late" });
+      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "late" }));
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(useDictationStore.getState().phase).toBe("idle");
+    });
+
+    it.each(["limit", "disconnect", "flush", "unmount"])("discards on %s without authorizing insertion", async (event) => {
+      const actions = dictate();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      if (event === "limit") notify("s1", "mic");
+      if (event === "disconnect") fixtures.manager.onTrackEnded.mock.calls[0]?.[0]("mic");
+      if (event === "unmount") unmount();
+      if (event === "flush") {
+        actions.stopRecording();
+        fixtures.manager.onError.mock.calls[0]?.[0]("chunk_write_failed");
+      }
+      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "target" }));
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(useDictationStore.getState().phase).toBe("idle");
+    });
+
+    it("ignores results delivered after a user cancels a pending transcription", async () => {
+      const actions = dictate();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      actions.stopRecording();
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+      useDictationStore.getState().cancel();
+      fixtures.handlers.get("dictation-result")?.(result);
+      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledOnce());
+      expect(useDictationStore.getState()).toMatchObject({ phase: "idle", result: null });
+      expect(useRecordingStore.getState().recordings[0]?.transcription?.status).toBe("error");
+    });
+  });
+
+  it("uses the global shortcut once per key press and ignores a held key", async () => {
+    let time = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => time);
+    try {
+      mount();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      if (!toggle) throw new Error("Missing shortcut handler");
+      toggle({});
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      for (time = 500; time <= 1500; time += 500) toggle({});
+      expect(fixtures.manager.stop).not.toHaveBeenCalled();
+      time = 2500;
+      toggle({});
+      toggle({});
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+      expect(fixtures.manager.stop).toHaveBeenCalledOnce();
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("requires a selected audio source for the global shortcut", async () => {
+    useRecordingStore.getState().setMicEnabled(false);
+    mount();
+    fixtures.handlers.get("toggle-recording")?.({});
+    expect(useRecordingStore.getState().sessionState.type).toBe("idle");
+    expect(fixtures.manager.start).not.toHaveBeenCalled();
+  });
+
+  it("cancels before the lazy module loads without prompting for a device", async () => {
+    const actions = mount();
+    actions.startRecording();
+    actions.stopRecording();
+    expect(useRecordingStore.getState().sessionState.type).toBe("cancelling");
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+    expect(fixtures.manager.start).not.toHaveBeenCalled();
+  });
+
+  it("disposes a late acquisition exactly once before allowing a retry", async () => {
+    let acquire!: (id: string) => void;
+    let release!: () => void;
+    fixtures.manager.start.mockImplementationOnce(() => new Promise((resolve) => { acquire = resolve; }));
+    fixtures.manager.cancel.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    const actions = mount();
+    actions.startRecording();
+    await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledOnce());
+    actions.stopRecording();
+    actions.stopRecording();
+    expect(fixtures.manager.start.mock.calls[0]?.[0].signal.aborted).toBe(true);
+    acquire("s1");
+    await vi.waitFor(() => expect(fixtures.manager.cancel).toHaveBeenCalledOnce());
+    actions.startRecording();
+    expect(useRecordingStore.getState().sessionState.type).toBe("cancelling");
+    expect(fixtures.manager.stop).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+    actions.startRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+    expect(fixtures.manager.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not report user cancellation as a device failure", async () => {
+    fixtures.manager.start.mockImplementationOnce(({ signal }: { signal: AbortSignal }) =>
+      new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }));
+    const actions = mount();
+    actions.startRecording();
+    await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledOnce());
+    actions.stopRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+    expect(useRecordingStore.getState().recordingError).toBeNull();
+    expect(fixtures.manager.cancel).not.toHaveBeenCalled();
+  });
+
+  it("retains the remaining track if an input disconnects during startup", async () => {
+    useRecordingStore.getState().setSystemAudioEnabled(true);
+    fixtures.manager.start.mockImplementationOnce(async () => {
+      fixtures.manager.onTrackEnded.mock.calls[0]?.[0]("mic");
+      return "s1";
+    });
+    mount().startRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState).toMatchObject({
+      type: "degraded", activeTracks: ["system"],
+    }));
+    expect(fixtures.manager.stopTrack).toHaveBeenCalledExactlyOnceWith("mic");
+    expect(useRecordingStore.getState().recordingError).toContain("Microphone");
+  });
+
+  it("keeps a warning without cancelling a partial save or racing finalization at unmount", async () => {
+    let finalize!: (metadata: { id: string }) => void;
+    fixtures.manager.stop.mockImplementationOnce(() => new Promise((resolve) => { finalize = resolve; }));
+    const actions = mount();
+    actions.startRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+    actions.stopRecording();
+    fixtures.manager.onError.mock.calls[0]?.[0]("chunk_write_failed");
+    expect(useRecordingStore.getState().sessionState.type).toBe("stopping");
+    expect(useRecordingStore.getState().recordingError).toContain("Could not save all audio");
+    unmount();
+    expect(fixtures.manager.cancel).not.toHaveBeenCalled();
+    finalize({ id: "partial" });
+    await vi.waitFor(() => expect(useRecordingStore.getState().recordings[0]?.id).toBe("partial"));
+  });
 
   it("applies only this manager's native notification received during acquisition", async () => {
     useRecordingStore.getState().setSystemAudioEnabled(true);
@@ -261,7 +600,7 @@ describe("useRecording track limit lifecycle", () => {
     expect(useRecordingStore.getState().nativeSystemReceiveState).toBeNull();
     if (cancelled) unmount();
     acquired("s1");
-    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe(cancelled ? "acquiring" : "degraded"));
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe(cancelled ? "idle" : "degraded"));
     expect(fixtures.manager.stopTrack).toHaveBeenCalledTimes(cancelled ? 0 : 1);
     expect(useRecordingStore.getState().nativeSystemReceiveState).toBeNull();
   });

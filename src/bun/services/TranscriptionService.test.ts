@@ -1,0 +1,169 @@
+import { afterAll, expect, it, vi } from "vitest";
+import { Effect } from "effect";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { TranscriptionResult } from "../../shared/types.js";
+import { startSession, writeChunk, finalizeRecording } from "./FileService.js";
+import { addRecording, getRecordings } from "./RecordingManager.js";
+import { saveConfig, startTranscription } from "./TranscriptionService.js";
+
+const home = await vi.hoisted(async () => {
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const os = await vi.importActual<typeof import("node:os")>("node:os");
+  const path = await vi.importActual<typeof import("node:path")>("node:path");
+  return fs.mkdtempSync(path.join(os.tmpdir(), "transcription-test-"));
+});
+vi.mock("node:os", () => ({ homedir: () => home }));
+afterAll(() => fs.rmSync(home, { recursive: true, force: true }));
+
+async function run<A, E>(effect: Effect.Effect<A, E>) {
+  const exit = await Effect.runPromiseExit(effect);
+  if (exit._tag === "Failure") throw new Error(String(exit.cause));
+  return exit.value;
+}
+
+it("acknowledges once, sends the WAV with its basename and persists a retry after failure", async (context) => {
+  const uploads: FormData[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      uploads.push(await request.formData());
+      return uploads.length === 1
+        ? new Response("Busy", { status: 503 })
+        : new Response("  こんにちは  ");
+    },
+  });
+  context.onTestFinished(() => server.stop(true));
+  await run(saveConfig({
+    apiKey: "local-test",
+    apiBaseUrl: server.url.href,
+    model: "whisper-1",
+    language: "ja",
+    useNative: false,
+  }));
+
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null,
+  };
+  const id = "speech";
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.from([1, 2, 3, 4])));
+  const recording = await run(finalizeRecording(id, config, { mic: 1, system: 0 }));
+  await run(addRecording(recording));
+
+  const updates: TranscriptionResult[] = [];
+  const notify = (status: TranscriptionResult) => updates.push(status);
+  const pending = startTranscription(id, "mic", notify);
+  expect(pending).toEqual({ status: "transcribing", trackKind: "mic" });
+  expect(startTranscription(id, "system", notify)).toEqual(pending);
+  expect(updates).toEqual([pending]);
+  await vi.waitFor(() => expect(updates[1]?.status).toBe("error"));
+  expect(updates[1]?.error).toContain("503");
+  expect(uploads).toHaveLength(1);
+
+  expect(startTranscription(id, "mic", notify)).toEqual(pending);
+  await vi.waitFor(() => expect(updates[3]?.status).toBe("done"));
+  expect(uploads).toHaveLength(2);
+  const file = uploads[1]?.get("file");
+  if (!(file instanceof File)) throw new Error("Expected a multipart file");
+  expect(file.name).toBe("mic.wav");
+  expect(Buffer.from(await file.arrayBuffer())).toEqual(fs.readFileSync(path.join(recording.filePath, "mic.wav")));
+  expect(uploads[1]?.get("language")).toBe("ja");
+  expect(updates[3]?.text).toBe("こんにちは");
+  expect((await run(getRecordings())).find((item) => item.id === id)?.transcription).toEqual(updates[3]);
+});
+
+it("reports lookup failure and releases the job", async () => {
+  const updates: TranscriptionResult[] = [];
+  for (const track of ["mic", "system"] as const) {
+    startTranscription("missing", track, (status) => updates.push(status));
+    await vi.waitFor(() => expect(updates.at(-1)).toEqual({
+      status: "error", trackKind: track, error: "Recording not found",
+    }));
+  }
+});
+
+it("keeps legacy microphone text when transcribing system audio and retrying after reloading the library", async (context) => {
+  let fail = false;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const file = (await request.formData()).get("file");
+      if (fail) return new Response("Busy", { status: 503 });
+      return new Response(file instanceof File && file.name === "system.wav" ? "speaker" : "voice");
+    },
+  });
+  context.onTestFinished(() => server.stop(true));
+  await run(saveConfig({
+    apiKey: "local-test", apiBaseUrl: server.url.href, model: "whisper-1",
+    language: "ja", useNative: false,
+  }));
+  const config = {
+    sampleRate: 48000, channels: 2, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: true, micDeviceId: null,
+  };
+  const id = "dual-source";
+  await run(startSession(id, config, [
+    { trackKind: "mic", channels: 1 },
+    { trackKind: "system", channels: 2 },
+  ]));
+  await run(writeChunk(id, "mic", Buffer.alloc(4)));
+  await run(writeChunk(id, "system", Buffer.alloc(8)));
+  const recording = await run(finalizeRecording(id, config, { mic: 1, system: 1 }));
+  await run(addRecording({
+    ...recording,
+    transcription: { status: "done", text: "legacy" },
+  }));
+
+  async function transcribeAndReload(track: "mic" | "system") {
+    const updates: TranscriptionResult[] = [];
+    startTranscription(id, track, (status) => updates.push(status));
+    await vi.waitFor(() => expect(updates[1]?.status).toBe(fail ? "error" : "done"));
+    return (await run(getRecordings())).find((item) => item.id === id);
+  }
+
+  const migrated = await transcribeAndReload("system");
+  expect(migrated?.transcripts).toEqual({ mic: "legacy", system: "speaker" });
+  expect(migrated?.transcription?.trackKind).toBe("system");
+
+  const refreshed = await transcribeAndReload("mic");
+  expect(refreshed?.transcripts).toEqual({ mic: "voice", system: "speaker" });
+  expect(refreshed?.transcription?.trackKind).toBe("mic");
+
+  fail = true;
+  expect(await transcribeAndReload("system")).toEqual(refreshed);
+  expect(fs.readFileSync(path.join(recording.filePath, "system-transcription.txt"), "utf8")).toBe("speaker");
+});
+
+it("does not upload dictation when selected Mac recognition is unavailable", async (context) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  if (!platform) throw new Error("Missing platform descriptor");
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  context.onTestFinished(() => { Object.defineProperty(process, "platform", platform); });
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(false);
+  context.onTestFinished(() => { available.mockRestore(); });
+  const uploads = vi.fn(() => new Response("unexpected"));
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: uploads });
+  context.onTestFinished(() => server.stop(true));
+  await run(saveConfig({
+    apiKey: "local-test", apiBaseUrl: server.url.href, model: "whisper-1",
+    language: "ja", useNative: true,
+  }));
+  const id = "private";
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null,
+  };
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(4)));
+  await run(addRecording(await run(finalizeRecording(id, config, { mic: 1, system: 0 }))));
+  const updates: TranscriptionResult[] = [];
+  startTranscription(id, "mic", (status) => updates.push(status), { allowNativeFallback: false });
+  await vi.waitFor(() => expect(updates.at(-1)?.status).toBe("error"));
+  expect(updates.at(-1)?.error).toContain("音声は送信していません");
+  expect(uploads).not.toHaveBeenCalled();
+});

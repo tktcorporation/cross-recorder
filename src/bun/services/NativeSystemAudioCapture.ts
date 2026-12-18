@@ -103,7 +103,6 @@ export class NativeSystemAudioCapture {
     const prodPath = path.resolve(
       import.meta.dir,
       "..",
-      "..",
       "native",
       config.binaryName,
     );

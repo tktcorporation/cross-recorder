@@ -5,7 +5,7 @@ import {
 } from "../../hooks/useTrackPlayback.js";
 import { WaveformTrack } from "../WaveformTrack.js";
 import { Button } from "../ui/button.js";
-import { PlayIcon, PauseIcon, ArrowRightIcon } from "../ui/icons.js";
+import { PlayIcon, PauseIcon } from "../ui/icons.js";
 import {
   channelsLabel,
   formatPlaybackTime,
@@ -83,7 +83,7 @@ export function PostRecordingPlayer({ recording, onDismiss }: Props) {
         </div>
       )}
 
-      {/* コントロール: Play/Pause + 時間 + View in Library */}
+      {/* コントロール: Play/Pause + 時間 + Done */}
       <div className="flex items-center gap-3">
         <Button
           variant="default"
@@ -112,8 +112,7 @@ export function PostRecordingPlayer({ recording, onDismiss }: Props) {
           onClick={onDismiss}
           className="text-xs"
         >
-          View in Library
-          <ArrowRightIcon className="h-3.5 w-3.5" />
+          Done
         </Button>
       </div>
     </motion.div>

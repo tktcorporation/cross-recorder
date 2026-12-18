@@ -21,6 +21,12 @@ export default {
     exitOnLastWindowClosed: true,
   },
   build: {
+    mac: {
+      entitlements: {
+        "com.apple.security.device.audio-input": "Cross Recorder uses the microphone to record audio and take dictation.",
+        "com.apple.security.personal-information.speech-recognition": "Cross Recorder transcribes recordings and dictation with Apple Speech.",
+      },
+    },
     bun: {
       entrypoint: "src/bun/index.ts",
     },

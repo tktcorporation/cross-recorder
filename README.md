@@ -29,6 +29,39 @@ Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 - 🔄 **Auto-updater** — Built-in update system with manual check support
 - 💾 **Crash-resilient** — Periodic WAV header updates protect recordings from unexpected crashes
 
+## Recording while you work
+
+- Select a microphone, system audio, or both. Press **Space** when the recorder has focus to start or stop.
+- Choose **Compact mode** to keep the timer, waveform and recording controls above other windows. Expand the recorder to change sources. Restore maximized or full-screen windows before switching modes.
+- In **Library → Settings**, enable **Global shortcut** to start or stop from another app. The default is **Cmd+Shift+R** on macOS or **Ctrl+Shift+R** on Windows and Linux. This shortcut is off by default. When enabled, it can override another app’s shortcut.
+- Expand a saved recording, select the audio source and choose **Transcribe**. You can close the card while recognition runs. Switch sources to read or copy each transcript. API transcription sends the selected track to the configured service.
+
+The Vite browser preview keeps recordings in memory until reload. Window pinning, global shortcuts and transcription require the desktop app.
+
+## Customize shortcuts
+
+In the desktop app, open **Library → Settings**. Choose **Change** next to the recording or meeting shortcut, then press and release the new combination. Press **Esc** to cancel or **Reset** to restore that action’s default. Changes are saved across restarts, even if you turn a shortcut off.
+
+Use different keys for the two actions. If the operating system rejects a replacement for an active shortcut, the previous one stays active. Some systems allow multiple apps to respond to the same keys, so avoid combinations you use elsewhere.
+
+## Dictate into another app
+
+1. Open **Library → Settings** in the desktop app. Choose macOS Speech Recognition or save your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, dictation never falls back to the configured API.
+2. Turn on **Global shortcut** and **Dictation**. Both switches take effect immediately. Dictation uses just the microphone. The recorder button and Space still use the selected recording sources.
+3. Place the cursor in a writable field in another app. Press your global shortcut, speak, and press again to stop. Keep that field focused. Cross Recorder cleans up filler words, spacing and punctuation locally, then inserts text without pressing Enter.
+4. If the field changes, the target expires after two minutes, or insertion is unsupported, use **Copy text**. **Cancel insertion** stops pending input. Transcription may still finish. Audio and original transcripts remain in the library until you delete the recording.
+
+On macOS, allow Microphone and Accessibility in Privacy & Security, plus Speech Recognition for native recognition. Windows supports standard Edit and RichEdit controls. Linux requires an AT-SPI accessible text field and system Python with PyGObject and AT-SPI bindings (Debian packages `python3-gi` and `gir1.2-atspi-2.0`). Some custom editors and desktop environments do not support these features.
+
+## Switch from dictation to meeting notes
+
+During dictation, click **Switch to meeting** in either window size. To stay in another app, enable **Meeting shortcut** in Library → Settings and press your chosen keys. The default is **Cmd+Option+Shift+M** on macOS or **Ctrl+Alt+Shift+M** on Windows and Linux. This optional shortcut is reserved while enabled and acts only during dictation.
+
+- The same microphone recording continues from the original start time. Switching cancels text insertion for this recording, including the part before the switch.
+- To include system audio, choose **Meeting** and select your sources before starting. Switching during a regular recording also keeps its original sources.
+- Add timestamped notes with **Enter** or **Add note**. Stopping saves the current draft and restores the usual shortcut behavior for the next recording.
+- Choose **Open minutes** after stopping or expand the meeting in **Library**. Click a timestamp to listen, or use **Copy minutes** to copy notes and available transcripts. Use **Transcribe** for each source you want included. This covers the entire recording, including audio before the switch. Switching and stopping do not automatically upload meeting audio.
+
 ## 🖥️ Supported Platforms
 
 | Platform | System Audio | Status |

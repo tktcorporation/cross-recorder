@@ -1,5 +1,5 @@
-import { ApplicationMenu, BrowserWindow } from "electrobun/bun";
-import { rpc } from "./rpc.js";
+import Electrobun, { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/bun";
+import { canPromoteMeeting, desktopControls, disposeDictation, onRecordingShortcut, rpc } from "./rpc.js";
 import * as UpdateService from "./services/UpdateService.js";
 
 ApplicationMenu.setApplicationMenu([
@@ -27,7 +27,7 @@ ApplicationMenu.setApplicationMenu([
   },
 ]);
 
-new BrowserWindow({
+const mainWindow = new BrowserWindow({
   title: "Cross Recorder",
   url: "views://mainview/index.html",
   frame: {
@@ -38,6 +38,16 @@ new BrowserWindow({
   },
   rpc,
 });
+
+desktopControls.attach(mainWindow, GlobalShortcut, onRecordingShortcut, () => {
+  if (canPromoteMeeting()) rpc.send.promoteMeeting({});
+});
+function disposeControls() {
+  disposeDictation();
+  desktopControls.dispose();
+}
+mainWindow.on("close", disposeControls);
+Electrobun.events.on("before-quit", disposeControls);
 
 UpdateService.init((payload) => {
   rpc.send.updateStatus(payload);

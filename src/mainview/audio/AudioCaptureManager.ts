@@ -16,12 +16,21 @@ type RpcRequest = Pick<
   | "cancelRecording"
 >;
 
+interface CaptureOptions {
+  signal?: AbortSignal;
+  micDeviceId?: string;
+  micEnabled: boolean;
+  systemAudioEnabled: boolean;
+  nativeSystemAudio?: boolean;
+}
+
 export class AudioCaptureManager {
   private pipeline: RecordingPipeline;
   private micCapture: MicrophoneCapture;
   private systemCapture: SystemAudioCapture;
   private sessionId: string | null = null;
   private chunkWriter: ChunkWriter | null = null;
+  private finalizing: Promise<RecordingMetadata> | null = null;
   private startTime = 0;
   private currentConfig: RecordingConfig | null = null;
   private activeTracks: Array<{ trackKind: TrackKind; channels: number }> = [];
@@ -46,14 +55,10 @@ export class AudioCaptureManager {
     this.onErrorCallback = callback;
   }
 
-  async start(config: {
-    micDeviceId?: string;
-    micEnabled: boolean;
-    systemAudioEnabled: boolean;
-    nativeSystemAudio?: boolean;
-  }): Promise<string> {
+  async start(config: CaptureOptions): Promise<string> {
+    if (this.sessionId) throw new Error("Recording session already active");
     this.sessionId = nanoid();
-    this.startTime = performance.now();
+    this.startTime = 0;
     this.activeTracks = [];
     this.usingNativeSystemAudio = config.nativeSystemAudio ?? false;
     this.acceptingChunks = true;
@@ -65,7 +70,62 @@ export class AudioCaptureManager {
       onError: (reason) => this.onErrorCallback?.(reason),
     });
 
+    let started = false;
+    try {
+      const recordingConfig = await this.prepare(config);
+      config.signal?.throwIfAborted();
+
+      // Never open files or start native capture while a device prompt is pending.
+      const streams = new Map<TrackKind, MediaStream>();
+      if (config.micEnabled) {
+        this.micCapture.onTrackEnded(() => this.onTrackEndedCallback?.("mic"));
+        streams.set("mic", await this.micCapture.start(config.micDeviceId));
+        config.signal?.throwIfAborted();
+      }
+      if (config.systemAudioEnabled && !this.usingNativeSystemAudio) {
+        this.systemCapture.onTrackEnded(() => this.onTrackEndedCallback?.("system"));
+        streams.set("system", await this.systemCapture.start());
+        config.signal?.throwIfAborted();
+      }
+
+      const result = await this.rpcRequest.startRecordingSession({
+        sessionId,
+        config: recordingConfig,
+        tracks: this.activeTracks,
+        nativeSystemAudio: this.usingNativeSystemAudio,
+      });
+      if (!result.success) throw new Error("Could not create the recording files.");
+      started = true;
+      config.signal?.throwIfAborted();
+      this.startTime = performance.now();
+      this.pipeline.onWorkletError = (kind) => {
+        if (this.sessionId !== sessionId || this.stoppedTracks.has(kind)) return;
+        this.stopTrack(kind);
+        this.onTrackEndedCallback?.(kind);
+      };
+      for (const { trackKind, channels } of this.activeTracks) {
+        const stream = streams.get(trackKind);
+        if (!stream) continue; // Native system audio is recorded by Bun.
+        this.pipeline.addTrack(trackKind, stream, channels, (data) => {
+          if (this.acceptingChunks && this.sessionId === sessionId && !this.stoppedTracks.has(trackKind)) {
+            void this.chunkWriter?.enqueue(sessionId, trackKind, data);
+          }
+        });
+      }
+      return sessionId;
+    } catch (err) {
+      this.releaseCapture();
+      await this.chunkWriter.discard();
+      this.chunkWriter = null;
+      this.sessionId = null;
+      if (started) await this.rpcRequest.cancelRecording({ sessionId });
+      throw err;
+    }
+  }
+
+  private async prepare(config: CaptureOptions): Promise<RecordingConfig> {
     await this.pipeline.initialize(DEFAULT_SAMPLE_RATE);
+    config.signal?.throwIfAborted();
 
     // AudioContext が要求通りのサンプルレートで動作しない場合がある
     // （特に Windows の WebView2 環境）。WAV ヘッダには実際のレートを使う。
@@ -115,61 +175,7 @@ export class AudioCaptureManager {
       }
     }
 
-    await this.rpcRequest.startRecordingSession({
-      sessionId: this.sessionId,
-      config: recordingConfig,
-      tracks,
-      nativeSystemAudio: this.usingNativeSystemAudio,
-    });
-
-    try {
-      // Set up each track independently
-      if (config.micEnabled) {
-        this.micCapture.onTrackEnded(() => {
-          this.onTrackEndedCallback?.("mic");
-        });
-        const micStream = await this.micCapture.start(config.micDeviceId);
-        this.pipeline.addTrack("mic", micStream, 1, (data: ArrayBuffer) => {
-          if (this.acceptingChunks && this.sessionId === sessionId && !this.stoppedTracks.has("mic")) {
-            this.chunkWriter?.enqueue(sessionId, "mic", data);
-          }
-        });
-      }
-
-      // System audio: use getDisplayMedia only when NOT using native capture.
-      // macOS/Linux ではネイティブキャプチャを Bun プロセスが担当するため、
-      // フロントエンドはマイクのみ処理すればよい。
-      if (config.systemAudioEnabled && !this.usingNativeSystemAudio) {
-        this.systemCapture.onTrackEnded(() => {
-          this.onTrackEndedCallback?.("system");
-        });
-        const systemStream = await this.systemCapture.start();
-        this.pipeline.addTrack(
-          "system",
-          systemStream,
-          2,
-          (data: ArrayBuffer) => {
-            if (this.acceptingChunks && this.sessionId === sessionId && !this.stoppedTracks.has("system")) {
-              this.chunkWriter?.enqueue(sessionId, "system", data);
-            }
-          },
-        );
-      }
-    } catch (err) {
-      // Clean up any partially-started resources
-      this.acceptingChunks = false;
-      this.pipeline.stop();
-      this.micCapture.stop();
-      this.systemCapture.stop();
-      await this.chunkWriter?.discard();
-      this.chunkWriter = null;
-      const sid = this.sessionId;
-      this.sessionId = null;
-      await this.rpcRequest.cancelRecording({ sessionId: sid });
-      throw err;
-    }
-
-    return this.sessionId;
+    return recordingConfig;
   }
 
   async stop(): Promise<RecordingMetadata> {
@@ -177,15 +183,24 @@ export class AudioCaptureManager {
       throw new Error("No active recording session");
     }
 
-    return (await this.cleanup(true)) as RecordingMetadata;
+    this.finalizing ??= this.finalize().finally(() => {
+      this.finalizing = null;
+    });
+    return this.finalizing;
   }
 
   async cancel(): Promise<void> {
-    if (!this.sessionId) {
+    if (!this.sessionId) return;
+    // Never discard a recording while an earlier stop is saving it.
+    if (this.finalizing) {
+      await this.finalizing;
       return;
     }
-
-    await this.cleanup(false);
+    this.releaseCapture();
+    await this.chunkWriter?.discard();
+    await this.rpcRequest.cancelRecording({ sessionId: this.sessionId });
+    this.chunkWriter = null;
+    this.sessionId = null;
   }
 
   stopTrack(trackKind: TrackKind): void {
@@ -198,42 +213,43 @@ export class AudioCaptureManager {
     // still belong to the recording, even though its producer has stopped.
   }
 
-  private async cleanup(
-    shouldFinalize: boolean,
-  ): Promise<RecordingMetadata | void> {
+  private releaseCapture(): void {
     this.acceptingChunks = false;
     this.pipeline.stop();
     this.micCapture.stop();
     this.systemCapture.stop();
+  }
 
-    if (shouldFinalize && this.sessionId) {
-      await this.chunkWriter?.flush();
-
-      const counts = this.chunkWriter?.getChunkCounts() ?? {};
-      const totalChunks: Record<TrackKind, number> = { mic: 0, system: 0 };
-      for (const track of this.activeTracks) {
-        totalChunks[track.trackKind] =
-          (counts[track.trackKind] as number) ?? 0;
+  private async finalize(): Promise<RecordingMetadata> {
+    const { sessionId, currentConfig, chunkWriter } = this;
+    if (!sessionId || !currentConfig || !chunkWriter) {
+      throw new Error("No active recording session");
+    }
+    try {
+      const incomplete = await this.pipeline.finish();
+      if (incomplete.length > 0) {
+        this.onErrorCallback?.(
+          "Audio processing stopped responding. The end of the recording may be missing.",
+        );
       }
-
-      const metadata = await this.rpcRequest.finalizeRecording({
-        sessionId: this.sessionId,
-        config: this.currentConfig!,
-        totalChunks,
-      });
-
-      this.chunkWriter = null;
-      this.sessionId = null;
-      return metadata;
+    } finally {
+      this.releaseCapture();
     }
 
-    await this.chunkWriter?.discard();
-    await this.rpcRequest.cancelRecording({
-      sessionId: this.sessionId!,
+    await chunkWriter.flush();
+    const counts = chunkWriter.getChunkCounts();
+    const totalChunks: Record<TrackKind, number> = { mic: 0, system: 0 };
+    for (const track of this.activeTracks) {
+      totalChunks[track.trackKind] = counts[track.trackKind] ?? 0;
+    }
+    const metadata = await this.rpcRequest.finalizeRecording({
+      sessionId,
+      config: currentConfig,
+      totalChunks,
     });
-
     this.chunkWriter = null;
     this.sessionId = null;
+    return metadata;
   }
 
   getMicAnalyser(): AnalyserNode | null {

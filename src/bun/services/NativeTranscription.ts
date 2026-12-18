@@ -47,7 +47,6 @@ function findBinaryPath(): string | null {
     const prodPath = path.resolve(
       import.meta.dir,
       "..",
-      "..",
       "native",
       BINARY_NAME,
     );
@@ -85,6 +84,8 @@ function tryBuildFromSource(): string | null {
       "-O",
       "-o",
       outputPath,
+      "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+      "-Xlinker", path.join(path.dirname(srcPath), "transcribe-info.plist"),
       "-framework",
       "Speech",
       "-framework",

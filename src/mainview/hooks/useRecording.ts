@@ -3,12 +3,14 @@ import {
   useRecordingStore,
   selectRecordingState,
 } from "../stores/recordingStore.js";
+import { useMeetingStore } from "../stores/meetingStore.js";
+import { useDictationStore } from "../stores/dictationStore.js";
 import { useRpc } from "./useRpc.js";
 import { useWindowEvent } from "./useWindowEvent.js";
 import { RecordingSession } from "@audio/RecordingSession.js";
 import type { AudioCaptureManager } from "@audio/AudioCaptureManager.js";
 import type { SessionState } from "@audio/types.js";
-import type { RecordingTrackLimit, TrackKind } from "@shared/types.js";
+import type { MeetingNotes, RecordingTrackLimit, TrackKind } from "@shared/types.js";
 
 type NativeNotification =
   | { type: "error"; sessionId: string; reason: string }
@@ -18,6 +20,9 @@ export function useRecording() {
   const { request } = useRpc();
   const sessionRef = useRef<RecordingSession | null>(null);
   const managerRef = useRef<AudioCaptureManager | null>(null);
+  const acquisitionRef = useRef<AbortController | null>(null);
+  const finalization = useRef<{ meeting?: MeetingNotes }>({});
+  const manualDictationStop = useRef(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingNativeRef = useRef<NativeNotification[]>([]);
   const pendingTrackLimitsRef = useRef<RecordingTrackLimit[]>([]);
@@ -35,9 +40,7 @@ export function useRecording() {
   const setRecordingError = useRecordingStore((s) => s.setRecordingError);
   const addRecordingLimitTrack = useRecordingStore((s) => s.addRecordingLimitTrack);
   const clearRecordingLimits = useRecordingStore((s) => s.clearRecordingLimits);
-  const nativeSystemAudioAvailable = useRecordingStore(
-    (s) => s.nativeSystemAudioAvailable,
-  );
+  const platformReady = useRef<Promise<void> | null>(null);
   const setNativeSystemAudioAvailable = useRecordingStore(
     (s) => s.setNativeSystemAudioAvailable,
   );
@@ -50,12 +53,15 @@ export function useRecording() {
   // --- Platform detection (run once on mount) ---
 
   useEffect(() => {
-    request.getPlatform({}).then((result) => {
+    let active = true;
+    platformReady.current = request.getPlatform({}).then((result) => {
+      if (!active) return;
       setNativeSystemAudioAvailable(result.nativeSystemAudioAvailable);
       setPlatform(result.platform);
     }).catch(() => {
       // Ignore — default to false (use getDisplayMedia fallback)
     });
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -82,6 +88,9 @@ export function useRecording() {
 
   function cleanupResources() {
     stopStatusTimer();
+    useMeetingStore.getState().reset();
+    acquisitionRef.current?.abort();
+    acquisitionRef.current = null;
     managerRef.current = null;
     pendingTrackLimitsRef.current = [];
     pendingNativeRef.current = [];
@@ -112,7 +121,7 @@ export function useRecording() {
       if (notification.status === "gap") setNativeSystemLevel(0);
       return;
     }
-    console.warn("Native system audio error:", notification.reason);
+    setRecordingError(`System audio stopped. ${notification.reason}`);
     setNativeSystemReceiveState(null);
     setNativeSystemLevel(0);
     setSystemAnalyser(null);
@@ -121,83 +130,146 @@ export function useRecording() {
   }
 
   async function handleAcquiring(requestedTracks: TrackKind[]) {
+    const session = sessionRef.current;
+    if (!session) return;
+    const controller = new AbortController();
+    acquisitionRef.current = controller;
+    let acquired = false;
     try {
       const { AudioCaptureManager: ACM } = await import(
         "@audio/AudioCaptureManager.js"
       );
 
+      if (requestedTracks.includes("system")) await platformReady.current;
+      if (sessionRef.current !== session) return;
+      if (session.getState().type === "cancelling") {
+        session.dispatch({ type: "CANCELLED" });
+        return;
+      }
+
+      // This manager owns its snapshot across asynchronous PCM flushing,
+      // even if the view unmounts and the next recording starts meanwhile.
+      const metadata: { meeting?: MeetingNotes } = {};
+      finalization.current = metadata;
       const manager = new ACM({
         checkSystemAudioPermission: (p) =>
           request.checkSystemAudioPermission(p),
         startRecordingSession: (p) => request.startRecordingSession(p),
         saveRecordingChunk: (p) => request.saveRecordingChunk(p),
-        finalizeRecording: (p) => request.finalizeRecording(p),
+        finalizeRecording: (p) => request.finalizeRecording({ ...p, ...metadata }),
         cancelRecording: (p) => request.cancelRecording(p),
       });
       managerRef.current = manager;
 
-      // Set up track-ended and error callbacks
-      manager.onTrackEnded((trackKind: TrackKind) => {
+      // One input can disconnect or fail to write while the other is
+      // still awaiting permission. Replay those events after ACQUIRED.
+      const earlyEvents: Array<() => void> = [];
+      const whenReady = (notify: () => void) => {
         if (managerRef.current !== manager) return;
-        console.warn(`Track ended: ${trackKind}`);
-        sessionRef.current?.dispatch({ type: "TRACK_LOST", track: trackKind });
-      });
-      manager.onError((reason: string) => {
-        if (managerRef.current !== manager) return;
-        sessionRef.current?.dispatch({ type: "ERROR", reason });
-      });
+        if (session.getState().type === "acquiring") earlyEvents.push(notify);
+        else notify();
+      };
+      manager.onTrackEnded((track) => whenReady(() => {
+        const state = session.getState();
+        if ((state.type !== "recording" && state.type !== "degraded") ||
+            !state.activeTracks.includes(track)) return;
+        manager.stopTrack(track);
+        if (track === "mic") setMicAnalyser(null);
+        else setSystemAnalyser(null);
+        setRecordingError(track === "mic" ? "Microphone disconnected." : "System audio stopped.");
+        session.dispatch({ type: "TRACK_LOST", track });
+      }));
+      manager.onError((reason) => whenReady(() => {
+        const state = session.getState();
+        if (state.type === "cancelling") return;
+        useDictationStore.getState().cancel();
+        setRecordingError(reason === "chunk_write_failed"
+          ? "Could not save all audio. Check your disk space and recording folder permissions."
+          : reason);
+        // A write failure during flush must not interrupt finalization.
+        if (state.type === "recording" || state.type === "degraded") {
+          session.dispatch({ type: "ERROR", reason });
+        }
+      }));
 
       const useNative =
-        nativeSystemAudioAvailable && requestedTracks.includes("system");
+        useRecordingStore.getState().nativeSystemAudioAvailable && requestedTracks.includes("system");
 
       const sessionId = await manager.start({
+        signal: controller.signal,
         micEnabled: requestedTracks.includes("mic"),
         systemAudioEnabled: requestedTracks.includes("system"),
         micDeviceId: selectedMicId ?? undefined,
         nativeSystemAudio: useNative,
       });
-      if (managerRef.current !== manager) return;
+      acquired = true;
+      // Device prompts cannot be aborted. Wait for start to settle before
+      // disposing so that late streams never escape the owning manager.
+      if (sessionRef.current !== session || session.getState().type === "cancelling") {
+        await manager.cancel();
+        session.dispatch({ type: "CANCELLED" });
+        return;
+      }
 
       // Expose AnalyserNodes (system analyser is null when using native capture)
       setMicAnalyser(manager.getMicAnalyser());
       setSystemAnalyser(manager.getSystemAnalyser());
 
       // Notify state machine that acquisition succeeded
-      sessionRef.current?.dispatch({
+      session.dispatch({
         type: "ACQUIRED",
         sessionId,
         tracks: requestedTracks,
       });
-      // Native capture starts before browser device acquisition finishes.
+      // Native capture can emit events before the start RPC resolves.
       // Keep only this manager's early notification, then apply the usual
       // session/active-track guards once ACQUIRED has established identity.
       const pending = pendingTrackLimitsRef.current;
       pendingTrackLimitsRef.current = [];
       for (const notification of pending) {
-        sessionRef.current?.dispatch({ type: "TRACK_LIMIT_REACHED", ...notification });
+        session.dispatch({ type: "TRACK_LIMIT_REACHED", ...notification });
       }
       const nativePending = pendingNativeRef.current;
       pendingNativeRef.current = [];
       for (const notification of nativePending) handleNativeNotification(notification);
+      for (const notify of earlyEvents) notify();
     } catch (err) {
+      // Dismissing the browser prompt can reject with NotAllowedError.
+      // Keep real cleanup failures visible even after a cancellation.
+      if (!acquired && controller.signal.aborted &&
+          (err === controller.signal.reason ||
+            (err instanceof Error && (err.name === "NotAllowedError" || err.name === "AbortError")))) {
+        session.dispatch({ type: "CANCELLED" });
+        return;
+      }
       console.error("Failed to acquire devices:", err);
       const reason = err instanceof Error ? err.message : "Unknown error";
-      sessionRef.current?.dispatch({ type: "ERROR", reason });
+      session.dispatch({ type: "ERROR", reason });
     }
   }
 
-  async function handleStopping(_sessionId: string) {
+  async function handleStopping() {
+    const session = sessionRef.current;
+    if (!session) return;
     stopStatusTimer();
     try {
       if (managerRef.current) {
+        const meeting = useMeetingStore.getState().snapshot();
+        if (meeting) finalization.current.meeting = meeting;
         const metadata = await managerRef.current.stop();
-        addRecording(metadata);
+        const dictation = useDictationStore.getState();
+        if (sessionRef.current === session && dictation.phase === "recording" && manualDictationStop.current) {
+          addRecording({ ...metadata, transcription: { status: "transcribing", trackKind: "mic" } });
+          dictation.finish(metadata.id);
+        } else {
+          addRecording(metadata);
+        }
       }
-      sessionRef.current?.dispatch({ type: "FINALIZED" });
+      session.dispatch({ type: "FINALIZED" });
     } catch (err) {
       console.error("Failed to finalize recording:", err);
       const reason = err instanceof Error ? err.message : "Finalize failed";
-      sessionRef.current?.dispatch({ type: "ERROR", reason });
+      session.dispatch({ type: "ERROR", reason });
     }
   }
 
@@ -207,22 +279,34 @@ export function useRecording() {
 
     switch (state.type) {
       case "acquiring":
+        useMeetingStore.getState().beginIfArmed();
+        manualDictationStop.current = false;
         clearRecordingLimits();
         pendingTrackLimitsRef.current = [];
         pendingNativeRef.current = [];
         setNativeSystemReceiveState(null);
         handleAcquiring(state.requestedTracks);
         break;
+      case "cancelling":
+        useDictationStore.getState().cancel();
+        useMeetingStore.getState().reset();
+        acquisitionRef.current?.abort();
+        break;
       case "recording":
+        acquisitionRef.current = null;
         setCurrentSessionId(state.sessionId);
         startStatusTimer();
         break;
       case "stopping":
+        // Lost tracks, writer failures and WAV limits also cause automatic
+        // finalization. Only an explicit stop can authorize text insertion.
+        if (!manualDictationStop.current) useDictationStore.getState().cancel();
         setNativeSystemReceiveState(null);
         setNativeSystemLevel(0);
-        handleStopping(state.sessionId);
+        handleStopping();
         break;
       case "error":
+        useDictationStore.getState().cancel();
         setRecordingError(state.message);
         cleanupResources();
         break;
@@ -261,23 +345,28 @@ export function useRecording() {
       unsub();
       unsubLimits();
       sessionRef.current = null;
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-      }
+      useDictationStore.getState().cancel();
       const manager = managerRef.current;
-      managerRef.current = null;
-      pendingTrackLimitsRef.current = [];
-      pendingNativeRef.current = [];
-      setNativeSystemReceiveState(null);
-      setNativeSystemLevel(0);
-      manager?.cancel();
+      const state = session.getState();
+      cleanupResources();
+      setSessionState({ type: "idle" });
+      // Acquisition and finalization already have an owner awaiting them.
+      if (state.type === "recording" || state.type === "degraded") {
+        void manager?.cancel().catch((error) => {
+          console.error("Failed to release recording devices:", error);
+          setRecordingError("Could not release the previous recording session.");
+        });
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Listen for status updates from bun process
   useWindowEvent("recording-status", (detail) => {
-    updateStatus(detail.elapsedMs, detail.fileSizeBytes);
+    const state = sessionRef.current?.getState();
+    if (state?.type === "recording" || state?.type === "degraded") {
+      updateStatus(detail.elapsedMs, detail.fileSizeBytes);
+    }
   }, [updateStatus]);
 
   // Listen for native system audio level updates from bun process
@@ -313,7 +402,20 @@ export function useRecording() {
     session.dispatch({ type: "TRACK_LIMIT_REACHED", ...detail });
   }, []);
 
+  useWindowEvent("promote-meeting", () => {
+    if (useDictationStore.getState().phase === "recording") {
+      useMeetingStore.getState().promoteToMeeting();
+    }
+  }, []);
+
+  useWindowEvent("dictation-result", (result) => {
+    useDictationStore.getState().receive(result);
+  }, []);
+
   const startRecording = useCallback(() => {
+    if (useDictationStore.getState().phase !== "idle") return;
+    const state = sessionRef.current?.getState();
+    if (state?.type !== "idle" && state?.type !== "error") return;
     const tracks: TrackKind[] = [];
     if (micEnabled) tracks.push("mic");
     if (systemAudioEnabled) tracks.push("system");
@@ -323,8 +425,44 @@ export function useRecording() {
   }, [micEnabled, systemAudioEnabled, setRecordingError]);
 
   const stopRecording = useCallback(() => {
-    sessionRef.current?.dispatch({ type: "STOP" });
+    const session = sessionRef.current;
+    if (session?.getState().type === "recording" && useDictationStore.getState().phase === "recording") {
+      manualDictationStop.current = true;
+    }
+    session?.dispatch({ type: "STOP" });
   }, []);
+
+  // Global shortcut callbacks have no key-up or repeat flag. Measure from
+  // every notification so a held key cannot keep starting new recordings.
+  const lastShortcut = useRef(-Infinity);
+  useWindowEvent("toggle-recording", () => {
+    const now = performance.now();
+    const repeated = now - lastShortcut.current < 650;
+    lastShortcut.current = now;
+    if (repeated) return;
+
+    switch (sessionRef.current?.getState().type) {
+      case "idle":
+      case "error": {
+        const dictation = useDictationStore.getState();
+        if (dictation.phase !== "idle") return;
+        if (dictation.enabled && !useMeetingStore.getState().armed) {
+          dictation.begin(request);
+          setRecordingError(null);
+          sessionRef.current?.dispatch({ type: "START", requestedTracks: ["mic"] });
+        } else {
+          startRecording();
+        }
+        break;
+      }
+      case "acquiring":
+      case "recording":
+      case "degraded":
+        stopRecording();
+        break;
+      // The session owns its cleanup until cancellation or saving finishes.
+    }
+  }, [request, startRecording, stopRecording, setRecordingError]);
 
   const recordingState = selectRecordingState(sessionState);
 

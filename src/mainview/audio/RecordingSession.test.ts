@@ -90,6 +90,16 @@ describe("RecordingSession", () => {
     });
   });
 
+  it("blocks new starts until a cancelled acquisition releases its devices", () => {
+    session.dispatch({ type: "START", requestedTracks: ["mic"] });
+    session.dispatch({ type: "STOP" });
+    session.dispatch({ type: "ACQUIRED", sessionId: "late", tracks: ["mic"] });
+    session.dispatch({ type: "START", requestedTracks: ["system"] });
+    expect(session.getState()).toEqual({ type: "cancelling" });
+    session.dispatch({ type: "CANCELLED" });
+    expect(session.getState()).toEqual({ type: "idle" });
+  });
+
   describe("acquiring → recording", () => {
     it("transitions to recording on ACQUIRED", () => {
       session.dispatch({ type: "START", requestedTracks: ["mic", "system"] });

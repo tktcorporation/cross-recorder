@@ -1,3 +1,4 @@
+import type { TrackKind } from "@shared/types.js";
 import { Switch } from "../ui/switch.js";
 import { ChevronDownIcon, MicIcon, SpeakerIcon } from "../ui/icons.js";
 import { cn } from "@/lib/utils.js";
@@ -12,13 +13,33 @@ import { useRecordingStore } from "../../stores/recordingStore.js";
  * マイクが有効な場合のみデバイスセレクタを表示する。
  */
 type AudioSourceControlsProps = {
-  disabled?: boolean;
+  disabled: boolean;
+  dictating: boolean;
+  meetingLive: boolean;
+  micLevel: number;
+  systemLevel: number;
+  activeTracks: TrackKind[] | null;
 };
 
-export function AudioSourceControls({ disabled }: AudioSourceControlsProps) {
-  const micEnabled = useRecordingStore((s) => s.micEnabled);
+export function AudioSourceControls({
+  disabled,
+  dictating,
+  meetingLive,
+  micLevel,
+  systemLevel,
+  activeTracks,
+}: AudioSourceControlsProps) {
+  const micEnabled = useRecordingStore((s) =>
+    meetingLive && activeTracks
+      ? activeTracks.includes("mic")
+      : dictating || s.micEnabled,
+  );
   const setMicEnabled = useRecordingStore((s) => s.setMicEnabled);
-  const systemAudioEnabled = useRecordingStore((s) => s.systemAudioEnabled);
+  const systemAudioEnabled = useRecordingStore((s) =>
+    meetingLive && activeTracks
+      ? activeTracks.includes("system")
+      : !dictating && s.systemAudioEnabled,
+  );
   const setSystemAudioEnabled = useRecordingStore(
     (s) => s.setSystemAudioEnabled,
   );
@@ -27,12 +48,7 @@ export function AudioSourceControls({ disabled }: AudioSourceControlsProps) {
   const noSourceSelected = !micEnabled && !systemAudioEnabled;
 
   return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-xl border border-border bg-card/80 shadow-card backdrop-blur-xs transition-opacity",
-        disabled && "opacity-60",
-      )}
-    >
+    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-card">
       {/* マイク行 */}
       <div className="flex flex-col gap-2.5 px-3.5 py-3">
         <div className="flex items-center justify-between gap-3">
@@ -54,6 +70,13 @@ export function AudioSourceControls({ disabled }: AudioSourceControlsProps) {
               </span>
             </div>
           </div>
+          {activeTracks &&
+            micEnabled &&
+            (activeTracks.includes("mic") ? (
+              <LevelMeter label="Microphone level" level={micLevel} />
+            ) : (
+              <span className="ml-auto text-xs text-amber-300">Stopped</span>
+            ))}
           <Switch
             id="mic-switch"
             checked={micEnabled}
@@ -64,21 +87,21 @@ export function AudioSourceControls({ disabled }: AudioSourceControlsProps) {
         </div>
 
         {/* マイクデバイスセレクタ — マイク有効時のみ表示 */}
-        {micEnabled && (
+        {micEnabled && !meetingLive && (
           <div className="relative">
             <select
+              aria-label="Microphone device"
               value={selectedMicId ?? ""}
               onChange={(e) => setSelectedMicId(e.target.value || null)}
               disabled={disabled}
-              className="w-full appearance-none rounded-lg border border-border bg-background py-2 pl-3 pr-8 text-xs text-foreground transition-colors hover:border-elevated focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              className="w-full appearance-none rounded-lg border border-border bg-background py-2 pl-3 pr-8 text-xs text-foreground transition-colors hover:border-elevated focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-80"
             >
               {devices.length === 0 && (
-                <option value="">No devices found</option>
+                <option value="">Check microphone access</option>
               )}
               {devices.map((device) => (
                 <option key={device.deviceId} value={device.deviceId}>
-                  {device.label ||
-                    `Microphone (${device.deviceId.slice(0, 8)})`}
+                  {device.label || "Default microphone"}
                 </option>
               ))}
             </select>
@@ -104,16 +127,25 @@ export function AudioSourceControls({ disabled }: AudioSourceControlsProps) {
             <span
               className={cn(
                 "text-sm font-medium leading-tight transition-colors",
-                systemAudioEnabled ? "text-foreground" : "text-muted-foreground",
+                systemAudioEnabled
+                  ? "text-foreground"
+                  : "text-muted-foreground",
               )}
             >
-              System Audio
+              System audio
             </span>
             <span className="text-[11px] leading-tight text-muted-foreground">
               Stereo output
             </span>
           </div>
         </div>
+        {activeTracks &&
+          systemAudioEnabled &&
+          (activeTracks.includes("system") ? (
+            <LevelMeter label="System audio level" level={systemLevel} />
+          ) : (
+            <span className="ml-auto text-xs text-amber-300">Stopped</span>
+          ))}
         <Switch
           id="system-audio-switch"
           checked={systemAudioEnabled}
@@ -133,7 +165,7 @@ export function AudioSourceControls({ disabled }: AudioSourceControlsProps) {
   );
 }
 
-/** ソース行のアイコンを囲む丸タイル。有効時は青系のアクセントを帯びる。 */
+/** ソース行のアイコンを囲む丸タイル。有効時はミントのアクセントを帯びる。 */
 function SourceIcon({
   active,
   children,
@@ -151,6 +183,25 @@ function SourceIcon({
       )}
     >
       {children}
+    </div>
+  );
+}
+
+function LevelMeter({ level, label }: { level: number; label: string }) {
+  const value = Math.max(0, Math.min(1, level));
+  return (
+    <div
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(value * 100)}
+      className="source-meter ml-auto h-3 w-[28%] shrink bg-elevated"
+    >
+      <div
+        className="h-full origin-left bg-playback"
+        style={{ transform: `scaleX(${Math.sqrt(value)})` }}
+      />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 
 const mocks = vi.hoisted(() => ({
   send: {
+    toggleRecording: vi.fn(),
     recordingTrackLimitReached: vi.fn(),
     nativeSystemAudioLevel: vi.fn(),
     nativeSystemAudioError: vi.fn(),
@@ -38,7 +39,8 @@ vi.mock("./services/RecordingManager.js", () => ({}));
 vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn() }));
 vi.mock("./services/UpdateService.js", () => ({}));
 
-import { rpc } from "./rpc.js";
+import { rpc, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
+import { dictation } from "./services/DictationService.js";
 
 // The mock exposes the real handler functions registered with Electrobun.
 type BunRequests = CrossRecorderRPC["bun"]["requests"];
@@ -118,4 +120,27 @@ describe("RPC WAV track limit notifications", () => {
     ]);
   });
 
+});
+
+it("waits for target binding before acknowledging the microphone start", async ({ onTestFinished }) => {
+  let bound!: () => void;
+  const ready = new Promise<void>((resolve) => { bound = resolve; });
+  const snapshot = desktopControls.getState();
+  const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
+  const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "job", ready });
+  onTestFinished(() => {
+    state.mockRestore();
+    begin.mockRestore();
+    disposeDictation();
+  });
+  const before = performance.now();
+  onRecordingShortcut();
+  const acknowledged = vi.fn();
+  const request = requests.beginDictation({}).then(acknowledged);
+  await Promise.resolve();
+  expect(acknowledged).not.toHaveBeenCalled();
+  expect(begin.mock.calls[0]?.[0]).toBeGreaterThanOrEqual(before);
+  bound();
+  await request;
+  expect(acknowledged).toHaveBeenCalledWith({ token: "job" });
 });

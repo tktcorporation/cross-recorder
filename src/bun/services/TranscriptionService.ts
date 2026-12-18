@@ -73,25 +73,40 @@ export function saveConfig(config: TranscriptionConfig) {
 
 // Serialize jobs per recording to avoid competing metadata updates and
 // duplicate paid uploads when a user clicks twice.
-const active = new Map<string, TranscriptionResult>();
+type Subscriber = (result: TranscriptionResult) => void;
+const active = new Map<string, {
+  progress: TranscriptionResult;
+  subscribers: Set<Subscriber>;
+}>();
 
 export function startTranscription(
   recordingId: string,
   trackKind: TrackKind,
-  notify: (result: TranscriptionResult) => void,
+  notify: Subscriber,
   options: { allowNativeFallback?: boolean } = {},
 ): TranscriptionResult {
   const current = active.get(recordingId);
-  if (current) return current;
+  if (current) {
+    if (current.progress.trackKind !== trackKind) {
+      return { status: "error", trackKind, error: "Another track is being transcribed. Try again when it finishes." };
+    }
+    // Cancelling dictation releases its target, but recognition keeps running.
+    // A library request now owns its own completion notification.
+    current.subscribers.add(notify);
+    return current.progress;
+  }
 
   const progress: TranscriptionResult = { status: "transcribing", trackKind };
-  active.set(recordingId, progress);
+  const subscribers = new Set([notify]);
+  active.set(recordingId, { progress, subscribers });
 
   function publish(result: TranscriptionResult) {
     // A disconnected renderer must not interrupt persistence or leave a lock.
-    const delivery = Effect.runSyncExit(Effect.sync(() => notify(result)));
-    if (delivery._tag === "Failure") {
-      console.error("[Transcription] Status delivery failed", delivery.cause);
+    for (const subscriber of subscribers) {
+      const delivery = Effect.runSyncExit(Effect.sync(() => subscriber(result)));
+      if (delivery._tag === "Failure") {
+        console.error("[Transcription] Status delivery failed", delivery.cause);
+      }
     }
   }
 

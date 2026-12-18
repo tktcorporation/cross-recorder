@@ -89,6 +89,7 @@ def run():
     if not original or not editable(original[1]):
         return "unsupported"
     target = tuple(map(identity, original))
+    print("ready", flush=True)
     raw = sys.stdin.buffer.read()
     if not raw or b"\x00" in raw:
         return "unsupported"
@@ -121,6 +122,6 @@ if __name__ == "__main__":
     except (AttributeError, TypeError, TimeoutError, UnicodeError):
         status = "unsupported"
     except Exception:
-        # Keep the process protocol single-token and never log dictated text.
+        # Keep the final status single-token and never log dictated text.
         status = "failed"
     print(status)

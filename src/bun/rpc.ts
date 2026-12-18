@@ -20,7 +20,7 @@ import { dictation } from "./services/DictationService.js";
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 let shortcutAt = -Infinity;
-let pending: { token: string; sessionId?: string; saved?: boolean } | undefined;
+let pending: { token: string; binding: boolean; sessionId?: string; saved?: boolean } | undefined;
 
 export function canPromoteMeeting(): boolean {
   return Boolean(pending?.sessionId && !pending.saved);
@@ -66,9 +66,13 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (!desktopControls.getState().shortcutEnabled || performance.now() - shortcutAt > 2500) {
           throw new Error("Start dictation with the global recording shortcut.");
         }
+        const pressedAt = shortcutAt;
         shortcutAt = -Infinity;
-        const { token } = dictation.begin();
-        pending = { token };
+        const { token, ready } = dictation.begin(pressedAt);
+        pending = { token, binding: true };
+        await ready;
+        if (pending?.token !== token) throw new Error("Dictation was cancelled.");
+        pending.binding = false;
         return { token };
       },
       finishDictation: async ({ token, recordingId }: { token: string; recordingId: string }) => {
@@ -117,7 +121,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         tracks: Array<{ trackKind: TrackKind; channels: number }>;
         nativeSystemAudio?: boolean;
       }) => {
-        if (pending && !pending.sessionId && params.tracks.length === 1 &&
+        if (pending && !pending.binding && !pending.sessionId && params.tracks.length === 1 &&
             params.tracks[0]?.trackKind === "mic" && !params.nativeSystemAudio) {
           pending.sessionId = params.sessionId;
         }

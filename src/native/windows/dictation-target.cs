@@ -79,11 +79,13 @@ internal static class DictationTarget
     private static string Insert()
     {
         Target target = FocusedTarget();
+        if (target == null) return "unsupported";
+        Console.WriteLine("ready");
+        Console.Out.Flush();
         string text;
         using (var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false, true), false))
             text = reader.ReadToEnd();
         if (text.Length == 0) return null;
-        if (target == null) return "unsupported";
         foreach (char c in text)
             if (char.IsControl(c) || c == '\u2028' || c == '\u2029') return "failed";
 

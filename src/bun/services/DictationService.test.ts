@@ -82,3 +82,64 @@ it("terminates an unresponsive helper", () => {
   expect(target.cancel).toHaveBeenCalledOnce();
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
 });
+
+function bindingFixture() {
+  let ready!: (status: string) => void;
+  const target = {
+    ready: new Promise<string>((resolve) => { ready = resolve; }),
+    insert: vi.fn(async (_text: string) => "inserted"),
+    cancel: vi.fn(),
+  };
+  const open = vi.fn(() => target);
+  const notify = vi.fn();
+  const service = new DictationService(open, (_id, _kind, onResult) => {
+    onResult({ status: "done", trackKind: "mic", text: "hello" });
+    return { status: "transcribing" };
+  });
+  return { service, target, ready, notify, open };
+}
+
+it("does not open a target after a delayed shortcut RPC", async () => {
+  const { service, open, notify } = bindingFixture();
+  const job = service.begin(performance.now() - 300);
+  await job.ready;
+  service.finish(job.token, "clip", notify);
+  expect(open).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+});
+
+it("allows only a helper which acknowledged binding before transcription", async () => {
+  const { service, target, ready, notify } = bindingFixture();
+  const job = service.begin();
+  service.finish(job.token, "clip", notify);
+  expect(target.insert).not.toHaveBeenCalled();
+  ready("ready");
+  await job.ready;
+  service.finish(job.token, "clip", notify);
+  expect(target.insert).toHaveBeenCalledExactlyOnceWith("hello");
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "inserted" })));
+});
+
+it("counts RPC time against the startup budget and ignores a late acknowledgement", async () => {
+  vi.useFakeTimers();
+  const { service, target, ready, notify } = bindingFixture();
+  const job = service.begin(performance.now() - 120);
+  await vi.advanceTimersByTimeAsync(90);
+  expect(target.cancel).toHaveBeenCalledOnce();
+  ready("ready");
+  await job.ready;
+  service.finish(job.token, "clip", notify);
+  expect(target.insert).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+});
+
+it.each(["permission", "unsupported", "failed"])("preserves early helper status %s without writing stdin", async (reason) => {
+  const { service, target, ready, notify } = bindingFixture();
+  const job = service.begin();
+  ready(reason);
+  await job.ready;
+  service.finish(job.token, "clip", notify);
+  expect(target.cancel).toHaveBeenCalledOnce();
+  expect(target.insert).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason }));
+});

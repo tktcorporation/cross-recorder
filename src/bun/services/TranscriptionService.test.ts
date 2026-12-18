@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { TranscriptionResult } from "../../shared/types.js";
+import { DictationService } from "./DictationService.js";
 import { startSession, writeChunk, finalizeRecording } from "./FileService.js";
 import { addRecording, getRecordings } from "./RecordingManager.js";
 import { saveConfig, startTranscription } from "./TranscriptionService.js";
@@ -57,14 +58,19 @@ it("acknowledges once, sends the WAV with its basename and persists a retry afte
   const notify = (status: TranscriptionResult) => updates.push(status);
   const pending = startTranscription(id, "mic", notify);
   expect(pending).toEqual({ status: "transcribing", trackKind: "mic" });
-  expect(startTranscription(id, "system", notify)).toEqual(pending);
+  expect(startTranscription(id, "system", notify)).toMatchObject({ status: "error", trackKind: "system" });
+  expect(startTranscription(id, "mic", notify)).toEqual(pending);
+  const second = vi.fn();
+  expect(startTranscription(id, "mic", second)).toEqual(pending);
   expect(updates).toEqual([pending]);
   await vi.waitFor(() => expect(updates[1]?.status).toBe("error"));
   expect(updates[1]?.error).toContain("503");
+  expect(second).toHaveBeenCalledExactlyOnceWith(updates[1]);
   expect(uploads).toHaveLength(1);
 
   expect(startTranscription(id, "mic", notify)).toEqual(pending);
   await vi.waitFor(() => expect(updates[3]?.status).toBe("done"));
+  expect(second).toHaveBeenCalledOnce();
   expect(uploads).toHaveLength(2);
   const file = uploads[1]?.get("file");
   if (!(file instanceof File)) throw new Error("Expected a multipart file");
@@ -73,6 +79,40 @@ it("acknowledges once, sends the WAV with its basename and persists a retry afte
   expect(uploads[1]?.get("language")).toBe("ja");
   expect(updates[3]?.text).toBe("こんにちは");
   expect((await run(getRecordings())).find((item) => item.id === id)?.transcription).toEqual(updates[3]);
+});
+
+it("delivers completion to the library after cancelling insertion without a second upload", async (context) => {
+  const upload = vi.fn(() => new Response("saved text"));
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: upload });
+  context.onTestFinished(() => server.stop(true));
+  await run(saveConfig({
+    apiKey: "local-test", apiBaseUrl: server.url.href, model: "whisper-1",
+    language: "ja", useNative: false,
+  }));
+  const id = "cancel-insertion";
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null,
+  };
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(4)));
+  await run(addRecording(await run(finalizeRecording(id, config, { mic: 1, system: 0 }))));
+
+  const target = { insert: vi.fn(async () => "inserted"), cancel: vi.fn() };
+  const dictation = new DictationService(() => target);
+  const { token } = dictation.begin();
+  const onInsertion = vi.fn();
+  dictation.finish(token, id, onInsertion);
+  dictation.discard(token);
+
+  const library = vi.fn();
+  expect(startTranscription(id, "mic", library)).toEqual({ status: "transcribing", trackKind: "mic" });
+  await vi.waitFor(() => expect(library).toHaveBeenCalledExactlyOnceWith({
+    status: "done", trackKind: "mic", text: "saved text",
+  }));
+  expect(upload).toHaveBeenCalledOnce();
+  expect(onInsertion).not.toHaveBeenCalled();
+  expect(target.insert).not.toHaveBeenCalled();
 });
 
 it("reports lookup failure and releases the job", async () => {

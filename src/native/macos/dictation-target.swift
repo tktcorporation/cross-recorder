@@ -35,11 +35,13 @@ func focusedTarget() -> Target? {
 }
 
 let trusted = AXIsProcessTrusted()
-let initial = trusted ? focusedTarget() : nil
+guard trusted else { print("permission"); exit(0) }
+guard let target = focusedTarget() else { print("unsupported"); exit(0) }
+// FileHandle writes directly to the pipe without buffered stdio.
+FileHandle.standardOutput.write(Data("ready\n".utf8))
 let input = FileHandle.standardInput.readDataToEndOfFile()
 if input.isEmpty { exit(0) }
-guard trusted, AXIsProcessTrusted() else { print("permission"); exit(0) }
-guard let target = initial else { print("unsupported"); exit(0) }
+guard AXIsProcessTrusted() else { print("permission"); exit(0) }
 guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
 else { print("failed"); exit(0) }

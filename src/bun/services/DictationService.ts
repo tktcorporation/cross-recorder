@@ -6,6 +6,8 @@ import type { DictationResult, TranscriptionResult } from "../../shared/types.js
 import { startTranscription } from "./TranscriptionService.js";
 
 type Target = {
+  // Injected, already-bound targets need no handshake.
+  ready?: Promise<string>;
   insert: (text: string) => Promise<string>;
   cancel: () => void;
 };
@@ -27,18 +29,29 @@ function openTarget(): Target | null {
   const child = Bun.spawn(command, {
     stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
   });
-  // An unavailable target can exit before transcription completes.
-  const response = Promise.all([child.exited, new Response(child.stdout).text()])
-    .then(([code, output]) => code === 0 ? output.trim() : "failed")
-    .catch(() => "failed");
+  // The helper emits one line after taking a focus snapshot, then blocks on
+  // stdin. Do not send any transcription until that snapshot is accepted.
+  const reader = child.stdout.getReader();
+  async function readStatus(): Promise<string> {
+    let line = "";
+    const decoder = new TextDecoder();
+    while (line.length < 64) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      line += decoder.decode(value, { stream: true });
+      if (line.includes("\n")) break;
+    }
+    return /^([a-z-]+)\r?\n$/.exec(line)?.[1] ?? "failed";
+  }
 
   return {
+    ready: readStatus().catch(() => "failed"),
     async insert(text) {
-      if (child.exitCode === null) {
-        child.stdin.write(text);
-        await child.stdin.end();
-      }
-      return response;
+      if (child.exitCode !== null) return "failed";
+      child.stdin.write(text);
+      await child.stdin.end();
+      const [code, status] = await Promise.all([child.exited, readStatus()]);
+      return code === 0 ? status : "failed";
     },
     cancel() {
       if (child.exitCode === null) child.kill("SIGKILL");
@@ -51,11 +64,13 @@ type Session = {
   target: Target | null;
   expiry: ReturnType<typeof setTimeout>;
   timer?: ReturnType<typeof setTimeout>;
-  phase: "recording" | "transcribing" | "inserting";
+  unavailable?: string;
+  phase: "binding" | "recording" | "transcribing" | "inserting";
   expiresAt: number;
 };
 
 // Never type old speech into an application long after the shortcut was pressed.
+const BIND_TIMEOUT_MS = 200;
 const TARGET_LIFETIME_MS = 120_000;
 const INSERT_TIMEOUT_MS = 5_000;
 const unsafeInput = /[\p{Cc}\p{Zl}\p{Zp}]/u;
@@ -68,19 +83,44 @@ export class DictationService {
     private readonly transcribe = startTranscription,
   ) {}
 
-  begin(): { token: string } {
+  begin(shortcutAt = performance.now()): { token: string; ready: Promise<void> } {
     this.dispose();
     const token = crypto.randomUUID();
-    const opened = Effect.runSyncExit(Effect.sync(this.open));
+    const deadline = shortcutAt + BIND_TIMEOUT_MS;
+    const late = performance.now() >= deadline;
+    const opened = late ? null : Effect.runSyncExit(Effect.sync(this.open));
+    const target = opened?._tag === "Success" ? opened.value : null;
     const session: Session = {
       token,
-      target: opened._tag === "Success" ? opened.value : null,
-      phase: "recording",
+      target,
+      unavailable: late ? "timeout" : undefined,
+      phase: target?.ready ? "binding" : "recording",
       expiresAt: Date.now() + TARGET_LIFETIME_MS,
       expiry: setTimeout(() => this.closeTarget(session), TARGET_LIFETIME_MS),
     };
     this.current = session;
-    return { token };
+    const ready = target?.ready
+      ? this.bind(session, target.ready, deadline)
+      : Promise.resolve();
+    return { token, ready };
+  }
+
+  private async bind(session: Session, ready: Promise<string>, deadline: number): Promise<void> {
+    // The budget includes renderer RPC delay, process startup and focus lookup.
+    // Check the monotonic clock as well as the timer in case Bun was busy.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), Math.max(0, deadline - performance.now()));
+    });
+    const status = await Promise.race([ready.catch(() => "failed"), timeout]);
+    clearTimeout(timer);
+    if (this.current !== session) return;
+    if (status !== "ready" || performance.now() >= deadline) {
+      session.unavailable = status === "permission" || status === "unsupported" ? status
+        : status === "failed" ? "failed" : "timeout";
+      this.closeTarget(session);
+    }
+    session.phase = "recording";
   }
 
   private closeTarget(session: Session) {
@@ -134,7 +174,7 @@ export class DictationService {
       if (!text.trim() || unsafeInput.test(raw) || unsafeInput.test(text)) return copy("unsafe-text");
       if (Date.now() >= session.expiresAt) return copy("timeout");
       const target = session.target;
-      if (!target) return copy("unsupported");
+      if (!target) return copy(session.unavailable ?? "unsupported");
 
       session.phase = "inserting";
       clearTimeout(session.timer);

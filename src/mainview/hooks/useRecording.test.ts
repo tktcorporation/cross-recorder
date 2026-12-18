@@ -223,11 +223,18 @@ describe("useRecording lifecycle", () => {
       }
     });
 
-    it("revokes even a late dictation target when promoted by shortcut", async () => {
+    it("waits for the target before opening the mic and revokes it on promotion", async () => {
       let resolve!: (target: { token: string }) => void;
       fixtures.request.beginDictation.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
       useRecordingStore.getState().setSystemAudioEnabled(true);
       const actions = dictate();
+      actions.startRecording();
+      fixtures.handlers.get("toggle-recording")?.({});
+      await vi.dynamicImportSettled();
+      expect(useRecordingStore.getState().sessionState.type).toBe("acquiring");
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      expect(fixtures.request.beginDictation).toHaveBeenCalledOnce();
+      resolve({ token: "late" });
       await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
       const promote = fixtures.handlers.get("promote-meeting");
       useRecordingStore.getState().updateStatus(1250, 1024);
@@ -239,8 +246,8 @@ describe("useRecording lifecycle", () => {
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
       expect(fixtures.manager.stop).not.toHaveBeenCalled();
       actions.stopRecording();
-      resolve({ token: "late" });
-      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "late" }));
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+      expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "late" });
       expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
       expect(useRecordingStore.getState().recordings[0]?.meeting?.startedAtMs).toBe(1250);
       expect(useRecordingStore.getState().systemAudioEnabled).toBe(true);
@@ -293,11 +300,39 @@ describe("useRecording lifecycle", () => {
     it("revokes a late target after cancelling during acquisition", async () => {
       let resolve!: (target: { token: string }) => void;
       fixtures.request.beginDictation.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-      dictate().stopRecording();
+      const actions = dictate();
+      await vi.dynamicImportSettled();
+      actions.stopRecording();
+      actions.startRecording();
       resolve({ token: "late" });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "late" }));
       expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
       expect(useDictationStore.getState().phase).toBe("idle");
+    });
+
+    it("does not open the microphone if the dictation handshake fails", async () => {
+      fixtures.request.beginDictation.mockRejectedValueOnce(new Error("RPC unavailable"));
+      const actions = dictate();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("error"));
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      expect(useDictationStore.getState().phase).toBe("idle");
+      actions.startRecording();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+    });
+
+    it("discards a handshake that completes after unmount without opening the microphone", async () => {
+      let resolve!: (target: { token: string }) => void;
+      fixtures.request.beginDictation.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+      dictate();
+      await vi.dynamicImportSettled();
+      unmount();
+      resolve({ token: "late" });
+      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "late" }));
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      expect(useRecordingStore.getState().sessionState.type).toBe("idle");
     });
 
     it.each(["limit", "disconnect", "flush", "unmount"])("discards on %s without authorizing insertion", async (event) => {

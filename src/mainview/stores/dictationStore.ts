@@ -18,6 +18,7 @@ type DictationState = {
   result: DictationResult | null;
   setEnabled: (enabled: boolean) => void;
   begin: (request: Transport) => void;
+  waitForTarget: () => Promise<boolean>;
   finish: (recordingId: string) => void;
   receive: (result: DictationResult) => void;
   cancel: () => void;
@@ -77,6 +78,12 @@ export const useDictationStore = create<DictationState>((set, get) => {
       });
       job = { request, target };
       set({ phase: "recording", result: null });
+    },
+    async waitForTarget() {
+      const owner = job;
+      if (!owner) return false;
+      const token = await owner.target;
+      return job === owner && Boolean(token);
     },
     finish(recordingId) {
       const owner = job;

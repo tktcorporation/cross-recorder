@@ -136,14 +136,23 @@ export function useRecording() {
     acquisitionRef.current = controller;
     let acquired = false;
     try {
-      const { AudioCaptureManager: ACM } = await import(
-        "@audio/AudioCaptureManager.js"
-      );
+      // A microphone prompt can take focus. Stay in the cancellable acquiring
+      // state until the backend has captured the target or committed to copy-only.
+      const dictation = useDictationStore.getState();
+      const [{ AudioCaptureManager: ACM }, targetReady] = await Promise.all([
+        import("@audio/AudioCaptureManager.js"),
+        dictation.phase === "recording" ? dictation.waitForTarget() : true,
+      ]);
 
       if (requestedTracks.includes("system")) await platformReady.current;
       if (sessionRef.current !== session) return;
       if (session.getState().type === "cancelling") {
         session.dispatch({ type: "CANCELLED" });
+        return;
+      }
+
+      if (!targetReady) {
+        session.dispatch({ type: "ERROR", reason: "Could not prepare dictation. Try the shortcut again." });
         return;
       }
 

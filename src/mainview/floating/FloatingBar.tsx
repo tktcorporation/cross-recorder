@@ -55,6 +55,7 @@ export function FloatingBar({ state, onAction }: Props) {
   const live = phase === "recording";
   const meeting = mode === "meeting";
   const finished = phase === "saved" || phase === "error" || phase === "copy";
+  const startLabel = state.needsPicker ? "Open recorder to share system audio" : "Start recording";
   const clock = formatClock(elapsedMs);
   const labels = {
     idle: state.canStart ? "Ready" : "Check audio sources in the recorder",
@@ -93,8 +94,8 @@ export function FloatingBar({ state, onAction }: Props) {
       <div className="fb-pill electrobun-webkit-app-region-drag" role="group"
         aria-label="Floating recorder" data-phase={phase}>
         {idle || live || phase === "starting" ? (
-          button(idle ? "start" : "stop", idle ? "Start recording" : "Stop recording",
-            <span className="fb-record" />, idle ? (state.canStart ? `Start recording · ${input}` : labels.idle) :
+          button(idle ? "start" : "stop", idle ? startLabel : "Stop recording",
+            <span className="fb-record" />, idle ? (state.canStart ? `${startLabel} · ${input}` : labels.idle) :
               phase === "starting" ? "Cancel connection" : "Stop recording")
         ) : (
           <span className="fb-indicator">{icon(finished ? phase : "busy")}</span>
@@ -103,7 +104,9 @@ export function FloatingBar({ state, onAction }: Props) {
           <span role="status" className={idle || live ? "fb-sr" : undefined}>{labels[phase]}</span>
           {(idle || live) && (
             <>
-              <Meter key={phase} level={live ? level : 0} elapsedMs={elapsedMs} />
+              {live && state.warning ? (
+                <span role="alert" title="Audio interrupted. Open recorder for details." style={{ color: "#ffd184", fontSize: 12, whiteSpace: "normal", textAlign: "center" }}>Check audio</span>
+              ) : <Meter key={phase} level={live ? level : 0} elapsedMs={elapsedMs} />}
               <span className="fb-clock" role="timer">{clock.startsWith("00:") ? clock.slice(3) : clock}</span>
             </>
           )}

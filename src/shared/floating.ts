@@ -8,6 +8,8 @@ export type FloatingState = {
   elapsedMs: number;
   level: number;
   canStart: boolean;
+  needsPicker?: boolean;
+  warning?: boolean;
   noteCount: number;
   mic: boolean;
   system: boolean;

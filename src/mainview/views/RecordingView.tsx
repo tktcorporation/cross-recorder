@@ -281,7 +281,7 @@ export function RecordingView({
           <div className="w-full max-w-lg">
             <DictationFeedback />
           </div>
-        ) : lastRecording && !meetingReady && visible ? (
+        ) : lastRecording && !meetingReady && visible && !desktop.compact ? (
           <div className="w-full max-w-lg">
             <PostRecordingPlayer
               key={lastRecording.id}

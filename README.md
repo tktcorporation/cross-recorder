@@ -32,7 +32,7 @@ Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 ## Recording while you work
 
 - Select a microphone, system audio, or both. Press **Space** when the recorder has focus to start or stop.
-- Recording opens a floating bar with a timer, live audio level and stop button. Drag the timer to move it. Choose **Floating recorder** beside the settings gear to hide the main window and keep the bar between recordings. Use **Open recorder** to return.
+- Recording opens a floating bar with a timer, live audio level and stop button. Drag the timer to move it. Choose **Floating recorder** beside the settings gear to hide the main window and keep the bar between recordings. Use **Open recorder** to return. If system audio needs a sharing prompt, press Record again in the main window to choose what to share.
 - In **Settings** (top right), enable **Global shortcut** to start or stop from another app. The default is **Cmd+Shift+R** on macOS or **Ctrl+Shift+R** on Windows and Linux. This shortcut is off by default. When enabled, it can override another app’s shortcut.
 - Expand a saved recording, select the audio source and choose **Transcribe**. You can close the card while recognition runs. Switch sources to read or copy each transcript. API transcription sends the selected track to the configured service.
 

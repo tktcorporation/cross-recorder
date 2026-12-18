@@ -75,6 +75,52 @@ describe("floating recorder", () => {
     expect(options.startRecording).toHaveBeenCalledOnce();
   });
 
+  it("opens the visible owner for system audio selection without starting a hidden Windows capture", () => {
+    recorder().setPlatform("win32");
+    recorder().setSystemAudioEnabled(true);
+    const show = vi.fn();
+    window.addEventListener("show-recorder", show);
+    const { onAction } = useFloatingRecorder(options);
+    expect(latest()).toMatchObject({ phase: "idle", canStart: true, needsPicker: true });
+    onAction("meeting");
+    onAction("start");
+    expect(options.desktop.setCompactMode).toHaveBeenCalledExactlyOnceWith(false);
+    expect(show).toHaveBeenCalledOnce();
+    expect(options.startRecording).not.toHaveBeenCalled();
+    expect(meeting().armed).toBe(true);
+    recorder().setNativeSystemAudioAvailable(true);
+    expect(latest()?.needsPicker).toBe(false);
+    onAction("start");
+    expect(options.startRecording).toHaveBeenCalledOnce();
+  });
+
+  it("can start a browser preview system capture directly in the same window", () => {
+    recorder().setPlatform("browser-preview");
+    recorder().setSystemAudioEnabled(true);
+    const { onAction } = useFloatingRecorder(options);
+    expect(latest()?.needsPicker).toBe(false);
+    onAction("start");
+    expect(options.startRecording).toHaveBeenCalledOnce();
+    expect(options.desktop.setCompactMode).not.toHaveBeenCalled();
+  });
+
+  it("warns only during live capture for missing audio, lost tracks or track limits", () => {
+    useFloatingRecorder(options);
+    recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
+    expect(latest()?.warning).toBe(false);
+    recorder().setNativeSystemReceiveState("gap");
+    expect(latest()?.warning).toBe(true);
+    recorder().setNativeSystemReceiveState("receiving");
+    expect(latest()?.warning).toBe(false);
+    recorder().addRecordingLimitTrack("system");
+    expect(latest()?.warning).toBe(true);
+    recorder().clearRecordingLimits();
+    recorder().setSessionState({ ...live, type: "degraded", activeTracks: ["mic"], lostTracks: ["system"] });
+    expect(latest()?.warning).toBe(true);
+    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
+    expect(latest()?.warning).toBe(false);
+  });
+
   it("samples the active source without animation frames and stops sampling on cleanup", () => {
     const read = vi.fn((data: Uint8Array) => data.fill(160));
     recorder().setMicAnalyser({ fftSize: 128, getByteTimeDomainData: read } as unknown as AnalyserNode);

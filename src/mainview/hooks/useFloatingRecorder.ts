@@ -18,7 +18,10 @@ type Notice =
   | { phase: "copy" | "error"; mode: FloatingState["mode"] };
 
 function snapshot(notice?: Notice): FloatingState {
-  const { sessionState: session, micEnabled, systemAudioEnabled, elapsedMs } = useRecordingStore.getState();
+  const {
+    sessionState: session, micEnabled, systemAudioEnabled, elapsedMs, platform, nativeSystemAudioAvailable,
+    nativeSystemReceiveState, recordingLimitTracks,
+  } = useRecordingStore.getState();
   const { meeting, armed } = useMeetingStore.getState();
   const dictation = useDictationStore.getState().phase;
   const active = session.type === "recording" || session.type === "degraded";
@@ -36,6 +39,8 @@ function snapshot(notice?: Notice): FloatingState {
     elapsedMs: saved?.durationMs ?? (active || phase === "saving" ? Math.floor(elapsedMs) : 0),
     level: 0,
     canStart: phase === "idle" && dictation === "idle" && (micEnabled || systemAudioEnabled),
+    needsPicker: phase === "idle" && systemAudioEnabled && !nativeSystemAudioAvailable && platform !== "browser-preview",
+    warning: active && (session.type === "degraded" || nativeSystemReceiveState === "gap" || recordingLimitTracks.length > 0),
     noteCount: saved?.count ?? meeting?.notes.length ?? 0,
     mic: tracks ? tracks.includes("mic") : micEnabled,
     system: tracks ? tracks.includes("system") : systemAudioEnabled,
@@ -111,7 +116,10 @@ export function useFloatingRecorder(options: Options) {
         }
         show();
       } else if (next.platform !== prev.platform || next.micEnabled !== prev.micEnabled ||
-                 next.systemAudioEnabled !== prev.systemAudioEnabled) publish();
+                 next.systemAudioEnabled !== prev.systemAudioEnabled ||
+                 next.nativeSystemAudioAvailable !== prev.nativeSystemAudioAvailable ||
+                 next.nativeSystemReceiveState !== prev.nativeSystemReceiveState ||
+                 next.recordingLimitTracks !== prev.recordingLimitTracks) publish();
     });
     const unsubscribeMeeting = useMeetingStore.subscribe((next, prev) => {
       if (next.armed !== prev.armed) show();
@@ -128,9 +136,12 @@ export function useFloatingRecorder(options: Options) {
       }
     });
 
-    dispatch.current = (action) => {
+    dispatch.current = (requested) => {
       const { desktop, startRecording, stopRecording, onOpenMinutes } = current.current;
-      const { phase, canStart } = snapshot(notice);
+      const { phase, canStart, needsPicker } = snapshot(notice);
+      // getDisplayMedia needs a direct click in the owning WebView. A click
+      // relayed from a different window cannot transfer user activation.
+      const action = requested === "start" && canStart && needsPicker ? "expand" : requested;
       const meeting = useMeetingStore.getState();
       switch (action) {
         case "start":

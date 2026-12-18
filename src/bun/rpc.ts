@@ -78,8 +78,12 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       // Only the owner WebView receives text. The panel sends an action.
       copyDictationText: async ({ text }: { text: string }) => {
         if (typeof text !== "string" || !text.trim() || text.includes("\0")) return { success: false };
-        const write = Effect.runSyncExit(Effect.sync(() => Utils.clipboardWriteText(text)));
-        return { success: write._tag === "Success" };
+        const write = Effect.runSyncExit(Effect.sync(() => {
+          Utils.clipboardWriteText(text);
+          // The native writer returns void. Keep the readback local to this comparison.
+          return Utils.clipboardReadText() === text;
+        }));
+        return { success: write._tag === "Success" && write.value };
       },
       beginDictation: async () => {
         if (!desktopControls.getState().shortcutEnabled || performance.now() - shortcutAt > 2500) {

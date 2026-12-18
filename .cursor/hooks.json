@@ -20,6 +20,10 @@
         "matcher": "Write|StrReplace|Edit|Delete|EditNotebook"
       },
       {
+        "command": "bun .cursor/run-shared-hook.ts .claude/hooks/rule-authoring-guard.ts",
+        "matcher": "Write|StrReplace|Edit|Delete|EditNotebook"
+      },
+      {
         "command": "bun .cursor/run-shared-hook.ts .claude/hooks/track-edits.ts",
         "matcher": "Write|StrReplace|Edit|Delete|EditNotebook"
       },
@@ -30,10 +34,6 @@
       }
     ],
     "postToolUse": [
-      {
-        "command": "bun .cursor/run-shared-hook.ts .claude/hooks/post-bash-pr.ts",
-        "matcher": "Shell"
-      },
       {
         "command": "bun .cursor/run-shared-hook.ts .claude/hooks/post-bash-timing.ts",
         "matcher": "Shell"
@@ -51,12 +51,12 @@
         "matcher": "Write|StrReplace|Edit|Delete|EditNotebook"
       },
       {
-        "command": "bun .cursor/run-shared-hook.ts .claude/hooks/post-lint.ts",
+        "command": "bun .cursor/run-shared-hook.ts .claude/hooks/post-edit-guard.ts",
         "matcher": "Write|StrReplace|Edit|Delete|EditNotebook"
       },
       {
-        "command": "bun .cursor/run-shared-hook.ts .claude/hooks/post-mcp-pr.ts",
-        "matcher": "^MCP:(?:github_)?create_pull_request$"
+        "command": "bun .cursor/run-shared-hook.ts .claude/hooks/post-lint.ts",
+        "matcher": "Write|StrReplace|Edit|Delete|EditNotebook"
       }
     ],
     "stop": [

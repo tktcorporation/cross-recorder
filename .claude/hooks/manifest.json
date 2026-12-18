@@ -65,8 +65,8 @@
       }
     },
     {
-      "id": "track-edits-pre",
-      "script": ".claude/hooks/track-edits.ts",
+      "id": "rule-authoring-guard",
+      "script": ".claude/hooks/rule-authoring-guard.ts",
       "claude": {
         "event": "PreToolUse",
         "matcher": "Write|Edit"
@@ -81,19 +81,19 @@
       }
     },
     {
-      "id": "post-bash-pr",
-      "script": ".claude/hooks/post-bash-pr.ts",
+      "id": "track-edits-pre",
+      "script": ".claude/hooks/track-edits.ts",
       "claude": {
-        "event": "PostToolUse",
-        "matcher": "Bash"
+        "event": "PreToolUse",
+        "matcher": "Write|Edit"
       },
       "cursor": {
-        "event": "postToolUse",
-        "matcher": "Shell"
+        "event": "preToolUse",
+        "matcher": "Write|StrReplace|Edit|Delete|EditNotebook"
       },
       "codex": {
-        "event": "PostToolUse",
-        "matcher": "^(Bash|exec_command)$"
+        "event": "PreToolUse",
+        "matcher": "Edit|Write|apply_patch"
       }
     },
     {
@@ -148,6 +148,22 @@
       "id": "docs-lifecycle-guard",
       "script": ".claude/hooks/docs-lifecycle-guard.ts",
       "statusMessage": "Checking doc placement...",
+      "claude": {
+        "event": "PostToolUse",
+        "matcher": "Write|Edit"
+      },
+      "cursor": {
+        "event": "postToolUse",
+        "matcher": "Write|StrReplace|Edit|Delete|EditNotebook"
+      },
+      "codex": {
+        "event": "PostToolUse",
+        "matcher": "Edit|Write|apply_patch"
+      }
+    },
+    {
+      "id": "post-edit-guard",
+      "script": ".claude/hooks/post-edit-guard.ts",
       "claude": {
         "event": "PostToolUse",
         "matcher": "Write|Edit"
@@ -225,22 +241,6 @@
       },
       "codex": {
         "event": "PreToolUse",
-        "matcher": "^mcp__.+__(?:github_)?create_pull_request$"
-      }
-    },
-    {
-      "id": "post-mcp-pr",
-      "script": ".claude/hooks/post-mcp-pr.ts",
-      "claude": {
-        "event": "PostToolUse",
-        "matcher": "^mcp__.+__(?:github_)?create_pull_request$"
-      },
-      "cursor": {
-        "event": "postToolUse",
-        "matcher": "^MCP:(?:github_)?create_pull_request$"
-      },
-      "codex": {
-        "event": "PostToolUse",
         "matcher": "^mcp__.+__(?:github_)?create_pull_request$"
       }
     }

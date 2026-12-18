@@ -9,13 +9,16 @@ import {
   judgeExternalPush,
   markFeedbackReviewed,
   needsUserDecision,
+  reusesDeliberation,
 } from './pr-feedback-policy.ts';
+import { deliberationErrorText, readDeliberation } from './deliberation.ts';
 import { writeCloudPushGrant } from './cloud-push-grant.ts';
-import { isRecord } from './hook-utils.ts';
+import { isRecord, remoteIdentity } from './hook-utils.ts';
 import { nowMs, parseIsoUtcMs } from './iso-time.ts';
-import { remoteHeadSha } from './require-pr-self-review-mcp.ts';
-import { reviewTargetSha } from './review-count.ts';
+import { remoteHeadSha } from './pr-review-gate.ts';
+import { reviewRangeOf, reviewTargetSha } from './review-count.ts';
 import { MIN_NOTE_LENGTH, normalizeNote } from './review-policy.ts';
+import type { DeliberationRef } from './review-policy.ts';
 
 type CloudEvidence = {
   repository: string;
@@ -27,6 +30,8 @@ type CloudEvidence = {
   comments: unknown;
   reviews: unknown;
   consultationNote?: string;
+  /** consult で渡す見直しの記録のパス（rethink-before-asking）。 */
+  deliberation?: string;
 };
 
 const sha = (value: unknown): value is string =>
@@ -40,16 +45,15 @@ export function sameRepositoryText(actual: unknown, expected: string): boolean {
   return typeof actual === 'string' && actual.toLowerCase() === expected.toLowerCase();
 }
 
-/** Compare the effective Git remote, not a particular HTTPS/SSH serialization. */
+/**
+ * origin の URL が、観測した GitHub（github.com）の repository を指すか。書き方（scheme・ユーザー名・
+ * 既定ポート・`.git`・ssh.github.com）の違いは hook-utils.ts の remoteIdentity と同じ規則でそろえる。
+ * .codex/cloud-pr-feedback.cjs は TS を読み込めないので同じ規則を写して持ち、テストで一致を確かめる。
+ * 空白や改行を含む値は、複数の URL が連結された出力でありうるので一致とみなさない。
+ */
 export function matchesGitHubRemote(remote: string, repository: string): boolean {
-  const match =
-    /^(?:https:\/\/github\.com(?::443)?\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/?$/i.exec(
-      remote,
-    );
-  if (!match || match[0] !== remote) return false;
-  const path = match[1]!.toLowerCase();
-  const target = repository.toLowerCase();
-  return path === target || path === `${target}.git`;
+  if (/\s/u.test(remote)) return false;
+  return remoteIdentity(remote) === `github.com/${repository}`.toLowerCase();
 }
 
 function instantMilliseconds(value: string): number | null {
@@ -61,7 +65,8 @@ function parseEvidence(value: unknown): CloudEvidence | null {
   // 生データ 3 項目は値の検査を後段に任せるが、キー自体の欠落はここで弾く。
   if (!isRecord(value) || !('pr' in value && 'comments' in value && 'reviews' in value))
     return null;
-  const { repository, branch, prNumber, observedAt, viewerLogin, consultationNote } = value;
+  const { repository, branch, prNumber, observedAt, viewerLogin, consultationNote, deliberation } =
+    value;
   if (
     typeof repository !== 'string' ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
@@ -73,7 +78,8 @@ function parseEvidence(value: unknown): CloudEvidence | null {
     typeof observedAt !== 'string' ||
     typeof viewerLogin !== 'string' ||
     !viewerLogin ||
-    (consultationNote !== undefined && typeof consultationNote !== 'string')
+    (consultationNote !== undefined && typeof consultationNote !== 'string') ||
+    (deliberation !== undefined && typeof deliberation !== 'string')
   )
     return null;
   return {
@@ -86,6 +92,7 @@ function parseEvidence(value: unknown): CloudEvidence | null {
     comments: value.comments,
     reviews: value.reviews,
     ...(consultationNote === undefined ? {} : { consultationNote }),
+    ...(deliberation === undefined ? {} : { deliberation }),
   };
 }
 
@@ -193,6 +200,14 @@ export async function processCloudFeedback(
   const consultationNote = mode === 'consult' ? normalizeNote(evidence.consultationNote ?? '') : '';
   if (mode === 'consult' && consultationNote.length < MIN_NOTE_LENGTH)
     throw new Error('ユーザー判断の診断メモが不足しています');
+  let deliberation: DeliberationRef | null = null;
+  if (mode === 'consult') {
+    if (evidence.deliberation === undefined)
+      throw new Error('consult には見直しの記録（deliberation）が要ります');
+    const read = await readDeliberation(evidence.deliberation);
+    if (!read.ok) throw new Error(deliberationErrorText(read.errors));
+    deliberation = { outcome: read.record.outcome, digest: read.digest };
+  }
   const pr = asRecord(evidence.pr);
   const head = asRecord(pr.head);
   const base = asRecord(pr.base);
@@ -261,15 +276,23 @@ export async function processCloudFeedback(
     return { ...summary, verdict: 'observed' };
   }
   if (mode === 'consult') {
+    if (deliberation === null) throw new Error('consult には見直しの記録（deliberation）が要ります');
     if (
       observed.history.heads.length < EXTERNAL_REVIEW_LIMIT ||
       !needsUserDecision(observed.history)
     )
-      throw new Error('ユーザー判断が必要な回数と診断メモを確認してください');
+      throw new Error('方針の記録が必要な回数に達しているかを確認してください');
+    if (reusesDeliberation(observed.history, deliberation))
+      throw new Error('この見直しの記録は前回の相談で使っています');
     await Bun.write(
       observed.path,
       JSON.stringify(
-        acknowledgeFeedback(observed.history, consultationNote, observed.rounds.length),
+        acknowledgeFeedback(
+          observed.history,
+          consultationNote,
+          observed.rounds.length,
+          deliberation,
+        ),
       ),
     );
     return { ...summary, verdict: 'consulted' };
@@ -282,11 +305,16 @@ export async function processCloudFeedback(
         .quiet()
         .nothrow()
     ).exitCode === 0;
+  const reviewable = await reviewRangeOf(
+    observed.rounds.map((round) => round.sha),
+    input,
+  );
   const verdict = judgeExternalPush(
     observed.history,
     observed.rounds,
     currentHead,
     reviewedHeadPublished,
+    reviewable,
   );
   if (verdict !== 'allow') throw new Error(`外部レビューの push ゲート: ${verdict}`);
   if (observed.history.reviewedCommentCount < comments.length)

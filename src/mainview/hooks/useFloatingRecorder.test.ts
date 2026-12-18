@@ -205,6 +205,15 @@ describe("floating recorder", () => {
     expect(latest()?.phase).toBe("idle");
   });
 
+  it("publishes active recording controls when platform detection fails", () => {
+    recorder().setPlatform("");
+    const { onAction } = useFloatingRecorder(options);
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    expect(fixture.send).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "recording" }));
+    onAction("stop");
+    expect(options.stopRecording).toHaveBeenCalledOnce();
+  });
+
   it("keeps preview local, ignores expand while pending, and dismisses transient failures", () => {
     recorder().setPlatform("browser-preview");
     const { onAction } = useFloatingRecorder(options);

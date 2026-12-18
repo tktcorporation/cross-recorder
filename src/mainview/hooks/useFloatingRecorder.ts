@@ -92,7 +92,7 @@ export function useFloatingRecorder(options: Options) {
         interval = undefined;
       }
       setState(next);
-      if (recorder.platform && recorder.platform !== "browser-preview") rpc.send.floatingState(next);
+      if (recorder.platform !== "browser-preview") rpc.send.floatingState(next);
     }
 
     function show(next?: Notice) {

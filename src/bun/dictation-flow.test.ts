@@ -11,6 +11,7 @@ const fixture = await vi.hoisted(async () => {
     home: fs.mkdtempSync(path.join(os.tmpdir(), "dictation-flow-")),
     insert: vi.fn(async (_text: string) => "inserted"),
     result: vi.fn(),
+    library: vi.fn(),
   };
 });
 
@@ -18,7 +19,7 @@ vi.mock("node:os", () => ({ homedir: () => fixture.home }));
 vi.mock("electrobun/bun", () => ({
   BrowserView: {
     defineRPC: (options: object) => ({
-      ...options, send: { toggleRecording: vi.fn(), dictationResult: fixture.result },
+      ...options, send: { toggleRecording: vi.fn(), dictationResult: fixture.result, transcriptionStatus: fixture.library },
     }),
   },
 }));
@@ -70,6 +71,9 @@ it("binds one global shortcut to one saved mic clip and inserts the cleaned tran
   await request.finishDictation(finish);
   await expect(request.finishDictation(finish)).rejects.toThrow("current dictation");
   await vi.waitFor(() => expect(fixture.result).toHaveBeenCalledOnce());
+  expect(fixture.library).toHaveBeenCalledExactlyOnceWith({
+    recordingId: sessionId, result: { status: "done", trackKind: "mic", text: "えっと、明日 は 東京 に 行く 。" },
+  });
   expect(fixture.insert).toHaveBeenCalledExactlyOnceWith("明日は東京に行く。");
   expect(fixture.result).toHaveBeenCalledWith({
     ...finish, status: "inserted", text: "明日は東京に行く。", raw: "えっと、明日 は 東京 に 行く 。",

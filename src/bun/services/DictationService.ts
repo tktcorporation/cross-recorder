@@ -145,9 +145,14 @@ export class DictationService {
     this.closeTarget(session);
   }
 
-  finish(token: string, recordingId: string, notify: (update: DictationResult) => void): void {
+  finish(
+    token: string,
+    recordingId: string,
+    notify: (update: DictationResult) => void,
+    notifyLibrary?: (update: TranscriptionResult) => void,
+  ): boolean {
     const session = this.current;
-    if (!session || session.token !== token || session.phase !== "recording") return;
+    if (!session || session.token !== token || session.phase !== "recording") return false;
     session.phase = "transcribing";
 
     const complete = (result: Omit<DictationResult, "token" | "recordingId">) => {
@@ -160,9 +165,17 @@ export class DictationService {
     session.timer = setTimeout(() => complete({
       status: "error", text: "", reason: "timeout",
     }), TARGET_LIFETIME_MS);
+    let settled = false;
     const onTranscription = (update: TranscriptionResult) => {
+      if (settled || (update.status !== "done" && update.status !== "error")) return;
+      settled = true;
+      // The recording outlives the insertion target. Publish its raw transcript
+      // even when an earlier cancellation or timeout revoked automatic input.
+      if (notifyLibrary) {
+        const delivery = Effect.runSyncExit(Effect.sync(() => notifyLibrary(update)));
+        if (delivery._tag === "Failure") console.error("[Dictation] Library delivery failed", delivery.cause);
+      }
       if (this.current !== session || session.phase !== "transcribing") return;
-      if (update.status === "transcribing") return;
       clearTimeout(session.expiry);
       if (update.status !== "done" || !update.text?.trim()) {
         complete({ status: "error", text: "", reason: update.error ?? "empty" });
@@ -189,9 +202,12 @@ export class DictationService {
       this.transcribe(recordingId, "mic", onTranscription, { allowNativeFallback: false }),
     ));
     if (started._tag === "Failure") {
-      clearTimeout(session.expiry);
-      complete({ status: "error", text: "", reason: "failed" });
+      onTranscription({ status: "error", trackKind: "mic", error: "Could not start transcription." });
+    } else {
+      // A competing job can reject this request synchronously.
+      onTranscription(started.value);
     }
+    return true;
   }
 }
 

@@ -80,8 +80,12 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           throw new Error("This recording does not belong to the current dictation.");
         }
         pending = undefined;
-        dictation.finish(token, recordingId, (result) => rpc.send.dictationResult(result));
-        return { success: true };
+        const success = dictation.finish(
+          token, recordingId,
+          (result) => rpc.send.dictationResult(result),
+          (result) => rpc.send.transcriptionStatus({ recordingId, result }),
+        );
+        return { success };
       },
       discardDictation: async ({ token }: { token: string }) => {
         if (pending?.token === token) pending = undefined;

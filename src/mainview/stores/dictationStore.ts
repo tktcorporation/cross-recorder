@@ -93,17 +93,28 @@ export const useDictationStore = create<DictationState>((set, get) => {
       void owner.target.then(async (token) => {
         if (job !== owner) return;
         owner.pending = { token: token ?? "", recordingId };
-        const accepted = token && await owner.request.finishDictation({ token, recordingId })
-          .then(({ success }) => success, (cause) => {
-            console.error("Could not finish dictation", cause);
-            return false;
+        // The library owns recognition. Only mark it pending once we submit
+        // the request, and let transcription-status settle it independently.
+        let accepted = false;
+        const reason = "Could not start dictation. Your recording is in the library.";
+        if (token) {
+          await useRecordingStore.getState().transcribe(recordingId, "mic", async () => {
+            accepted = await owner.request.finishDictation({ token, recordingId })
+              .then(({ success }) => success, (cause) => {
+                console.error("Could not finish dictation", cause);
+                return false;
+              });
+            return accepted
+              ? { status: "transcribing", trackKind: "mic" }
+              : { status: "error", trackKind: "mic", error: reason };
           });
+        }
         // A result may arrive before the acknowledgement.
         if (!accepted && job === owner) {
           discard(owner);
           get().receive({
             token: token ?? "", recordingId, status: "error", text: "",
-            reason: "Could not start dictation. Your recording is in the library.",
+            reason,
           });
         }
       });
@@ -112,10 +123,6 @@ export const useDictationStore = create<DictationState>((set, get) => {
       if (!job?.pending || job.pending.token !== result.token ||
           job.pending.recordingId !== result.recordingId) return;
       job = undefined;
-      const text = result.raw ?? (result.status === "error" ? undefined : result.text);
-      useRecordingStore.getState().finishTranscription(result.recordingId, text === undefined
-        ? { status: "error", trackKind: "mic", error: result.reason }
-        : { status: "done", trackKind: "mic", text });
       set({ phase: "idle", result });
     },
     cancel() {
@@ -123,11 +130,6 @@ export const useDictationStore = create<DictationState>((set, get) => {
       if (!owner) return;
       job = undefined;
       discard(owner);
-      if (owner.pending) {
-        useRecordingStore.getState().finishTranscription(owner.pending.recordingId, {
-          status: "error", trackKind: "mic", error: "Dictation cancelled.",
-        });
-      }
       set({ phase: "idle", result: null });
     },
     dismiss() { set({ result: null }); },

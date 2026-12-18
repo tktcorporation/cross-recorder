@@ -267,11 +267,9 @@ export function useRecording() {
         if (meeting) finalization.current.meeting = meeting;
         const metadata = await managerRef.current.stop();
         const dictation = useDictationStore.getState();
+        addRecording(metadata);
         if (sessionRef.current === session && dictation.phase === "recording" && manualDictationStop.current) {
-          addRecording({ ...metadata, transcription: { status: "transcribing", trackKind: "mic" } });
           dictation.finish(metadata.id);
-        } else {
-          addRecording(metadata);
         }
       }
       session.dispatch({ type: "FINALIZED" });

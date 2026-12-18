@@ -14,11 +14,12 @@ function setup(status = "inserted") {
   const notify = vi.fn();
   const { token } = service.begin();
   expect(open).toHaveBeenCalledOnce();
-  service.finish(token, "clip", notify);
+  const library = vi.fn();
+  service.finish(token, "clip", notify, library);
   function done(text: string) {
     callbacks[0]?.({ status: "done", trackKind: "mic", text });
   }
-  return { service, target, token, notify, done, callbacks };
+  return { service, target, token, notify, done, callbacks, library };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -37,11 +38,12 @@ it("sends cleaned text only once and keeps the raw transcript", async () => {
 });
 
 it.each(["discard", "replace", "dispose"])("ignores late replies after %s", (action) => {
-  const { service, target, token, notify, done } = setup();
+  const { service, target, token, notify, done, library } = setup();
   if (action === "replace") service.begin();
   else if (action === "discard") service.discard(token);
   else service.dispose();
   done("stale");
+  expect(library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "stale" });
   expect(target.cancel).toHaveBeenCalledOnce();
   expect(target.insert).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
@@ -65,9 +67,11 @@ it.each(["focus-changed", "permission", "unsupported", "failed"])("offers manual
 
 it("times out a stalled transcription and ignores its late result", () => {
   vi.useFakeTimers();
-  const { target, notify, done } = setup();
+  const { target, notify, done, library } = setup();
   vi.advanceTimersByTime(120_001);
+  expect(library).not.toHaveBeenCalled();
   done("late");
+  expect(library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "late" });
   expect(target.insert).not.toHaveBeenCalled();
   expect(target.cancel).toHaveBeenCalledOnce();
   expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "error", reason: "timeout" }));

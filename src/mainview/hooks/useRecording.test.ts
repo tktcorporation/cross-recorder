@@ -101,7 +101,7 @@ describe("useRecording lifecycle", () => {
     fixtures.manager.stop.mockImplementation(({ finalizeRecording }) =>
       finalizeRecording({ sessionId: fixtures.sessionId }));
     fixtures.request.finalizeRecording.mockImplementation(async ({ meeting }) => ({
-      id: "saved-s1", tracks: [], meeting,
+      id: "saved-s1", tracks: [{ trackKind: "mic" }], meeting,
     }));
     fixtures.manager.cancel.mockResolvedValue(undefined);
   });
@@ -274,6 +274,9 @@ describe("useRecording lifecycle", () => {
       receive?.({ ...result, token: "stale" });
       receive?.({ ...result, recordingId: "another" });
       expect(useDictationStore.getState().phase).toBe("transcribing");
+      useRecordingStore.getState().finishTranscription("saved-s1", {
+        status: "done", trackKind: "mic", text: result.raw,
+      });
       receive?.(result);
       expect(useDictationStore.getState()).toMatchObject({ phase: "idle", result });
       expect(useRecordingStore.getState().recordings[0]?.transcripts).toEqual({ mic: "um hello" });
@@ -350,7 +353,7 @@ describe("useRecording lifecycle", () => {
       expect(useDictationStore.getState().phase).toBe("idle");
     });
 
-    it("ignores results delivered after a user cancels a pending transcription", async () => {
+    it("cancels insertion but keeps the saved transcription when recognition completes later", async () => {
       const actions = dictate();
       await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
       actions.stopRecording();
@@ -359,7 +362,30 @@ describe("useRecording lifecycle", () => {
       fixtures.handlers.get("dictation-result")?.(result);
       await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledOnce());
       expect(useDictationStore.getState()).toMatchObject({ phase: "idle", result: null });
-      expect(useRecordingStore.getState().recordings[0]?.transcription?.status).toBe("error");
+      expect(useRecordingStore.getState().recordings[0]?.transcription?.status).toBe("transcribing");
+      useRecordingStore.getState().finishTranscription("saved-s1", {
+        status: "done", trackKind: "mic", text: "saved",
+      });
+      expect(useRecordingStore.getState().recordings[0]?.transcripts).toEqual({ mic: "saved" });
+    });
+
+    it("preserves a completed transcript when cancellation precedes the finish acknowledgement", async () => {
+      let acknowledge!: (reply: { success: boolean }) => void;
+      fixtures.request.finishDictation.mockImplementationOnce(() =>
+        new Promise((resolve) => { acknowledge = resolve; }));
+      const actions = dictate();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      actions.stopRecording();
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+      useRecordingStore.getState().finishTranscription("saved-s1", {
+        status: "done", trackKind: "mic", text: "completed",
+      });
+      useDictationStore.getState().cancel();
+      acknowledge({ success: true });
+      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledOnce());
+      expect(useRecordingStore.getState().recordings[0]?.transcription).toMatchObject({
+        status: "done", text: "completed",
+      });
     });
   });
 

@@ -150,7 +150,9 @@ const rpcMock = {
   request: new Proxy(requests, {
     get: (target, key) => Reflect.get(target, key) ?? fallback,
   }),
-  send: new Proxy({}, { get: () => fallback }),
+  send: new Proxy({ quitApp: () => {} }, {
+    get: (target, key) => Reflect.get(target, key) ?? fallback,
+  }),
 };
 
 export class Electroview {

@@ -43,7 +43,7 @@ const recording: FloatingState = {
 };
 
 function setup() {
-  const owner = { show: vi.fn(), hide: vi.fn(), isMinimized: vi.fn(() => false), unminimize: vi.fn() };
+  const owner = { show: vi.fn(), showInactive: vi.fn(), hide: vi.fn(), minimize: vi.fn(), isMinimized: vi.fn(() => false), unminimize: vi.fn() };
   const dispatch = vi.fn();
   const floating = new FloatingWindow(owner, dispatch);
   const handlers = native.configure.mock.calls[0]?.[0];
@@ -178,5 +178,88 @@ it("ignores outdated clicks before even restoring focus to the owner", () => {
   expect(dispatch).not.toHaveBeenCalled();
   action("stop", 2);
   expect(dispatch).toHaveBeenCalledWith("stop", 2);
+  floating.dispose();
+});
+
+it("restores a suppressed live overlay on close, then expands the same hidden owner", () => {
+  const { floating, owner, ready, action, dispatch } = setup();
+  ready();
+  floating.publish(recording);
+  action("expand");
+  floating.background(true);
+  expect(native.panel.showInactive).toHaveBeenCalledTimes(2);
+  expect(owner.hide).toHaveBeenCalledOnce();
+  action("expand");
+  expect(owner.show).toHaveBeenCalledTimes(2);
+  expect(dispatch).toHaveBeenCalledTimes(2);
+  floating.dispose();
+});
+
+it.each(["transcribing", "saving"] as const)("keeps the resident owner hidden when a shortcut is ignored during %s", (phase) => {
+  const { floating, owner, ready } = setup();
+  ready();
+  floating.background(true);
+  floating.publish({ ...recording, phase });
+  floating.watchShortcut();
+  vi.advanceTimersByTime(5000);
+  expect(owner.showInactive).not.toHaveBeenCalled();
+  expect(owner.show).not.toHaveBeenCalled();
+  floating.dispose();
+});
+
+it.each(["no response", "starting"])("reveals a resident owner without focus after %s", (scenario) => {
+  const { floating, owner, ready, dispatch } = setup();
+  ready();
+  floating.background(true);
+  floating.watchShortcut();
+  vi.advanceTimersByTime(3500);
+  if (scenario === "starting") floating.publish({ ...recording, phase: "starting" });
+  floating.watchShortcut();
+  vi.advanceTimersByTime(1500);
+  expect(owner.showInactive).toHaveBeenCalledOnce();
+  expect(owner.show).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+  floating.dispose();
+});
+
+it("keeps the owner hidden after a successful shortcut and cancels the watchdog on quit", () => {
+  const { floating, owner, ready } = setup();
+  ready();
+  floating.background(true);
+  floating.watchShortcut();
+  floating.publish({ ...recording, phase: "starting" });
+  floating.publish(recording);
+  vi.advanceTimersByTime(6000);
+  expect(native.panel.showInactive).toHaveBeenCalledOnce();
+  floating.watchShortcut();
+  floating.dispose();
+  vi.advanceTimersByTime(6000);
+  expect(owner.showInactive).not.toHaveBeenCalled();
+  expect(owner.show).not.toHaveBeenCalled();
+});
+
+it.each(["no-input", "share-required"] as const)("unsuppresses %s and supports restoring the taskbar fallback", (audioIssue) => {
+  const { floating, owner, ready, action, dispatch } = setup();
+  ready();
+  floating.publish(recording);
+  action("expand");
+  floating.publish({ ...recording, phase: "error", audioIssue });
+  expect(native.panel.showInactive).toHaveBeenCalledTimes(2);
+  floating.background(false);
+  expect(owner.minimize).toHaveBeenCalledOnce();
+  owner.isMinimized.mockReturnValue(true);
+  floating.reopen();
+  expect(owner.unminimize).toHaveBeenCalledOnce();
+  expect(dispatch).toHaveBeenLastCalledWith("expand");
+  floating.dispose();
+});
+
+it("can enter compact mode after a taskbar restore without an OS reopen callback", () => {
+  const { floating, owner, ready } = setup();
+  ready();
+  floating.background(false);
+  floating.setPinned(true);
+  expect(native.panel.showInactive).toHaveBeenCalledBefore(owner.hide);
+  expect(owner.hide).toHaveBeenCalledOnce();
   floating.dispose();
 });

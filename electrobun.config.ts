@@ -26,6 +26,8 @@ export default {
       entrypoint: "src/bun/index.ts",
     },
     copy: {
+      "src/bun/services/tray.png": "views/tray.png",
+      "src/bun/services/tray.ico": "views/tray.ico",
       "dist/index.html": "views/mainview/index.html",
       "dist/floating.html": "views/mainview/floating.html",
       "dist/assets": "views/mainview/assets",

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import {
   useRecordingStore,
+  NO_SOURCES_ERROR,
+  PICKER_REQUIRED_ERROR,
   selectRecordingState,
 } from "../stores/recordingStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
@@ -13,6 +15,13 @@ import type { SessionState } from "@audio/types.js";
 import type { MeetingNotes, RecordingTrackLimit, TrackKind } from "@shared/types.js";
 
 const shortcutGuardMs = 650;
+
+// The picker must open in the focused owner while its user gesture is valid.
+function needsPickerGesture() {
+  const { nativeSystemAudioAvailable, platform } = useRecordingStore.getState();
+  return !nativeSystemAudioAvailable && platform !== "browser-preview" &&
+    (typeof document === "undefined" || !document.hasFocus() || !navigator.userActivation?.isActive);
+}
 
 type NativeNotification =
   | { type: "error"; sessionId: string; reason: string }
@@ -33,9 +42,6 @@ export function useRecording() {
 
   const sessionState = useRecordingStore((s) => s.sessionState);
   const setSessionState = useRecordingStore((s) => s.setSessionState);
-  const selectedMicId = useRecordingStore((s) => s.selectedMicId);
-  const micEnabled = useRecordingStore((s) => s.micEnabled);
-  const systemAudioEnabled = useRecordingStore((s) => s.systemAudioEnabled);
   const updateStatus = useRecordingStore((s) => s.updateStatus);
   const setCurrentSessionId = useRecordingStore((s) => s.setCurrentSessionId);
   const addRecording = useRecordingStore((s) => s.addRecording);
@@ -45,6 +51,7 @@ export function useRecording() {
   const addRecordingLimitTrack = useRecordingStore((s) => s.addRecordingLimitTrack);
   const clearRecordingLimits = useRecordingStore((s) => s.clearRecordingLimits);
   const platformReady = useRef<Promise<void> | null>(null);
+  const shortcutStart = useRef(false);
   const setNativeSystemAudioAvailable = useRecordingStore(
     (s) => s.setNativeSystemAudioAvailable,
   );
@@ -155,6 +162,13 @@ export function useRecording() {
         return;
       }
 
+      // The shortcut can arrive before the initial platform query resolves.
+      // Never try a display picker from a hidden owner or consume a stale click.
+      if (shortcutStart.current && requestedTracks.includes("system") && needsPickerGesture()) {
+        session.dispatch({ type: "ERROR", reason: PICKER_REQUIRED_ERROR });
+        return;
+      }
+
       if (!targetReady) {
         session.dispatch({ type: "ERROR", reason: "Could not prepare dictation. Try the shortcut again." });
         return;
@@ -212,7 +226,8 @@ export function useRecording() {
         signal: controller.signal,
         micEnabled: requestedTracks.includes("mic"),
         systemAudioEnabled: requestedTracks.includes("system"),
-        micDeviceId: selectedMicId ?? undefined,
+        micDeviceId: requestedTracks.includes("mic")
+          ? useRecordingStore.getState().selectedMicId ?? undefined : undefined,
         nativeSystemAudio: useNative,
       });
       acquired = true;
@@ -439,17 +454,28 @@ export function useRecording() {
     useDictationStore.getState().receive(result);
   }, []);
 
-  const startRecording = useCallback(() => {
+  const startWithSources = useCallback((viaShortcut: boolean) => {
     if (useDictationStore.getState().phase !== "idle") return;
     const state = sessionRef.current?.getState();
     if (state?.type !== "idle" && state?.type !== "error") return;
+    const { micEnabled, systemAudioEnabled, platform } = useRecordingStore.getState();
     const tracks: TrackKind[] = [];
     if (micEnabled) tracks.push("mic");
     if (systemAudioEnabled) tracks.push("system");
-    if (tracks.length === 0) return;
     setRecordingError(null);
+    if (tracks.length === 0) {
+      setRecordingError(NO_SOURCES_ERROR);
+      return;
+    }
+    if (viaShortcut && systemAudioEnabled && platform && needsPickerGesture()) {
+      setRecordingError(PICKER_REQUIRED_ERROR);
+      return;
+    }
+    shortcutStart.current = viaShortcut;
     sessionRef.current?.dispatch({ type: "START", requestedTracks: tracks });
-  }, [micEnabled, systemAudioEnabled, setRecordingError]);
+  }, [setRecordingError]);
+
+  const startRecording = useCallback(() => startWithSources(false), [startWithSources]);
 
   const stopRecording = useCallback(() => {
     const session = sessionRef.current;
@@ -489,7 +515,7 @@ export function useRecording() {
           setRecordingError(null);
           sessionRef.current?.dispatch({ type: "START", requestedTracks: ["mic"] });
         } else {
-          startRecording();
+          startWithSources(true);
         }
         break;
       }
@@ -500,7 +526,7 @@ export function useRecording() {
         break;
       // The session owns its cleanup until cancellation or saving finishes.
     }
-  }, [request, startRecording, stopRecording, setRecordingError]);
+  }, [request, startWithSources, stopRecording, setRecordingError]);
 
   const recordingState = selectRecordingState(sessionState);
 

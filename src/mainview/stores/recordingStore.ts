@@ -8,13 +8,16 @@ import type {
   TranscriptionResult,
 } from "@shared/types.js";
 import type { SessionState } from "../audio/types.js";
+import {
+  loadAudioPreferences, MIC_UNAVAILABLE_ERROR, reconcileSelectedMic, saveAudioPreferences, type AudioPreferences,
+} from "../lib/audioPreferences.js";
 
-type RecordingStore = {
+export const NO_SOURCES_ERROR = "Turn on Microphone or System audio to start recording.";
+export const PICKER_REQUIRED_ERROR = "Start from the recorder to choose which system audio to share.";
+
+type RecordingStore = AudioPreferences & {
   // State
   sessionState: SessionState;
-  selectedMicId: string | null;
-  micEnabled: boolean;
-  systemAudioEnabled: boolean;
   devices: AudioDevice[];
   recordings: RecordingMetadata[];
   elapsedMs: number;
@@ -62,9 +65,7 @@ type RecordingStore = {
 
 const initialState = {
   sessionState: { type: "idle" } as SessionState,
-  selectedMicId: null,
-  micEnabled: true,
-  systemAudioEnabled: false,
+  ...loadAudioPreferences(),
   devices: [],
   recordings: [],
   elapsedMs: 0,
@@ -101,10 +102,26 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   ...initialState,
 
   setSessionState: (state) => set({ sessionState: state }),
-  setSelectedMicId: (id) => set({ selectedMicId: id }),
-  setMicEnabled: (enabled) => set({ micEnabled: enabled }),
-  setSystemAudioEnabled: (enabled) => set({ systemAudioEnabled: enabled }),
-  setDevices: (devices) => set({ devices }),
+  setSelectedMicId: (id) => set((state) => ({
+    ...reconcileSelectedMic(state.devices, id, state.devices.find((d) => d.deviceId === id)?.label ?? null),
+    recordingError: state.recordingError === MIC_UNAVAILABLE_ERROR ? null : state.recordingError,
+  })),
+  setMicEnabled: (enabled) => set((s) => ({
+    micEnabled: enabled,
+    recordingError: enabled && s.recordingError === NO_SOURCES_ERROR ? null : s.recordingError,
+  })),
+  setSystemAudioEnabled: (enabled) => set((s) => ({
+    systemAudioEnabled: enabled,
+    recordingError: s.recordingError === NO_SOURCES_ERROR || s.recordingError === PICKER_REQUIRED_ERROR
+      ? null : s.recordingError,
+  })),
+  setDevices: (list) => set((state) => {
+    const devices = list.filter((d) => d.kind === "audioinput" && d.deviceId);
+    const mic = reconcileSelectedMic(devices, state.selectedMicId, state.selectedMicLabel);
+    const recovered = state.recordingError === MIC_UNAVAILABLE_ERROR &&
+      devices.some((d) => d.deviceId === mic.selectedMicId);
+    return { devices, ...mic, recordingError: recovered ? null : state.recordingError };
+  }),
   setRecordings: (recordings) => set({ recordings }),
   addRecording: (recording) =>
     set((s) => ({ recordings: [recording, ...s.recordings] })),
@@ -167,3 +184,12 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   setPlatform: (platform) => set({ platform }),
   reset: () => set(initialState),
 }));
+
+useRecordingStore.subscribe((state, previous) => {
+  if (state.selectedMicId !== previous.selectedMicId ||
+      state.selectedMicLabel !== previous.selectedMicLabel ||
+      state.micEnabled !== previous.micEnabled ||
+      state.systemAudioEnabled !== previous.systemAudioEnabled) {
+    saveAudioPreferences(state);
+  }
+});

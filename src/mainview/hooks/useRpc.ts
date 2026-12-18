@@ -1,10 +1,18 @@
 import type { PermissionKind } from "@shared/permissions.js";
 import { useMemo } from "react";
 import { rpc } from "../rpc.js";
+import { useRecordingStore } from "../stores/recordingStore.js";
 
 export function useRpc() {
   const request = useMemo(
     () => ({
+      quitApp: async () => {
+        const { platform, sessionState } = useRecordingStore.getState();
+        if (!platform || platform === "browser-preview" ||
+            (sessionState.type !== "idle" && sessionState.type !== "error")) return { success: false };
+        await rpc.send.quitApp({});
+        return { success: true };
+      },
       openPermissionSettings: (kind: PermissionKind) => rpc.request.openPermissionSettings({ kind }),
       beginDictation: (params: Record<string, never>) => rpc.request.beginDictation(params),
       finishDictation: (params: Parameters<typeof rpc.request.finishDictation>[0]) => rpc.request.finishDictation(params),

@@ -27,6 +27,22 @@ describe("MicrophoneCapture", () => {
     );
   });
 
+  it("does not retry with the default when the saved mic is unavailable", async () => {
+    const getUserMedia = vi.fn().mockRejectedValue(new DOMException("No match", "OverconstrainedError"));
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    await expect(capture.start("saved")).rejects.toThrow("Reconnect");
+    expect(getUserMedia).toHaveBeenCalledOnce();
+  });
+
+  it("rejects and releases a different device if a webview ignores the exact constraint", async () => {
+    const track = { ...createMockTrack(), getSettings: () => ({ deviceId: "different" }) };
+    const getUserMedia = vi.fn().mockResolvedValue(createMockStream([track]));
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    await expect(capture.start("saved")).rejects.toThrow("choose another microphone");
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(track.addEventListener).not.toHaveBeenCalled();
+  });
+
   it("attaches an ended listener to the audio track on start", async () => {
     const track = createMockTrack();
     const mockStream = createMockStream([track]);
@@ -55,7 +71,8 @@ describe("MicrophoneCapture", () => {
 
     // Simulate the browser firing the 'ended' event on the mic track
     // (e.g. the device was unplugged, or the OS revoked permission).
-    const [, handler] = track.addEventListener.mock.calls[0]!;
+    const handler = track.addEventListener.mock.calls[0]?.[1];
+    if (!handler) throw new Error("Missing track handler");
     handler();
 
     expect(onEnded).toHaveBeenCalledOnce();
@@ -101,7 +118,8 @@ describe("MicrophoneCapture", () => {
     const onEnded = vi.fn();
     capture.onTrackEnded(onEnded);
     await capture.start();
-    const [, handler] = track.addEventListener.mock.calls[0]!;
+    const handler = track.addEventListener.mock.calls[0]?.[1];
+    if (!handler) throw new Error("Missing track handler");
     capture.stop();
 
     handler();

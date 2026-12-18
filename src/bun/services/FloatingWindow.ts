@@ -2,7 +2,7 @@ import { BrowserView, BrowserWindow, Screen } from "electrobun/main";
 import { Effect } from "effect";
 import type { FloatingAction, FloatingRPC, FloatingState } from "../../shared/floating.js";
 
-type Owner = Pick<BrowserWindow, "hide" | "show" | "isMinimized" | "unminimize">;
+type Owner = Pick<BrowserWindow, "hide" | "show" | "showInactive" | "minimize" | "isMinimized" | "unminimize">;
 type Panel = {
   window: BrowserWindow;
   ready: boolean;
@@ -29,6 +29,7 @@ export class FloatingWindow {
   private panel?: Panel;
   private mode: "auto" | "pinned" | "suppressed" | "disposed" = "auto";
   private ownerHidden = false;
+  private shortcutTimer?: ReturnType<typeof setTimeout>;
   private state: FloatingState = {
     revision: 0, phase: "idle", mode: "recorder", elapsedMs: 0, level: 0,
     canStart: false, noteCount: 0, mic: false, system: false,
@@ -103,12 +104,42 @@ export class FloatingWindow {
     if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true);
   }
 
+  // If the hidden WebView is suspended or waiting on a permission prompt,
+  // reveal its controls once. Never retry a shortcut or grab keyboard focus.
+  watchShortcut() {
+    if (!this.ownerHidden || this.mode === "disposed" || this.pinned || this.shortcutTimer) return;
+    // These phases ignore toggle requests, so no renderer response is due.
+    if (this.state.phase === "transcribing" || this.state.phase === "saving") return;
+    this.shortcutTimer = setTimeout(() => {
+      this.shortcutTimer = undefined;
+      if (this.ownerHidden && !this.pinned && this.mode !== "disposed") {
+        this.run(() => this.revealInactive());
+      }
+    }, 5000);
+  }
+
+  private clearShortcutTimer() {
+    clearTimeout(this.shortcutTimer);
+    this.shortcutTimer = undefined;
+  }
+
+  private revealInactive() {
+    this.owner.showInactive();
+    this.ownerHidden = false;
+  }
+
   publish(state: FloatingState) {
     if (this.mode === "disposed") return;
     // Starting again can replace a saved/error notice before its idle timeout.
     const newCapture = (state.phase === "starting" || state.phase === "recording") &&
       this.state.phase !== "starting" && this.state.phase !== "recording";
-    if (this.mode === "suppressed" && (state.phase === "idle" || newCapture)) this.mode = "auto";
+    const changed = state.revision !== this.state.revision || state.phase !== this.state.phase;
+    if (this.mode === "suppressed" && (state.phase === "idle" || (state.phase === "error" && changed) || newCapture)) {
+      this.mode = "auto";
+    }
+    if (state.phase !== "starting" && state.phase !== "idle" && (state.phase === "recording" || changed)) {
+      this.clearShortcutTimer();
+    }
     this.state = state;
     if (!this.pinned && (this.mode === "suppressed" || state.phase === "idle") && !this.panel?.visible) return;
     this.run(() => {
@@ -122,10 +153,38 @@ export class FloatingWindow {
     if (this.mode === "disposed" || this.pinned === enabled) return;
     this.run(() => {
       if (!enabled) return this.expand();
+      // A user can restore a minimized owner via the taskbar without
+      // triggering an application reopen event. Pinning from its controls
+      // must still wait for a visible panel and then hide the owner.
+      this.clearShortcutTimer();
+      this.ownerHidden = false;
       this.mode = "pinned";
       if (!this.panel) this.create();
       if (this.panel?.ready) this.panel.send(this.state);
       this.syncVisibility();
+    });
+  }
+
+  // Closing the main window also re-enables the bar if it was suppressed by
+  // expanding this same capture. Keep visibility changes non-activating.
+  background(hide: boolean) {
+    if (this.mode === "disposed" || this.pinned) return;
+    this.run(() => {
+      this.mode = "auto";
+      if (!this.panel && this.state.phase !== "idle") this.create();
+      this.syncVisibility();
+      if (hide) this.owner.hide();
+      else this.owner.minimize();
+      this.ownerHidden = true;
+      if (this.state.phase === "starting") this.watchShortcut();
+    });
+  }
+
+  reopen() {
+    if (this.mode === "disposed") return;
+    this.run(() => {
+      this.expand();
+      this.dispatch("expand");
     });
   }
 
@@ -148,6 +207,7 @@ export class FloatingWindow {
   }
 
   private expand() {
+    this.clearShortcutTimer();
     this.mode = this.state.phase === "idle" ? "auto" : "suppressed";
     if (this.owner.isMinimized()) this.owner.unminimize();
     this.owner.show();
@@ -162,12 +222,14 @@ export class FloatingWindow {
 
   private recover(cause?: unknown) {
     if (cause) console.error("[FloatingWindow] Controls unavailable", cause);
+    const resident = this.ownerHidden && !this.pinned;
     const restore = this.ownerHidden || this.pinned || !cause;
     this.detach();
     if (this.mode === "disposed") return;
     this.mode = "suppressed";
     if (!restore) return;
     const result = Effect.runSyncExit(Effect.sync(() => {
+      if (resident) return this.revealInactive();
       this.expand();
       this.dispatch("expand");
     }));
@@ -184,6 +246,7 @@ export class FloatingWindow {
   }
 
   dispose() {
+    this.clearShortcutTimer();
     this.mode = "disposed";
     this.detach();
   }

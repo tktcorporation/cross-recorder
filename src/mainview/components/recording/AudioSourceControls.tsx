@@ -36,17 +36,22 @@ export function AudioSourceControls({
   const setMic = useRecordingStore((s) => s.setMicEnabled);
   const setSystem = useRecordingStore((s) => s.setSystemAudioEnabled);
   const { devices, selectedMicId, setSelectedMicId } = useAudioDevices();
+  const savedLabel = useRecordingStore((s) => s.selectedMicLabel);
   const selected = devices.find((device) => device.deviceId === selectedMicId);
-  const deviceName = selected?.label || "Microphone";
+  const missing = selectedMicId && !selected;
+  const defaultName = devices.find((device) => device.isDefault)?.label || "Default microphone";
+  const deviceName = missing
+    ? `${devices.length ? "Unavailable" : "Saved"} · ${savedLabel || "Microphone"}`
+    : selectedMicId ? selected?.label || savedLabel || "Microphone" : defaultName;
   const Microphone = micEnabled ? MicIcon : MicOffIcon;
 
   return (
     <section aria-label="Audio sources" className="capture-sources">
       <div className="capture-source" data-active={micEnabled}>
         <Microphone className="size-[18px] shrink-0" />
-        {micEnabled && !disabled ? (
+        {!disabled ? (
           <label className="relative flex min-w-0 items-center gap-1 rounded-sm focus-within:ring-2 focus-within:ring-ring">
-            <span className="truncate" aria-hidden>
+            <span className={missing && devices.length ? "truncate text-amber-300" : "truncate"} aria-hidden>
               {deviceName}
             </span>
             <ChevronDownIcon className="size-3.5 shrink-0" />
@@ -57,12 +62,11 @@ export function AudioSourceControls({
               onChange={(e) => setSelectedMicId(e.target.value || null)}
               className="absolute inset-0 w-full cursor-pointer bg-surface opacity-0"
             >
-              {devices.length === 0 && (
-                <option value="">Check microphone access</option>
-              )}
-              {devices.map((device) => (
+              {missing && <option disabled value={selectedMicId}>{deviceName}</option>}
+              <option value="">{defaultName}</option>
+              {devices.filter((device) => device.deviceId !== "default").map((device, index) => (
                 <option key={device.deviceId} value={device.deviceId}>
-                  {device.label || "Default microphone"}
+                  {device.label || `Microphone ${index + 1}`}
                 </option>
               ))}
             </select>

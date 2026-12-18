@@ -173,6 +173,7 @@ export type CrossRecorderRPC = {
       };
     };
     messages: {
+      quitApp: Record<string, never>;
       floatingState: FloatingState;
       logFromRenderer: { level: string; message: string };
     };

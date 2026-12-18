@@ -325,6 +325,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
     },
 
     messages: {
+      // Shutdown can close the owner WebView before a request could be answered.
+      quitApp: () => { Utils.quit(); },
       floatingState: (state: FloatingState) => publishFloatingState?.(state),
       logFromRenderer: (payload: { level: string; message: string }) => {
         console.log(`[renderer:${payload.level}]`, payload.message);

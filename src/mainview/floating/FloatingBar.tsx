@@ -27,6 +27,8 @@ function icon(name: keyof typeof symbols) {
 }
 
 const issueLabels = {
+  "no-input": "Choose input",
+  "share-required": "Open recorder to share",
   "mic-stopped": "Mic stopped",
   "system-stopped": "System stopped",
   "mic-limit": "Mic size limit",

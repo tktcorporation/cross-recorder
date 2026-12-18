@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   },
   clipboardWriteText: vi.fn(),
   clipboardReadText: vi.fn(),
+  quit: vi.fn(),
   startSession: vi.fn(),
   writeChunk: vi.fn(),
   writeChunkSync: vi.fn(),
@@ -21,7 +22,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("electrobun/main", () => ({
-  Utils: { clipboardWriteText: mocks.clipboardWriteText, clipboardReadText: mocks.clipboardReadText },
+  Utils: { clipboardWriteText: mocks.clipboardWriteText, clipboardReadText: mocks.clipboardReadText, quit: mocks.quit },
   BrowserView: {
     defineRPC: (options: object) => ({ ...options, send: mocks.send }),
   },
@@ -51,6 +52,15 @@ type RequestHandlers = {
   [K in keyof BunRequests]: (params: BunRequests[K]["params"]) => Promise<BunRequests[K]["response"]>;
 };
 const requests = (rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
+
+it("dispatches quit from the main window without waiting for a shutdown reply", () => {
+  const { messages } = (rpc as unknown as {
+    handlers: { messages: { quitApp: (params: CrossRecorderRPC["bun"]["messages"]["quitApp"]) => void } };
+  }).handlers;
+  expect(requests).not.toHaveProperty("quitApp");
+  expect(messages.quitApp({})).toBeUndefined();
+  expect(mocks.quit).toHaveBeenCalledExactlyOnceWith();
+});
 
 describe("dictation clipboard", () => {
   beforeEach(() => {

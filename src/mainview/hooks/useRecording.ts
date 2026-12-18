@@ -12,6 +12,8 @@ import type { AudioCaptureManager } from "@audio/AudioCaptureManager.js";
 import type { SessionState } from "@audio/types.js";
 import type { MeetingNotes, RecordingTrackLimit, TrackKind } from "@shared/types.js";
 
+const shortcutGuardMs = 650;
+
 type NativeNotification =
   | { type: "error"; sessionId: string; reason: string }
   | { type: "receive"; sessionId: string; status: "gap" | "receiving" };
@@ -23,6 +25,8 @@ export function useRecording() {
   const acquisitionRef = useRef<AbortController | null>(null);
   const finalization = useRef<{ meeting?: MeetingNotes }>({});
   const manualDictationStop = useRef(false);
+  const captureStopped = useRef(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingNativeRef = useRef<NativeNotification[]>([]);
   const pendingTrackLimitsRef = useRef<RecordingTrackLimit[]>([]);
@@ -261,11 +265,20 @@ export function useRecording() {
     const session = sessionRef.current;
     if (!session) return;
     stopStatusTimer();
+    const meeting = useMeetingStore.getState().snapshot();
+    const payload = finalization.current;
+    let notesSaved = false;
     try {
       if (managerRef.current) {
-        const meeting = useMeetingStore.getState().snapshot();
-        if (meeting) finalization.current.meeting = meeting;
+        if (meeting) payload.meeting = meeting;
         const metadata = await managerRef.current.stop();
+        const saved = metadata.meeting;
+        if (meeting && saved) {
+          notesSaved = saved.startedAtMs === meeting.startedAtMs &&
+            saved.notes?.length === meeting.notes.length &&
+            meeting.notes.every(({ atMs, text }, index) =>
+              saved.notes[index]?.atMs === atMs && saved.notes[index]?.text === text);
+        }
         const dictation = useDictationStore.getState();
         addRecording(metadata);
         if (sessionRef.current === session && dictation.phase === "recording" && manualDictationStop.current) {
@@ -277,6 +290,9 @@ export function useRecording() {
       console.error("Failed to finalize recording:", err);
       const reason = err instanceof Error ? err.message : "Finalize failed";
       session.dispatch({ type: "ERROR", reason });
+    } finally {
+      delete payload.meeting;
+      if (meeting && !notesSaved) useMeetingStore.getState().keepUnsavedMeeting(meeting);
     }
   }
 
@@ -286,6 +302,8 @@ export function useRecording() {
 
     switch (state.type) {
       case "acquiring":
+        clearTimeout(retryTimer.current);
+        captureStopped.current = false;
         useMeetingStore.getState().beginIfArmed();
         manualDictationStop.current = false;
         clearRecordingLimits();
@@ -305,6 +323,7 @@ export function useRecording() {
         startStatusTimer();
         break;
       case "stopping":
+        captureStopped.current = true;
         // Lost tracks, writer failures and WAV limits also cause automatic
         // finalization. Only an explicit stop can authorize text insertion.
         if (!manualDictationStop.current) useDictationStore.getState().cancel();
@@ -351,6 +370,7 @@ export function useRecording() {
     return () => {
       unsub();
       unsubLimits();
+      clearTimeout(retryTimer.current);
       sessionRef.current = null;
       useDictationStore.getState().cancel();
       const manager = managerRef.current;
@@ -444,9 +464,20 @@ export function useRecording() {
   const lastShortcut = useRef(-Infinity);
   useWindowEvent("toggle-recording", () => {
     const now = performance.now();
-    const repeated = now - lastShortcut.current < 650;
+    const repeated = now - lastShortcut.current < shortcutGuardMs;
     lastShortcut.current = now;
-    if (repeated) return;
+    clearTimeout(retryTimer.current);
+    if (repeated) {
+      // Only suggest another press once the guard has expired. Never queue audio.
+      if (captureStopped.current && sessionRef.current?.getState().type === "idle") {
+        retryTimer.current = setTimeout(() => {
+          if (sessionRef.current?.getState().type === "idle" && useDictationStore.getState().phase === "idle") {
+            window.dispatchEvent(new Event("shortcut-retry"));
+          }
+        }, shortcutGuardMs);
+      }
+      return;
+    }
 
     switch (sessionRef.current?.getState().type) {
       case "idle":

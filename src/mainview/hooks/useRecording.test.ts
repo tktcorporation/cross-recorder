@@ -96,6 +96,7 @@ describe("useRecording lifecycle", () => {
     fixtures.handlers.clear();
     fixtures.sessionId = "s1";
     useRecordingStore.getState().reset();
+    useMeetingStore.setState({ unsavedMeetings: [] });
     fixtures.manager.getSessionId.mockImplementation(() => fixtures.sessionId);
     fixtures.manager.start.mockResolvedValue("s1");
     fixtures.manager.stop.mockImplementation(({ finalizeRecording }) =>
@@ -174,6 +175,54 @@ describe("useRecording lifecycle", () => {
     actions.stopRecording();
     await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("error"));
     expect(useMeetingStore.getState()).toMatchObject({ armed: false, meeting: null, draft: "" });
+  });
+
+  it.each(["failed", "missing", "empty", "changed text", "changed offset", "saved"])("preserves notes exactly once after disconnect (%s)", async (outcome) => {
+    const actions = mount();
+    useMeetingStore.getState().setArmed(true);
+    actions.startRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+    useRecordingStore.getState().updateStatus(1250, 1024);
+    useMeetingStore.getState().addNote("Decision");
+    useMeetingStore.getState().setDraft("Follow up");
+    useMeetingStore.getState().mark();
+    const snapshot = useMeetingStore.getState().snapshot();
+    if (outcome === "failed") fixtures.manager.stop.mockRejectedValueOnce(new Error("Disk full"));
+    if (outcome === "missing") fixtures.manager.stop.mockResolvedValueOnce({ id: "s1", tracks: [] });
+    if (outcome === "empty") fixtures.manager.stop.mockResolvedValueOnce({
+      id: "s1", tracks: [], meeting: { startedAtMs: 0, notes: [] },
+    });
+    if (snapshot && (outcome === "changed text" || outcome === "changed offset")) {
+      const notes = snapshot.notes.map((note) => outcome === "changed text"
+        ? { ...note, text: "Different" }
+        : { ...note, atMs: note.atMs + 500 });
+      fixtures.manager.stop.mockResolvedValueOnce({
+        id: "s1", tracks: [], meeting: { ...snapshot, notes },
+      });
+    }
+    fixtures.manager.onTrackEnded.mock.calls[0]?.[0]("mic");
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type)
+      .toBe(outcome === "failed" ? "error" : "idle"));
+    expect(useMeetingStore.getState().meeting).toBeNull();
+    if (outcome === "saved") {
+      expect(useRecordingStore.getState().recordings[0]?.meeting).toEqual(snapshot);
+      expect(useMeetingStore.getState().unsavedMeetings).toEqual([]);
+      return;
+    }
+    expect(useMeetingStore.getState().unsavedMeetings).toEqual([snapshot]);
+    useMeetingStore.getState().setArmed(true);
+    actions.startRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+    expect(useMeetingStore.getState().meeting?.notes).toEqual([]);
+    expect(useMeetingStore.getState().unsavedMeetings).toEqual([snapshot]);
+    useMeetingStore.getState().setDraft("New draft");
+    fixtures.manager.stop.mockRejectedValueOnce(new Error("Disk full"));
+    actions.stopRecording();
+    await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("error"));
+    const pending = useMeetingStore.getState().unsavedMeetings;
+    expect(pending).toHaveLength(2);
+    if (pending[0]) useMeetingStore.getState().dismissUnsavedMeeting(pending[0]);
+    expect(useMeetingStore.getState().unsavedMeetings).toEqual([pending[1]]);
   });
 
   describe("opt-in shortcut dictation", () => {
@@ -266,7 +315,7 @@ describe("useRecording lifecycle", () => {
       }));
       actions.stopRecording();
       await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledExactlyOnceWith({
-        token: "target", recordingId: "saved-s1",
+        token: "target", recordingId: "saved-s1", preferences: { cleanup: true, replacements: [] },
       }));
       actions.startRecording();
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
@@ -408,6 +457,42 @@ describe("useRecording lifecycle", () => {
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
     } finally {
       clock.mockRestore();
+    }
+  });
+
+  it.each(["idle", "restart", "unmount"])("debounces a suppressed shortcut after stop (%s)", async (next) => {
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal("window", { dispatchEvent });
+    vi.useFakeTimers();
+    try {
+      const actions = mount();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      if (!toggle) throw new Error("Missing shortcut handler");
+      actions.startRecording();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      toggle({});
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+      toggle({});
+      vi.advanceTimersByTime(500);
+      toggle({});
+      vi.advanceTimersByTime(649);
+      expect(dispatchEvent).not.toHaveBeenCalled();
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      if (next === "restart") actions.startRecording();
+      if (next === "unmount") unmount();
+      vi.advanceTimersByTime(1);
+      if (next !== "idle") {
+        expect(dispatchEvent).not.toHaveBeenCalled();
+        return;
+      }
+      expect(dispatchEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "shortcut-retry" }));
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      toggle({});
+      expect(useRecordingStore.getState().sessionState.type).toBe("acquiring");
+    } finally {
+      unmount();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
     }
   });
 

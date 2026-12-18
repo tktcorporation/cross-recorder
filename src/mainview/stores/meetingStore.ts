@@ -14,6 +14,9 @@ type MeetingState = (
   addNote: (text: string) => void;
   mark: () => void;
   snapshot: () => MeetingNotes | null;
+  unsavedMeetings: MeetingNotes[];
+  keepUnsavedMeeting: (meeting: MeetingNotes) => void;
+  dismissUnsavedMeeting: (meeting: MeetingNotes) => void;
   reset: () => void;
 };
 
@@ -71,6 +74,18 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   snapshot() {
     const { meeting, draft } = get();
     return meeting && append(meeting, draft);
+  },
+  // Capture cleanup only resets the active session. Recovery lasts until
+  // explicit dismissal or the end of this WebView's lifetime.
+  unsavedMeetings: [],
+  keepUnsavedMeeting(meeting) {
+    if (!meeting.notes.length) return;
+    set((state) => ({ unsavedMeetings: [...state.unsavedMeetings, meeting] }));
+  },
+  dismissUnsavedMeeting(meeting) {
+    set((state) => ({
+      unsavedMeetings: state.unsavedMeetings.filter((entry) => entry !== meeting),
+    }));
   },
   reset() { set(idle); },
 }));

@@ -110,12 +110,43 @@
   .fb-readout { white-space: normal; text-align: center; }
 }
 
-/* The browser preview uses the entire recorder pane as its backdrop. */
-main > .fb-frame:only-child {
-  margin-inline: auto;
-  margin-block-start: max(0px, calc(50vh - 34px));
-}
-
 @media (prefers-reduced-motion: reduce) {
   .fb-pill button { transition: none; }
+  .fb-wave { display: none; }
+}
+
+.fb-time {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+}
+.fb-mode { color: #ff9c96; font-size: 11px; }
+.fb-pill[data-mode=meeting] .fb-mode { color: var(--fb-mint); }
+.fb-pill [data-action=copy] {
+  width: auto;
+  padding: 0 12px;
+  gap: 6px;
+  border-radius: 18px;
+  color: var(--fb-mint);
+  background: rgb(134 228 205 / 12%);
+  white-space: nowrap;
+}
+.fb-pill [data-action=copy] svg { width: 17px; }
+@container (max-width: 275px) {
+  .fb-pill [data-action=copy] { padding-inline: 8px; font-size: 12px; }
+  .fb-pill [data-action=copy] svg { display: none; }
+}
+
+.fb-pill[data-issue] .fb-readout { flex-direction: column; gap: 1px; }
+.fb-pill[data-issue] .fb-time { gap: 0; }
+.fb-pill[data-issue] .fb-clock { font-size: 13px; }
+.fb-warning { font-size: 12px; color: #ffd184; white-space: nowrap; }
+.fb-pill[data-issue] .fb-indicator { color: #ffd184; background: rgb(255 209 132 / 10%); }
+@container (max-width: 275px) {
+  .fb-pill[data-mode=meeting] .fb-wave { display: none; }
+  .fb-warning { font-size: 11px; }
+  .fb-pill[data-phase=saved][data-issue] .fb-indicator { display: none; }
+  .fb-pill button[data-action=expand] { width: 30px; }
+  .fb-pill button[data-action=mark] { padding-inline: 5px; }
+  .fb-pill [data-action=mark] svg { width: 17px; }
 }

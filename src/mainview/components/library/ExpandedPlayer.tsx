@@ -6,6 +6,7 @@ import {
   PLAYBACK_TRACK_HEIGHT,
   useTrackPlayback,
 } from "../../hooks/useTrackPlayback.js";
+import type { SearchDetails } from "./search.js";
 import { CopyText } from "./CopyText.js";
 import { MeetingMinutes } from "./MeetingMinutes.js";
 import { WaveformTrack } from "../WaveformTrack.js";
@@ -42,9 +43,12 @@ import type {
 
 type Props = {
   recording: RecordingMetadata;
+  search: SearchDetails;
+  initialJump: boolean;
+  onJumpHandled: () => void;
 };
 
-export function ExpandedPlayer({ recording }: Props) {
+export function ExpandedPlayer({ recording, search, initialJump, onJumpHandled }: Props) {
   const { request } = useRpc();
   const preview = useRecordingStore((s) => s.platform === "browser-preview");
   const removeRecording = useRecordingStore((s) => s.removeRecording);
@@ -69,10 +73,15 @@ export function ExpandedPlayer({ recording }: Props) {
   const transcribe = useRecordingStore((s) => s.transcribe);
   const isTranscribing = transcription?.status === "transcribing";
   const sources = recording.tracks ?? [];
-  const [source, setSource] = useState<TrackKind | undefined>(
-    transcription?.trackKind ?? sources.find((t) => t.trackKind === "mic")?.trackKind ?? sources[0]?.trackKind,
-  );
-  const text = source ? transcriptTexts(recording)[source] : undefined;
+  const transcripts = transcriptTexts(recording);
+  const [source, setSource] = useState<TrackKind | undefined>(() => {
+    if (search.transcript) {
+      if (search.transcript === transcripts.mic) return "mic";
+      if (search.transcript === transcripts.system) return "system";
+    }
+    return transcription?.trackKind ?? sources.find((t) => t.trackKind === "mic")?.trackKind ?? sources[0]?.trackKind;
+  });
+  const text = source ? transcripts[source] : undefined;
   const hasTranscript = text !== undefined;
 
   // エクスポート関連の状態。実行中はフォーマットを保持し、二重実行を防ぐ。
@@ -218,6 +227,10 @@ export function ExpandedPlayer({ recording }: Props) {
 
         {recording.meeting && (
           <MeetingMinutes
+            key={search.terms.join(" ")}
+            search={search}
+            initialJump={initialJump}
+            onJumpHandled={onJumpHandled}
             recording={recording}
             duration={isLoading || loadError ? 0 : duration}
             seek={(position) => {

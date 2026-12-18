@@ -7,6 +7,10 @@ import { RecordingPipeline } from "./RecordingPipeline.js";
 import { ChunkWriter } from "./ChunkWriter.js";
 import type { rpc } from "../rpc.js";
 
+// Retain up to 10 seconds of mono PCM, with a hard cap for high-rate devices.
+const MAX_STARTUP_SECONDS = 10;
+const MAX_STARTUP_BYTES = 4 * 1024 * 1024;
+
 type RpcRequest = Pick<
   typeof rpc.request,
   | "checkSystemAudioPermission"
@@ -31,7 +35,7 @@ export class AudioCaptureManager {
   private sessionId: string | null = null;
   private chunkWriter: ChunkWriter | null = null;
   private finalizing: Promise<RecordingMetadata> | null = null;
-  private startTime = 0;
+  private startTime: number | null = null;
   private currentConfig: RecordingConfig | null = null;
   private activeTracks: Array<{ trackKind: TrackKind; channels: number }> = [];
   private onTrackEndedCallback: ((trackKind: TrackKind) => void) | null = null;
@@ -58,7 +62,7 @@ export class AudioCaptureManager {
   async start(config: CaptureOptions): Promise<string> {
     if (this.sessionId) throw new Error("Recording session already active");
     this.sessionId = nanoid();
-    this.startTime = 0;
+    this.startTime = null;
     this.activeTracks = [];
     this.usingNativeSystemAudio = config.nativeSystemAudio ?? false;
     this.acceptingChunks = true;
@@ -71,6 +75,14 @@ export class AudioCaptureManager {
     });
 
     let started = false;
+    const pendingMic: ArrayBuffer[] = [];
+    let released = false;
+    const abortStartup = () => {
+      if (released) return;
+      released = true;
+      pendingMic.length = 0;
+      this.releaseCapture();
+    };
     try {
       const recordingConfig = await this.prepare(config);
       config.signal?.throwIfAborted();
@@ -88,6 +100,39 @@ export class AudioCaptureManager {
         config.signal?.throwIfAborted();
       }
 
+      this.pipeline.onWorkletError = (kind) => {
+        if (this.sessionId !== sessionId || this.stoppedTracks.has(kind)) return;
+        this.stopTrack(kind);
+        this.onTrackEndedCallback?.(kind);
+      };
+
+      // Start a lone mic as soon as access is granted. For mixed recordings
+      // keep both inputs on the same timeline after native capture is ready.
+      const micOnly = config.micEnabled && !config.systemAudioEnabled;
+      const limit = Math.min(
+        MAX_STARTUP_BYTES,
+        recordingConfig.sampleRate * Int16Array.BYTES_PER_ELEMENT * MAX_STARTUP_SECONDS,
+      );
+      let bufferedBytes = 0;
+      const connectTracks = () => {
+        this.startTime = performance.now();
+        for (const { trackKind, channels } of this.activeTracks) {
+          const stream = streams.get(trackKind);
+          if (!stream) continue; // Native system audio is recorded by Bun.
+          this.pipeline.addTrack(trackKind, stream, channels, (data) => {
+            if (!this.acceptingChunks || this.sessionId !== sessionId || this.stoppedTracks.has(trackKind)) return;
+            if (started) {
+              void this.chunkWriter?.enqueue(sessionId, trackKind, data);
+            } else if (data.byteLength > 0) {
+              bufferedBytes += data.byteLength;
+              if (bufferedBytes > limit) abortStartup();
+              else pendingMic.push(data);
+            }
+          });
+        }
+      };
+      if (micOnly) connectTracks();
+      config.signal?.addEventListener("abort", abortStartup, { once: true });
       const result = await this.rpcRequest.startRecordingSession({
         sessionId,
         config: recordingConfig,
@@ -97,29 +142,25 @@ export class AudioCaptureManager {
       if (!result.success) throw new Error("Could not create the recording files.");
       started = true;
       config.signal?.throwIfAborted();
-      this.startTime = performance.now();
-      this.pipeline.onWorkletError = (kind) => {
-        if (this.sessionId !== sessionId || this.stoppedTracks.has(kind)) return;
-        this.stopTrack(kind);
-        this.onTrackEndedCallback?.(kind);
-      };
-      for (const { trackKind, channels } of this.activeTracks) {
-        const stream = streams.get(trackKind);
-        if (!stream) continue; // Native system audio is recorded by Bun.
-        this.pipeline.addTrack(trackKind, stream, channels, (data) => {
-          if (this.acceptingChunks && this.sessionId === sessionId && !this.stoppedTracks.has(trackKind)) {
-            void this.chunkWriter?.enqueue(sessionId, trackKind, data);
-          }
-        });
+      if (bufferedBytes > limit) {
+        throw new Error("Opening recording files took too long. Check your recording folder and try again.");
+      }
+      if (micOnly) {
+        for (const data of pendingMic) void this.chunkWriter.enqueue(sessionId, "mic", data);
+        pendingMic.length = 0;
+      } else {
+        connectTracks();
       }
       return sessionId;
     } catch (err) {
-      this.releaseCapture();
+      abortStartup();
       await this.chunkWriter.discard();
       this.chunkWriter = null;
       this.sessionId = null;
       if (started) await this.rpcRequest.cancelRecording({ sessionId });
       throw err;
+    } finally {
+      config.signal?.removeEventListener("abort", abortStartup);
     }
   }
 
@@ -214,6 +255,7 @@ export class AudioCaptureManager {
   }
 
   private releaseCapture(): void {
+    this.startTime = null;
     this.acceptingChunks = false;
     this.pipeline.stop();
     this.micCapture.stop();
@@ -265,7 +307,7 @@ export class AudioCaptureManager {
   }
 
   getElapsedMs(): number {
-    if (this.startTime === 0) return 0;
+    if (this.startTime === null) return 0;
     return performance.now() - this.startTime;
   }
 

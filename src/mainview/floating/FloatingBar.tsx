@@ -12,6 +12,7 @@ const symbols = {
   saved: <path d="m4 12 5 5L20 6" />,
   copy: <path d="M9 5H6.5A1.5 1.5 0 0 0 5 6.5v13A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 17.5 5H15M9 3h6v4H9zm0 9h6m-6 4h4" />,
   error: <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5m0 4v-.1" /></>,
+  retry: <path d="M4 4v6h6M4 10a8.3 8.3 0 1 1 1 7" />,
   busy: <path d="M8 5h12M4 10h16M4 15h11M4 20h7" />,
 };
 
@@ -23,6 +24,16 @@ function icon(name: keyof typeof symbols) {
     </svg>
   );
 }
+
+const issueLabels = {
+  "mic-stopped": "Mic stopped",
+  "system-stopped": "System stopped",
+  "mic-limit": "Mic size limit",
+  "system-limit": "System size limit",
+  "both-limit": "File size limits",
+  "interrupted": "Check recording",
+  "system-gap": "No system signal",
+} satisfies Record<NonNullable<FloatingState["audioIssue"]>, string>;
 
 const sampleCount = 15;
 const silence = Array<number>(sampleCount).fill(0);
@@ -54,17 +65,24 @@ export function FloatingBar({ state, onAction }: Props) {
   const idle = phase === "idle";
   const live = phase === "recording";
   const meeting = mode === "meeting";
-  const finished = phase === "saved" || phase === "error" || phase === "copy";
+  const finished = phase === "retry" || phase === "inserted" || phase === "saved" || phase === "error" || phase === "copy";
   const startLabel = state.needsPicker ? "Open recorder to share system audio" : "Start recording";
   const clock = formatClock(elapsedMs);
+  const showMode = live && mode !== "recorder";
+  const copied = state.copyStatus === "copied";
+  const issue = state.audioIssue && issueLabels[state.audioIssue];
+  const meetingLabel = state.mic && !state.system ? "Meeting · Mic only" : "Meeting";
   const labels = {
     idle: state.canStart ? "Ready" : "Check audio sources in the recorder",
     starting: "Connecting…",
-    recording: meeting ? "Meeting" : mode === "dictation" ? "Dictation" : "Recording",
+    recording: meeting ? meetingLabel : mode === "dictation" ? "Dictating" : "Recording",
     saving: "Saving…",
     transcribing: "Transcribing…",
     error: "Check recorder",
-    copy: "Review text",
+    inserted: "Inserted",
+    retry: "Press again",
+    copy: copied ? "Copied" : state.copyStatus === "pending" ? "Copying…"
+      : state.copyStatus === "failed" ? "Copy failed" : state.checkField ? "Check field" : "Not inserted",
     saved: "Saved",
   };
   const input = [state.mic && "Microphone", state.system && "System audio"].filter(Boolean).join(" + ");
@@ -78,7 +96,7 @@ export function FloatingBar({ state, onAction }: Props) {
         title={title}
         aria-label={label}
         aria-pressed={idle && action === "meeting" ? meeting : undefined}
-        disabled={action === "start" && !state.canStart}
+        disabled={(action === "start" && !state.canStart) || (action === "copy" && state.copyStatus === "pending")}
         onKeyDown={(event) => {
           if (event.key === "Enter" && event.repeat) event.preventDefault();
         }}
@@ -92,36 +110,47 @@ export function FloatingBar({ state, onAction }: Props) {
   return (
     <div className="fb-frame">
       <div className="fb-pill electrobun-webkit-app-region-drag" role="group"
-        aria-label="Floating recorder" data-phase={phase}>
+        aria-label="Floating recorder" data-phase={phase} data-mode={mode} data-issue={state.audioIssue}>
         {idle || live || phase === "starting" ? (
           button(idle ? "start" : "stop", idle ? startLabel : "Stop recording",
             <span className="fb-record" />, idle ? (state.canStart ? `${startLabel} · ${input}` : labels.idle) :
               phase === "starting" ? "Cancel connection" : "Stop recording")
+        ) : phase === "copy" && !copied ? (
+          button("copy", "Copy text", <>{icon("copy")}<span>Copy text</span></>)
         ) : (
-          <span className="fb-indicator">{icon(finished ? phase : "busy")}</span>
+          <span className="fb-indicator">{icon(issue ? "error" : phase === "inserted" || copied ? "saved" : finished ? phase : "busy")}</span>
         )}
         <div className="fb-readout" title={input}>
-          <span role="status" className={idle || live ? "fb-sr" : undefined}>{labels[phase]}</span>
+          {issue && (
+            <span className="fb-warning" role="alert" title={`${issue}. Open recorder for details.`}>
+              {issue}
+            </span>
+          )}
+          {!showMode && !issue && <span role="status" className={idle || live ? "fb-sr" : undefined}>{labels[phase]}</span>}
           {(idle || live) && (
             <>
-              {live && state.warning ? (
-                <span role="alert" title="Audio interrupted. Open recorder for details." style={{ color: "#ffd184", fontSize: 12, whiteSpace: "normal", textAlign: "center" }}>Check audio</span>
-              ) : <Meter key={phase} level={live ? level : 0} elapsedMs={elapsedMs} />}
-              <span className="fb-clock" role="timer">{clock.startsWith("00:") ? clock.slice(3) : clock}</span>
+              {!issue && <Meter key={phase} level={live ? level : 0} elapsedMs={elapsedMs} />}
+              <span className="fb-time">
+                {showMode && <span role="status" className="fb-mode">{labels[phase]}</span>}
+                <span className="fb-clock" role="timer">{clock.startsWith("00:") ? clock.slice(3) : clock}</span>
+              </span>
             </>
           )}
         </div>
         {live && meeting ? (
           button("mark", "Mark timestamp", <>
             {icon("mark")}
-            <span className="fb-count" aria-live="polite">{noteCount > 99 ? "99+" : noteCount}</span>
-          </>, `Mark timestamp · ${noteCount} saved`)
+            <span className="fb-count" aria-live="polite" aria-atomic="true">
+              <span aria-hidden="true">{noteCount > 99 ? "99+" : noteCount}</span>
+              <span className="fb-sr">{noteCount} meeting notes</span>
+            </span>
+          </>, `Mark timestamp · ${noteCount} marked`)
         ) : (idle || live) && button("meeting", "Meeting mode", icon("meeting"),
-          live ? "Switch to meeting mode" : meeting ? "Turn off meeting mode" : "Turn on meeting mode")}
+          live ? (state.mic && !state.system ? "Switch to meeting mode · Mic only" : "Switch to meeting mode") : meeting ? "Turn off meeting mode" : "Turn on meeting mode")}
         {phase === "saved" && meeting && button("minutes", "Open minutes", icon("minutes"))}
         {phase === "transcribing" && button("cancel", "Cancel insertion", icon("close"))}
         {finished && button("dismiss", "Dismiss", icon("close"))}
-        {button("expand", "Open recorder", icon("expand"))}
+        {button("expand", "Open recorder", icon("expand"), issue ? "Open recorder for details" : "Open recorder")}
       </div>
     </div>
   );

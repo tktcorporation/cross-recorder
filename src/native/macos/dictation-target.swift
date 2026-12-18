@@ -15,6 +15,34 @@ func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
     return value
 }
 
+func caretLocation(_ value: CFTypeRef) -> Int? {
+    guard CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    let axValue = value as! AXValue
+    var range = CFRange(location: 0, length: 0)
+    guard AXValueGetType(axValue) == .cfRange,
+          AXValueGetValue(axValue, .cfRange, &range),
+          range.location >= 0, range.location < NSNotFound, range.length == 0 else { return nil }
+    return range.location
+}
+
+func emptyCaret(_ element: AXUIElement) -> Int? {
+    // The singular range alone can hide additional selections in editors.
+    // Single-selection controls may not implement the plural attribute.
+    var ranges: CFTypeRef?
+    var single: Int?
+    switch AXUIElementCopyAttributeValue(element, kAXSelectedTextRangesAttribute as CFString, &ranges) {
+    case .success:
+        guard let values = ranges as? [AnyObject], values.count == 1,
+              let position = caretLocation(values[0]) else { return nil }
+        single = position
+    case .attributeUnsupported: break
+    default: return nil
+    }
+    guard let value = attribute(element, kAXSelectedTextRangeAttribute),
+          let position = caretLocation(value), single == nil || single == position else { return nil }
+    return position
+}
+
 func focusedTarget() -> Target? {
     let system = AXUIElementCreateSystemWide()
     guard let value = attribute(system, kAXFocusedUIElementAttribute),
@@ -36,7 +64,7 @@ func focusedTarget() -> Target? {
 
 let trusted = AXIsProcessTrusted()
 guard trusted else { print("permission"); exit(0) }
-guard let target = focusedTarget() else { print("unsupported"); exit(0) }
+guard let target = focusedTarget(), let caret = emptyCaret(target.element) else { print("unsupported"); exit(0) }
 // FileHandle writes directly to the pipe without buffered stdio.
 FileHandle.standardOutput.write(Data("ready\n".utf8))
 let input = FileHandle.standardInput.readDataToEndOfFile()
@@ -47,6 +75,9 @@ guard let text = String(data: input, encoding: .utf8),
 else { print("failed"); exit(0) }
 guard let current = focusedTarget(), current.pid == target.pid,
       CFEqual(current.element, target.element) else { print("focus-changed"); exit(0) }
+
+guard let position = emptyCaret(target.element) else { print("unsupported"); exit(0) }
+guard position == caret else { print("focus-changed"); exit(0) }
 
 // AXSelectedText replaces the selection directly, with no synthetic keystrokes.
 switch AXUIElementSetAttributeValue(target.element, kAXSelectedTextAttribute as CFString,

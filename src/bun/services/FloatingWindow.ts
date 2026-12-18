@@ -30,13 +30,13 @@ export class FloatingWindow {
   private mode: "auto" | "pinned" | "suppressed" | "disposed" = "auto";
   private ownerHidden = false;
   private state: FloatingState = {
-    phase: "idle", mode: "recorder", elapsedMs: 0, level: 0,
+    revision: 0, phase: "idle", mode: "recorder", elapsedMs: 0, level: 0,
     canStart: false, noteCount: 0, mic: false, system: false,
   };
 
   constructor(
     private readonly owner: Owner,
-    private readonly dispatch: (action: FloatingAction) => void,
+    private readonly dispatch: (action: FloatingAction, revision?: number) => void,
   ) {
     this.run(() => this.create());
   }
@@ -59,11 +59,14 @@ export class FloatingWindow {
           },
         },
         messages: {
-          action: ({ action }) => {
+          action: ({ action, revision }) => {
             if (this.panel !== panel || !panel.visible) return;
+            // Validate before restoring the main window: a delayed click must
+            // never steal focus from a new dictation target.
+            if (revision !== this.state.revision && !(action === "expand" && revision === undefined)) return;
             this.run(() => {
               if (action === "expand" || action === "minutes") this.expand();
-              this.dispatch(action);
+              this.dispatch(action, revision);
             });
           },
         },

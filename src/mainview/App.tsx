@@ -9,7 +9,7 @@ import { useRecordingStore } from "./stores/recordingStore.js";
 import { formatClock } from "./lib/format.js";
 import "./app.css";
 
-type Page = "record" | "library" | "settings";
+type Page = "record" | "library" | "settings" | "setup";
 
 export default function App() {
   const [page, setPage] = useState<Page>("record");
@@ -19,9 +19,14 @@ export default function App() {
   const previewBar = useRecordingStore((s) => s.platform === "browser-preview") && desktop.compact;
 
   useEffect(() => {
-    const show = () => setPage("record");
+    const show = () => navigate("record");
+    const setup = () => navigate("setup");
     window.addEventListener("show-recorder", show);
-    return () => window.removeEventListener("show-recorder", show);
+    window.addEventListener("show-setup", setup);
+    return () => {
+      window.removeEventListener("show-recorder", show);
+      window.removeEventListener("show-setup", setup);
+    };
   }, []);
 
   const openMinutes = useCallback((id: string) => {
@@ -67,7 +72,7 @@ export default function App() {
                 <CompactIcon />
               </button>
               <button type="button" aria-label="Settings" title="Settings"
-                aria-current={page === "settings" ? "page" : undefined}
+                aria-current={page === "settings" || page === "setup" ? "page" : undefined}
                 onClick={() => navigate(page === "settings" ? "record" : "settings")}>
                 <SettingsIcon />
               </button>
@@ -80,7 +85,7 @@ export default function App() {
         {/* The recorder owns the streams and the library owns transcript events.
             Keep both mounted while navigating or hiding the native window. */}
         <main className={previewBar ? "grid min-h-0 flex-1 place-items-center" : "min-h-0 flex-1 overflow-y-auto"} hidden={page !== "record"}>
-          <RecordingView onSettings={() => navigate("settings")} onOpenMinutes={openMinutes} visible={page === "record"} desktop={desktop} />
+          <RecordingView onSetup={() => navigate("setup")} onSettings={() => navigate("settings")} onOpenMinutes={openMinutes} visible={page === "record"} desktop={desktop} />
         </main>
         <div hidden={page === "record"} ref={scroll} className="app-pages min-h-0 flex-1 overflow-y-auto">
           <LibrarySidebar desktop={desktop} openRequest={openRequest}

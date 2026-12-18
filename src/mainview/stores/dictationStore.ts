@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { DictationResult } from "@shared/types.js";
 import type { useRpc } from "../hooks/useRpc.js";
+import { readPreferences } from "../lib/dictationPreferences.js";
 import { useRecordingStore } from "./recordingStore.js";
 
 type Transport = Pick<ReturnType<typeof useRpc>["request"],
@@ -99,7 +100,7 @@ export const useDictationStore = create<DictationState>((set, get) => {
         const reason = "Could not start dictation. Your recording is in the library.";
         if (token) {
           await useRecordingStore.getState().transcribe(recordingId, "mic", async () => {
-            accepted = await owner.request.finishDictation({ token, recordingId })
+            accepted = await owner.request.finishDictation({ token, recordingId, preferences: readPreferences() })
               .then(({ success }) => success, (cause) => {
                 console.error("Could not finish dictation", cause);
                 return false;

@@ -1,118 +1,124 @@
-import { AnimatePresence, motion } from "framer-motion";
-import { Card, CardContent } from "../ui/card.js";
-import { ChevronDownIcon } from "../ui/icons.js";
+import { useMemo, useState } from "react";
+import { searchDetails } from "./search.js";
+import { Highlights } from "./Highlights.js";
+import { ChevronDownIcon, MicIcon, SpeakerIcon } from "../ui/icons.js";
 import { cn } from "@/lib/utils.js";
-import {
-  channelsLabel,
-  formatDurationMs,
-  formatFileSize,
-  formatRecordedAt,
-  trackKindLabel,
-} from "@/lib/format.js";
+import { formatDurationMs, formatFileSize } from "@/lib/format.js";
 import { ExpandedPlayer } from "./ExpandedPlayer.js";
-import type { RecordingMetadata } from "@shared/types.js";
-
-/**
- * 録音カードコンポーネント。ライブラリ画面でカードリストの1項目を表示する。
- *
- * 背景: ライブラリ画面では各録音をカード形式で一覧し、クリックで展開して
- * 波形再生 (ExpandedPlayer) を表示する。1度に1枚だけ展開される。
- *
- * 呼び出し元: LibraryView
- */
+import { CopyText } from "./CopyText.js";
+import type { LibraryEntry } from "./library.js";
 
 type Props = {
-  recording: RecordingMetadata;
+  entry: LibraryEntry;
+  query: string;
   isExpanded: boolean;
   onToggleExpand: () => void;
 };
 
-export function RecordingCard({
-  recording,
-  isExpanded,
-  onToggleExpand,
-}: Props) {
-  const hasTracks = recording.tracks && recording.tracks.length > 0;
+export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Props) {
+  const { recording, title, time, copy } = entry;
+  const search = useMemo(() => searchDetails(entry, query), [entry, query]);
+  const [jumpQuery, setJumpQuery] = useState<string | null>(null);
+  const moment = search.note && formatDurationMs(search.note.atMs);
+  const { meeting, transcription, tracks } = recording;
+  const systemOnly = tracks?.length === 1 && tracks[0]?.trackKind === "system";
 
   return (
-    <motion.div
-      layout
-      transition={{ type: "spring", stiffness: 300, damping: 30 }}
+    <div
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)_2.75rem] items-center rounded-xl px-2 transition-colors sm:px-3",
+        isExpanded ? "bg-surface ring-1 ring-border" : "hover:bg-surface",
+      )}
     >
-      <Card
-        className={cn(
-          "overflow-hidden transition-all duration-200",
-          isExpanded
-            ? "border-playback/40 shadow-card-hover"
-            : "hover:-translate-y-px hover:border-elevated hover:shadow-card-hover",
-        )}
+      <button
+        type="button"
+        className="flex min-w-0 items-center gap-3 rounded-lg py-3.5 text-left focus-visible:outline-2 focus-visible:outline-ring sm:gap-4"
+        onClick={() => {
+          setJumpQuery(null);
+          onToggleExpand();
+        }}
+        aria-expanded={isExpanded}
       >
-        {/* クリック可能なヘッダー部分 */}
-        <button
-          type="button"
-          className="w-full select-none p-3 text-left transition-colors hover:bg-elevated/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          onClick={onToggleExpand}
-          aria-expanded={isExpanded}
-        >
-          <span className="flex items-center gap-2">
-            <span
-              className="min-w-0 flex-1 truncate text-sm font-medium"
-              title={recording.fileName}
-            >
-              {recording.fileName}
-            </span>
-            <span className="text-xs tabular-nums text-playback">
-              {formatDurationMs(recording.durationMs)}
-            </span>
-            <ChevronDownIcon
-              className={cn(
-                "h-4 w-4 text-muted-foreground transition-transform",
-                isExpanded && "rotate-180",
-              )}
-            />
+        {meeting ? (
+          <svg
+            aria-hidden
+            viewBox="0 0 24 24"
+            className="size-5 shrink-0 text-playback"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          >
+            <rect x="4" y="4" width="16" height="17" rx="3" />
+            <path d="M8 2v4m8-4v4M8 11h8m-8 4h5" />
+          </svg>
+        ) : systemOnly ? (
+          <SpeakerIcon className="size-5 shrink-0 text-muted-foreground" />
+        ) : (
+          <MicIcon className="size-5 shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium" title={title}>
+            {title}
           </span>
-          <span className="mt-1 block text-xs tabular-nums text-muted-foreground">
-            {formatRecordedAt(recording.createdAt)} ·{" "}
-            {formatFileSize(recording.fileSizeBytes)}
+          <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-muted-foreground">
+            <span>{time}</span>
+            <span>·</span>
+            <span>{formatDurationMs(recording.durationMs)}</span>
+            {meeting && <span className="text-playback">Meeting</span>}
+            {transcription?.status === "transcribing" && <span>Transcribing…</span>}
+            {transcription?.status === "error" && (
+              <span className="text-destructive">Transcription failed</span>
+            )}
           </span>
-          {(hasTracks || recording.meeting) && (
-            <span className="mt-2 flex flex-wrap gap-1">
-              {recording.meeting && (
-                <span className="rounded bg-playback/10 px-1.5 py-0.5 text-[11px] font-medium text-playback">
-                  Meeting · {recording.meeting.notes.length} {recording.meeting.notes.length === 1 ? "note" : "notes"}
-                </span>
-              )}
-              {recording.tracks?.map((track) => (
-                <span
-                  key={track.trackKind}
-                  className="rounded bg-secondary px-1.5 py-0.5 text-[11px] text-secondary-foreground"
-                >
-                  {trackKindLabel(track.trackKind)} ·{" "}
-                  {channelsLabel(track.channels)}
-                </span>
-              ))}
-            </span>
+        </span>
+        <ChevronDownIcon
+          className={cn(
+            "size-4 shrink-0 text-muted-foreground transition-transform",
+            isExpanded && "rotate-180",
           )}
-        </button>
-
-        {/* 展開時のプレーヤー */}
-        <AnimatePresence initial={false}>
-          {isExpanded && (
-            <motion.div
-              key="expanded"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 30 }}
-              className="overflow-hidden"
+        />
+      </button>
+      {!isExpanded && copy && (
+        <CopyText compact label={meeting ? "Copy minutes" : "Copy transcript"} text={copy} />
+      )}
+      {(!isExpanded || search.transcript) && search.snippet && (
+        <div className="col-span-2 -mt-1 flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 pb-4 pl-8 text-[13px] leading-5 text-muted-foreground sm:pl-9">
+          {moment ? (
+            <button
+              type="button"
+              className="rounded-md bg-playback/10 px-2 py-1 text-xs font-medium tabular-nums text-playback hover:bg-playback/20 focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={() => {
+                setJumpQuery(query);
+                onToggleExpand();
+              }}
             >
-              <CardContent className="border-t border-border p-4">
-                <ExpandedPlayer recording={recording} />
-              </CardContent>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </Card>
-    </motion.div>
+              Open at {moment}
+            </button>
+          ) : search.transcript ? (
+            <span className="text-xs">Transcript</span>
+          ) : null}
+          <span className="min-w-0 flex-[1_1_10rem] wrap-anywhere">
+            <Highlights parts={search.snippet} />
+          </span>
+        </div>
+      )}
+      {isExpanded && (
+        <div className="col-span-2 border-t border-border p-2 sm:p-4">
+          <ExpandedPlayer
+            recording={recording}
+            search={search}
+            initialJump={jumpQuery === query}
+            onJumpHandled={() => setJumpQuery(null)}
+          />
+          <p
+            className="mt-3 truncate select-text text-xs text-muted-foreground"
+            title={recording.fileName}
+          >
+            {recording.fileName} · {formatFileSize(recording.fileSizeBytes)}
+          </p>
+        </div>
+      )}
+    </div>
   );
 }

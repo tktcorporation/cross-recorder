@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
+import type { DictationPreferences } from "../../shared/dictationPreferences.js";
 import type { TranscriptionResult } from "../../shared/types.js";
 import { DictationService } from "./DictationService.js";
 
-function setup(status = "inserted") {
+function setup(status = "inserted", preferences?: DictationPreferences) {
   const target = { insert: vi.fn(async (_text: string) => status), cancel: vi.fn() };
   const open = vi.fn(() => target);
   const callbacks: Array<(result: TranscriptionResult) => void> = [];
@@ -15,7 +16,7 @@ function setup(status = "inserted") {
   const { token } = service.begin();
   expect(open).toHaveBeenCalledOnce();
   const library = vi.fn();
-  service.finish(token, "clip", notify, library);
+  service.finish(token, "clip", notify, library, preferences);
   function done(text: string) {
     callbacks[0]?.({ status: "done", trackKind: "mic", text });
   }
@@ -146,4 +147,19 @@ it.each(["permission", "unsupported", "failed"])("preserves early helper status 
   expect(target.cancel).toHaveBeenCalledOnce();
   expect(target.insert).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason }));
+});
+
+it.each(["inserted", "focus-changed"])("uses dictionary output for %s but preserves raw library text", async (status) => {
+  const { target, notify, done, library } = setup(status, {
+    cleanup: false,
+    replacements: [{ from: "こーでっくす", to: "Codex" }, { from: "OK", to: "unsafe\n" }],
+  });
+  const raw = "えっと、  こーでっくす OK";
+  const text = "えっと、  Codex OK";
+  done(raw);
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+    status: status === "inserted" ? "inserted" : "copy", text, raw,
+  })));
+  expect(target.insert).toHaveBeenCalledExactlyOnceWith(text);
+  expect(library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: raw });
 });

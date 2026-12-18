@@ -11,6 +11,7 @@ import { useRecordingStore } from "../../stores/recordingStore.js";
 
 type AudioSourceControlsProps = {
   disabled: boolean;
+  systemDescription?: string;
   dictating: boolean;
   micLevel: number;
   systemLevel: number;
@@ -19,6 +20,7 @@ type AudioSourceControlsProps = {
 
 export function AudioSourceControls({
   disabled,
+  systemDescription,
   dictating,
   micLevel,
   systemLevel,
@@ -96,6 +98,7 @@ export function AudioSourceControls({
             onCheckedChange={setSystem}
             disabled={disabled}
             aria-label="System Audio"
+            aria-describedby={systemDescription}
           />
         )}
       </div>

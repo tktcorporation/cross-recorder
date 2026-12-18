@@ -1,0 +1,75 @@
+import { expect, it } from "vitest";
+import type { RecordingMetadata } from "@shared/types.js";
+import { groupEntries, libraryEntry } from "./library.js";
+
+const recording: RecordingMetadata = {
+  id: "one",
+  createdAt: "2026-03-01T00:15:00",
+  durationMs: 1000,
+  fileName: "2026-03-01-00-15-00",
+  filePath: "/private/one",
+  fileSizeBytes: 42,
+  tracks: [],
+  config: {
+    sampleRate: 48000,
+    channels: 1,
+    bitDepth: 16,
+    micEnabled: true,
+    systemAudioEnabled: false,
+    micDeviceId: null,
+  },
+};
+const meeting = {
+  startedAtMs: 0,
+  notes: [
+    { atMs: 100, text: "Bookmark" },
+    { atMs: 200, text: "  …\n  Launch schedule  \nFollow up" },
+  ],
+};
+
+it("uses typed notes before transcripts and keeps bookmarks in minutes", () => {
+  const row = libraryEntry({ ...recording, meeting, transcripts: { mic: "Hello" } });
+  expect(row.title).toBe("Launch schedule");
+  expect(row.copy?.()).toContain("Bookmark");
+  expect(row.copy?.()).toContain("Hello");
+});
+
+it("skips bookmark-only titles, then falls back to the local date", () => {
+  const item = { ...recording, meeting: { ...meeting, notes: meeting.notes.slice(0, 1) } };
+  expect(libraryEntry({ ...item, transcripts: { system: "Launch" } }).title).toBe("Launch");
+  expect(libraryEntry(item).title).toBe("Meeting · Mar 1, 2026");
+  expect(libraryEntry(recording).title).toBe("Recording · Mar 1, 2026");
+  expect(libraryEntry(recording).copy).toBeUndefined();
+});
+
+it("searches normalized notes and both transcripts locally, including legacy text", () => {
+  const row = libraryEntry({
+    ...recording,
+    meeting,
+    transcription: { status: "done", trackKind: "system", text: "Ｔｅｓｔ" },
+    transcripts: { mic: "見積もり" },
+  });
+  expect(groupEntries([row], "Meetings", "test 見積もり follow").size).toBe(1);
+  expect(groupEntries([row], "Recordings", "launch").size).toBe(0);
+  expect(groupEntries([row], "All", "private").size).toBe(0);
+  expect(groupEntries([libraryEntry(recording)], "Recordings", "Recording").size).toBe(1);
+  const legacy = libraryEntry({ ...recording, transcription: { status: "done", text: "Old" } });
+  expect(legacy.copy?.()).toBe("Old");
+});
+
+it("keeps sources separate when copying after a failed retry", () => {
+  const row = libraryEntry({
+    ...recording,
+    transcripts: { mic: "Question", system: "Reply" },
+    transcription: { status: "error" },
+  });
+  expect(row.copy?.()).toBe("Microphone\nQuestion\n\nSystem audio\nReply");
+});
+
+it("groups by calendar day across month boundaries and handles invalid dates", () => {
+  const rows = [recording.createdAt, "2026-02-28T23:59:00", "2026-02-25T22:00:00", "bad"].map(
+    (createdAt) => libraryEntry({ ...recording, createdAt }),
+  );
+  const grouped = groupEntries(rows, "All", "", new Date(recording.createdAt));
+  expect([...grouped.keys()]).toEqual(["Today", "Yesterday", "Feb 25, 2026", "Unknown date"]);
+});

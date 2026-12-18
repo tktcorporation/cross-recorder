@@ -81,6 +81,15 @@ def editable(node):
     return not any("password" in value.lower() for value in node.get_attributes().values())
 
 
+def empty_caret(node):
+    # Query offsets only. Never fetch the field or selected text.
+    count = node.get_character_count()
+    if node.get_n_selections() != 0:
+        return None
+    offset = node.get_caret_offset()
+    return offset if 0 <= offset <= count else None
+
+
 def run():
     Atspi.set_timeout(350, 500)
     if Atspi.init() != 0:
@@ -89,6 +98,9 @@ def run():
     if not original or not editable(original[1]):
         return "unsupported"
     target = tuple(map(identity, original))
+    caret = empty_caret(original[1])
+    if caret is None:
+        return "unsupported"
     print("ready", flush=True)
     raw = sys.stdin.buffer.read()
     if not raw or b"\x00" in raw:
@@ -98,15 +110,15 @@ def run():
     if not current or tuple(map(identity, current)) != target:
         return "focus-changed"
     window, node = current
-    if not editable(node) or node.get_n_selections() != 0:
-        return "unsupported"
-    caret = node.get_caret_offset()
-    if not 0 <= caret <= node.get_character_count():
-        return "unsupported"
     # No GLib event loop runs while blocked on stdin. Discard stale focus
     # flags and recheck immediately before the one permitted mutation.
     window.clear_cache()
     if not active(window) or not editable(node):
+        return "focus-changed"
+    position = empty_caret(node)
+    if position is None:
+        return "unsupported"
+    if position != caret:
         return "focus-changed"
     # AT-SPI specifies the position in characters but the payload in bytes.
     return "inserted" if node.insert_text(caret, text, len(raw)) else "failed"

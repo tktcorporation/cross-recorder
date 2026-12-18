@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     nativeSystemAudioError: vi.fn(),
     nativeSystemAudioReceiveState: vi.fn(),
   },
+  clipboardWriteText: vi.fn(),
   startSession: vi.fn(),
   writeChunk: vi.fn(),
   writeChunkSync: vi.fn(),
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("electrobun/main", () => ({
+  Utils: { clipboardWriteText: mocks.clipboardWriteText },
   BrowserView: {
     defineRPC: (options: object) => ({ ...options, send: mocks.send }),
   },
@@ -48,6 +50,20 @@ type RequestHandlers = {
   [K in keyof BunRequests]: (params: BunRequests[K]["params"]) => Promise<BunRequests[K]["response"]>;
 };
 const requests = (rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
+
+describe("dictation clipboard", () => {
+  it("copies explicitly requested text and reports native errors without truncating data", async () => {
+    const copy = requests.copyDictationText;
+    const text = "今日の予定\n10時に集合";
+    expect(await copy({ text: " " })).toEqual({ success: false });
+    expect(await copy({ text: "a\0b" })).toEqual({ success: false });
+    expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    expect(await copy({ text })).toEqual({ success: true });
+    expect(mocks.clipboardWriteText).toHaveBeenCalledWith(text);
+    mocks.clipboardWriteText.mockImplementationOnce(() => { throw new Error("Busy"); });
+    expect(await copy({ text })).toEqual({ success: false });
+  });
+});
 
 describe("RPC WAV track limit notifications", () => {
   beforeEach(() => {

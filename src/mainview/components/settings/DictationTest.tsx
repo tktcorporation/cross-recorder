@@ -1,0 +1,162 @@
+import { useEffect, useRef, useState } from "react";
+import { useDictationStore } from "../../stores/dictationStore.js";
+import { useMeetingStore } from "../../stores/meetingStore.js";
+import { useRecordingStore } from "../../stores/recordingStore.js";
+import { Button } from "../ui/button.js";
+
+export function isPracticeTarget(field: Element, page: Pick<Document, "hasFocus" | "activeElement">) {
+  // A background WebView can retain its last active element.
+  return page.hasFocus() && page.activeElement === field;
+}
+
+export function addAtCaret(
+  field: Pick<HTMLTextAreaElement, "selectionStart" | "selectionEnd" | "setRangeText">,
+  text: string,
+) {
+  // Selection can change before React updates the disabled button.
+  const caret = field.selectionStart;
+  if (caret !== field.selectionEnd) return false;
+  field.setRangeText(text, caret, caret, "end");
+  return true;
+}
+
+export function DictationTest({
+  chord,
+  preview,
+  platform,
+}: {
+  chord: string;
+  preview: boolean;
+  platform: string;
+}) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const phase = useDictationStore((s) => s.phase);
+  const result = useDictationStore((s) => s.result);
+  const error = useRecordingStore((s) => s.recordingError);
+  const armed = useMeetingStore((s) => s.armed);
+  const [testing, setTesting] = useState(false);
+  const [applied, setApplied] = useState(false);
+  const [selected, setSelected] = useState(false);
+  useEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    field.focus();
+    const checkSelection = () => setSelected(field.selectionStart !== field.selectionEnd);
+    field.addEventListener("selectionchange", checkSelection);
+    const unsubscribe = useDictationStore.subscribe((next, prev) => {
+      if (next.phase === "recording" && prev.phase === "idle") {
+        setTesting(isPracticeTarget(field, document));
+        checkSelection();
+        setApplied(false);
+      }
+    });
+    return () => {
+      unsubscribe();
+      field.removeEventListener("selectionchange", checkSelection);
+    };
+  }, []);
+
+  // An uncontrolled input keeps native accessibility edits intact. Never
+  // insert a transcript from a previous shortcut or a different application.
+  const fallback = testing && result?.status === "copy" && !applied;
+  const status =
+    !testing
+      ? null
+      : phase === "recording"
+      ? "Listening… Press the shortcut again to finish."
+      : phase === "transcribing"
+      ? "Transcribing…"
+      : error || result?.status === "error"
+      ? "Couldn’t dictate. Check speech settings and permission help below."
+      : fallback && selected
+      ? "Place the cursor where you want the transcript. Selected text won’t be replaced."
+      : fallback && (result.reason === "failed" || result.reason === "timeout")
+      ? "Check the field first. Add the transcript only if it’s missing."
+      : fallback
+      ? "Not inserted. Place the cursor in the field, then choose Add transcript."
+      : result?.status === "inserted" || applied
+      ? "Dictation complete."
+      : null;
+
+  return (
+    <div className="space-y-3">
+      {armed && !preview && (
+        <Button
+          variant="outline"
+          onClick={() => useMeetingStore.getState().setArmed(false)}
+        >
+          Turn off meeting mode to test
+        </Button>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label htmlFor="dictation-test" className="text-sm font-medium">
+          Practice field
+        </label>
+        <kbd className="rounded-md border border-border bg-surface px-2.5 py-1.5 font-sans text-xs">
+          {chord}
+        </kbd>
+      </div>
+      <textarea
+        ref={input}
+        id="dictation-test"
+        rows={4}
+        onSelect={({ currentTarget }) => setSelected(currentTarget.selectionStart !== currentTarget.selectionEnd)}
+        spellCheck={false}
+        autoComplete="off"
+        aria-describedby="practice-help"
+        placeholder="Your words will appear here…"
+        className="w-full resize-y rounded-xl border border-border bg-surface p-4 text-base leading-6 outline-hidden focus:border-playback focus:ring-2 focus:ring-playback/20"
+      />
+      <p id="practice-status" role="status" className="text-sm text-playback empty:hidden">
+        {status}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        {fallback && (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={selected}
+            aria-describedby="practice-status"
+            onClick={() => {
+              const field = input.current;
+              if (!field || useDictationStore.getState().result !== result) return;
+              if (!addAtCaret(field, result.text)) {
+                setSelected(true);
+                return;
+              }
+              field.focus();
+              setApplied(true);
+            }}
+          >
+            Add transcript
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={phase !== "idle"}
+          onClick={() => {
+            if (!input.current) return;
+            input.current.value = "";
+            setSelected(false);
+            input.current.focus();
+            setTesting(false);
+          }}
+        >
+          Clear text
+        </Button>
+      </div>
+      <p
+        id="practice-help"
+        className="text-[13px] leading-5 text-muted-foreground"
+      >
+        {!preview &&
+          (platform === "win32"
+            ? "Windows automatic insertion requires a supported native text field. Try the shortcut in a desktop text editor. "
+            : "If the shortcut or insertion doesn’t work here, try a text editor in another app. ")}
+        This field is temporary.
+        {!preview && " Test recordings stay in Library until deleted."}
+      </p>
+    </div>
+  );
+}

@@ -27,6 +27,14 @@ describe("formatClock", () => {
 });
 
 describe("formatPlaybackTime", () => {
+  it("keeps long meeting timestamps consistent across search, notes and playback", () => {
+    expect(formatPlaybackTime(3599.99)).toBe("59:59");
+    expect(formatPlaybackTime(3600)).toBe("1:00:00");
+    expect(formatDurationMs(4050000)).toBe("1:07:30");
+    expect(formatDurationMs(90061000)).toBe("25:01:01");
+  });
+
+
   it("formats valid seconds as M:SS", () => {
     expect(formatPlaybackTime(65)).toBe("1:05");
     expect(formatPlaybackTime(0)).toBe("0:00");

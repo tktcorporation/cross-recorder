@@ -1,5 +1,6 @@
 import Electrobun, { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/main";
-import { canPromoteMeeting, desktopControls, disposeDictation, onRecordingShortcut, rpc } from "./rpc.js";
+import { canPromoteMeeting, desktopControls, disposeDictation, onRecordingShortcut, rpc, setFloatingPublisher } from "./rpc.js";
+import { FloatingWindow } from "./services/FloatingWindow.js";
 import * as UpdateService from "./services/UpdateService.js";
 
 ApplicationMenu.setApplicationMenu([
@@ -39,7 +40,9 @@ const mainWindow = new BrowserWindow({
   rpc,
 });
 
-desktopControls.attach(mainWindow, GlobalShortcut, onRecordingShortcut, () => {
+const floating = new FloatingWindow(mainWindow, (action) => rpc.send.floatingAction({ action }));
+setFloatingPublisher((state) => floating.publish(state));
+desktopControls.attach(floating, GlobalShortcut, onRecordingShortcut, () => {
   if (canPromoteMeeting()) rpc.send.promoteMeeting({});
 });
 function disposeControls() {

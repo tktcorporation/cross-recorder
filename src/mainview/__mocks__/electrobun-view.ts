@@ -30,6 +30,9 @@ const previewControls = () => ({
 });
 
 const requests: PreviewHandlers = {
+  async openPermissionSettings() {
+    return { success: false };
+  },
   async getDesktopControls() {
     return previewControls();
   },

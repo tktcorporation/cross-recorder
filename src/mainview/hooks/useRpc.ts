@@ -1,9 +1,11 @@
+import type { PermissionKind } from "@shared/permissions.js";
 import { useMemo } from "react";
 import { rpc } from "../rpc.js";
 
 export function useRpc() {
   const request = useMemo(
     () => ({
+      openPermissionSettings: (kind: PermissionKind) => rpc.request.openPermissionSettings({ kind }),
       beginDictation: (params: Record<string, never>) => rpc.request.beginDictation(params),
       finishDictation: (params: { token: string; recordingId: string }) => rpc.request.finishDictation(params),
       discardDictation: (params: { token: string }) => rpc.request.discardDictation(params),

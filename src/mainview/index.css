@@ -182,76 +182,10 @@
   }
 }
 
-.recorder-stage {
-  background: radial-gradient(ellipse at 50% 32%, hsl(215 12% 14%), transparent 70%);
-}
-
-.waveform-rail {
-  height: 64px;
-  background:
-    repeating-linear-gradient(to right, hsl(var(--muted-foreground) / 0.6) 0 1px, transparent 1px 40px) left center / 100% 14px no-repeat,
-    repeating-linear-gradient(to right, hsl(var(--muted-foreground) / 0.45) 0 1px, transparent 1px 5px) left center / 100% 5px no-repeat;
-  mask-image: linear-gradient(to right, transparent, black 12%);
-}
-
-.waveform-rail:empty {
-  mask-image: linear-gradient(to right, transparent, black 15% 85%, transparent);
-}
-
-.source-meter {
-  mask-image: repeating-linear-gradient(90deg, black 0 3px, transparent 3px 5px);
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-}
-
-.compact-recorder {
-  -webkit-app-region: drag;
-}
-
-.compact-recorder .waveform-rail {
-  height: 32px;
-}
-
-.compact-recorder canvas {
-  max-height: 32px;
-}
-
-@media (min-width: 421px) and (min-height: 191px) {
-  .compact-recorder {
-    @apply rounded-xl border border-border bg-surface p-5 shadow-card;
-  }
-}
-
-.meeting-stage {
-  @apply py-3;
-}
-
-.meeting-stage > div {
-  @apply gap-3 py-2;
-}
-
-.meeting-stage > section {
-  @apply mt-3;
-}
-
-.meeting-stage [role="timer"] {
-  font-size: clamp(2.5rem, 6vw, 3.5rem);
-}
-
-.meeting-stage .waveform-rail {
-  height: 40px;
-}
-
-.meeting-stage canvas {
-  max-height: 40px;
-}
-
-.meeting-saved > div {
-  @apply gap-2 py-1;
 }

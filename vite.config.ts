@@ -27,6 +27,12 @@ export default defineConfig(({ command }) => ({
   build: {
     outDir: "../../dist",
     emptyOutDir: true,
+    rolldownOptions: {
+      input: {
+        main: resolve(root, "src/mainview/index.html"),
+        floating: resolve(root, "src/mainview/floating.html"),
+      },
+    },
   },
   server: {
     port: 5173,

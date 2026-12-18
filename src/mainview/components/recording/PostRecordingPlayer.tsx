@@ -51,7 +51,7 @@ export function PostRecordingPlayer({ recording, onDismiss }: Props) {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 8 }}
       transition={{ duration: 0.3, ease: "easeOut" }}
-      className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card"
+      className="flex flex-col gap-3 py-2"
     >
       {/* 波形表示 */}
       {isLoading ? (
@@ -90,7 +90,7 @@ export function PostRecordingPlayer({ recording, onDismiss }: Props) {
           size="icon"
           onClick={playPause}
           disabled={isLoading || Boolean(loadError)}
-          className="h-9 w-9 shrink-0 rounded-full bg-playback text-playback-foreground shadow-glow-playback hover:bg-playback/90"
+          className="h-9 w-9 shrink-0 rounded-full bg-playback text-playback-foreground hover:bg-playback/90"
           aria-label={isPlaying ? "Pause" : "Play"}
         >
           {isPlaying ? (

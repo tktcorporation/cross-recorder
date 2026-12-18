@@ -103,7 +103,7 @@ export function UpdateNotification() {
           key="idle"
           onClick={handleCheckForUpdate}
           className="text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded-sm"
-          title="アップデートを確認"
+          title="Check for updates"
           {...fadeVariants}
           transition={fadeTransition}
         >
@@ -139,7 +139,7 @@ export function UpdateNotification() {
               d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
             />
           </svg>
-          確認中...
+          Checking…
         </motion.span>
       );
     }
@@ -152,7 +152,7 @@ export function UpdateNotification() {
           {...fadeVariants}
           transition={fadeTransition}
         >
-          最新版です (v{currentVersion})
+          Up to date (v{currentVersion})
         </motion.span>
       );
     }
@@ -166,7 +166,7 @@ export function UpdateNotification() {
           {...fadeVariants}
           transition={fadeTransition}
         >
-          更新あり
+          Update available
         </motion.button>
       );
     }
@@ -186,7 +186,7 @@ export function UpdateNotification() {
             />
           </div>
           <span className="text-xs text-muted-foreground">
-            {progress > 0 ? `${progress}%` : "ダウンロード中..."}
+            {progress > 0 ? `${progress}%` : "Downloading…"}
           </span>
         </motion.div>
       );
@@ -201,7 +201,7 @@ export function UpdateNotification() {
           {...fadeVariants}
           transition={fadeTransition}
         >
-          再起動して更新
+          Restart to update
         </motion.button>
       );
     }
@@ -214,7 +214,7 @@ export function UpdateNotification() {
           {...fadeVariants}
           transition={fadeTransition}
         >
-          更新を適用中...
+          Updating…
         </motion.span>
       );
     }
@@ -228,13 +228,13 @@ export function UpdateNotification() {
           transition={fadeTransition}
         >
           <span className="max-w-32 truncate text-xs text-destructive" title={errorMessage}>
-            更新エラー
+            Update failed
           </span>
           <button
             onClick={handleRetry}
             className="rounded bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground hover:bg-secondary/80 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
-            リトライ
+            Retry
           </button>
         </motion.div>
       );

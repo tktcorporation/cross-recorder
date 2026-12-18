@@ -1,14 +1,13 @@
-import type { BrowserWindow, GlobalShortcut } from "electrobun/main";
+import type { GlobalShortcut } from "electrobun/main";
 import * as fs from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { APP_DATA_DIR } from "../../shared/constants.js";
 import { DEFAULT_RECORDING, DEFAULT_MEETING, normalizeShortcut } from "../../shared/shortcuts.js";
 import type { DesktopControls } from "../../shared/types.js";
+import type { FloatingWindow } from "./FloatingWindow.js";
 
-type WindowControls = Pick<BrowserWindow,
-  "isFullScreen" | "isMaximized" | "getFrame" | "setFrame" | "isAlwaysOnTop" | "setAlwaysOnTop"
->;
+type WindowControls = Pick<FloatingWindow, "pinned" | "setPinned" | "dispose">;
 type Shortcut = Pick<typeof GlobalShortcut, "register" | "unregister">;
 
 // Keep opt-in and registration separate. A conflicting accelerator is never ours
@@ -126,7 +125,6 @@ export class DesktopControlsService {
     recording: ShortcutBinding;
     meeting?: ShortcutBinding;
   };
-  private original?: { frame: ReturnType<WindowControls["getFrame"]>; onTop: boolean };
 
   constructor(
     private readonly preference = join(homedir(), APP_DATA_DIR, "global-shortcut.enabled"),
@@ -161,7 +159,7 @@ export class DesktopControlsService {
       meetingAccelerator: meeting?.chord,
       meetingShortcutEnabled: meeting?.enabled ?? false,
       meetingShortcutAvailable: meeting?.available,
-      compact: this.original !== undefined,
+      compact: this.desktop?.window.pinned ?? false,
     };
   }
 
@@ -195,36 +193,14 @@ export class DesktopControlsService {
 
   setCompactMode(enabled: boolean): DesktopControls {
     if (!this.desktop) throw new Error("Desktop controls are not ready.");
-    const { window } = this.desktop;
-    // The window manager owns fullscreen/maximized geometry. Never overwrite
-    // the saved normal frame with those dimensions.
-    if (enabled === Boolean(this.original) || window.isFullScreen() || window.isMaximized()) {
-      return this.getState();
-    }
-    if (this.original) {
-      const { frame, onTop } = this.original;
-      window.setFrame(frame.x, frame.y, frame.width, frame.height);
-      window.setAlwaysOnTop(onTop);
-      this.original = undefined;
-    } else {
-      const frame = window.getFrame();
-      const onTop = window.isAlwaysOnTop();
-      window.setFrame(frame.x, frame.y, 380, 170);
-      try {
-        window.setAlwaysOnTop(true);
-      } catch (error) {
-        window.setFrame(frame.x, frame.y, frame.width, frame.height);
-        throw error;
-      }
-      this.original = { frame, onTop };
-    }
+    this.desktop.window.setPinned(enabled);
     return this.getState();
   }
 
   dispose(): void {
+    this.desktop?.window.dispose();
     this.desktop?.meeting?.dispose();
     this.desktop?.recording.dispose();
     this.desktop = undefined;
-    this.original = undefined;
   }
 }

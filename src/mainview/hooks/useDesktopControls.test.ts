@@ -58,7 +58,7 @@ describe("desktop controls", () => {
     controls.setGlobalShortcut(true);
     expect(fixture.request.setGlobalShortcut).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(fixture.setError).toHaveBeenLastCalledWith(
-      "Exit full screen or restore the window first.",
+      "Floating controls could not open. Try again.",
     ));
     expect(fixture.setControls).toHaveBeenLastCalledWith(initial);
     expect(fixture.setPending).toHaveBeenLastCalledWith(false);

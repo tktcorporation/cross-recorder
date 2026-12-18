@@ -2,14 +2,37 @@ import { useEffect, useRef } from "react";
 import { useMeetingStore } from "../../stores/meetingStore.js";
 import { Button } from "../ui/button.js";
 import { formatClock } from "@/lib/format.js";
-import { cn } from "@/lib/utils.js";
+
+function ModeIcon({ meeting }: { meeting: boolean }) {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      aria-hidden
+    >
+      {meeting ? (
+        <>
+          <circle cx="9" cy="8" r="3.5" />
+          <path d="M2 20c0-4 2.5-6 7-6s7 2 7 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14q4 1 4 6" />
+        </>
+      ) : (
+        <path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4" />
+      )}
+    </svg>
+  );
+}
 
 export function MeetingMode({
-  compact,
   live,
+  shortcut,
 }: {
-  compact: boolean;
   live: boolean;
+  shortcut: string | null;
 }) {
   const armed = useMeetingStore((s) => s.armed);
   const setArmed = useMeetingStore((s) => s.setArmed);
@@ -17,58 +40,29 @@ export function MeetingMode({
 
   if (live) {
     return (
-      <Button
-        size="sm"
-        variant="outline"
-        className={cn(
-          "rounded-full border-playback/25 bg-playback/5 text-playback hover:bg-playback/15 hover:text-playback",
-          compact ? "h-7 px-2 text-[11px]" : "px-4 text-xs",
-        )}
+      <button
+        className="capture-promote inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm text-playback hover:bg-playback/10"
+        aria-label="Switch to meeting"
         onClick={promote}
-        title="Keep recording the same audio and start meeting notes. No text will be inserted."
+        title="Keep recording the same audio and start notes. No text will be inserted."
       >
+        <ModeIcon meeting />
         Switch to meeting
-      </Button>
-    );
-  }
-
-  if (compact) {
-    return (
-      <Button
-        size="sm"
-        variant="secondary"
-        className="h-7 rounded-full px-3 text-xs"
-        onClick={() => setArmed(!armed)}
-        title={
-          armed
-            ? "Return to normal recording"
-            : "Use meeting mode for the next recording"
-        }
-      >
-        {armed ? "Recorder" : "Meeting"}
-      </Button>
+        {shortcut && <kbd>{shortcut}</kbd>}
+      </button>
     );
   }
 
   return (
-    <div
-      role="group"
-      aria-label="Next recording"
-      className="flex rounded-full border border-border bg-surface p-1"
-    >
+    <div role="group" aria-label="Next recording" className="capture-modes">
       {[false, true].map((meeting) => (
         <button
           key={String(meeting)}
           aria-pressed={armed === meeting}
-          className={cn(
-            "h-8 min-w-24 rounded-full px-4 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-            armed === meeting
-              ? "bg-elevated text-foreground shadow-card"
-              : "text-muted-foreground hover:text-foreground",
-          )}
           onClick={() => setArmed(meeting)}
         >
-          {meeting ? "Meeting" : "Recorder"}
+          <ModeIcon meeting={meeting} />
+          {meeting ? "Meeting" : "Voice"}
         </button>
       ))}
     </div>
@@ -97,10 +91,7 @@ export function MeetingNotesEditor() {
   };
 
   return (
-    <section
-      aria-label="Meeting notes"
-      className="w-full rounded-xl border border-border bg-card px-4 py-3 shadow-card"
-    >
+    <section aria-label="Meeting notes" className="w-full max-w-lg">
       <div className="mb-2 flex items-center justify-between">
         <label htmlFor="meeting-note" className="text-sm font-medium">
           Meeting notes
@@ -111,7 +102,7 @@ export function MeetingNotesEditor() {
         >
           {notes.length
             ? `${notes.length} ${notes.length === 1 ? "note" : "notes"}`
-            : "Time-stamped"}
+            : ""}
         </span>
       </div>
       {notes.length > 0 && (

@@ -1,3 +1,5 @@
+import type { FloatingAction, FloatingState } from "./floating.js";
+import type { PermissionKind } from "./permissions.js";
 import type { RPCSchema } from "electrobun/main";
 import type {
   AudioDevice,
@@ -49,6 +51,10 @@ export type CrossRecorderRPC = {
       setCompactMode: {
         params: { enabled: boolean };
         response: DesktopControls;
+      };
+      openPermissionSettings: {
+        params: { kind: PermissionKind };
+        response: { success: boolean };
       };
       getPlatform: {
         params: Record<string, never>;
@@ -162,12 +168,14 @@ export type CrossRecorderRPC = {
       };
     };
     messages: {
+      floatingState: FloatingState;
       logFromRenderer: { level: string; message: string };
     };
   }>;
   webview: RPCSchema<{
     requests: Record<string, never>;
     messages: {
+      floatingAction: { action: FloatingAction };
       dictationResult: DictationResult;
       promoteMeeting: Record<string, never>;
       toggleRecording: Record<string, never>;

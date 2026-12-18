@@ -1,0 +1,128 @@
+import { useEffect, useState } from "react";
+import type { FloatingAction, FloatingState } from "@shared/floating.js";
+import { formatClock } from "../lib/format.js";
+import "./FloatingBar.css";
+
+const symbols = {
+  meeting: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 19.5v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 5a3.3 3.3 0 0 1 0 6.4m2 2.4a5 5 0 0 1 3.5 4.7v1" /></>,
+  mark: <path d="M6 20V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v15l-6-4-6 4ZM9.5 9H14.5M12 6.5v5" />,
+  expand: <path d="M14 4h6v6m0-6-6.5 6.5M10 20H4v-6m0 6 6.5-6.5" />,
+  close: <path d="m6 6 12 12M6 18 18 6" />,
+  minutes: <><rect x="7" y="6" width="13" height="15" rx="2.5" /><path d="M15 3H6a2.5 2.5 0 0 0-2.5 2.5V16m7.5-5h5m-5 4h4" /></>,
+  saved: <path d="m4 12 5 5L20 6" />,
+  copy: <path d="M9 5H6.5A1.5 1.5 0 0 0 5 6.5v13A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 17.5 5H15M9 3h6v4H9zm0 9h6m-6 4h4" />,
+  error: <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5m0 4v-.1" /></>,
+  busy: <path d="M8 5h12M4 10h16M4 15h11M4 20h7" />,
+};
+
+function icon(name: keyof typeof symbols) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"
+      fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      {symbols[name]}
+    </svg>
+  );
+}
+
+const sampleCount = 15;
+const silence = Array<number>(sampleCount).fill(0);
+
+function Meter({ level, elapsedMs }: Pick<FloatingState, "level" | "elapsedMs">) {
+  const [samples, setSamples] = useState(silence);
+  useEffect(() => {
+    const value = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
+    setSamples((previous) => [...previous.slice(1), value]);
+  }, [level, elapsedMs]);
+
+  return (
+    <svg className="fb-wave" viewBox="0 0 60 26" aria-hidden="true">
+      {samples.map((sample, index) => {
+        const amplitude = Math.sqrt(sample) * 11;
+        return <path key={index} d={`M${index * 4 + 2} ${13 - amplitude}v${amplitude * 2 + 0.1}`} />;
+      })}
+    </svg>
+  );
+}
+
+type Props = {
+  state: FloatingState;
+  onAction: (action: FloatingAction) => void;
+};
+
+export function FloatingBar({ state, onAction }: Props) {
+  const { phase, mode, elapsedMs, level, noteCount } = state;
+  const idle = phase === "idle";
+  const live = phase === "recording";
+  const meeting = mode === "meeting";
+  const finished = phase === "saved" || phase === "error" || phase === "copy";
+  const startLabel = state.needsPicker ? "Open recorder to share system audio" : "Start recording";
+  const clock = formatClock(elapsedMs);
+  const labels = {
+    idle: state.canStart ? "Ready" : "Check audio sources in the recorder",
+    starting: "Connecting…",
+    recording: meeting ? "Meeting" : mode === "dictation" ? "Dictation" : "Recording",
+    saving: "Saving…",
+    transcribing: "Transcribing…",
+    error: "Check recorder",
+    copy: "Review text",
+    saved: "Saved",
+  };
+  const input = [state.mic && "Microphone", state.system && "System audio"].filter(Boolean).join(" + ");
+
+  function button(action: FloatingAction, label: string, content: React.ReactNode, title = label) {
+    return (
+      <button
+        type="button"
+        data-action={action}
+        className="electrobun-webkit-app-region-no-drag"
+        title={title}
+        aria-label={label}
+        aria-pressed={idle && action === "meeting" ? meeting : undefined}
+        disabled={action === "start" && !state.canStart}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && event.repeat) event.preventDefault();
+        }}
+        onClick={() => onAction(action)}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className="fb-frame">
+      <div className="fb-pill electrobun-webkit-app-region-drag" role="group"
+        aria-label="Floating recorder" data-phase={phase}>
+        {idle || live || phase === "starting" ? (
+          button(idle ? "start" : "stop", idle ? startLabel : "Stop recording",
+            <span className="fb-record" />, idle ? (state.canStart ? `${startLabel} · ${input}` : labels.idle) :
+              phase === "starting" ? "Cancel connection" : "Stop recording")
+        ) : (
+          <span className="fb-indicator">{icon(finished ? phase : "busy")}</span>
+        )}
+        <div className="fb-readout" title={input}>
+          <span role="status" className={idle || live ? "fb-sr" : undefined}>{labels[phase]}</span>
+          {(idle || live) && (
+            <>
+              {live && state.warning ? (
+                <span role="alert" title="Audio interrupted. Open recorder for details." style={{ color: "#ffd184", fontSize: 12, whiteSpace: "normal", textAlign: "center" }}>Check audio</span>
+              ) : <Meter key={phase} level={live ? level : 0} elapsedMs={elapsedMs} />}
+              <span className="fb-clock" role="timer">{clock.startsWith("00:") ? clock.slice(3) : clock}</span>
+            </>
+          )}
+        </div>
+        {live && meeting ? (
+          button("mark", "Mark timestamp", <>
+            {icon("mark")}
+            <span className="fb-count" aria-live="polite">{noteCount > 99 ? "99+" : noteCount}</span>
+          </>, `Mark timestamp · ${noteCount} saved`)
+        ) : (idle || live) && button("meeting", "Meeting mode", icon("meeting"),
+          live ? "Switch to meeting mode" : meeting ? "Turn off meeting mode" : "Turn on meeting mode")}
+        {phase === "saved" && meeting && button("minutes", "Open minutes", icon("minutes"))}
+        {phase === "transcribing" && button("cancel", "Cancel insertion", icon("close"))}
+        {finished && button("dismiss", "Dismiss", icon("close"))}
+        {button("expand", "Open recorder", icon("expand"))}
+      </div>
+    </div>
+  );
+}

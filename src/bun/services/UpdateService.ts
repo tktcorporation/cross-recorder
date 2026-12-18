@@ -1,5 +1,5 @@
-import { Updater } from "electrobun/bun";
-import type { UpdateStatusEntry } from "electrobun/bun";
+import { Updater } from "electrobun/main";
+import type { UpdateStatusEntry } from "electrobun/main";
 import { Effect } from "effect";
 import {
   UpdateApplyError,

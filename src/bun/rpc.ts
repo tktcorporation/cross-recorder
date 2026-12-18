@@ -1,4 +1,4 @@
-import { BrowserView } from "electrobun/bun";
+import { BrowserView } from "electrobun/main";
 import { Effect } from "effect";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 import type {

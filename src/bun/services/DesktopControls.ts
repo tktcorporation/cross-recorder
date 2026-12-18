@@ -1,4 +1,4 @@
-import type { BrowserWindow, GlobalShortcut } from "electrobun/bun";
+import type { BrowserWindow, GlobalShortcut } from "electrobun/main";
 import * as fs from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";

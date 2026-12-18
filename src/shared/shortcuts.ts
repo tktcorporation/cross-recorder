@@ -1,8 +1,8 @@
 export const DEFAULT_RECORDING = "CommandOrControl+Shift+R";
 export const DEFAULT_MEETING = "CommandOrControl+Alt+Shift+M";
 
-// Electrobun 1.18.1, src/native/shared/accelerator_parser.h and each
-// nativeWrapper's global shortcut table. macOS has F1–F20, Windows/X11 F1–F24.
+// Electrobun's accelerator_parser.h defines the modifier names. The macOS
+// global_shortcuts.h table supports F1–F20, Windows and X11 support F1–F24.
 const modifiers = ["CommandOrControl", "Control", "Alt", "Shift"] as const;
 type Modifier = (typeof modifiers)[number];
 const aliases = new Map<string, Modifier>([

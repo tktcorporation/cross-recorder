@@ -89,7 +89,7 @@ Download the latest release for your platform:
 
 - [Bun](https://bun.sh) (latest)
 - [pnpm](https://pnpm.io) v10+
-- [Electrobun CLI](https://electrobun.dev)
+- Node.js 22.13+ or 24+
 - Xcode Command Line Tools (macOS, for native build)
 
 ### Setup
@@ -98,7 +98,8 @@ Download the latest release for your platform:
 # Clone and install
 git clone https://github.com/tktcorporation/cross-recorder.git
 cd cross-recorder
-pnpm install
+pnpm install --frozen-lockfile
+pnpm sdk:sync   # Fetch the pinned Electrobun 2 SDK for this platform
 
 # Start development
 pnpm dev        # Electrobun dev with watch mode
@@ -113,6 +114,8 @@ pnpm lint       # Lint (oxlint)
 pnpm typecheck  # TypeScript check
 ```
 
+Electrobun 2.0.8 uses Hutch to download its matching SDK and runtime. No global Hutch installation is needed. Run `pnpm sdk:sync` after changing the Electrobun version or deleting `.hutch/`, before using TypeScript, Vitest or Vite directly. The desktop development and production build scripts run this step automatically. The first run needs access to GitHub Releases.
+
 ## 🏗️ Architecture
 
 ```
@@ -120,7 +123,7 @@ src/
 ├── bun/          # Main process (Bun runtime)
 │   ├── services/ #   RecordingManager, FileService, UpdateService
 │   └── rpc.ts    #   Typed RPC handlers (bun ↔ webview)
-├── mainview/     # Renderer (CEF / React)
+├── mainview/     # Renderer (system WebView / React)
 │   ├── audio/    #   AudioCaptureManager, PlaybackController, WavEncoder
 │   ├── views/    #   RecordingView, LibrarySidebar
 │   ├── stores/   #   Zustand state management
@@ -134,7 +137,7 @@ src/
 
 | Layer | Technology |
 |-------|-----------|
-| Desktop framework | [Electrobun](https://electrobun.dev) (Bun + CEF) |
+| Desktop framework | [Electrobun](https://electrobun.dev) 2 (Bun + system WebView) |
 | UI | React 19 · Tailwind CSS 4 · shadcn/ui · Framer Motion |
 | State | Zustand 5 |
 | Audio | Web Audio API · AudioWorklet · ScreenCaptureKit (macOS) |

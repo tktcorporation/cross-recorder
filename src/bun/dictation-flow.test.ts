@@ -16,7 +16,7 @@ const fixture = await vi.hoisted(async () => {
 });
 
 vi.mock("node:os", () => ({ homedir: () => fixture.home }));
-vi.mock("electrobun/bun", () => ({
+vi.mock("electrobun/main", () => ({
   BrowserView: {
     defineRPC: (options: object) => ({
       ...options, send: { toggleRecording: vi.fn(), dictationResult: fixture.result, transcriptionStatus: fixture.library },

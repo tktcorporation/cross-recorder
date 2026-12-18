@@ -1,4 +1,4 @@
-import Electrobun, { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/bun";
+import Electrobun, { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/main";
 import { canPromoteMeeting, desktopControls, disposeDictation, onRecordingShortcut, rpc } from "./rpc.js";
 import * as UpdateService from "./services/UpdateService.js";
 

@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   stopCapture: vi.fn(),
 }));
 
-vi.mock("electrobun/bun", () => ({
+vi.mock("electrobun/main", () => ({
   BrowserView: {
     defineRPC: (options: object) => ({ ...options, send: mocks.send }),
   },

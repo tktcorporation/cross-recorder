@@ -132,10 +132,8 @@ export function useTrackPlayback(recording: RecordingMetadata) {
         trackInfos.map((track) => fetchTrackBuffer(request, track, ctx)),
       );
 
-      if (cancelled) {
-        ctx.close();
-        return;
-      }
+      // The cleanup already closed this context while decoding was in flight.
+      if (cancelled) return;
 
       setTracks(trackInfos);
       setAudioBuffers(buffers);
@@ -153,8 +151,8 @@ export function useTrackPlayback(recording: RecordingMetadata) {
     };
 
     load().catch((err) => {
-      console.error("Failed to load audio for playback:", err);
       if (cancelled) return;
+      console.error("Failed to load audio for playback:", err);
       setLoadError(
         err instanceof Error
           ? err.message

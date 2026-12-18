@@ -1,7 +1,10 @@
-import type { RPCSchema } from "electrobun/bun";
+import type { RPCSchema } from "electrobun/main";
 import type {
   AudioDevice,
+  DesktopControls,
+  DictationResult,
   ExportFormat,
+  MeetingNotes,
   RecordingConfig,
   RecordingMetadata,
   RecordingState,
@@ -15,6 +18,38 @@ import type {
 export type CrossRecorderRPC = {
   bun: RPCSchema<{
     requests: {
+      beginDictation: {
+        params: Record<string, never>;
+        response: { token: string };
+      };
+      finishDictation: {
+        params: { token: string; recordingId: string };
+        response: { success: boolean };
+      };
+      discardDictation: {
+        params: { token: string };
+        response: { success: boolean };
+      };
+      getDesktopControls: {
+        params: Record<string, never>;
+        response: DesktopControls;
+      };
+      setShortcutKey: {
+        params: { target: "recording" | "meeting"; accelerator: string };
+        response: DesktopControls;
+      };
+      setGlobalShortcut: {
+        params: { enabled: boolean };
+        response: DesktopControls;
+      };
+      setMeetingShortcut: {
+        params: { enabled: boolean };
+        response: DesktopControls;
+      };
+      setCompactMode: {
+        params: { enabled: boolean };
+        response: DesktopControls;
+      };
       getPlatform: {
         params: Record<string, never>;
         response: {
@@ -54,6 +89,7 @@ export type CrossRecorderRPC = {
           sessionId: string;
           config: RecordingConfig;
           totalChunks: Record<TrackKind, number>;
+          meeting?: MeetingNotes;
         };
         response: RecordingMetadata;
       };
@@ -132,6 +168,9 @@ export type CrossRecorderRPC = {
   webview: RPCSchema<{
     requests: Record<string, never>;
     messages: {
+      dictationResult: DictationResult;
+      promoteMeeting: Record<string, never>;
+      toggleRecording: Record<string, never>;
       recordingStatus: {
         state: RecordingState;
         elapsedMs: number;

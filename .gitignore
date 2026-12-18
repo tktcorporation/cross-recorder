@@ -11,6 +11,8 @@ dist/
 
 # Electrobun
 .electrobun/
+.hutch/
+.cottontail-tmp/
 
 # Environment
 .env

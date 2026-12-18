@@ -22,7 +22,15 @@ function readMetadataFile(): RecordingMetadata[] {
 
 function writeMetadataFile(recordings: RecordingMetadata[]): void {
   fs.mkdirSync(recordingsDir, { recursive: true });
-  fs.writeFileSync(metadataPath, JSON.stringify(recordings, null, 2));
+  // Keep the old index readable until the entire replacement is on disk.
+  const temporaryPath = `${metadataPath}.${crypto.randomUUID()}.tmp`;
+  // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- synchronous cleanup only, callers map errors to FileWriteError
+  try {
+    fs.writeFileSync(temporaryPath, JSON.stringify(recordings, null, 2), { flag: "wx" });
+    fs.renameSync(temporaryPath, metadataPath);
+  } finally {
+    fs.rmSync(temporaryPath, { force: true });
+  }
 }
 
 export function getRecordings() {

@@ -1,3 +1,24 @@
+export type DictationResult = {
+  token: string;
+  recordingId: string;
+  status: "inserted" | "copy" | "error";
+  text: string;
+  raw?: string;
+  reason?: string;
+};
+
+export type DesktopControls = {
+  /** True only when this process owns the registration. */
+  shortcutEnabled: boolean;
+  /** False if the OS refused registration. The user can retry. */
+  shortcutAvailable: boolean;
+  compact: boolean;
+  accelerator: string;
+  meetingShortcutEnabled?: boolean;
+  meetingShortcutAvailable?: boolean;
+  meetingAccelerator?: string;
+};
+
 export type AudioDevice = {
   deviceId: string;
   label: string;
@@ -38,7 +59,14 @@ export type TrackInfo = {
   fileSizeBytes: number;
 };
 
+/** All offsets are relative to the beginning of the original audio. */
+export type MeetingNotes = {
+  startedAtMs: number;
+  notes: Array<{ atMs: number; text: string }>;
+};
+
 export type RecordingMetadata = {
+  meeting?: MeetingNotes;
   id: string;
   fileName: string;
   filePath: string;
@@ -47,8 +75,10 @@ export type RecordingMetadata = {
   durationMs: number;
   fileSizeBytes: number;
   config: RecordingConfig;
-  /** 文字起こし結果（未実施の場合は undefined） */
+  /** 最新の文字起こし結果（旧バージョンとの互換用） */
   transcription?: TranscriptionResult;
+  /** トラックごとの最後に成功した文字起こし */
+  transcripts?: Partial<Record<TrackKind, string>>;
 };
 
 export type RecordingStatus = {

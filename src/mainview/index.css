@@ -120,31 +120,31 @@
 @layer base {
   :root {
     /* ベース面と段階的な elevation。録音という「集中させたい」用途に合わせ、
-       彩度を抑えた深いスレートブルーで奥行きを作る。 */
-    --background: 225 32% 6%;
-    --surface: 222 26% 9%;
+       彩度を抑えたチャコールで奥行きを作る。 */
+    --background: 220 14% 8%;
+    --surface: 220 12% 11%;
     --foreground: 210 36% 97%;
-    --card: 221 24% 11%;
+    --card: 220 11% 13%;
     --card-foreground: 210 36% 97%;
-    --elevated: 220 21% 16%;
+    --elevated: 220 10% 22%;
     --primary: 210 40% 98%;
     --primary-foreground: 222 47% 6%;
-    --secondary: 220 21% 15%;
+    --secondary: 220 10% 18%;
     --secondary-foreground: 210 36% 97%;
-    --muted: 220 21% 15%;
-    --muted-foreground: 216 15% 62%;
-    --accent: 220 21% 16%;
+    --muted: 220 10% 18%;
+    --muted-foreground: 216 11% 70%;
+    --accent: 220 10% 22%;
     --accent-foreground: 210 36% 97%;
-    --destructive: 0 72% 56%;
+    --destructive: 5 95% 72%;
     --destructive-foreground: 210 40% 98%;
-    --border: 220 18% 18%;
-    --input: 220 18% 18%;
-    --ring: 212 90% 56%;
+    --border: 220 9% 21%;
+    --input: 220 9% 21%;
+    --ring: 169 55% 62%;
     --radius: 0.875rem;
-    /* 録音=赤 / 再生=青 のアクセント。ネオンになりすぎないよう彩度を一段落とす。 */
-    --recording: 0 78% 60%;
-    --recording-foreground: 210 40% 98%;
-    --playback: 213 90% 62%;
+    /* 録音=赤 / 再生=ミント のアクセント。ネオンになりすぎないよう彩度を一段落とす。 */
+    --recording: 6 95% 69%;
+    --recording-foreground: 8 56% 11%;
+    --playback: 169 55% 62%;
     --playback-foreground: 222 47% 6%;
 
     --font-sans: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI",
@@ -170,8 +170,88 @@
     -webkit-app-region: no-drag;
   }
 
+  main, aside {
+    -webkit-app-region: no-drag;
+    scrollbar-color: hsl(var(--border)) transparent;
+    scrollbar-width: thin;
+  }
+
   ::selection {
     background-color: hsl(var(--playback) / 0.32);
     color: hsl(var(--foreground));
   }
+}
+
+.recorder-stage {
+  background: radial-gradient(ellipse at 50% 32%, hsl(215 12% 14%), transparent 70%);
+}
+
+.waveform-rail {
+  height: 64px;
+  background:
+    repeating-linear-gradient(to right, hsl(var(--muted-foreground) / 0.6) 0 1px, transparent 1px 40px) left center / 100% 14px no-repeat,
+    repeating-linear-gradient(to right, hsl(var(--muted-foreground) / 0.45) 0 1px, transparent 1px 5px) left center / 100% 5px no-repeat;
+  mask-image: linear-gradient(to right, transparent, black 12%);
+}
+
+.waveform-rail:empty {
+  mask-image: linear-gradient(to right, transparent, black 15% 85%, transparent);
+}
+
+.source-meter {
+  mask-image: repeating-linear-gradient(90deg, black 0 3px, transparent 3px 5px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.compact-recorder {
+  -webkit-app-region: drag;
+}
+
+.compact-recorder .waveform-rail {
+  height: 32px;
+}
+
+.compact-recorder canvas {
+  max-height: 32px;
+}
+
+@media (min-width: 421px) and (min-height: 191px) {
+  .compact-recorder {
+    @apply rounded-xl border border-border bg-surface p-5 shadow-card;
+  }
+}
+
+.meeting-stage {
+  @apply py-3;
+}
+
+.meeting-stage > div {
+  @apply gap-3 py-2;
+}
+
+.meeting-stage > section {
+  @apply mt-3;
+}
+
+.meeting-stage [role="timer"] {
+  font-size: clamp(2.5rem, 6vw, 3.5rem);
+}
+
+.meeting-stage .waveform-rail {
+  height: 40px;
+}
+
+.meeting-stage canvas {
+  max-height: 40px;
+}
+
+.meeting-saved > div {
+  @apply gap-2 py-1;
 }

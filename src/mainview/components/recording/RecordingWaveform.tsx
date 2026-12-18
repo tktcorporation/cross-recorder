@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef } from "react";
  * iOS Voice Memosの録音画面を参考に、右側に新しいバーが追加され左へスクロールする。
  *
  * 100msごとにmicLevel+systemLevelの合成値をサンプリングし、バー配列に追加。
- * requestAnimationFrameでCanvas描画を行い、devicePixelRatioに対応した
+ * サンプリング時だけCanvas描画を行い、devicePixelRatioに対応した
  * クリスプなレンダリングを実現する。
  *
  * 最大200本のバーを保持し、それ以上は古いものから破棄する。
@@ -33,8 +33,6 @@ export function RecordingWaveform({
 }: RecordingWaveformProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const barsRef = useRef<number[]>([]);
-  const rafRef = useRef<number>(0);
-  const sampleTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   /** 最新のレベル値をref経由で参照（タイマーコールバック用） */
   const levelsRef = useRef({ mic: 0, system: 0 });
   const barColorRef = useRef<string>(FALLBACK_BAR_COLOR);
@@ -50,7 +48,7 @@ export function RecordingWaveform({
     }
   }, []);
 
-  /** Canvas描画ループ */
+  /** Canvas描画 */
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -61,13 +59,12 @@ export function RecordingWaveform({
     const displayWidth = canvas.clientWidth;
     const displayHeight = CANVAS_HEIGHT;
 
-    // Canvas解像度をdevicePixelRatioに合わせる
-    if (
-      canvas.width !== displayWidth * dpr ||
-      canvas.height !== displayHeight * dpr
-    ) {
-      canvas.width = displayWidth * dpr;
-      canvas.height = displayHeight * dpr;
+    // Canvas の幅は整数。125% 表示などで毎回再確保しないよう丸めて比較。
+    const pixelWidth = Math.round(displayWidth * dpr);
+    const pixelHeight = Math.round(displayHeight * dpr);
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
       ctx.scale(dpr, dpr);
     }
 
@@ -86,7 +83,7 @@ export function RecordingWaveform({
     ctx.fillStyle = barColorRef.current;
 
     for (let i = 0; i < visibleBars; i++) {
-      const level = bars[startIndex + i]!;
+      const level = bars[startIndex + i] ?? 0;
       // 最小バー高さ 2px、最大はキャンバス高さの90%
       const barHeight = Math.max(2, level * displayHeight * 0.9);
       const x = displayWidth - (visibleBars - i) * totalBarWidth;
@@ -98,47 +95,29 @@ export function RecordingWaveform({
       ctx.roundRect(x, y, BAR_WIDTH, barHeight, radius);
       ctx.fill();
     }
-
-    rafRef.current = requestAnimationFrame(draw);
   }, []);
 
   useEffect(() => {
     if (!isRecording) {
       barsRef.current = [];
-      // 最後のフレームをクリア
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-        }
-      }
       return;
     }
 
     resolveBarColor();
 
     // サンプリングタイマー: 100msごとにレベルをバー配列に追加
-    sampleTimerRef.current = setInterval(() => {
+    const sampleTimer = setInterval(() => {
       const { mic, system } = levelsRef.current;
       // 両ソースの合成値（最大値ベース）
-      const combined = Math.max(mic, system);
+      const combined = Math.sqrt(Math.max(0, mic, system));
       barsRef.current.push(combined);
       if (barsRef.current.length > MAX_BARS) {
         barsRef.current.shift();
       }
+      draw();
     }, SAMPLE_INTERVAL_MS);
 
-    // 描画ループ開始
-    rafRef.current = requestAnimationFrame(draw);
-
-    return () => {
-      if (sampleTimerRef.current) {
-        clearInterval(sampleTimerRef.current);
-        sampleTimerRef.current = null;
-      }
-      cancelAnimationFrame(rafRef.current);
-    };
+    return () => clearInterval(sampleTimer);
   }, [isRecording, draw, resolveBarColor]);
 
   if (!isRecording) return null;

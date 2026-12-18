@@ -13,8 +13,12 @@ jobs:
         include:
           - platform: macos
             os: macos-latest
+            target: macos-arm64
+            installer: macos-arm64-CrossRecorder.dmg
           - platform: windows
             os: windows-latest
+            target: win-x64
+            installer: win-x64-CrossRecorder-Setup.zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,13 +39,34 @@ jobs:
       - name: Build application
         run: pnpm build
 
-      - name: Verify build output
+      - name: Verify stable installer and update metadata
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          INSTALLER: ${{ matrix.installer }}
         run: |
-          if [ -d "build" ]; then
-            echo "Build output:"
-            find build -maxdepth 3 -type d
-          else
-            echo "Error: build directory not found"
-            exit 1
-          fi
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const prefix = "stable-" + process.env.TARGET;
+          const bundle = process.env.TARGET === "macos-arm64" ? "Cross Recorder.app" : "CrossRecorder";
+          assert.ok(fs.statSync("build/" + prefix + "/" + bundle).isDirectory());
+          const manifest = require("./artifacts/" + prefix + "-update.json");
+          const checksum = require("./artifacts/" + prefix + "-checksum.json");
+          assert.equal(manifest.identifier, "dev.crossrecorder.app");
+          assert.equal(manifest.version, require("./package.json").version);
+          assert.equal([manifest.channel, manifest.platform, manifest.arch].join("-"), prefix);
+          assert.match(manifest.hash, /^[a-z0-9]{1,13}$/);
+          assert.equal(checksum.hash, manifest.hash);
+          assert.match(checksum.tarSha256, /^[a-f0-9]{64}$/);
+          assert.ok(Number.isSafeInteger(checksum.tarSize) && checksum.tarSize > 0);
+          const files = fs.readdirSync("artifacts");
+          assert.ok(files.includes(process.env.INSTALLER), "Missing installer");
+          assert.ok(manifest.artifact.file.startsWith(prefix + "-") &&
+            manifest.artifact.file.endsWith(".tar.zst") && files.includes(manifest.artifact.file),
+            "Missing referenced update archive");
+          for (const name of files) {
+            const stat = fs.statSync("artifacts/" + name);
+            assert.ok(stat.isFile() && stat.size > 0, "Invalid artifact: " + name);
+          }
+          NODE

@@ -1,12 +1,6 @@
 import type { ElectrobunConfig } from "electrobun";
 import pkg from "./package.json" with { type: "json" };
 
-type ElectrobunConfigWithWatch = ElectrobunConfig & {
-  build?: ElectrobunConfig["build"] & {
-    watchIgnore?: string[];
-  };
-};
-
 export default {
   app: {
     name: "Cross Recorder",
@@ -21,6 +15,13 @@ export default {
     exitOnLastWindowClosed: true,
   },
   build: {
+    mainProcess: "bun",
+    mac: {
+      entitlements: {
+        "com.apple.security.device.audio-input": "Cross Recorder uses the microphone to record audio and take dictation.",
+        "com.apple.security.personal-information.speech-recognition": "Cross Recorder transcribes recordings and dictation with Apple Speech.",
+      },
+    },
     bun: {
       entrypoint: "src/bun/index.ts",
     },
@@ -34,4 +35,4 @@ export default {
     // macOS → WKWebView, Windows → WebView2, Linux → WebKitGTK
     // システム音声キャプチャはネイティブ実装で対応（ブラウザ API 不要）
   },
-} satisfies ElectrobunConfigWithWatch;
+} satisfies ElectrobunConfig;

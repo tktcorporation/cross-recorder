@@ -13,10 +13,15 @@ import { rpc } from "./rpc.js";
 
 type Messages = CrossRecorderRPC["webview"]["messages"];
 type Handlers = { [K in keyof Messages]: (detail: Messages[K]) => void };
-const messages = (rpc as unknown as { handlers: { messages: Handlers } }).handlers.messages;
+const options = rpc as unknown as { maxRequestTime: number; handlers: { messages: Handlers } };
+const messages = options.handlers.messages;
 
 describe("native RPC window events", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+  it("keeps the renderer connected through native startup and cleanup", () => {
+    expect(options.maxRequestTime).toBeGreaterThan(10_000 + 3_000);
+  });
 
   it("native セッション識別子と受信状態を window 境界まで保持する", () => {
     vi.stubGlobal("window", transport);
@@ -24,11 +29,15 @@ describe("native RPC window events", () => {
       constructor(public type: string, public options: { detail: object }) {}
       get detail() { return this.options.detail; }
     });
+    messages.promoteMeeting({});
+    messages.toggleRecording({});
     messages.nativeSystemAudioError({ sessionId: "old-session", reason: "EOF" });
     messages.nativeSystemAudioReceiveState({ sessionId: "current-session", status: "gap" });
     messages.nativeSystemAudioReceiveState({ sessionId: "current-session", status: "receiving" });
     messages.nativeSystemAudioLevel({ sessionId: "old-session", level: 0.8 });
     expect(transport.dispatchEvent.mock.calls.map(([event]) => ({ type: event.type, detail: event.detail }))).toEqual([
+      { type: "promote-meeting", detail: {} },
+      { type: "toggle-recording", detail: {} },
       { type: "native-system-audio-error", detail: { sessionId: "old-session", reason: "EOF" } },
       { type: "native-system-audio-receive-state", detail: { sessionId: "current-session", status: "gap" } },
       { type: "native-system-audio-receive-state", detail: { sessionId: "current-session", status: "receiving" } },

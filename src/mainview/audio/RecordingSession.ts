@@ -70,6 +70,10 @@ export class RecordingSession {
         return this.fromIdle(event);
       case "acquiring":
         return this.fromAcquiring(event);
+      case "cancelling":
+        if (event.type === "CANCELLED") return { type: "idle" };
+        if (event.type === "ERROR") return { type: "error", message: event.reason };
+        return null;
       case "recording":
         return this.fromRecording(current, event);
       case "degraded":
@@ -91,6 +95,7 @@ export class RecordingSession {
   }
 
   private fromAcquiring(event: SessionEvent): SessionState | null {
+    if (event.type === "STOP") return { type: "cancelling" };
     if (event.type === "ACQUIRED") {
       return {
         type: "recording",

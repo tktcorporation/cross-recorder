@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { transcriptTexts } from "@shared/transcripts.js";
 import { useRpc } from "../../hooks/useRpc.js";
 import { useRecordingStore } from "../../stores/recordingStore.js";
 import {
   PLAYBACK_TRACK_HEIGHT,
   useTrackPlayback,
 } from "../../hooks/useTrackPlayback.js";
+import { CopyText } from "./CopyText.js";
+import { MeetingMinutes } from "./MeetingMinutes.js";
 import { WaveformTrack } from "../WaveformTrack.js";
 import { bytesToBase64, exportTracks } from "../../audio/AudioExporter.js";
 import { Button } from "../ui/button.js";
@@ -24,7 +27,7 @@ import {
 import type {
   ExportFormat,
   RecordingMetadata,
-  TranscriptionResult,
+  TrackKind,
 } from "@shared/types.js";
 
 /**
@@ -43,6 +46,7 @@ type Props = {
 
 export function ExpandedPlayer({ recording }: Props) {
   const { request } = useRpc();
+  const preview = useRecordingStore((s) => s.platform === "browser-preview");
   const removeRecording = useRecordingStore((s) => s.removeRecording);
 
   const {
@@ -61,11 +65,15 @@ export function ExpandedPlayer({ recording }: Props) {
     dispose,
   } = useTrackPlayback(recording);
 
-  // 文字起こし関連の状態
-  const [transcription, setTranscription] = useState<TranscriptionResult | null>(
-    recording.transcription ?? null,
+  const { transcription } = recording;
+  const transcribe = useRecordingStore((s) => s.transcribe);
+  const isTranscribing = transcription?.status === "transcribing";
+  const sources = recording.tracks ?? [];
+  const [source, setSource] = useState<TrackKind | undefined>(
+    transcription?.trackKind ?? sources.find((t) => t.trackKind === "mic")?.trackKind ?? sources[0]?.trackKind,
   );
-  const [isTranscribing, setIsTranscribing] = useState(false);
+  const text = source ? transcriptTexts(recording)[source] : undefined;
+  const hasTranscript = text !== undefined;
 
   // エクスポート関連の状態。実行中はフォーマットを保持し、二重実行を防ぐ。
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(
@@ -93,47 +101,6 @@ export function ExpandedPlayer({ recording }: Props) {
   useEffect(() => {
     return () => clearConfirmTimeout();
   }, [clearConfirmTimeout]);
-
-  // バックエンドからの文字起こし進捗通知を受け取る
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent).detail as {
-        recordingId: string;
-        result: TranscriptionResult;
-      };
-      if (detail.recordingId === recording.id) {
-        setTranscription(detail.result);
-        setIsTranscribing(detail.result.status === "transcribing");
-      }
-    };
-    window.addEventListener("transcription-status", handler);
-    return () => window.removeEventListener("transcription-status", handler);
-  }, [recording.id]);
-
-  const handleTranscribe = useCallback(async () => {
-    // mic トラックを優先、なければ最初のトラックを使う
-    const targetTrack =
-      tracks.find((t) => t.trackKind === "mic") ?? tracks[0];
-    if (!targetTrack) return;
-
-    setIsTranscribing(true);
-    setTranscription({ status: "transcribing", trackKind: targetTrack.trackKind });
-
-    try {
-      const result = await request.transcribeRecording({
-        recordingId: recording.id,
-        trackKind: targetTrack.trackKind,
-      });
-      setTranscription(result);
-    } catch (err) {
-      setTranscription({
-        status: "error",
-        error: String(err),
-      });
-    } finally {
-      setIsTranscribing(false);
-    }
-  }, [recording.id, request, tracks]);
 
   const handleExport = useCallback(
     async (format: ExportFormat) => {
@@ -249,63 +216,108 @@ export function ExpandedPlayer({ recording }: Props) {
           </span>
         </div>
 
+        {recording.meeting && (
+          <MeetingMinutes
+            recording={recording}
+            duration={isLoading || loadError ? 0 : duration}
+            seek={(position) => {
+              resetDeleteConfirm();
+              seek(position);
+            }}
+            preview={preview}
+          />
+        )}
+
         {/* アクションボタン — 折り返し可能にして幅が狭くても潰れないようにする */}
         <div className="flex flex-wrap gap-1 border-t border-border/60 pt-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              resetDeleteConfirm();
-              handleTranscribe();
-            }}
-            disabled={isLoading || isTranscribing || tracks.length === 0}
-            className="px-2 text-xs"
-          >
-            <SparkleIcon className="h-3.5 w-3.5" />
-            {isTranscribing ? "Transcribing..." : "Transcribe"}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              resetDeleteConfirm();
-              handleExport("wav");
-            }}
-            disabled={
-              isLoading || audioBuffers.length === 0 || exportingFormat !== null
-            }
-            className="px-2 text-xs"
-          >
-            <DownloadIcon className="h-3.5 w-3.5" />
-            {exportingFormat === "wav" ? "Exporting..." : "WAV"}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              resetDeleteConfirm();
-              handleExport("mp3");
-            }}
-            disabled={
-              isLoading || audioBuffers.length === 0 || exportingFormat !== null
-            }
-            className="px-2 text-xs"
-          >
-            <DownloadIcon className="h-3.5 w-3.5" />
-            {exportingFormat === "mp3" ? "Exporting..." : "MP3"}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              resetDeleteConfirm();
-              handleOpenFolder();
-            }}
-            className="px-2 text-xs"
-          >
-            <FolderIcon className="h-3.5 w-3.5" />
-            Folder
-          </Button>
+          {!preview && (
+            <>
+              {source && sources.length > 0 && (
+                <div className="flex w-full flex-wrap items-center justify-between gap-1">
+                  {sources.length > 1 ? (
+                    <select
+                      aria-label="Transcription source"
+                      className="h-8 rounded-md border border-border bg-card px-2 text-xs"
+                      value={source}
+                      disabled={isTranscribing}
+                      onChange={(event) => {
+                        resetDeleteConfirm();
+                        const selected = sources.find((t) => t.trackKind === event.target.value);
+                        if (selected) setSource(selected.trackKind);
+                      }}
+                    >
+                      {sources.map(({ trackKind }) => (
+                        <option key={trackKind} value={trackKind}>
+                          {trackKind === "mic" ? "Microphone" : "System audio"}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">
+                      {source === "mic" ? "Microphone" : "System audio"}
+                    </span>
+                  )}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={isTranscribing}
+                    onClick={() => {
+                      resetDeleteConfirm();
+                      void transcribe(recording.id, source, request.transcribeRecording);
+                    }}
+                    className="px-2 text-xs"
+                  >
+                    <SparkleIcon className="h-3.5 w-3.5" />
+                    <span aria-live="polite">
+                      {isTranscribing ? "Transcribing…" : hasTranscript ? "Re-transcribe" : "Transcribe"}
+                    </span>
+                  </Button>
+                </div>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  resetDeleteConfirm();
+                  handleExport("wav");
+                }}
+                disabled={
+                  isLoading || audioBuffers.length === 0 || exportingFormat !== null
+                }
+                className="px-2 text-xs"
+              >
+                <DownloadIcon className="h-3.5 w-3.5" />
+                {exportingFormat === "wav" ? "Exporting..." : "WAV"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  resetDeleteConfirm();
+                  handleExport("mp3");
+                }}
+                disabled={
+                  isLoading || audioBuffers.length === 0 || exportingFormat !== null
+                }
+                className="px-2 text-xs"
+              >
+                <DownloadIcon className="h-3.5 w-3.5" />
+                {exportingFormat === "mp3" ? "Exporting..." : "MP3"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  resetDeleteConfirm();
+                  handleOpenFolder();
+                }}
+                className="px-2 text-xs"
+              >
+                <FolderIcon className="h-3.5 w-3.5" />
+                Folder
+              </Button>
+            </>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -340,23 +352,33 @@ export function ExpandedPlayer({ recording }: Props) {
       )}
 
       {/* 文字起こし結果 */}
-      {transcription && transcription.status === "done" && transcription.text && (
-        <div className="rounded-lg border border-border bg-card/50 p-3">
-          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Transcription
-          </h4>
-          <p className="whitespace-pre-wrap text-xs leading-relaxed text-card-foreground">
-            {transcription.text}
-          </p>
-        </div>
+      {source && hasTranscript && (
+        <Transcript key={source} source={source} text={text} />
       )}
-      {transcription && transcription.status === "error" && (
+      {transcription?.status === "error" && transcription.trackKind === source && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-          <p className="text-xs text-destructive">
-            {transcription.error}
+          <p role="alert" className="wrap-break-word text-xs text-destructive">
+            {transcription.trackKind && `${trackKindLabel(transcription.trackKind)} · `}
+            {transcription.error || "Transcription failed. Try again."}
           </p>
         </div>
       )}
+    </div>
+  );
+}
+
+function Transcript({ source, text }: { source: TrackKind; text: string }) {
+  return (
+    <div className="rounded-lg border border-border bg-card/50 p-3">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+        <h4 role="status" className="text-xs font-semibold text-muted-foreground">
+          Transcript · {trackKindLabel(source)}
+        </h4>
+        {text && <CopyText label="Copy" text={text} />}
+      </div>
+      <p className="max-h-60 select-text overflow-y-auto whitespace-pre-wrap wrap-break-word text-xs leading-relaxed text-card-foreground">
+        {text || "No speech detected."}
+      </p>
     </div>
   );
 }

@@ -1,8 +1,9 @@
-import { BrowserView } from "electrobun/bun";
+import { BrowserView } from "electrobun/main";
 import { Effect } from "effect";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 import type {
   ExportFormat,
+  MeetingNotes,
   RecordingConfig,
   TrackKind,
   TranscriptionConfig,
@@ -13,7 +14,30 @@ import * as RecordingManager from "./services/RecordingManager.js";
 import * as TranscriptionService from "./services/TranscriptionService.js";
 import * as UpdateService from "./services/UpdateService.js";
 import { NativeSystemAudioCapture } from "./services/NativeSystemAudioCapture.js";
+import { DesktopControlsService } from "./services/DesktopControls.js";
+import { dictation } from "./services/DictationService.js";
 
+// Bind automatic input to a fresh OS shortcut and the next microphone-only
+// recording. The renderer never supplies text or a destination to the helper.
+let shortcutAt = -Infinity;
+let pending: { token: string; binding: boolean; sessionId?: string; saved?: boolean } | undefined;
+
+export function canPromoteMeeting(): boolean {
+  return Boolean(pending?.sessionId && !pending.saved);
+}
+
+export function onRecordingShortcut() {
+  shortcutAt = performance.now();
+  rpc.send.toggleRecording({});
+}
+
+export function disposeDictation() {
+  pending = undefined;
+  shortcutAt = -Infinity;
+  dictation.dispose();
+}
+
+export const desktopControls = new DesktopControlsService();
 const nativeCapture = new NativeSystemAudioCapture();
 
 function notifyTrackLimit(
@@ -38,6 +62,46 @@ function notifyTrackLimit(
 export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {
+      beginDictation: async () => {
+        if (!desktopControls.getState().shortcutEnabled || performance.now() - shortcutAt > 2500) {
+          throw new Error("Start dictation with the global recording shortcut.");
+        }
+        const pressedAt = shortcutAt;
+        shortcutAt = -Infinity;
+        const { token, ready } = dictation.begin(pressedAt);
+        pending = { token, binding: true };
+        await ready;
+        if (pending?.token !== token) throw new Error("Dictation was cancelled.");
+        pending.binding = false;
+        return { token };
+      },
+      finishDictation: async ({ token, recordingId }: { token: string; recordingId: string }) => {
+        if (!pending?.saved || pending.token !== token || pending.sessionId !== recordingId) {
+          throw new Error("This recording does not belong to the current dictation.");
+        }
+        pending = undefined;
+        const success = dictation.finish(
+          token, recordingId,
+          (result) => rpc.send.dictationResult(result),
+          (result) => rpc.send.transcriptionStatus({ recordingId, result }),
+        );
+        return { success };
+      },
+      discardDictation: async ({ token }: { token: string }) => {
+        if (pending?.token === token) pending = undefined;
+        dictation.discard(token);
+        return { success: true };
+      },
+      getDesktopControls: async () => desktopControls.getState(),
+      setShortcutKey: async ({ target, accelerator }: { target: "recording" | "meeting"; accelerator: string }) =>
+        desktopControls.setShortcutKey(target, accelerator),
+      setGlobalShortcut: async ({ enabled }: { enabled: boolean }) =>
+        desktopControls.setGlobalShortcut(enabled),
+      setMeetingShortcut: async ({ enabled }: { enabled: boolean }) =>
+        desktopControls.setMeetingShortcut(enabled),
+      setCompactMode: async ({ enabled }: { enabled: boolean }) =>
+        desktopControls.setCompactMode(enabled),
+
       getPlatform: async () => {
         return {
           platform: process.platform,
@@ -61,6 +125,10 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         tracks: Array<{ trackKind: TrackKind; channels: number }>;
         nativeSystemAudio?: boolean;
       }) => {
+        if (pending && !pending.binding && !pending.sessionId && params.tracks.length === 1 &&
+            params.tracks[0]?.trackKind === "mic" && !params.nativeSystemAudio) {
+          pending.sessionId = params.sessionId;
+        }
         const result = await Effect.runPromise(
           FileService.startSession(params.sessionId, params.config, params.tracks),
         );
@@ -125,7 +193,14 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         sessionId: string;
         config: RecordingConfig;
         totalChunks: Record<TrackKind, number>;
+        meeting?: MeetingNotes;
       }) => {
+        // Promotion revokes automatic insertion even if the renderer's
+        // discard request arrives late or fails in transport.
+        if (params.meeting && pending?.sessionId === params.sessionId) {
+          dictation.discard(pending.token);
+          pending = undefined;
+        }
         // Stop native capture first to flush remaining PCM data
         await nativeCapture.stopIfActive(params.sessionId);
 
@@ -136,7 +211,9 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
             params.totalChunks,
           ),
         );
+        if (params.meeting) metadata.meeting = params.meeting;
         await Effect.runPromise(RecordingManager.addRecording(metadata));
+        if (pending && pending.sessionId === metadata.id) pending.saved = true;
         return metadata;
       },
 
@@ -194,54 +271,13 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         recordingId: string;
         trackKind: TrackKind;
       }): Promise<TranscriptionResult> => {
-        // 録音メタデータを取得
-        const recordings = await Effect.runPromise(
-          RecordingManager.getRecordings(),
+        // Acknowledge immediately. Native recognition and uploads can both
+        // outlive Electrobun's request timeout.
+        return TranscriptionService.startTranscription(
+          params.recordingId,
+          params.trackKind,
+          (result) => rpc.send.transcriptionStatus({ recordingId: params.recordingId, result }),
         );
-        const recording = recordings.find((r) => r.id === params.recordingId);
-        if (!recording) {
-          return { status: "error", error: "Recording not found" };
-        }
-
-        // 進捗を通知
-        rpc.send.transcriptionStatus({
-          recordingId: params.recordingId,
-          result: { status: "transcribing", trackKind: params.trackKind },
-        });
-
-        // Effect パイプライン内でエラーを処理する。
-        // Effect.runPromise の FiberFailure ラップで reason が失われるのを防ぐ。
-        const result = await Effect.runPromise(
-          TranscriptionService.transcribe(recording, params.trackKind).pipe(
-            Effect.tap((r) =>
-              Effect.sync(() =>
-                rpc.send.transcriptionStatus({
-                  recordingId: params.recordingId,
-                  result: r,
-                }),
-              ),
-            ),
-            Effect.catchAll((err) => {
-              const reason =
-                "reason" in err ? String(err.reason) : String(err);
-              console.error(
-                `[Transcription] failed: recording=${params.recordingId} track=${params.trackKind} error=${err._tag ?? "Unknown"}`,
-                reason,
-              );
-              const errorResult: TranscriptionResult = {
-                status: "error",
-                error: reason,
-                trackKind: params.trackKind,
-              };
-              rpc.send.transcriptionStatus({
-                recordingId: params.recordingId,
-                result: errorResult,
-              });
-              return Effect.succeed(errorResult);
-            }),
-          ),
-        );
-        return result;
       },
 
       getTranscriptionConfig: async () => {

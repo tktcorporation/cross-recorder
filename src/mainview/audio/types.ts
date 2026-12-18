@@ -4,6 +4,7 @@ import type { RecordingTrackLimit, TrackKind } from "@shared/types.js";
 
 export type SessionState =
   | { type: "idle" }
+  | { type: "cancelling" }
   | { type: "acquiring"; requestedTracks: TrackKind[] }
   | {
       type: "recording";
@@ -30,6 +31,7 @@ export type SessionEvent =
   | ({ type: "TRACK_LIMIT_REACHED" } & RecordingTrackLimit)
   | { type: "ALL_TRACKS_LOST" }
   | { type: "STOP" }
+  | { type: "CANCELLED" }
   | { type: "FINALIZED" }
   | { type: "ERROR"; reason: string }
   | { type: "DISMISS" };

@@ -105,13 +105,19 @@ func transcribeFile(filePath: String, language: String) {
     // macOS 13+ ではオンデバイス認識を強制し、プライバシーを保護
     if #available(macOS 13, *) {
         request.requiresOnDeviceRecognition = true
+        request.addsPunctuation = true
     }
 
     writeStatus(["status": "started"])
 
     let resultSemaphore = DispatchSemaphore(value: 0)
 
-    recognizer.recognitionTask(with: request) { result, error in
+    // Keep Speech callbacks independent of the thread waiting for completion.
+    let callbacks = OperationQueue()
+    callbacks.name = "dev.crossrecorder.app.speech"
+    callbacks.maxConcurrentOperationCount = 1
+    recognizer.queue = callbacks
+    let task = recognizer.recognitionTask(with: request) { result, error in
         if let error = error {
             writeStatus(["error": "Transcription failed: \(error.localizedDescription)"])
             exit(1)
@@ -129,8 +135,11 @@ func transcribeFile(filePath: String, language: String) {
     }
 
     // 完了を待つ（最大5分）
-    let waitResult = resultSemaphore.wait(timeout: .now() + 300)
+    let waitResult = withExtendedLifetime(task) {
+        resultSemaphore.wait(timeout: .now() + 300)
+    }
     if waitResult == .timedOut {
+        task.cancel()
         writeStatus(["error": "Transcription timed out after 5 minutes"])
         exit(1)
     }
@@ -138,7 +147,8 @@ func transcribeFile(filePath: String, language: String) {
 
 // MARK: - Main
 
-if #available(macOS 10.15, *) {
+@available(macOS 10.15, *)
+func run() {
     let config = parseArgs()
 
     if config.checkOnly {
@@ -185,6 +195,15 @@ if #available(macOS 10.15, *) {
     }
 
     transcribeFile(filePath: config.filePath, language: config.language)
+}
+
+if #available(macOS 10.15, *) {
+    // Authorization may deliver its completion on the main queue as well.
+    DispatchQueue.global(qos: .userInitiated).async {
+        run()
+        exit(0)
+    }
+    dispatchMain()
 } else {
     writeStatus(["error": "macOS 10.15 or later is required for speech recognition"])
     exit(1)

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build native helpers for the current platform.
-# - macOS: ScreenCaptureKit system audio capture (Swift → compiled binary)
-# - Linux: PipeWire/PulseAudio capture script (shell script → copy)
+# - macOS: ScreenCaptureKit, Speech and Accessibility helpers (Swift)
+# - Windows: UI Automation dictation helper (.NET Framework)
+# - Linux: PipeWire/PulseAudio capture and AT-SPI dictation helpers
 
 set -euo pipefail
 
@@ -37,11 +38,37 @@ case "$(uname -s)" in
     swiftc \
       -O \
       -o "$OUTPUT" \
+      -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
+      -Xlinker "$PROJECT_ROOT/src/native/macos/transcribe-info.plist" \
       -framework Speech \
       -framework Foundation \
       "$SWIFT_SRC"
 
     chmod +x "$OUTPUT"
+    echo "Built: $OUTPUT"
+
+    OUTPUT="$OUTPUT_DIR/dictation-target"
+    swiftc -O -o "$OUTPUT" -framework Foundation -framework ApplicationServices \
+      "$PROJECT_ROOT/src/native/macos/dictation-target.swift"
+    chmod +x "$OUTPUT"
+    echo "Built: $OUTPUT"
+    ;;
+
+  MINGW*|MSYS*|CYGWIN*)
+    # The Windows .NET Framework runtime ships csc and WPF/UI Automation.
+    # Pass native paths explicitly to avoid MSYS rewriting compiler switches.
+    WINDOWS_DIR="$(cygpath -u "${WINDIR:-C:\Windows}")"
+    FRAMEWORK="$WINDOWS_DIR/Microsoft.NET/Framework64/v4.0.30319"
+    if [[ ! -f "$FRAMEWORK/csc.exe" ]]; then
+      FRAMEWORK="$WINDOWS_DIR/Microsoft.NET/Framework/v4.0.30319"
+    fi
+    OUTPUT="$OUTPUT_DIR/dictation-target.exe"
+    MSYS2_ARG_CONV_EXCL='*' "$FRAMEWORK/csc.exe" \
+      -nologo -optimize+ -target:exe -platform:x64 \
+      "-lib:$(cygpath -w "$FRAMEWORK/WPF")" \
+      -reference:UIAutomationClient.dll,UIAutomationTypes.dll,WindowsBase.dll \
+      "-out:$(cygpath -w "$OUTPUT")" \
+      "$(cygpath -w "$PROJECT_ROOT/src/native/windows/dictation-target.cs")"
     echo "Built: $OUTPUT"
     ;;
 
@@ -52,6 +79,11 @@ case "$(uname -s)" in
     OUTPUT="$OUTPUT_DIR/capture-system-audio.sh"
 
     cp "$SCRIPT_SRC" "$OUTPUT"
+    chmod +x "$OUTPUT"
+    echo "Installed: $OUTPUT"
+
+    OUTPUT="$OUTPUT_DIR/dictation-target.py"
+    cp "$PROJECT_ROOT/src/native/linux/dictation-target.py" "$OUTPUT"
     chmod +x "$OUTPUT"
     echo "Installed: $OUTPUT"
     ;;

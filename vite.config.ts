@@ -1,27 +1,28 @@
+import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import path from "path";
+import { electrobunViteAliases } from "./.hutch/devkit/api/config/electrobun-vite.ts";
+
+const root = import.meta.dirname;
 
 export default defineConfig(({ command }) => ({
   plugins: [react()],
   root: "src/mainview",
   base: "./",
   resolve: {
-    alias: {
-      "@shared": path.resolve(import.meta.dirname, "src/shared"),
-      "@audio": path.resolve(import.meta.dirname, "src/mainview/audio"),
-      "@": path.resolve(import.meta.dirname, "src/mainview"),
-      // dev server 時のみ electrobun/view をモックに差し替え。
-      // ブラウザでUI確認するためのもので、本番ビルドには影響しない。
+    alias: [
+      { find: "@shared", replacement: resolve(root, "src/shared") },
+      { find: "@audio", replacement: resolve(root, "src/mainview/audio") },
+      { find: "@", replacement: resolve(root, "src/mainview") },
+      // Vite は先に一致したエイリアスを使う。ブラウザー確認時だけ view を差し替える。
       ...(command === "serve"
-        ? {
-            "electrobun/view": path.resolve(
-              import.meta.dirname,
-              "src/mainview/__mocks__/electrobun-view.ts",
-            ),
-          }
-        : {}),
-    },
+        ? [{
+            find: /^electrobun\/view$/,
+            replacement: resolve(root, "src/mainview/__mocks__/electrobun-view.ts"),
+          }]
+        : []),
+      ...electrobunViteAliases(resolve(root, ".hutch/devkit")),
+    ],
   },
   build: {
     outDir: "../../dist",

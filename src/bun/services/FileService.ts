@@ -98,6 +98,17 @@ export function isCheckpointDue(
   return now - lastCheckpointAt >= intervalMs;
 }
 
+// A successful write can still be short. Advance both offsets together so
+// the next write resumes at exactly the first missing byte.
+function writeFully(fd: number, buffer: Buffer, position: number): void {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const written = fs.writeSync(fd, buffer, offset, buffer.length - offset, position + offset);
+    if (written === 0) throw new Error("WAV write made no progress");
+    offset += written;
+  }
+}
+
 function writeWavHeader(
   fd: number,
   channels: number,
@@ -128,7 +139,7 @@ function writeWavHeader(
   buf.write("data", 36);
   buf.writeUInt32LE(dataSize, 40);
 
-  fs.writeSync(fd, buf, 0, WAV_HEADER_SIZE, 0);
+  writeFully(fd, buf, 0);
 }
 
 export function startSession(
@@ -248,15 +259,7 @@ function writeChunkToTrack(
   // 進まない。位置指定なしで書くと常にファイル先頭 (カーソル=0) から書き
   // 始めてしまい、ヘッダーを録音データで上書きしてしまうため、ヘッダー分の
   // オフセットと累計書き込み済みバイト数から書き込み位置を毎回計算する。
-  if (toWrite.length > 0) {
-    fs.writeSync(
-      track.fd,
-      toWrite,
-      0,
-      toWrite.length,
-      WAV_HEADER_SIZE + track.bytesWritten,
-    );
-  }
+  writeFully(track.fd, toWrite, WAV_HEADER_SIZE + track.bytesWritten);
   track.bytesWritten += toWrite.length;
 
   checkpointHeadersIfDue(session, Date.now());
@@ -297,7 +300,7 @@ export function writeChunk(sessionId: string, trackKind: TrackKind, buffer: Buff
 
 export function finalizeRecording(
   sessionId: string,
-  config: RecordingConfig,
+  _config: RecordingConfig,
   _totalChunks: Record<TrackKind, number>,
 ) {
   return Effect.gen(function* () {
@@ -328,12 +331,16 @@ export function finalizeRecording(
           .replace(/T/, "_")
           .replace(/:/g, "-")
           .replace(/\.\d{3}Z$/, "");
-        const newDirPath = path.join(recordingsDir, timestamp);
+        // Two short recordings may end within the same second.
+        const fileName = fs.existsSync(path.join(recordingsDir, timestamp))
+          ? `${timestamp}_${crypto.randomUUID()}`
+          : timestamp;
+        const newDirPath = path.join(recordingsDir, fileName);
         fs.renameSync(session.sessionDir, newDirPath);
 
-        // Compute duration from the longest track
-        let maxBytes = 0;
-        let maxChannels = config.channels;
+        // A shorter stereo track may contain more bytes than a longer mono track.
+        const { config } = session;
+        let maxFrames = 0;
         let totalSizeBytes = 0;
 
         const tracksInfo: TrackInfo[] = [];
@@ -350,21 +357,15 @@ export function finalizeRecording(
             fileSizeBytes: stat.size,
           });
 
-          if (track.bytesWritten > maxBytes) {
-            maxBytes = track.bytesWritten;
-            maxChannels = track.channels;
-          }
+          const frameSize = track.channels * (config.bitDepth / 8);
+          maxFrames = Math.max(maxFrames, Math.floor(track.bytesWritten / frameSize));
         }
 
-        const durationMs = Math.round(
-          (maxBytes /
-            (config.sampleRate * maxChannels * (config.bitDepth / 8))) *
-            1000,
-        );
+        const durationMs = Math.round((maxFrames / config.sampleRate) * 1000);
 
         const metadata: RecordingMetadata = {
           id: sessionId,
-          fileName: timestamp,
+          fileName,
           filePath: newDirPath,
           tracks: tracksInfo,
           createdAt: now.toISOString(),

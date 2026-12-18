@@ -1,60 +1,72 @@
-import { motion } from "framer-motion";
 import { cn } from "@/lib/utils.js";
-import type { RecordingState } from "@shared/types.js";
+import type { SessionState } from "../../audio/types.js";
 
-/**
- * 録音の開始/停止を行う大型円形ボタン。
- * ボタン外形は常に円形(rounded-full)を維持し、パルスリングと形状を統一する。
- * 状態に応じて内部アイコンのみがモーフィングする:
- *   - idle: ● (円形アイコン)
- *   - recording: ■ (四角アイコン)
- *   - stopping: スピナー
- */
+const labels = {
+  idle: "Start recording",
+  error: "Retry recording",
+  recording: "Stop recording",
+  degraded: "Stop recording",
+  acquiring: "Cancel",
+  cancelling: "Cancelling…",
+  stopping: "Saving…",
+} satisfies Record<SessionState["type"], string>;
+
 type RecordButtonProps = {
-  state: RecordingState;
-  disabled?: boolean;
+  phase: SessionState["type"];
+  disabled: boolean;
+  compact?: boolean;
+  meetingReady?: boolean;
   onClick: () => void;
 };
 
-export function RecordButton({ state, disabled, onClick }: RecordButtonProps) {
-  const isIdle = state === "idle";
-  const isRecording = state === "recording";
-  const isStopping = state === "stopping";
+export function RecordButton({
+  phase,
+  disabled,
+  compact,
+  meetingReady,
+  onClick,
+}: RecordButtonProps) {
+  const isIdle = phase === "idle" || phase === "error";
+  const busy = phase === "stopping" || phase === "cancelling";
 
   return (
-    <motion.button
+    <button
       onClick={onClick}
-      disabled={disabled || isStopping}
-      whileHover={{ scale: disabled ? 1 : 1.04 }}
-      whileTap={{ scale: disabled ? 1 : 0.94 }}
+      onKeyDown={(event) => {
+        if (event.repeat && event.key === "Enter") event.preventDefault();
+      }}
+      disabled={disabled}
+      aria-keyshortcuts="Space"
       className={cn(
-        "relative z-10 flex h-[88px] w-[88px] items-center justify-center rounded-full transition-shadow duration-300",
+        "relative z-10 flex items-center justify-center rounded-full font-semibold transition-[transform,background-color] duration-150",
+        compact ? "h-9 w-36 gap-2 text-xs" : "h-14 min-w-56 gap-3 px-5 text-sm",
         "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background",
-        isStopping
-          ? "bg-elevated ring-1 ring-border"
-          : "bg-recording ring-1 ring-recording/40",
-        isRecording && "shadow-glow-recording",
-        !isRecording && !isStopping && "shadow-[0_8px_24px_-6px_hsl(var(--recording)/0.5)]",
-        (disabled || isStopping) && "cursor-not-allowed opacity-60 shadow-none",
+        "enabled:hover:-translate-y-px enabled:active:translate-y-0 enabled:active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60",
+        isIdle
+          ? "bg-recording text-recording-foreground shadow-[0_6px_24px_-10px_hsl(var(--recording)/0.55)] enabled:hover:bg-recording/90"
+          : "border border-border bg-elevated text-foreground enabled:hover:bg-muted",
       )}
-      aria-label={isIdle ? "Start recording" : "Stop recording"}
     >
-      {isStopping ? (
-        <motion.div
-          className="h-6 w-6 rounded-full border-2 border-muted-foreground border-t-transparent"
-          animate={{ rotate: 360 }}
-          transition={{ repeat: Infinity, duration: 0.8, ease: "linear" }}
-        />
-      ) : (
-        <motion.div
-          layoutId="record-icon"
-          className={cn(
-            "bg-recording-foreground",
-            isIdle ? "h-7 w-7 rounded-full" : "h-6 w-6 rounded-[5px]",
-          )}
-          transition={{ type: "spring", stiffness: 500, damping: 30 }}
-        />
+      <span
+        aria-hidden
+        className={cn(
+          "transition-all",
+          compact ? "h-3 w-3" : "h-4 w-4",
+          isIdle && "rounded-full bg-current",
+          !busy && !isIdle && "rounded-[4px] bg-recording",
+          busy &&
+            "animate-spin rounded-full border-2 border-muted-foreground border-t-transparent",
+        )}
+      />
+      {meetingReady ? "Start meeting" : labels[phase]}
+      {!disabled && !compact && (
+        <kbd
+          aria-hidden
+          className="rounded-md border border-current bg-black/10 px-1.5 py-0.5 font-sans text-[11px] font-medium"
+        >
+          Space
+        </kbd>
       )}
-    </motion.button>
+    </button>
   );
 }

@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Cause, Effect, Option } from "effect";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -19,6 +19,7 @@ import type {
   TranscriptionConfig,
   TranscriptionResult,
 } from "../../shared/types.js";
+import { transcriptTexts } from "../../shared/transcripts.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import * as RecordingManager from "./RecordingManager.js";
 
@@ -70,6 +71,72 @@ export function saveConfig(config: TranscriptionConfig) {
   });
 }
 
+// Serialize jobs per recording to avoid competing metadata updates and
+// duplicate paid uploads when a user clicks twice.
+type Subscriber = (result: TranscriptionResult) => void;
+const active = new Map<string, {
+  progress: TranscriptionResult;
+  subscribers: Set<Subscriber>;
+}>();
+
+export function startTranscription(
+  recordingId: string,
+  trackKind: TrackKind,
+  notify: Subscriber,
+  options: { allowNativeFallback?: boolean } = {},
+): TranscriptionResult {
+  const current = active.get(recordingId);
+  if (current) {
+    if (current.progress.trackKind !== trackKind) {
+      return { status: "error", trackKind, error: "Another track is being transcribed. Try again when it finishes." };
+    }
+    // Cancelling dictation releases its target, but recognition keeps running.
+    // A library request now owns its own completion notification.
+    current.subscribers.add(notify);
+    return current.progress;
+  }
+
+  const progress: TranscriptionResult = { status: "transcribing", trackKind };
+  const subscribers = new Set([notify]);
+  active.set(recordingId, { progress, subscribers });
+
+  function publish(result: TranscriptionResult) {
+    // A disconnected renderer must not interrupt persistence or leave a lock.
+    for (const subscriber of subscribers) {
+      const delivery = Effect.runSyncExit(Effect.sync(() => subscriber(result)));
+      if (delivery._tag === "Failure") {
+        console.error("[Transcription] Status delivery failed", delivery.cause);
+      }
+    }
+  }
+
+  publish(progress);
+  const task = Effect.gen(function* () {
+    const recordings = yield* RecordingManager.getRecordings();
+    const recording = recordings.find((item) => item.id === recordingId);
+    if (!recording) {
+      return yield* Effect.fail(new TranscriptionError({ reason: "Recording not found" }));
+    }
+    return yield* transcribe(recording, trackKind, options);
+  });
+
+  Effect.runCallback(task, {
+    onExit: (exit) => {
+      active.delete(recordingId);
+      if (exit._tag === "Success") {
+        publish(exit.value);
+        return;
+      }
+      const failure = Cause.failureOption(exit.cause);
+      const error = Option.isSome(failure)
+        ? "reason" in failure.value ? failure.value.reason : "Recording not found"
+        : Cause.pretty(exit.cause);
+      publish({ status: "error", trackKind, error });
+    },
+  });
+  return progress;
+}
+
 /**
  * 指定した録音の指定トラックを文字起こしする。
  *
@@ -81,7 +148,11 @@ export function saveConfig(config: TranscriptionConfig) {
  * @param recording - 対象の録音メタデータ
  * @param trackKind - 文字起こし対象のトラック（"mic" or "system"）
  */
-export function transcribe(recording: RecordingMetadata, trackKind: TrackKind) {
+export function transcribe(
+  recording: RecordingMetadata,
+  trackKind: TrackKind,
+  options: { allowNativeFallback?: boolean } = {},
+) {
   return Effect.gen(function* () {
     const config = yield* loadConfig();
 
@@ -121,6 +192,10 @@ export function transcribe(recording: RecordingMetadata, trackKind: TrackKind) {
         catch: (error) =>
           new TranscriptionError({ reason: String(error) }),
       });
+    } else if (wantsNative && options.allowNativeFallback === false) {
+      return yield* Effect.fail(new TranscriptionError({
+        reason: "Macの音声認識を利用できません。アプリを再インストールするか、設定でWhisper APIを選択してください。音声は送信していません。",
+      }));
     } else if (apiReady) {
       // OpenAI Whisper API で文字起こし
       // ネイティブ希望だがバイナリ未ビルドの場合もここにフォールバックする
@@ -165,6 +240,7 @@ export function transcribe(recording: RecordingMetadata, trackKind: TrackKind) {
     // メタデータを更新
     yield* RecordingManager.updateRecording(recording.id, {
       transcription: result,
+      transcripts: { ...transcriptTexts(recording), [trackKind]: text },
     });
 
     return result;
@@ -181,12 +257,9 @@ async function callWhisperApi(
   config: TranscriptionConfig,
   audioFilePath: string,
 ): Promise<string> {
-  const fileBuffer = fs.readFileSync(audioFilePath);
-  const fileName = path.basename(audioFilePath);
-  const file = new File([fileBuffer], fileName, { type: "audio/wav" });
-
+  const file = Bun.file(audioFilePath, { type: "audio/wav" });
   const formData = new FormData();
-  formData.append("file", file);
+  formData.append("file", file, path.basename(audioFilePath));
   formData.append("model", config.model);
   if (config.language) {
     formData.append("language", config.language);

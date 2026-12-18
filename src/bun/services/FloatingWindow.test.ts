@@ -195,6 +195,18 @@ it("restores a suppressed live overlay on close, then expands the same hidden ow
   floating.dispose();
 });
 
+it.each(["transcribing", "saving"] as const)("keeps the resident owner hidden when a shortcut is ignored during %s", (phase) => {
+  const { floating, owner, ready } = setup();
+  ready();
+  floating.background(true);
+  floating.publish({ ...recording, phase });
+  floating.watchShortcut();
+  vi.advanceTimersByTime(5000);
+  expect(owner.showInactive).not.toHaveBeenCalled();
+  expect(owner.show).not.toHaveBeenCalled();
+  floating.dispose();
+});
+
 it.each(["no response", "starting"])("reveals a resident owner without focus after %s", (scenario) => {
   const { floating, owner, ready, dispatch } = setup();
   ready();

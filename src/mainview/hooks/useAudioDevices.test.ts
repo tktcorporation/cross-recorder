@@ -11,6 +11,15 @@ const mic = device("a", "Studio Pro 7");
 const other = device("b", "Desk USB 3");
 const system = device("default", "Default - Studio Pro 7");
 
+function mockStorage() {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("window", { localStorage: {
+    setItem: (key: string, value: string) => storage.set(key, value),
+    getItem: (key: string) => storage.get(key),
+  } });
+  return storage;
+}
+
 describe("audio source preferences", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -30,11 +39,7 @@ describe("audio source preferences", () => {
   });
 
   it("hydrates the exact choice and both switches before first enumeration and remaps a unique label", async () => {
-    const storage = new Map<string, string>();
-    vi.stubGlobal("window", { localStorage: {
-      setItem: (key: string, value: string) => storage.set(key, value),
-      getItem: (key: string) => storage.get(key),
-    } });
+    const storage = mockStorage();
     state().setDevices([system, mic, other]);
     state().setSelectedMicId("a");
     state().setMicEnabled(false);
@@ -70,6 +75,29 @@ describe("audio source preferences", () => {
     state().setDevices([mic]);
     state().setDevices([duplicate, device("third", mic.label)]);
     expect(state().selectedMicId).toBe("a");
+  });
+
+  it.each([false, true])("keeps duplicate devices ID-only through partial scans (reload: %s)", async (reload) => {
+    mockStorage();
+    const duplicate = device("b", mic.label);
+    state().setDevices([mic, duplicate]);
+    state().setSelectedMicId("a");
+    state().setDevices([mic]);
+    let current = state;
+    if (reload) {
+      vi.resetModules();
+      current = (await import("../stores/recordingStore.js")).useRecordingStore.getState;
+      current().setDevices([mic]);
+    }
+    current().setDevices([]);
+    current().setDevices([duplicate]);
+    expect(current().selectedMicId).toBe("a");
+    expect(current().selectedMicLabel).toBeNull();
+
+    // A deliberate new choice can enable unique-label matching again.
+    current().setSelectedMicId("b");
+    current().setDevices([device("rotated", mic.label)]);
+    expect(current().selectedMicId).toBe("rotated");
   });
 
   it("accepts only input devices and never automatically pins the first device", () => {

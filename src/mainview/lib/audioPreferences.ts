@@ -64,14 +64,18 @@ export function saveAudioPreferences({
 // The browser may rotate opaque IDs between launches. Match only a label
 // unique both when selected and now. Never substitute the OS default.
 export function reconcileSelectedMic(
-  devices: AudioDevice[], selectedMicId: string | null, selectedMicLabel: string | null = null,
+  devices: AudioDevice[], selectedMicId: string | null, selectedMicLabel: string | null,
 ) {
   if (!selectedMicId || selectedMicId === "default") {
     return { selectedMicId: null, selectedMicLabel: null };
   }
   const exact = devices.find((d) => d.deviceId === selectedMicId);
   if (selectedMicId === "communications") return { selectedMicId, selectedMicLabel: null };
-  const label = exact?.label.trim() ? deviceLabel(exact.label) : selectedMicLabel;
+  // Null is a persisted ID-only choice. A scan with fewer devices cannot
+  // prove that a previously ambiguous name has become safe to reuse.
+  if (!selectedMicLabel) return { selectedMicId, selectedMicLabel: null };
+  const label = deviceLabel(selectedMicLabel);
+  if (exact?.label.trim() && exact.label.trim() !== label) return { selectedMicId, selectedMicLabel: null };
   const matches = label ? devices.filter((d) =>
     !d.isDefault && d.deviceId !== "default" && d.deviceId !== "communications" && d.label.trim() === label,
   ) : [];

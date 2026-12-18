@@ -108,6 +108,8 @@ export class FloatingWindow {
   // reveal its controls once. Never retry a shortcut or grab keyboard focus.
   watchShortcut() {
     if (!this.ownerHidden || this.mode === "disposed" || this.pinned || this.shortcutTimer) return;
+    // These phases ignore toggle requests, so no renderer response is due.
+    if (this.state.phase === "transcribing" || this.state.phase === "saving") return;
     this.shortcutTimer = setTimeout(() => {
       this.shortcutTimer = undefined;
       if (this.ownerHidden && !this.pinned && this.mode !== "disposed") {

@@ -103,7 +103,7 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
 
   setSessionState: (state) => set({ sessionState: state }),
   setSelectedMicId: (id) => set((state) => ({
-    ...reconcileSelectedMic(state.devices, id),
+    ...reconcileSelectedMic(state.devices, id, state.devices.find((d) => d.deviceId === id)?.label ?? null),
     recordingError: state.recordingError === MIC_UNAVAILABLE_ERROR ? null : state.recordingError,
   })),
   setMicEnabled: (enabled) => set((s) => ({

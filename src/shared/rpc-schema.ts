@@ -1,4 +1,5 @@
-import type { FloatingAction, FloatingState } from "./floating.js";
+import type { DictationPreferences } from "./dictationPreferences.js";
+import type { FloatingCommand, FloatingState } from "./floating.js";
 import type { PermissionKind } from "./permissions.js";
 import type { RPCSchema } from "electrobun/main";
 import type {
@@ -20,12 +21,16 @@ import type {
 export type CrossRecorderRPC = {
   bun: RPCSchema<{
     requests: {
+      copyDictationText: {
+        params: { text: string };
+        response: { success: boolean };
+      };
       beginDictation: {
         params: Record<string, never>;
         response: { token: string };
       };
       finishDictation: {
-        params: { token: string; recordingId: string };
+        params: { token: string; recordingId: string; preferences?: DictationPreferences };
         response: { success: boolean };
       };
       discardDictation: {
@@ -175,7 +180,7 @@ export type CrossRecorderRPC = {
   webview: RPCSchema<{
     requests: Record<string, never>;
     messages: {
-      floatingAction: { action: FloatingAction };
+      floatingAction: FloatingCommand;
       dictationResult: DictationResult;
       promoteMeeting: Record<string, never>;
       toggleRecording: Record<string, never>;

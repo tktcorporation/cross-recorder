@@ -4,7 +4,7 @@ import { FloatingWindow } from "./FloatingWindow.js";
 
 type Handlers = {
   requests: { ready: () => FloatingState };
-  messages: { action: (payload: { action: FloatingAction }) => void };
+  messages: { action: (payload: { action: FloatingAction; revision?: number }) => void };
 };
 
 const native = vi.hoisted(() => ({
@@ -38,7 +38,7 @@ vi.mock("electrobun/main", () => ({
 }));
 
 const recording: FloatingState = {
-  phase: "recording", mode: "dictation", elapsedMs: 1200, level: 0.5,
+  revision: 1, phase: "recording", mode: "dictation", elapsedMs: 1200, level: 0.5,
   canStart: false, noteCount: 0, mic: true, system: false,
 };
 
@@ -49,7 +49,7 @@ function setup() {
   const handlers = native.configure.mock.calls[0]?.[0];
   const close = native.panel.on.mock.calls.find(([name]) => name === "close")?.[1];
   if (!handlers || !close) throw new Error("Panel did not attach");
-  const action = (value: FloatingAction) => handlers.messages.action({ action: value });
+  const action = (value: FloatingAction, revision = 1) => handlers.messages.action({ action: value, revision });
   native.panel.hide.mockClear();
   return { owner, dispatch, floating, close, action, ready: handlers.requests.ready };
 }
@@ -83,13 +83,13 @@ it.each(["expand", "minutes"] as const)("restores the owner on %s and suppresses
   ready();
   floating.publish(recording);
   action("meeting");
-  expect(dispatch).toHaveBeenCalledWith("meeting");
+  expect(dispatch).toHaveBeenCalledWith("meeting", 1);
   expect(owner.show).not.toHaveBeenCalled();
   owner.isMinimized.mockReturnValue(true);
   action(name);
   expect(owner.unminimize).toHaveBeenCalledOnce();
   expect(owner.show).toHaveBeenCalledOnce();
-  expect(dispatch).toHaveBeenLastCalledWith(name);
+  expect(dispatch).toHaveBeenLastCalledWith(name, 1);
   action("stop");
   expect(dispatch).toHaveBeenCalledTimes(2);
   floating.publish({ ...recording, phase: "saving" });
@@ -162,5 +162,21 @@ it.each(["timeout", "invisible", "send"])("recovers the main controls after %s f
   expect(owner.show).toHaveBeenCalledOnce();
   expect(dispatch).toHaveBeenCalledWith("expand");
   expect(floating.pinned).toBe(false);
+  floating.dispose();
+});
+
+it("ignores outdated clicks before even restoring focus to the owner", () => {
+  const { floating, owner, ready, dispatch, action } = setup();
+  ready();
+  floating.publish(recording);
+  floating.publish({ ...recording, revision: 2 });
+  action("stop");
+  action("mark");
+  action("copy");
+  action("expand");
+  expect(owner.show).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+  action("stop", 2);
+  expect(dispatch).toHaveBeenCalledWith("stop", 2);
   floating.dispose();
 });

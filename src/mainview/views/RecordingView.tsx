@@ -5,6 +5,7 @@ import "../components/recording/recorder.css";
 import {
   MeetingMode,
   MeetingNotesEditor,
+  MeetingNotesRecovery,
 } from "../components/recording/MeetingControls.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
 import { DictationFeedback } from "../components/recording/DictationFeedback.js";
@@ -16,7 +17,10 @@ import { useRecording } from "../hooks/useRecording.js";
 import { useAudioLevel } from "../hooks/useAudioLevel.js";
 import { RecordButton } from "../components/recording/RecordButton.js";
 import { AudioSourceControls } from "../components/recording/AudioSourceControls.js";
-import { RecordingWaveform } from "../components/recording/RecordingWaveform.js";
+import {
+  IdleScale,
+  RecordingWaveform,
+} from "../components/recording/RecordingWaveform.js";
 import { PostRecordingPlayer } from "../components/recording/PostRecordingPlayer.js";
 import { cn } from "@/lib/utils.js";
 import {
@@ -29,13 +33,28 @@ import { formatClock } from "@/lib/format.js";
 type RecordingViewProps = {
   visible: boolean;
   onSettings: () => void;
+  onSetup: () => void;
   onOpenMinutes: (id: string) => void;
   desktop: DesktopControls;
 };
 
+function Keycaps({ shortcut }: { shortcut: string }) {
+  return (
+    <span className="capture-keys">
+      {shortcut.split("+").map((key, index) => (
+        <span key={key}>
+          {index > 0 && <span className="sr-only">+</span>}
+          <kbd>{key}</kbd>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function RecordingView({
   visible,
   onSettings,
+  onSetup,
   desktop,
   onOpenMinutes,
 }: RecordingViewProps) {
@@ -159,19 +178,20 @@ export function RecordingView({
     return <FloatingBar state={state} onAction={onAction} />;
   }
 
+  const showSystemHint = meetingReady && micEnabled && !systemAudioEnabled;
+  const activeSources = !isRecording
+    ? null
+    : sessionState.activeTracks.length === 2
+    ? "Mic + system"
+    : sessionState.activeTracks.includes("mic")
+    ? "Mic only"
+    : "System only";
+
   const statusLabel = () => {
     if (transcribing) return "Transcribing…";
-    if (meetingLive) {
-      const sources =
-        sessionState.activeTracks.length === 2
-          ? "Mic + system"
-          : sessionState.activeTracks.includes("mic")
-          ? "Mic only"
-          : "System only";
-      return `Meeting · ${sources} · No text insertion`;
-    }
+    if (meetingLive) return `Meeting · ${activeSources} · No text insertion`;
     if (dictating && isAcquiring) return "Connecting microphone…";
-    if (dictating && isRecording) return "Dictating · Microphone";
+    if (dictating && isRecording) return "Dictating";
     switch (sessionState.type) {
       case "acquiring":
         return "Connecting to audio sources…";
@@ -199,7 +219,7 @@ export function RecordingView({
           return preview
             ? "Meeting saved for this session only"
             : "Meeting saved to library";
-        if (currentResult) return "Dictation saved in library";
+        if (currentResult) return "";
         if (noSourceSelected) return "Select an audio source";
         if (lastRecording)
           return preview ? "Saved for this session only" : "Saved to library";
@@ -207,27 +227,41 @@ export function RecordingView({
     }
   };
 
-  const duration =
+  const duration = (
     lastRecording && !meetingReady
       ? formatClock(lastRecording.durationMs)
-      : clock;
+      : clock
+  ).replace(/^00:/, "");
   const hasResult = Boolean(lastRecording && !meetingReady && isIdle);
   const status = statusLabel();
   const globalToggle =
     desktop.shortcutEnabled &&
     (!dictationEnabled || meetingReady || isRecording);
   const shortcut = globalToggle ? accelerator : "Space";
+  const showDictation =
+    platform &&
+    !preview &&
+    sessionState.type === "idle" &&
+    !transcribing &&
+    !meetingReady &&
+    !hasResult &&
+    !recordingError;
+  const dictationReady = desktop.shortcutEnabled && dictationEnabled;
 
   return (
     <div
       className="capture-stage"
-      data-meeting={meetingReady || hasMeeting || Boolean(savedMeeting)}
-      data-dense={meetingLive || hasResult}
+      data-meeting={meetingReady || hasMeeting}
+      data-live={isRecording}
+      data-dense={isRecording || hasResult}
     >
       <div className="capture-content">
         <div className="capture-mode-row">
           {showMode && (
-            <MeetingMode live={isRecording} shortcut={meetingShortcut} />
+            <MeetingMode
+              tracks={isRecording ? sessionState.activeTracks : null}
+              shortcut={meetingShortcut}
+            />
           )}
         </div>
 
@@ -279,7 +313,14 @@ export function RecordingView({
           </div>
         ) : currentResult ? (
           <div className="w-full max-w-lg">
-            <DictationFeedback />
+            <DictationFeedback
+              onSettings={onSettings}
+              onOpenRecording={
+                lastRecording
+                  ? () => onOpenMinutes(lastRecording.id)
+                  : undefined
+              }
+            />
           </div>
         ) : lastRecording && !meetingReady && visible && !desktop.compact ? (
           <div className="w-full max-w-lg">
@@ -289,22 +330,7 @@ export function RecordingView({
               onDismiss={() => setCompletedId(null)}
             />
           </div>
-        ) : (
-          <RecordingWaveform
-            key={meetingReady ? "meeting" : "recorder"}
-            micLevel={
-              isRecording && sessionState.activeTracks.includes("mic")
-                ? micLevel
-                : 0
-            }
-            systemLevel={
-              isRecording && sessionState.activeTracks.includes("system")
-                ? systemLevel
-                : 0
-            }
-            isRecording={isRecording && showMeters}
-          />
-        )}
+        ) : null}
 
         <div className="capture-action">
           {transcribing ? (
@@ -321,44 +347,92 @@ export function RecordingView({
             </Button>
           ) : (
             <>
-              <RecordButton
-                meetingReady={meetingReady}
-                phase={sessionState.type}
-                disabled={recordButtonDisabled}
-                onClick={handleRecordClick}
-              />
-              {!recordButtonDisabled && (
-                <p className="capture-shortcut">
-                  {isAcquiring
-                    ? "Cancel"
-                    : isRecording
-                    ? "Stop"
-                    : meetingReady
-                    ? "Start meeting"
-                    : "Record"}
-                  <kbd>{shortcut}</kbd>
-                  {isIdle &&
-                    dictationEnabled &&
-                    desktop.shortcutEnabled &&
-                    !meetingReady && (
-                      <>
-                        {" "}
-                        <span aria-hidden>·</span> Dictate{" "}
-                        <kbd>{accelerator}</kbd>
-                      </>
-                    )}
-                </p>
-              )}
+              <div className="capture-control">
+                {isIdle && !hasResult && !recordButtonDisabled && <IdleScale />}
+                {isRecording && showMeters && (
+                  <RecordingWaveform
+                    micLevel={
+                      sessionState.activeTracks.includes("mic") ? micLevel : 0
+                    }
+                    systemLevel={
+                      sessionState.activeTracks.includes("system")
+                        ? systemLevel
+                        : 0
+                    }
+                  />
+                )}
+                <RecordButton
+                  meetingReady={meetingReady}
+                  phase={sessionState.type}
+                  disabled={recordButtonDisabled}
+                  onClick={handleRecordClick}
+                />
+              </div>
+              <div className="capture-hints">
+                {!recordButtonDisabled && (
+                  <p className="capture-shortcut">
+                    {isAcquiring
+                      ? "Cancel"
+                      : isRecording
+                      ? "Stop"
+                      : meetingReady
+                      ? "Start meeting"
+                      : preview
+                      ? "Record"
+                      : "Record locally"}
+                    <Keycaps shortcut={shortcut} />
+                  </p>
+                )}
+                {showDictation &&
+                  (dictationReady ? (
+                    <p className="capture-shortcut">
+                      <span title="Focus a text field in another app first">
+                        Dictate
+                        <span className="sr-only">
+                          {" "}
+                          in a focused text field
+                        </span>
+                      </span>
+                      <Keycaps shortcut={accelerator} />
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      className="capture-setup"
+                      onClick={onSetup}
+                    >
+                      Set up dictation
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 16 16"
+                        aria-hidden
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M2 8h11M9 4l4 4-4 4" />
+                      </svg>
+                    </button>
+                  ))}
+              </div>
             </>
           )}
         </div>
 
         {meetingLive && <MeetingNotesEditor />}
+        <MeetingNotesRecovery />
         {recordingError && (
           <p className="capture-alert text-destructive" role="alert">
             {recordingError}
-            {/permission|denied|notallowed|not allowed/i.test(recordingError) && (
-              <button className="ml-2 underline" onClick={onSettings}>Permissions</button>
+            {/permission|denied|notallowed|not allowed/i.test(
+              recordingError,
+            ) && (
+              <button className="ml-2 underline" onClick={onSettings}>
+                Permissions
+              </button>
             )}
           </p>
         )}
@@ -378,13 +452,26 @@ export function RecordingView({
             </p>
           )}
       </div>
-      <AudioSourceControls
-        dictating={dictating}
-        disabled={!isIdle || transcribing}
-        micLevel={micLevel}
-        systemLevel={systemLevel}
-        activeTracks={isRecording ? sessionState.activeTracks : null}
-      />
+      <div className="flex w-full flex-col items-center gap-3">
+        {showSystemHint && (
+          <p
+            id="meeting-source-hint"
+            role="status"
+            className="text-center text-xs text-muted-foreground"
+          >
+            Mic only · Turn on{" "}
+            <span className="text-foreground">system audio</span> for calls
+          </p>
+        )}
+        <AudioSourceControls
+          systemDescription={showSystemHint ? "meeting-source-hint" : undefined}
+          dictating={dictating}
+          disabled={!isIdle || transcribing}
+          micLevel={micLevel}
+          systemLevel={systemLevel}
+          activeTracks={isRecording ? sessionState.activeTracks : null}
+        />
+      </div>
     </div>
   );
 }

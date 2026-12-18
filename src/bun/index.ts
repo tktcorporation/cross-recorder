@@ -40,7 +40,7 @@ const mainWindow = new BrowserWindow({
   rpc,
 });
 
-const floating = new FloatingWindow(mainWindow, (action) => rpc.send.floatingAction({ action }));
+const floating = new FloatingWindow(mainWindow, (action, revision) => rpc.send.floatingAction({ action, revision }));
 setFloatingPublisher((state) => floating.publish(state));
 desktopControls.attach(floating, GlobalShortcut, onRecordingShortcut, () => {
   if (canPromoteMeeting()) rpc.send.promoteMeeting({});

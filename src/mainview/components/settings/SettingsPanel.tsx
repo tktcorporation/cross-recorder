@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useRef, type ReactNode } from "react";
 import type { TranscriptionConfig } from "@shared/types.js";
 import { omitNullishEntries } from "@/lib/utils.js";
 import type { DesktopControls } from "../../hooks/useDesktopControls.js";
@@ -8,6 +8,9 @@ import { useRecordingStore } from "../../stores/recordingStore.js";
 import { Button } from "../ui/button.js";
 import { ChevronDownIcon } from "../ui/icons.js";
 import { Switch } from "../ui/switch.js";
+import { DictionaryEditor } from "./DictionaryEditor.js";
+import { DictationTest } from "./DictationTest.js";
+import { formatShortcut } from "@shared/shortcuts.js";
 import { PermissionHelp } from "./PermissionHelp.js";
 import { ShortcutEditor } from "./ShortcutEditor.js";
 
@@ -18,6 +21,21 @@ const defaults: TranscriptionConfig = {
   language: "ja",
   useNative: true,
 };
+
+// Keep the short codes shared by the API and NativeTranscription.toBcp47.
+// Existing region-specific tags are user choices and must round-trip verbatim.
+const languages = [
+  ["ja", "Japanese 日本語"],
+  ["en", "English"],
+  ["zh", "Chinese 中文"],
+  ["ko", "Korean 한국어"],
+  ["fr", "French Français"],
+  ["de", "German Deutsch"],
+  ["es", "Spanish Español"],
+  ["it", "Italian Italiano"],
+  ["pt", "Portuguese Português"],
+  ["ru", "Russian Русский"],
+] as const;
 
 // Render only the host, never credentials or query strings from a custom URL.
 function serviceHost(value: string): string | null {
@@ -35,7 +53,7 @@ function apiReady(config: TranscriptionConfig) {
   return Boolean(
     config.apiKey.trim() &&
       config.model.trim() &&
-      serviceHost(config.apiBaseUrl),
+      serviceHost(config.apiBaseUrl)
   );
 }
 
@@ -86,13 +104,34 @@ function SettingRow({
   );
 }
 
-export function SettingsPanel({ desktop }: { desktop: DesktopControls }) {
+const steps = ["Speech", "Shortcut", "Dictation", "Test"];
+const titles = [
+  "Choose speech recognition",
+  "Choose a global shortcut",
+  "Turn on dictation",
+  "Try your first dictation",
+];
+
+export function SettingsPanel({
+  desktop,
+  setup = false,
+}: {
+  desktop: DesktopControls;
+  setup?: boolean;
+}) {
+  const [step, setStep] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!setup) setStep(0);
+    else if (step !== 3) heading.current?.focus();
+  }, [step, setup]);
   const platform = useRecordingStore((s) => s.platform);
   const enabled = useDictationStore((s) => s.enabled);
   const setEnabled = useDictationStore((s) => s.setEnabled);
   const busy = useDictationStore((s) => s.phase !== "idle");
   const [saved, setSaved] = useState<TranscriptionConfig | null>(null);
   const [config, setConfig] = useState(defaults);
+  const [custom, setCustom] = useState(false);
   const [nativeAvailable, setNativeAvailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,7 +156,7 @@ export function SettingsPanel({ desktop }: { desktop: DesktopControls }) {
       .catch(() => {
         if (active)
           setError(
-            "Couldn’t load speech settings. Reopen Settings to try again.",
+            "Couldn’t load speech settings. Reopen Settings to try again."
           );
       });
     return () => {
@@ -128,7 +167,19 @@ export function SettingsPanel({ desktop }: { desktop: DesktopControls }) {
   const native = nativeAvailable && saved?.useNative;
   const api = !nativeAvailable || !config.useNative;
   const destination = serviceHost(config.apiBaseUrl);
-  const invalid = api && Boolean(config.apiKey.trim()) && !apiReady(config);
+  const customLanguage =
+    custom ||
+    (config.language !== "" &&
+      !languages.some(([code]) => code === config.language));
+  const languageError =
+    !config.language.trim() && (!api || customLanguage)
+      ? api
+        ? "Enter a language code or choose Detect automatically."
+        : "Choose a language for Apple speech recognition."
+      : null;
+  const invalid =
+    Boolean(languageError) ||
+    (api && Boolean(config.apiKey.trim()) && !apiReady(config));
   const disabled =
     !platform || desktop.pending || busy || saving || !desktop.accelerator;
   const conflict =
@@ -136,7 +187,7 @@ export function SettingsPanel({ desktop }: { desktop: DesktopControls }) {
     !desktop.pending &&
     Boolean(desktop.accelerator) &&
     (!desktop.shortcutAvailable ||
-      desktop.meetingShortcutAvailable === false ||
+      (!setup && desktop.meetingShortcutAvailable === false) ||
       Boolean(desktop.error?.toLowerCase().includes("shortcut")));
   const dirty = saved !== config;
   const setupHint = !desktop.shortcutEnabled
@@ -145,6 +196,8 @@ export function SettingsPanel({ desktop }: { desktop: DesktopControls }) {
     ? "Check speech settings below."
     : dirty
     ? "Save or cancel your speech changes first."
+    : native && !saved.language.trim()
+    ? "Choose a language in Speech recognition."
     : !native && !apiReady(saved)
     ? "Add an API key in Speech recognition."
     : null;
@@ -169,6 +222,338 @@ export function SettingsPanel({ desktop }: { desktop: DesktopControls }) {
       setError("Couldn’t save speech settings. Try again.");
     }
     setSaving(false);
+    return Boolean(result?.success);
+  }
+
+  const shortcutRow = (
+    <SettingRow
+      id="global-shortcut"
+      label="Global shortcut"
+      hint={
+        enabled && !preview
+          ? "Press once to dictate, again to insert."
+          : "Start and stop recording from any app."
+      }
+      checked={desktop.shortcutEnabled}
+      disabled={disabled || preview}
+      onChange={desktop.setGlobalShortcut}
+    >
+      <ShortcutEditor
+        desktop={desktop}
+        target="recording"
+        mac={mac}
+        disabled={disabled}
+      />
+    </SettingRow>
+  );
+  const dictationRow = (
+    <SettingRow
+      id="dictation"
+      label="Dictation"
+      checked={!preview && enabled}
+      disabled={disabled || preview || (!enabled && Boolean(setupHint))}
+      onChange={setEnabled}
+      hint={
+        <>
+          Insert microphone speech into the focused text field.
+          {!preview && saved && (native || apiReady(saved)) && (
+            <>
+              {" "}
+              {native
+                ? "Uses Apple speech recognition."
+                : `Audio goes to ${serviceHost(saved.apiBaseUrl)}.`}{" "}
+              Recordings stay in Library until deleted.
+            </>
+          )}
+          {!preview && setupHint && <span className="block">{setupHint}</span>}
+        </>
+      }
+    />
+  );
+  const languageField = (
+    <>
+      <div className="flex min-w-0 flex-col gap-1.5 text-[13px] text-muted-foreground">
+        <label htmlFor="speech-language">Language</label>
+        <select
+          id="speech-language"
+          value={customLanguage ? "custom" : config.language}
+          onChange={({ target }) => {
+            const other = target.value === "custom";
+            setCustom(other);
+            if (!other) edit({ language: target.value });
+          }}
+          aria-invalid={Boolean(languageError) && !customLanguage}
+          aria-describedby={languageError ? "language-error" : undefined}
+          className="min-h-10 w-full min-w-0 rounded-md border border-muted-foreground/60 bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {languages.map(([code, label]) => (
+            <option key={code} value={code}>
+              {label}
+            </option>
+          ))}
+          {api ? (
+            <option value="">Detect automatically</option>
+          ) : (
+            !config.language && (
+              <option value="" disabled>
+                Choose a language
+              </option>
+            )
+          )}
+          <option value="custom">Custom language code</option>
+        </select>
+      </div>
+      {customLanguage && (
+        <label className="flex min-w-0 flex-col gap-1.5 text-[13px] text-muted-foreground">
+          Language code
+          <input
+            autoComplete="off"
+            spellCheck={false}
+            value={config.language}
+            placeholder="e.g. en-GB"
+            aria-invalid={Boolean(languageError)}
+            aria-describedby={languageError ? "language-error" : undefined}
+            onChange={({ target }) => {
+              // Keep editing even if an intermediate prefix matches a preset.
+              setCustom(true);
+              edit({ language: target.value });
+            }}
+            className="min-h-10 min-w-0 rounded-md border border-muted-foreground/60 bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          />
+        </label>
+      )}
+      {languageError && (
+        <p
+          id="language-error"
+          role="alert"
+          className="text-sm text-destructive sm:col-span-2"
+        >
+          {languageError}
+        </p>
+      )}
+    </>
+  );
+  const speechFields = saved && (
+    <fieldset
+      disabled={busy || saving}
+      className="grid min-w-0 gap-4 py-2 sm:grid-cols-2"
+    >
+      {nativeAvailable && (
+        <div className="flex items-center justify-between sm:col-span-2">
+          <label htmlFor="native-speech" className="text-sm">
+            Use Apple speech recognition
+          </label>
+          <Switch
+            id="native-speech"
+            checked={config.useNative}
+            onCheckedChange={(useNative) => edit({ useNative })}
+          />
+        </div>
+      )}
+      {api && (
+        <>
+          <Field
+            label="API key"
+            secret
+            value={config.apiKey}
+            onChange={(apiKey) => edit({ apiKey })}
+          />
+          <Field
+            label="API base URL"
+            value={config.apiBaseUrl}
+            onChange={(apiBaseUrl) => edit({ apiBaseUrl })}
+          />
+          <Field
+            label="Model"
+            value={config.model}
+            onChange={(model) => edit({ model })}
+          />
+        </>
+      )}
+      {languageField}
+      {setup && (api || !config.apiKey.trim()) && (
+        <p className="wrap-anywhere text-[13px] leading-5 text-muted-foreground sm:col-span-2">
+          {api
+            ? `Dictation sends microphone audio to ${
+                destination || "your API provider"
+              }. An API key is required.`
+            : "Dictation uses Apple only. No API key is needed."}
+        </p>
+      )}
+      {config.apiKey.trim() && (!setup || !api) && (
+        <p className="wrap-anywhere text-[13px] text-muted-foreground sm:col-span-2">
+          {api
+            ? `Transcription sends audio to ${
+                destination ?? "the configured API"
+              }.`
+            : `Library transcription may use ${
+                destination ?? "your API"
+              } if Apple speech recognition is unavailable. Dictation uses Apple only.`}
+        </p>
+      )}
+      {!languageError && (invalid || error) && (
+        <p role="alert" className="text-sm text-destructive sm:col-span-2">
+          {invalid ? "Enter an HTTP or HTTPS service URL and a model." : error}
+        </p>
+      )}
+      {!setup && (
+        <div className="flex flex-wrap items-center justify-end gap-2 sm:col-span-2">
+          {savedNotice && (
+            <span role="status" className="mr-auto text-sm text-playback">
+              Saved
+            </span>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!dirty || saving}
+            onClick={() => {
+              setCustom(false);
+              setConfig(saved);
+              setError(null);
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={!dirty || invalid || saving || busy}
+            onClick={() => void save()}
+          >
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        </div>
+      )}
+    </fieldset>
+  );
+
+  if (setup) {
+    const ready =
+      step === 0
+        ? !languageError && (preview || (saved && (!api || apiReady(config))))
+        : preview ||
+          (step === 1 ? desktop.shortcutEnabled : enabled && !setupHint);
+    const needsSave = !preview && step === 0 && dirty;
+    const chord = formatShortcut(desktop.accelerator, mac);
+    const hints = [
+      preview
+        ? "Choose the language you’ll speak. The desktop app supports Apple speech recognition on Mac or a speech API."
+        : nativeAvailable
+        ? "Turn off Apple speech recognition to connect a speech API."
+        : "Connect an OpenAI-compatible speech API and choose the language you’ll speak.",
+      "Pick a combination that other apps don’t use, then turn it on.",
+      "The shortcut will use your microphone. The record button keeps your usual audio sources.",
+      preview
+        ? "Try typing in the practice field. Voice input requires the desktop app."
+        : "Keep the field focused. Press the shortcut, say a short sentence, then press it again to insert the text.",
+    ];
+    async function advance() {
+      if (step === 3) {
+        window.dispatchEvent(new Event("show-recorder"));
+        return;
+      }
+      if (needsSave && !(await save())) return;
+      setStep(step + 1);
+    }
+    return (
+      <section
+        className="mx-auto w-full max-w-[41rem] px-5 py-8 sm:px-8"
+        aria-labelledby="settings-title"
+      >
+        <h2
+          id="settings-title"
+          className="text-2xl font-semibold tracking-tight"
+        >
+          Set up dictation
+        </h2>
+        <ol aria-label="Setup progress" className="my-6 flex gap-2">
+          {steps.map((name, i) => (
+            <li
+              key={name}
+              aria-current={step === i ? "step" : undefined}
+              className={`min-w-0 flex-1 border-t-2 pt-2 text-xs font-medium ${
+                i <= step ? "border-playback" : "border-border"
+              } ${i === step ? "text-playback" : "text-muted-foreground"}`}
+            >
+              {name}
+            </li>
+          ))}
+        </ol>
+        <h3
+          ref={heading}
+          tabIndex={-1}
+          className="text-lg font-semibold tracking-tight outline-none"
+        >
+          <span className="sr-only">Step {step + 1} of 4. </span>
+          {titles[step]}
+        </h3>
+        <p className="mt-1 mb-4 text-sm leading-relaxed text-muted-foreground">
+          {hints[step]}
+        </p>
+        {preview && step !== 3 && (
+          <p className="mb-3 border-l-2 border-playback pl-3 text-[13px] text-muted-foreground">
+            Browser preview · These choices aren’t saved.
+          </p>
+        )}
+        {step === 0 && preview && (
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+            {languageField}
+          </div>
+        )}
+        {step === 0 &&
+          !preview &&
+          (speechFields || (
+            <p role="status" className="text-sm">
+              {error || "Loading speech settings…"}
+            </p>
+          ))}
+        {step === 1 && shortcutRow}
+        {step === 2 && dictationRow}
+        {step === 3 && (
+          <DictationTest chord={chord} preview={preview} platform={platform} />
+        )}
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border py-5">
+          {step === 0 ? (
+            <Button
+              variant="ghost"
+              disabled={busy || saving || !saved || !dirty}
+              className={saved && dirty ? "" : "invisible"}
+              onClick={() => {
+                setCustom(false);
+                if (saved) setConfig(saved);
+                setError(null);
+              }}
+            >
+              Discard
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              disabled={busy || saving || desktop.pending}
+              onClick={() => setStep(step - 1)}
+            >
+              Back
+            </Button>
+          )}
+          <Button
+            className="ml-auto"
+            disabled={!ready || busy || saving || desktop.pending}
+            onClick={() => void advance()}
+          >
+            {step === 3
+              ? "Open recorder"
+              : saving
+              ? "Saving…"
+              : needsSave
+              ? "Save and continue"
+              : "Continue"}
+          </Button>
+        </div>
+        {(step === 1 || step === 3) && (
+          <PermissionHelp platform={platform} conflict={conflict} />
+        )}
+      </section>
+    );
   }
 
   return (
@@ -176,12 +561,22 @@ export function SettingsPanel({ desktop }: { desktop: DesktopControls }) {
       className="mx-auto w-full max-w-[41rem] px-5 pt-8 pb-4 sm:px-8"
       aria-labelledby="settings-title"
     >
-      <h2
-        id="settings-title"
-        className="mb-4 text-2xl font-semibold tracking-tight"
-      >
-        Settings
-      </h2>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2
+          id="settings-title"
+          className="text-2xl font-semibold tracking-tight"
+        >
+          Settings
+        </h2>
+        <Button
+          variant="link"
+          size="sm"
+          disabled={saving || busy}
+          onClick={() => window.dispatchEvent(new Event("show-setup"))}
+        >
+          Set up dictation
+        </Button>
+      </div>
       {preview && (
         <p className="mb-2 text-[13px] leading-5 text-muted-foreground">
           Try key combinations here. Global shortcuts and dictation require the
@@ -189,49 +584,8 @@ export function SettingsPanel({ desktop }: { desktop: DesktopControls }) {
         </p>
       )}
       <div className="divide-y divide-border">
-        <SettingRow
-          id="global-shortcut"
-          label="Global shortcut"
-          hint={
-            enabled && !preview
-              ? "Press once to dictate, again to insert."
-              : "Start and stop recording from any app."
-          }
-          checked={desktop.shortcutEnabled}
-          disabled={disabled || preview}
-          onChange={desktop.setGlobalShortcut}
-        >
-          <ShortcutEditor
-            desktop={desktop}
-            target="recording"
-            mac={mac}
-            disabled={disabled}
-          />
-        </SettingRow>
-        <SettingRow
-          id="dictation"
-          label="Dictation"
-          checked={!preview && enabled}
-          disabled={disabled || preview || (!enabled && Boolean(setupHint))}
-          onChange={setEnabled}
-          hint={
-            <>
-              Insert microphone speech into the focused text field.
-              {!preview && saved && (native || apiReady(saved)) && (
-                <>
-                  {" "}
-                  {native
-                    ? "Uses Apple speech recognition."
-                    : `Audio goes to ${serviceHost(saved.apiBaseUrl)}.`}{" "}
-                  Recordings stay in Library until deleted.
-                </>
-              )}
-              {!preview && setupHint && (
-                <span className="block">{setupHint}</span>
-              )}
-            </>
-          }
-        />
+        {shortcutRow}
+        {dictationRow}
         <SettingRow
           id="meeting-shortcut"
           label="Meeting shortcut"
@@ -278,96 +632,10 @@ export function SettingsPanel({ desktop }: { desktop: DesktopControls }) {
             </span>
             <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" />
           </summary>
-          <fieldset
-            disabled={busy || saving}
-            className="grid min-w-0 gap-4 py-2 sm:grid-cols-2"
-          >
-            {nativeAvailable && (
-              <div className="flex items-center justify-between sm:col-span-2">
-                <label htmlFor="native-speech" className="text-sm">
-                  Use Apple speech recognition
-                </label>
-                <Switch
-                  id="native-speech"
-                  checked={config.useNative}
-                  onCheckedChange={(useNative) => edit({ useNative })}
-                />
-              </div>
-            )}
-            {api && (
-              <>
-                <Field
-                  label="API key"
-                  secret
-                  value={config.apiKey}
-                  onChange={(apiKey) => edit({ apiKey })}
-                />
-                <Field
-                  label="API base URL"
-                  value={config.apiBaseUrl}
-                  onChange={(apiBaseUrl) => edit({ apiBaseUrl })}
-                />
-                <Field
-                  label="Model"
-                  value={config.model}
-                  onChange={(model) => edit({ model })}
-                />
-              </>
-            )}
-            <Field
-              label="Language"
-              value={config.language}
-              onChange={(language) => edit({ language })}
-            />
-            {config.apiKey.trim() && (
-              <p className="wrap-anywhere text-[13px] text-muted-foreground sm:col-span-2">
-                {api
-                  ? `Transcription sends audio to ${
-                      destination ?? "the configured API"
-                    }.`
-                  : `Library transcription may use ${
-                      destination ?? "your API"
-                    } if Apple speech recognition is unavailable. Dictation uses Apple only.`}
-              </p>
-            )}
-            {(invalid || error) && (
-              <p
-                role="alert"
-                className="text-sm text-destructive sm:col-span-2"
-              >
-                {invalid
-                  ? "Enter an HTTP or HTTPS service URL and a model."
-                  : error}
-              </p>
-            )}
-            <div className="flex flex-wrap items-center justify-end gap-2 sm:col-span-2">
-              {savedNotice && (
-                <span role="status" className="mr-auto text-sm text-playback">
-                  Saved
-                </span>
-              )}
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!dirty || saving}
-                onClick={() => {
-                  setConfig(saved);
-                  setError(null);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                disabled={!dirty || invalid || saving || busy}
-                onClick={save}
-              >
-                {saving ? "Saving…" : "Save"}
-              </Button>
-            </div>
-          </fieldset>
+          {speechFields}
         </details>
       )}
+      <DictionaryEditor />
     </section>
   );
 }

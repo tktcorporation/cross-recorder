@@ -1,0 +1,90 @@
+import { formatMeetingMinutes } from "@shared/meetingMinutes.js";
+import { transcriptTexts } from "@shared/transcripts.js";
+import type { RecordingMetadata } from "@shared/types.js";
+
+const dayFormat = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+const timeFormat = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
+export type LibraryFilter = "All" | "Meetings" | "Recordings";
+
+export function normalize(text: string) {
+  return text.normalize("NFKC").toLowerCase().trim().replace(/\s+/gu, " ");
+}
+
+function firstLine(text: string) {
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim() === "Bookmark") continue;
+    if (/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(line)) return line.trim();
+  }
+}
+
+export function libraryEntry(recording: RecordingMetadata) {
+  const date = new Date(recording.createdAt);
+  const valid = Number.isFinite(date.getTime());
+  const day = valid ? dayFormat.format(date) : "Unknown date";
+  const time = valid ? timeFormat.format(date) : "—";
+  const { meeting } = recording;
+  const notes = meeting?.notes.map((note) => note.text) ?? [];
+  const { mic, system } = transcriptTexts(recording);
+  // A legacy recording may have a transcript without any track metadata.
+  const legacy =
+    recording.transcription?.status === "done" ? recording.transcription.text : undefined;
+  const transcripts = [mic, system].filter((text): text is string => Boolean(text?.trim()));
+  if (!transcripts.length && legacy?.trim()) transcripts.push(legacy);
+  const content = [...notes, ...transcripts];
+  const line = content.map(firstLine).find(Boolean);
+  const title = line
+    ? line.length > 100
+      ? line.slice(0, 100).replace(/[\uD800-\uDBFF]$/, "") + "…"
+      : line
+    : [meeting ? "Meeting" : "Recording", valid && day].filter(Boolean).join(" · ");
+
+  const single = transcripts[0];
+  const copy = meeting
+    ? () => formatMeetingMinutes(recording)
+    : transcripts.length === 2
+    ? () => `Microphone\n${mic}\n\nSystem audio\n${system}`
+    : single
+    ? () => single
+    : undefined;
+
+  return {
+    recording,
+    transcripts,
+    title,
+    time,
+    day,
+    copy,
+    search: normalize([title, day, time, recording.fileName, ...content].join("\n")),
+    timestamp: valid ? date.getTime() : -Infinity,
+  };
+}
+
+export type LibraryEntry = ReturnType<typeof libraryEntry>;
+
+export function groupEntries(
+  entries: LibraryEntry[],
+  filter: LibraryFilter,
+  query: string,
+  today = new Date(),
+) {
+  const groups = new Map<string, LibraryEntry[]>();
+  const terms = normalize(query).split(" ");
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const current = dayFormat.format(today);
+  const previous = dayFormat.format(yesterday);
+  for (const entry of entries) {
+    if (filter !== "All" && Boolean(entry.recording.meeting) !== (filter === "Meetings")) continue;
+    if (!terms.every((term) => entry.search.includes(term))) continue;
+    const label =
+      entry.day === current ? "Today" : entry.day === previous ? "Yesterday" : entry.day;
+    const group = groups.get(label);
+    if (group) group.push(entry);
+    else groups.set(label, [entry]);
+  }
+  return groups;
+}

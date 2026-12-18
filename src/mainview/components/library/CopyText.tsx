@@ -1,9 +1,15 @@
 import { useEffect, useState } from "react";
 import { Button } from "../ui/button.js";
 
-export function CopyText({ label, text }: { label: string; text: string }) {
-  const [feedback, setFeedback] = useState<{ text: string; status: "copied" | "failed" } | null>(null);
-  const copyStatus = feedback?.text === text ? feedback.status : "idle";
+type Props = { label: string; text: string | (() => string); compact?: boolean };
+
+export function CopyText({ label, text, compact }: Props) {
+  const [feedback, setFeedback] = useState<{
+    source: Props["text"];
+    status: "copied" | "failed";
+  } | null>(null);
+  const copyStatus = feedback?.source === text ? feedback.status : "idle";
+  const read = () => (typeof text === "string" ? text : text());
 
   useEffect(() => {
     if (feedback?.status !== "copied") return;
@@ -12,12 +18,11 @@ export function CopyText({ label, text }: { label: string; text: string }) {
   }, [feedback]);
 
   const copy = async () => {
-    if (!text) return;
     try {
-      await navigator.clipboard.writeText(text);
-      setFeedback({ text, status: "copied" });
+      await navigator.clipboard.writeText(read());
+      setFeedback({ source: text, status: "copied" });
     } catch {
-      setFeedback({ text, status: "failed" });
+      setFeedback({ source: text, status: "failed" });
     }
   };
 
@@ -25,18 +30,41 @@ export function CopyText({ label, text }: { label: string; text: string }) {
     <>
       <Button
         variant="ghost"
-        size="sm"
-        className="h-7 px-2 text-playback"
+        size={compact ? "icon" : "sm"}
+        title={label}
+        className={compact ? "ml-2 hover:text-playback" : "h-7 px-2 text-playback"}
         onClick={copy}
       >
-        <span aria-live="polite">{copyStatus === "copied" ? "Copied" : label}</span>
+        {compact && (
+          <svg
+            aria-hidden
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            className="size-4"
+          >
+            {copyStatus === "copied" ? (
+              <path className="text-playback" d="m4 12 5 5 11-11" />
+            ) : (
+              <>
+                <rect x="8" y="8" width="13" height="13" rx="3" />
+                <path d="M4 15a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h7a3 3 0 0 1 2 1" />
+              </>
+            )}
+          </svg>
+        )}
+        <span className={compact ? "sr-only" : undefined} aria-live="polite">
+          {copyStatus === "copied" ? "Copied" : label}
+        </span>
       </Button>
       {copyStatus === "failed" && (
-        <label className="w-full text-xs text-muted-foreground">
-          Clipboard unavailable. Select and copy the text below.
+        <label className="col-span-2 w-full pb-3 text-xs text-muted-foreground">
+          <span role="alert">Clipboard unavailable. Select and copy the text below.</span>
           <textarea
             readOnly
-            value={text}
+            value={read()}
             onFocus={(event) => event.currentTarget.select()}
             className="mt-1 block w-full rounded border border-border bg-background p-2 text-foreground"
           />

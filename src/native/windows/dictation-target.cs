@@ -30,6 +30,11 @@ internal static class DictationTarget
     private static extern IntPtr Send(IntPtr hwnd, uint message, IntPtr wParam, string text,
                                       uint flags, uint timeout, out IntPtr result);
 
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true)]
+    private static extern IntPtr ReadSelection(IntPtr hwnd, uint message, ref int start, ref int end,
+                                               uint flags, uint timeout, out IntPtr result);
+
+    private const uint GetSelection = 0x00B0;
     private const uint AbortIfHung = 2;
     private const uint GetPasswordChar = 0x00D2;
     private const uint ReplaceSelection = 0x00C2;
@@ -76,10 +81,26 @@ internal static class DictationTarget
         return new Target { Element = element, Window = window, Process = pid };
     }
 
+    private static int? EmptyCaret(IntPtr window)
+    {
+        // EM_GETSEL marshals two DWORD offsets even across processes. The
+        // packed return value alone cannot represent positions past 65535.
+        int start = -1, end = -1;
+        IntPtr packed;
+        if (ReadSelection(window, GetSelection, ref start, ref end, AbortIfHung, 150, out packed)
+            == IntPtr.Zero || start < 0 || start != end)
+            return null;
+        int expected = start > 65535 ? -1 : (start << 16) | start;
+        if (unchecked((int)packed.ToInt64()) != expected) return null;
+        return start;
+    }
+
     private static string Insert()
     {
         Target target = FocusedTarget();
         if (target == null) return "unsupported";
+        int? caret = EmptyCaret(target.Window);
+        if (!caret.HasValue) return "unsupported";
         Console.WriteLine("ready");
         Console.Out.Flush();
         string text;
@@ -93,6 +114,10 @@ internal static class DictationTarget
         if (current == null || target.Window != current.Window || target.Process != current.Process ||
             !Automation.Compare(target.Element, current.Element))
             return "focus-changed";
+
+        int? position = EmptyCaret(target.Window);
+        if (!position.HasValue) return "unsupported";
+        if (position != caret) return "focus-changed";
 
         // Check the foreground thread immediately before delivery; UIA providers
         // can return cached focus information after an application switch.

@@ -123,6 +123,7 @@ describe("AudioCaptureManager", () => {
 
   beforeEach(() => {
     rpc = createMockRpc();
+    vi.mocked(performance.now).mockReturnValue(1000);
     mockMicCapture.start.mockResolvedValue({ getTracks: () => [] });
     mockMicCapture.stop.mockClear();
     mockMicCapture.onTrackEnded.mockClear();
@@ -202,6 +203,88 @@ describe("AudioCaptureManager", () => {
     expect(rpc.cancelRecording).toHaveBeenCalledOnce();
   });
 
+  it("keeps the first 256 ms while files open and the final partial block on immediate stop", async () => {
+    const manager = new AudioCaptureManager(rpc);
+    mockMicCapture.start.mockImplementationOnce(async () => {
+      expect(mockPipeline.addTrack).not.toHaveBeenCalled();
+      expect(rpc.startRecordingSession).not.toHaveBeenCalled();
+      vi.mocked(performance.now).mockReturnValue(2000);
+      return { getTracks: () => [] };
+    });
+    const emit = (marker: number, frames: number) => {
+      const samples = new Int16Array(frames).fill(marker);
+      mockPipeline.addTrack.mock.calls[0]?.[3]?.(samples.buffer);
+    };
+    rpc.startRecordingSession.mockImplementationOnce(async () => {
+      // Three 4096-frame worklet messages at 48 kHz during file setup.
+      for (const marker of [1, 2, 3]) emit(marker, 4096);
+      vi.mocked(performance.now).mockReturnValue(2256);
+      expect(mockChunkWriter.enqueue).not.toHaveBeenCalled();
+      return { success: true };
+    });
+    mockPipeline.finish.mockImplementationOnce(async () => {
+      emit(4, 128);
+      return [];
+    });
+
+    await manager.start({ micEnabled: true, systemAudioEnabled: false });
+    const elapsed = manager.getElapsedMs();
+    await manager.stop();
+    expect(mockChunkWriter.enqueue.mock.calls.map(([, , pcm]) => new Int16Array(pcm)[0]))
+      .toEqual([1, 2, 3, 4]);
+    expect(elapsed).toBe(256);
+  });
+
+  it("immediately releases a pending mic on abort and rolls back a late successful open", async () => {
+    const manager = new AudioCaptureManager(rpc);
+    const controller = new AbortController();
+    rpc.startRecordingSession.mockImplementationOnce(async () => {
+      const emit = mockPipeline.addTrack.mock.calls[0]?.[3];
+      emit(new ArrayBuffer(8192));
+      controller.abort();
+      expect(mockMicCapture.stop).toHaveBeenCalledOnce();
+      expect(mockPipeline.stop).toHaveBeenCalledOnce();
+      expect(rpc.cancelRecording).not.toHaveBeenCalled();
+      emit(new ArrayBuffer(8192));
+      return { success: true };
+    });
+    await expect(manager.start({
+      micEnabled: true, systemAudioEnabled: false, signal: controller.signal,
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(mockChunkWriter.enqueue).not.toHaveBeenCalled();
+    expect(mockMicCapture.stop).toHaveBeenCalledOnce();
+    expect(rpc.cancelRecording).toHaveBeenCalledOnce();
+    expect(manager.getElapsedMs()).toBe(0);
+  });
+
+  it("fails visibly instead of dropping initial speech when file setup exceeds the buffer", async () => {
+    const manager = new AudioCaptureManager(rpc);
+    rpc.startRecordingSession.mockImplementationOnce(async () => {
+      const emit = mockPipeline.addTrack.mock.calls[0]?.[3];
+      for (let i = 0; i < 118; i++) emit(new ArrayBuffer(8192)); // >10 s at 48 kHz
+      expect(mockMicCapture.stop).toHaveBeenCalledOnce();
+      return { success: true };
+    });
+    await expect(manager.start({ micEnabled: true, systemAudioEnabled: false }))
+      .rejects.toThrow("Opening recording files took too long");
+    expect(mockChunkWriter.enqueue).not.toHaveBeenCalled();
+    expect(rpc.cancelRecording).toHaveBeenCalledOnce();
+    expect(manager.getSessionId()).toBeNull();
+  });
+
+  it("discards pending speech if storage rejects the session", async () => {
+    const manager = new AudioCaptureManager(rpc);
+    rpc.startRecordingSession.mockImplementationOnce(async () => {
+      mockPipeline.addTrack.mock.calls[0]?.[3](new ArrayBuffer(8192));
+      return { success: false };
+    });
+    await expect(manager.start({ micEnabled: true, systemAudioEnabled: false }))
+      .rejects.toThrow("Could not create the recording files");
+    expect(mockChunkWriter.enqueue).not.toHaveBeenCalled();
+    expect(mockMicCapture.stop).toHaveBeenCalledOnce();
+    expect(rpc.cancelRecording).not.toHaveBeenCalled();
+  });
+
   it("starts successfully with mic only", async () => {
     const manager = new AudioCaptureManager(rpc);
 
@@ -227,8 +310,14 @@ describe("AudioCaptureManager", () => {
     expect(rpc.cancelRecording).not.toHaveBeenCalled();
   });
 
-  it("starts successfully with both mic and system audio", async () => {
+  it("starts both tracks together after display and storage are ready", async () => {
     const manager = new AudioCaptureManager(rpc);
+    rpc.startRecordingSession.mockImplementationOnce(async () => {
+      expect(mockSystemCapture.start).toHaveBeenCalledOnce();
+      expect(mockPipeline.addTrack).not.toHaveBeenCalled();
+      vi.mocked(performance.now).mockReturnValue(2000);
+      return { success: true };
+    });
 
     const sessionId = await manager.start({
       micEnabled: true,
@@ -236,6 +325,8 @@ describe("AudioCaptureManager", () => {
     });
 
     expect(sessionId).toBe("test-session-id");
+    expect(mockPipeline.addTrack).toHaveBeenCalledTimes(2);
+    expect(manager.getElapsedMs()).toBe(0);
     expect(rpc.startRecordingSession).toHaveBeenCalledWith(
       expect.objectContaining({
         tracks: [
@@ -461,7 +552,7 @@ describe("AudioCaptureManager", () => {
     });
 
     // Simulate track ended
-    capturedCallback!();
+    capturedCallback?.();
 
     expect(trackEndedSpy).toHaveBeenCalledWith("system");
   });
@@ -502,7 +593,7 @@ describe("AudioCaptureManager", () => {
     });
 
     // Simulate the mic device being unplugged mid-recording
-    capturedCallback!();
+    capturedCallback?.();
 
     expect(trackEndedSpy).toHaveBeenCalledWith("mic");
   });

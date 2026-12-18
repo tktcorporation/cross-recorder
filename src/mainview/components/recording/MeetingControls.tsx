@@ -1,5 +1,7 @@
+import type { TrackKind } from "@shared/types.js";
 import { useEffect, useRef } from "react";
 import { useMeetingStore } from "../../stores/meetingStore.js";
+import { CopyText } from "../library/CopyText.js";
 import { Button } from "../ui/button.js";
 import { formatClock } from "@/lib/format.js";
 
@@ -28,28 +30,41 @@ function ModeIcon({ meeting }: { meeting: boolean }) {
 }
 
 export function MeetingMode({
-  live,
+  tracks,
   shortcut,
 }: {
-  live: boolean;
+  tracks: readonly TrackKind[] | null;
   shortcut: string | null;
 }) {
   const armed = useMeetingStore((s) => s.armed);
   const setArmed = useMeetingStore((s) => s.setArmed);
   const promote = useMeetingStore((s) => s.promoteToMeeting);
 
-  if (live) {
+  if (tracks) {
     return (
-      <button
-        className="capture-promote inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm text-playback hover:bg-playback/10"
-        aria-label="Switch to meeting"
-        onClick={promote}
-        title="Keep recording the same audio and start notes. No text will be inserted."
-      >
-        <ModeIcon meeting />
-        Switch to meeting
-        {shortcut && <kbd>{shortcut}</kbd>}
-      </button>
+      <div className="flex flex-col items-center">
+        <button
+          className="capture-promote inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm text-playback hover:bg-playback/10"
+          aria-label="Switch to meeting"
+          aria-describedby="meeting-carry-over"
+          onClick={promote}
+          title="Keep recording the same audio and start notes. No text will be inserted."
+        >
+          <ModeIcon meeting />
+          Switch to meeting
+          {shortcut && <kbd>{shortcut}</kbd>}
+        </button>
+        <p
+          id="meeting-carry-over"
+          className="text-center text-xs text-muted-foreground"
+        >
+          {!tracks.includes("system")
+            ? "Mic only · System audio stays off"
+            : !tracks.includes("mic")
+            ? "System audio only · Mic stays off"
+            : "Mic and system audio stay on"}
+        </p>
+      </div>
     );
   }
 
@@ -73,6 +88,7 @@ export function MeetingNotesEditor() {
   const meeting = useMeetingStore((s) => s.meeting);
   const draft = useMeetingStore((s) => s.draft);
   const setDraft = useMeetingStore((s) => s.setDraft);
+  const mark = useMeetingStore((s) => s.mark);
   const addNote = useMeetingStore((s) => s.addNote);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -96,21 +112,36 @@ export function MeetingNotesEditor() {
         <label htmlFor="meeting-note" className="text-sm font-medium">
           Meeting notes
         </label>
-        <span
-          className="text-xs tabular-nums text-muted-foreground"
-          role="status"
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-8 gap-1.5 px-2 text-xs text-playback"
+          onClick={mark}
+          title="Bookmark the current time"
         >
-          {notes.length
-            ? `${notes.length} ${notes.length === 1 ? "note" : "notes"}`
-            : ""}
-        </span>
+          <svg
+            width="14"
+            height="14"
+            aria-hidden
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+          >
+            <path d="M3.5 2h9v12L8 11l-4.5 3Z" />
+          </svg>
+          Add bookmark
+        </Button>
       </div>
       {notes.length > 0 && (
         <ol
           ref={list}
           tabIndex={0}
           aria-label="Notes so far"
-          className="mb-3 max-h-24 space-y-2 overflow-y-auto border-b border-border pb-2"
+          aria-live="polite"
+          aria-relevant="additions"
+          className="mb-3 max-h-20 space-y-2 overflow-y-auto border-b border-border pb-2"
         >
           {notes.map((note, index) => (
             <li
@@ -118,7 +149,7 @@ export function MeetingNotesEditor() {
               className="flex items-baseline gap-3 text-xs leading-relaxed"
             >
               <span className="shrink-0 tabular-nums text-playback">
-                {formatClock(note.atMs)}
+                {formatClock(note.atMs).replace(/^00:/, "")}
               </span>
               <span className="min-w-0 select-text whitespace-pre-wrap wrap-break-word">
                 {note.text}
@@ -133,7 +164,7 @@ export function MeetingNotesEditor() {
           id="meeting-note"
           aria-label="Meeting note"
           className="h-9 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-sm placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          placeholder="Decision or next step…"
+          placeholder="Add a timestamped note…"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -155,6 +186,38 @@ export function MeetingNotesEditor() {
         >
           Add note
         </Button>
+      </div>
+    </section>
+  );
+}
+
+export function MeetingNotesRecovery() {
+  const meetings = useMeetingStore((state) => state.unsavedMeetings);
+  const dismiss = useMeetingStore((state) => state.dismissUnsavedMeeting);
+  if (!meetings.length) return null;
+
+  return (
+    <section aria-label="Unsaved meeting notes" className="w-full max-w-lg space-y-2">
+      <p role="alert" className="text-sm text-amber-300">
+        Meeting notes weren’t saved. Copy them before closing the app.
+      </p>
+      <div className="max-h-48 divide-y divide-border overflow-y-auto">
+        {meetings.map((meeting, index) => {
+          const text = meeting.notes.map(({ atMs, text }) => `[${formatClock(atMs)}] ${text}`).join("\n");
+          return (
+            <div key={index} className="py-1">
+              <p tabIndex={0} className="max-h-20 select-text overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm">
+                {text}
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <CopyText label="Copy notes" text={text} />
+                <Button size="sm" variant="ghost" onClick={() => dismiss(meeting)}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </section>
   );

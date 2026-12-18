@@ -25,7 +25,7 @@ Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 - 🎚️ **Real-time level meters** — Pulsing visual feedback synchronized to mic and system audio levels
 - 📊 **Live waveform** — Horizontal scrolling waveform visualization during recording and playback
 - 🔀 **Multi-track playback** — Mix and scrub through recorded tracks with Web Audio API
-- 📁 **Recording library** — Browse, play, and manage past recordings in a card-based sidebar
+- 📁 **Recording library** — Find recordings by transcript or meeting note, listen back, and copy text
 - 🔄 **Auto-updater** — Built-in update system with manual check support
 - 💾 **Crash-resilient** — Periodic WAV header updates protect recordings from unexpected crashes
 
@@ -48,12 +48,24 @@ Use different keys for the two actions. If the operating system rejects a replac
 
 ## Dictate into another app
 
-1. Open **Settings** in the desktop app. Choose macOS Speech Recognition or save your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, dictation never falls back to the configured API.
-2. Turn on **Global shortcut** and **Dictation**. Both switches take effect immediately. Dictation uses just the microphone. The recorder button and Space still use the selected recording sources.
-3. Place the cursor in a writable field in another app. Press your global shortcut, speak, and press again to stop. Keep that field focused. Cross Recorder cleans up filler words, spacing and punctuation locally, then inserts text without pressing Enter.
-4. If the field changes, the target expires after two minutes, or insertion is unsupported, use **Copy text**. **Cancel insertion** stops pending input. Transcription may still finish. Audio and original transcripts remain in the library until you delete the recording.
+1. Choose **Set up dictation** on the recorder or in **Settings**. Choose macOS Speech Recognition or save your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, dictation never falls back to the configured API.
+2. Turn on **Global shortcut** and **Dictation**. Both switches take effect immediately. Try the shortcut in the practice field. Clearing the field leaves the test recording in Library. Dictation uses just the microphone. The recorder button and Space still use the selected recording sources.
+3. Place the cursor in a writable field in another app. Press your global shortcut, speak, and press again to stop. Keep that field focused and leave the caret in place with no text selected. Cross Recorder cleans up filler words, spacing and punctuation locally, then inserts text without pressing Enter.
+4. If the field or caret changes, the app cannot verify an empty selection, the target expires after two minutes, or insertion is unsupported, choose **Copy text** on the bar or in the recorder. If the bar says **Check field**, check for text before pasting to avoid duplicates. The clipboard changes only when you choose to copy. **Cancel insertion** stops pending input. Transcription may still finish. Audio and original transcripts remain in the library until you delete the recording.
 
 On macOS, allow Microphone and Accessibility in Privacy & Security, plus Speech Recognition for native recognition. Windows supports standard Edit and RichEdit controls. Linux requires an AT-SPI accessible text field and system Python with PyGObject and AT-SPI bindings (Debian packages `python3-gi` and `gir1.2-atspi-2.0`). Some custom editors and desktop environments do not support these features.
+
+For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_dictation_gtk.py --run` with the AT-SPI bindings above, `xvfb`, `xauth`, `dbus-run-session`, `at-spi2-core` and `gir1.2-gtk-3.0`. The test uses an isolated display and session bus.
+
+## Personal dictionary
+
+In **Settings → Personal dictionary**, pair a phrase as recognized with your preferred spelling. For example, set **Spoken** to ぎっとはぶ and **Written** to GitHub. Use **Try a sample** to see the result without recording or sending audio. To save a correction as you go, select a phrase in the dictation result or its original transcript, choose **Add to dictionary**, enter the spelling and save. Changes apply to future dictations. You can turn off automatic filler removal and spacing cleanup while retaining your rules.
+
+Rules apply locally after recognition, before insertion or copying from the dictation result. Matching is case-sensitive. The longest matching phrase wins, and replacements are never applied recursively. Store up to 50 pairs of 80 characters per field. Rules are stored on this device in the app’s local storage. Avoid adding secrets.
+
+## Finding a recording
+
+In **Library**, press **Cmd+F** on macOS or **Ctrl+F** on Windows or Linux to search filenames, meeting notes and original transcripts. When both kinds are present, filter by **Meetings** or **Recordings**. Copy available text from the row, or open it to listen. Select the timestamp of a matching note to jump to it. Playback waits for you to press Play. Library transcripts keep the original recognition output, including any words your dictionary changes for insertion.
 
 ## Switch from dictation to meeting notes
 
@@ -63,6 +75,7 @@ During dictation, click **Switch to meeting** or the people icon in the floating
 - To include system audio, choose **Meeting** and select your sources before starting. Switching during a regular recording also keeps its original sources.
 - Add timestamped notes with **Enter** or **Add note**. Stopping saves the current draft and restores the usual shortcut behavior for the next recording.
 - Choose **Open minutes** after stopping or expand the meeting in **Library**. Click a timestamp to listen, or use **Copy minutes** to copy notes and available transcripts. Use **Transcribe** for each source you want included. This covers the entire recording, including audio before the switch. Switching and stopping do not automatically upload meeting audio.
+- If saving fails, use **Copy notes** before closing the app. Unsaved notes, bookmarks and drafts stay in memory until dismissed or the app closes. This cannot restore missing audio.
 
 ## 🖥️ Supported Platforms
 

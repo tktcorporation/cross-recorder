@@ -7,7 +7,7 @@ export function useRpc() {
     () => ({
       openPermissionSettings: (kind: PermissionKind) => rpc.request.openPermissionSettings({ kind }),
       beginDictation: (params: Record<string, never>) => rpc.request.beginDictation(params),
-      finishDictation: (params: { token: string; recordingId: string }) => rpc.request.finishDictation(params),
+      finishDictation: (params: Parameters<typeof rpc.request.finishDictation>[0]) => rpc.request.finishDictation(params),
       discardDictation: (params: { token: string }) => rpc.request.discardDictation(params),
       getDesktopControls: () => rpc.request.getDesktopControls({}),
       setCompactMode: (enabled: boolean) => rpc.request.setCompactMode({ enabled }),

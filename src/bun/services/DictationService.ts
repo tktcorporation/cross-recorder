@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
+import type { DictationPreferences } from "../../shared/dictationPreferences.js";
 import { formatDictation } from "../../shared/formatDictation.js";
 import type { DictationResult, TranscriptionResult } from "../../shared/types.js";
 import { startTranscription } from "./TranscriptionService.js";
@@ -150,6 +151,7 @@ export class DictationService {
     recordingId: string,
     notify: (update: DictationResult) => void,
     notifyLibrary?: (update: TranscriptionResult) => void,
+    preferences?: DictationPreferences,
   ): boolean {
     const session = this.current;
     if (!session || session.token !== token || session.phase !== "recording") return false;
@@ -182,7 +184,7 @@ export class DictationService {
         return;
       }
       const raw = update.text;
-      const text = formatDictation(raw);
+      const text = formatDictation(raw, preferences);
       const copy = (reason: string) => complete({ status: "copy", text: text || raw, raw, reason });
       if (!text.trim() || unsafeInput.test(raw) || unsafeInput.test(text)) return copy("unsafe-text");
       if (Date.now() >= session.expiresAt) return copy("timeout");

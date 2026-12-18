@@ -30,6 +30,10 @@ const previewControls = () => ({
 });
 
 const requests: PreviewHandlers = {
+  async copyDictationText({ text }) {
+    await navigator.clipboard.writeText(text);
+    return { success: true };
+  },
   async openPermissionSettings() {
     return { success: false };
   },

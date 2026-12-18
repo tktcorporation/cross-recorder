@@ -7,11 +7,12 @@ import { useFloatingRecorder } from "./useFloatingRecorder.js";
 
 const fixture = vi.hoisted(() => ({
   dispose: undefined as (() => void) | undefined,
+  copy: vi.fn<(params: {text: string}) => Promise<{success: boolean}>>(),
   send: vi.fn<(state: FloatingState) => void>(),
   render: vi.fn<(state: FloatingState) => void>(),
 }));
 
-vi.mock("../rpc.js", () => ({ rpc: { send: { floatingState: fixture.send } } }));
+vi.mock("../rpc.js", () => ({ rpc: { request: { copyDictationText: fixture.copy }, send: { floatingState: fixture.send } } }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useEffect: (effect: () => () => void) => { fixture.dispose = effect(); },
@@ -54,7 +55,7 @@ describe("floating recorder", () => {
 
   it("gates delayed window actions on the current session and unsubscribes on unmount", () => {
     const { onAction } = useFloatingRecorder(options);
-    const start = () => window.dispatchEvent(new CustomEvent("floating-action", { detail: { action: "start" } }));
+    const start = () => window.dispatchEvent(new CustomEvent("floating-action", { detail: { action: "start", revision: latest()?.revision } }));
     expect(fixture.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ phase: "idle", canStart: true }));
     recorder().setMicEnabled(false);
     start();
@@ -107,18 +108,89 @@ describe("floating recorder", () => {
   it("warns only during live capture for missing audio, lost tracks or track limits", () => {
     useFloatingRecorder(options);
     recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
-    expect(latest()?.warning).toBe(false);
+    expect(latest()?.audioIssue).toBeUndefined();
     recorder().setNativeSystemReceiveState("gap");
-    expect(latest()?.warning).toBe(true);
+    expect(latest()?.audioIssue).toBe("system-gap");
     recorder().setNativeSystemReceiveState("receiving");
-    expect(latest()?.warning).toBe(false);
+    expect(latest()?.audioIssue).toBeUndefined();
     recorder().addRecordingLimitTrack("system");
-    expect(latest()?.warning).toBe(true);
+    expect(latest()?.audioIssue).toBe("system-limit");
     recorder().clearRecordingLimits();
     recorder().setSessionState({ ...live, type: "degraded", activeTracks: ["mic"], lostTracks: ["system"] });
-    expect(latest()?.warning).toBe(true);
+    expect(latest()?.audioIssue).toBe("system-stopped");
     recorder().setSessionState({ type: "stopping", sessionId: "clip" });
-    expect(latest()?.warning).toBe(false);
+    expect(latest()?.audioIssue).toBeUndefined();
+  });
+
+  it("distinguishes mic loss from a file limit and never reports interrupted minutes as complete", () => {
+    const { onAction } = useFloatingRecorder(options);
+    recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
+    onAction("meeting");
+    recorder().setSessionState({ ...live, type: "degraded", activeTracks: ["system"], lostTracks: ["mic"] });
+    expect(latest()).toMatchObject({ audioIssue: "mic-stopped", mic: false, system: true });
+    recorder().addRecordingLimitTrack("mic");
+    expect(latest()?.audioIssue).toBe("mic-limit");
+    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
+    recorder().addRecording({
+      id: "clip", durationMs: 36000, meeting: meeting().snapshot() ?? undefined, tracks: [],
+      fileName: "private.wav", createdAt: "", filePath: "", fileSizeBytes: 0,
+      config: { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: true, micDeviceId: null },
+    });
+    recorder().setSessionState({ type: "idle" });
+    meeting().reset();
+    expect(latest()).toMatchObject({ phase: "saved", audioIssue: "mic-limit" });
+    onAction("minutes");
+    expect(options.onOpenMinutes).toHaveBeenCalledWith("clip");
+  });
+
+  it("keeps the current controls valid over meter ticks but rejects commands in transit from older captures", () => {
+    useFloatingRecorder(options);
+    const send = (action: string, revision?: number) =>
+      window.dispatchEvent(new CustomEvent("floating-action", { detail: { action, revision } }));
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    send("meeting", latest()?.revision);
+    const previous = latest()?.revision;
+    vi.advanceTimersByTime(500);
+    send("mark", previous);
+    send("mark", previous);
+    expect(latest()).toMatchObject({ noteCount: 2, mode: "meeting", system: false, mic: true });
+    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
+    recorder().setSessionState({ type: "idle" });
+    meeting().reset();
+    recorder().setSessionState({ ...live, sessionId: "new", activeTracks: ["mic"] });
+    send("meeting", latest()?.revision);
+    send("stop", previous);
+    send("mark", previous);
+    send("expand", previous);
+    expect(options.stopRecording).not.toHaveBeenCalled();
+    expect(options.desktop.setCompactMode).not.toHaveBeenCalled();
+    expect(latest()?.noteCount).toBe(0);
+    send("stop", latest()?.revision);
+    expect(options.stopRecording).toHaveBeenCalledOnce();
+    send("expand");
+    expect(options.desktop.setCompactMode).toHaveBeenCalledWith(false);
+  });
+
+  it("does not let an earlier dictation result hide the current meeting or its marks", () => {
+    const { onAction } = useFloatingRecorder(options);
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    onAction("meeting");
+    useDictationStore.setState({
+      result: { token: "private", recordingId: "previous", status: "inserted", text: "old" },
+    });
+    onAction("mark");
+    expect(latest()).toMatchObject({ mode: "meeting", phase: "recording", noteCount: 1 });
+  });
+
+  it("rejects a delayed copy click even if the next dictation also needs copying", () => {
+    useFloatingRecorder(options);
+    const result = { token: "private", recordingId: "first", status: "copy", text: "old" } as const;
+    useDictationStore.setState({ result });
+    const revision = latest()?.revision;
+    useDictationStore.setState({ result: { ...result, text: "new", recordingId: "second" } });
+    window.dispatchEvent(new CustomEvent("floating-action", { detail: { action: "copy", revision } }));
+    expect(fixture.copy).not.toHaveBeenCalled();
+    expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/private|first|second|old|new/);
   });
 
   it("samples the active source without animation frames and stops sampling on cleanup", () => {
@@ -162,6 +234,7 @@ describe("floating recorder", () => {
     });
     recorder().setSessionState({ type: "idle" });
     meeting().reset();
+    window.dispatchEvent(new Event("shortcut-retry"));
     expect(latest()).toMatchObject({ phase: "saved", mode: "meeting", elapsedMs: 1400, noteCount: 2 });
     expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/clip|private|bookmark/i);
     const show = vi.fn();
@@ -191,6 +264,90 @@ describe("floating recorder", () => {
     expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/secret|clip|sensitive/);
     vi.advanceTimersByTime(6000);
     expect(latest()?.phase).toBe("idle");
+  });
+
+  it("acknowledges insertion briefly and clears the notice on the next recording", () => {
+    useFloatingRecorder(options);
+    const inserted = { token: "secret", recordingId: "clip", status: "inserted", text: "sensitive" } as const;
+    useDictationStore.setState({ result: inserted });
+    vi.advanceTimersByTime(1399);
+    expect(latest()?.phase).toBe("inserted");
+    vi.advanceTimersByTime(1);
+    expect(latest()?.phase).toBe("idle");
+    useDictationStore.setState({ result: { ...inserted } });
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    expect(latest()?.phase).toBe("recording");
+    expect(fixture.copy).not.toHaveBeenCalled();
+    expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/secret|clip|sensitive/);
+  });
+
+  it.each(["timeout", "failed", "focus-changed"])("flags uncertain insertion after %s without exposing the reason", (reason) => {
+    useFloatingRecorder(options);
+    useDictationStore.setState({
+      result: { token: "secret", recordingId: "clip", status: "copy", text: "sensitive", reason },
+    });
+    expect(latest()?.checkField).toBe(reason !== "focus-changed");
+    expect(JSON.stringify(fixture.send.mock.calls)).not.toContain(reason);
+    window.dispatchEvent(new Event("shortcut-retry"));
+    expect(latest()?.phase).toBe("copy");
+  });
+
+  it("prompts for another shortcut only while idle or after success and never retries automatically", () => {
+    useFloatingRecorder(options);
+    const retry = () => window.dispatchEvent(new Event("shortcut-retry"));
+    retry();
+    expect(latest()?.phase).toBe("retry");
+    vi.advanceTimersByTime(1400);
+    expect(latest()?.phase).toBe("idle");
+    useDictationStore.setState({
+      result: { token: "private", recordingId: "clip", status: "inserted", text: "secret" },
+    });
+    retry();
+    expect(latest()?.phase).toBe("retry");
+    recorder().setSessionState({ type: "acquiring", requestedTracks: ["mic"] });
+    retry();
+    expect(latest()?.phase).toBe("starting");
+    recorder().setSessionState({ type: "error", message: "private" });
+    retry();
+    expect(latest()?.phase).toBe("error");
+    expect(options.startRecording).not.toHaveBeenCalled();
+  });
+
+  it("copies only on request and allows retry after RPC failure", async () => {
+    const { onAction } = useFloatingRecorder(options);
+    fixture.copy.mockRejectedValueOnce(new Error("private")).mockResolvedValueOnce({ success: true });
+    onAction("copy");
+    useDictationStore.setState({
+      result: { token: "secret", recordingId: "clip", status: "copy", text: "sensitive" },
+    });
+    expect(fixture.copy).not.toHaveBeenCalled();
+    onAction("copy");
+    onAction("copy");
+    expect(fixture.copy).toHaveBeenCalledExactlyOnceWith({ text: "sensitive" });
+    expect(latest()?.copyStatus).toBe("pending");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(latest()?.copyStatus).toBe("failed");
+    onAction("copy");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(latest()?.copyStatus).toBe("copied");
+    vi.advanceTimersByTime(1400);
+    onAction("copy");
+    expect(fixture.copy).toHaveBeenCalledTimes(2);
+    expect(latest()?.phase).toBe("idle");
+    expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/secret|clip|sensitive|private/);
+  });
+
+  it("never restores stale copy feedback after a new session", async () => {
+    const { onAction } = useFloatingRecorder(options);
+    fixture.copy.mockResolvedValueOnce({ success: true });
+    useDictationStore.setState({
+      result: { token: "secret", recordingId: "clip", status: "copy", text: "sensitive" },
+    });
+    onAction("copy");
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(latest()?.phase).toBe("recording");
+    expect(latest()?.copyStatus).toBeUndefined();
   });
 
   it("keeps a failed connection visible after dictation cleanup, without exposing the error message", () => {

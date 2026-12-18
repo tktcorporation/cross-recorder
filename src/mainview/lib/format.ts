@@ -23,15 +23,17 @@ export function formatClock(ms: number): string {
     .join(":");
 }
 
-/** 秒 → "M:SS"（再生プレーヤーの経過/合計時間表示用） */
+/** 秒 → "M:SS" または "H:MM:SS"（再生プレーヤーの経過/合計時間表示用） */
 export function formatPlaybackTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return TIME_PLACEHOLDER;
-  const m = Math.floor(seconds / 60);
+  const hours = Math.floor(seconds / 3600);
+  const m = Math.floor(seconds / 60) % 60;
   const s = Math.floor(seconds % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
+  const minutes = hours ? `${hours}:${String(m).padStart(2, "0")}` : String(m);
+  return `${minutes}:${String(s).padStart(2, "0")}`;
 }
 
-/** ミリ秒 → "M:SS"（ライブラリカードの録音時間表示用） */
+/** ミリ秒 → "M:SS" または "H:MM:SS"（ライブラリカードの録音時間表示用） */
 export function formatDurationMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return TIME_PLACEHOLDER;
   return formatPlaybackTime(ms / 1000);

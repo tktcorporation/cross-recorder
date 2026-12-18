@@ -68,15 +68,17 @@ it("binds one global shortcut to one saved mic clip and inserts the cleaned tran
   await expect(request.finishDictation(finish)).rejects.toThrow("current dictation");
   await request.finalizeRecording({ sessionId, config, totalChunks: { mic: 1, system: 0 } });
   await expect(request.finishDictation({ ...finish, recordingId: "other" })).rejects.toThrow("current dictation");
-  await request.finishDictation(finish);
+  await request.finishDictation({
+    ...finish, preferences: { cleanup: true, replacements: [{ from: "東京", to: "Tokyo" }] },
+  });
   await expect(request.finishDictation(finish)).rejects.toThrow("current dictation");
   await vi.waitFor(() => expect(fixture.result).toHaveBeenCalledOnce());
   expect(fixture.library).toHaveBeenCalledExactlyOnceWith({
     recordingId: sessionId, result: { status: "done", trackKind: "mic", text: "えっと、明日 は 東京 に 行く 。" },
   });
-  expect(fixture.insert).toHaveBeenCalledExactlyOnceWith("明日は東京に行く。");
+  expect(fixture.insert).toHaveBeenCalledExactlyOnceWith("明日はTokyoに行く。");
   expect(fixture.result).toHaveBeenCalledWith({
-    ...finish, status: "inserted", text: "明日は東京に行く。", raw: "えっと、明日 は 東京 に 行く 。",
+    ...finish, status: "inserted", text: "明日はTokyoに行く。", raw: "えっと、明日 は 東京 に 行く 。",
   });
   expect((await request.getRecordings({}))[0]?.transcripts?.mic).toBe("えっと、明日 は 東京 に 行く 。");
 });

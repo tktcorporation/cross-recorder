@@ -62,12 +62,12 @@
 
   --background-image-stage-idle: radial-gradient(
     120% 90% at 50% 38%,
-    hsl(220 26% 13% / 0.9) 0%,
+    hsl(var(--foreground) / 0.025) 0%,
     hsl(var(--background)) 62%
   );
   --background-image-stage-live: radial-gradient(
     120% 90% at 50% 38%,
-    hsl(0 60% 16% / 0.55) 0%,
+    hsl(var(--recording) / 0.055) 0%,
     hsl(var(--background)) 60%
   );
 
@@ -121,48 +121,49 @@
   :root {
     /* ベース面と段階的な elevation。録音という「集中させたい」用途に合わせ、
        彩度を抑えたチャコールで奥行きを作る。 */
-    --background: 220 14% 8%;
-    --surface: 220 12% 11%;
-    --foreground: 210 36% 97%;
-    --card: 220 11% 13%;
-    --card-foreground: 210 36% 97%;
-    --elevated: 220 10% 22%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222 47% 6%;
-    --secondary: 220 10% 18%;
-    --secondary-foreground: 210 36% 97%;
-    --muted: 220 10% 18%;
-    --muted-foreground: 216 11% 70%;
-    --accent: 220 10% 22%;
-    --accent-foreground: 210 36% 97%;
-    --destructive: 5 95% 72%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 220 9% 21%;
-    --input: 220 9% 21%;
-    --ring: 169 55% 62%;
+    color-scheme: dark;
+    --background: 220 8.57% 6.86%;
+    --surface: 220 6% 9.8%;
+    --foreground: 40 10% 96%;
+    --card: 220 5% 12%;
+    --card-foreground: var(--foreground);
+    --elevated: 220 4% 21%;
+    --primary: var(--foreground);
+    --primary-foreground: var(--background);
+    --secondary: 220 5% 17%;
+    --secondary-foreground: var(--foreground);
+    --muted: var(--secondary);
+    --muted-foreground: 220 5% 68%;
+    --accent: var(--elevated);
+    --accent-foreground: var(--foreground);
+    --destructive: 6 90% 73%;
+    --destructive-foreground: var(--background);
+    --border: 220 5% 20%;
+    --input: 220 5% 24%;
+    --ring: var(--playback);
     --radius: 0.875rem;
-    /* 録音=赤 / 再生=ミント のアクセント。ネオンになりすぎないよう彩度を一段落とす。 */
-    --recording: 6 95% 69%;
-    --recording-foreground: 8 56% 11%;
+    --recording: 8.52 100% 65.49%;
+    --recording-foreground: var(--background);
     --playback: 169 55% 62%;
-    --playback-foreground: 222 47% 6%;
+    --playback-foreground: var(--background);
 
-    --font-sans: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI",
-      "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
-    --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", "Roboto Mono",
-      "Menlo", monospace;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
+      "Segoe UI", system-ui, "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP",
+      "Noto Sans CJK JP", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   }
 
   body {
     @apply bg-background text-foreground antialiased;
     font-family: var(--font-sans);
-    font-feature-settings: "cv11", "ss01";
+    letter-spacing: -0.012em;
     text-rendering: optimizeLegibility;
     -webkit-app-region: drag;
   }
 
   button,
   select,
+  textarea,
   input,
   a,
   [role="slider"],

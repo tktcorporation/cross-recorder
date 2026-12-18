@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FloatingAction, FloatingState } from "@shared/floating.js";
+import type { FloatingAction, FloatingCommand, FloatingState } from "@shared/floating.js";
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
@@ -13,17 +13,19 @@ type Options = {
   onOpenMinutes: (id: string) => void;
 };
 
-type Notice =
+type AudioIssue = FloatingState["audioIssue"];
+type Notice = { audioIssue?: AudioIssue } & (
   | { phase: "saved"; id: string; durationMs: number; count: number }
-  | { phase: "copy" | "error"; mode: FloatingState["mode"] };
+  | { phase: "copy"; mode: "dictation"; copyStatus?: FloatingState["copyStatus"] }
+  | { phase: "inserted" | "retry" | "error"; mode: FloatingState["mode"] });
 
-function snapshot(notice?: Notice): FloatingState {
+function snapshot(notice?: Notice, revision = 0): FloatingState {
   const {
     sessionState: session, micEnabled, systemAudioEnabled, elapsedMs, platform, nativeSystemAudioAvailable,
     nativeSystemReceiveState, recordingLimitTracks,
   } = useRecordingStore.getState();
   const { meeting, armed } = useMeetingStore.getState();
-  const dictation = useDictationStore.getState().phase;
+  const { phase: dictation, result } = useDictationStore.getState();
   const active = session.type === "recording" || session.type === "degraded";
   const tracks = active ? session.activeTracks : session.type === "acquiring" ? session.requestedTracks : null;
   const phase = active ? "recording"
@@ -32,15 +34,23 @@ function snapshot(notice?: Notice): FloatingState {
     : dictation === "transcribing" ? "transcribing"
     : notice?.phase ?? "idle";
   const saved = notice?.phase === "saved" ? notice : null;
+  const limited = recordingLimitTracks[0];
+  const issue: AudioIssue = recordingLimitTracks.length > 1 ? "both-limit"
+    : limited ? `${limited}-limit`
+    : session.type === "degraded" && session.lostTracks[0] ? `${session.lostTracks[0]}-stopped`
+    : nativeSystemReceiveState === "gap" && tracks?.includes("system") ? "system-gap"
+    : undefined;
   return {
-    phase,
+    phase, revision,
+    checkField: phase === "copy" && (result?.reason === "failed" || result?.reason === "timeout"),
+    copyStatus: notice?.phase === "copy" ? notice.copyStatus : undefined,
     mode: notice ? (notice.phase === "saved" ? "meeting" : notice.mode)
       : meeting || armed ? "meeting" : dictation !== "idle" ? "dictation" : "recorder",
     elapsedMs: saved?.durationMs ?? (active || phase === "saving" ? Math.floor(elapsedMs) : 0),
     level: 0,
     canStart: phase === "idle" && dictation === "idle" && (micEnabled || systemAudioEnabled),
     needsPicker: phase === "idle" && systemAudioEnabled && !nativeSystemAudioAvailable && platform !== "browser-preview",
-    warning: active && (session.type === "degraded" || nativeSystemReceiveState === "gap" || recordingLimitTracks.length > 0),
+    audioIssue: active ? issue : notice?.audioIssue,
     noteCount: saved?.count ?? meeting?.notes.length ?? 0,
     mic: tracks ? tracks.includes("mic") : micEnabled,
     system: tracks ? tracks.includes("system") : systemAudioEnabled,
@@ -76,11 +86,15 @@ export function useFloatingRecorder(options: Options) {
     let interval: ReturnType<typeof setInterval> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let notice: Notice | undefined;
+    let lastIssue: AudioIssue;
+    // Revisions change with control ownership, never with meter samples or notes.
+    let revision = Date.now();
 
     function publish() {
-      const next = snapshot(notice);
+      const next = snapshot(notice, revision);
       const recorder = useRecordingStore.getState();
       if (next.phase === "recording") {
+        lastIssue = next.audioIssue;
         const { micAnalyser, systemAnalyser, nativeSystemLevel } = recorder;
         next.level = Math.max(
           next.mic ? meter(micAnalyser) : 0,
@@ -98,21 +112,42 @@ export function useFloatingRecorder(options: Options) {
     function show(next?: Notice) {
       clearTimeout(expiry);
       notice = next;
-      if (notice) expiry = setTimeout(() => show(), 6000);
+      revision++;
+      if (notice) {
+        const brief = notice.phase === "inserted" || notice.phase === "retry" || (notice.phase === "copy" && notice.copyStatus === "copied");
+        expiry = setTimeout(() => show(), brief ? 1400 : 6000);
+      }
       publish();
+    }
+
+    async function copyText() {
+      const result = useDictationStore.getState().result;
+      if (notice?.phase !== "copy" || result?.status !== "copy" || !result.text ||
+          notice.copyStatus === "pending" || notice.copyStatus === "copied") return;
+      const pending = { phase: "copy", mode: "dictation", copyStatus: "pending" } as const;
+      show(pending);
+      // Only the recording owner can resolve the text. The overlay never
+      // receives a transcript and cannot supply arbitrary clipboard content.
+      const success = await rpc.request.copyDictationText({ text: result.text })
+        .then((response) => response.success, () => false);
+      if (notice !== pending || useDictationStore.getState().result !== result) return;
+      show({ ...pending, copyStatus: success ? "copied" : "failed" });
     }
 
     const unsubscribeRecording = useRecordingStore.subscribe((next, prev) => {
       const session = next.sessionState;
       if (session !== prev.sessionState) {
+        if (session.type === "acquiring") lastIssue = undefined;
         if (session.type === "error") return show({ phase: "error", mode: snapshot().mode });
         if (session.type === "idle" && prev.sessionState.type === "stopping") {
           const id = prev.sessionState.sessionId;
           const saved = next.recordings.find((item) => item.id === id);
+          const audioIssue = lastIssue ?? (next.recordingError ? "interrupted" : undefined);
           if (saved?.meeting) return show({
+            audioIssue,
             phase: "saved", id, durationMs: saved.durationMs, count: saved.meeting.notes.length,
           });
-          if (next.recordingError) return show({ phase: "error", mode: snapshot().mode });
+          if (audioIssue) return show({ phase: "error", mode: snapshot().mode, audioIssue });
         }
         show();
       } else if (next.platform !== prev.platform || next.micEnabled !== prev.micEnabled ||
@@ -126,8 +161,11 @@ export function useFloatingRecorder(options: Options) {
       else if (next.meeting !== prev.meeting) publish();
     });
     const unsubscribeDictation = useDictationStore.subscribe((next, prev) => {
-      if (next.result && next.result !== prev.result && next.result.status !== "inserted") {
-        show({ phase: next.result.status, mode: "dictation" });
+      if (next.result && next.result !== prev.result) {
+        // A terminal notification from a prior job must not obscure a new
+        // recording's controls or override its meeting mode.
+        const session = useRecordingStore.getState().sessionState;
+        if (session.type === "idle") show({ phase: next.result.status, mode: "dictation" });
       } else if (next.phase !== prev.phase || next.result !== prev.result) {
         // The session publishes its error before revoking the dictation
         // target. Releasing the target must not dismiss that failure.
@@ -160,6 +198,9 @@ export function useFloatingRecorder(options: Options) {
         case "cancel":
           if (phase === "transcribing") useDictationStore.getState().cancel();
           break;
+        case "copy":
+          if (phase === "copy") void copyText();
+          break;
         case "dismiss":
           if (notice) show();
           break;
@@ -176,7 +217,20 @@ export function useFloatingRecorder(options: Options) {
         }
       }
     };
-    const handleAction = (event: Event) => onAction((event as CustomEvent<{ action: FloatingAction }>).detail.action);
+    const promptRetry = () => {
+      const { phase, mode } = snapshot(notice);
+      if ((phase === "idle" || phase === "inserted") && !useRecordingStore.getState().recordingError) {
+        show({ phase: "retry", mode });
+      }
+    };
+    window.addEventListener("shortcut-retry", promptRetry);
+    const handleAction = (event: Event) => {
+      const command = (event as CustomEvent<FloatingCommand>).detail;
+      // The owner may have advanced again while Bun relayed this action.
+      if (command.revision === revision || (command.action === "expand" && command.revision === undefined)) {
+        onAction(command.action);
+      }
+    };
     window.addEventListener("floating-action", handleAction);
     publish();
     return () => {
@@ -184,7 +238,9 @@ export function useFloatingRecorder(options: Options) {
       unsubscribeMeeting();
       unsubscribeDictation();
       dispatch.current = () => {};
+      notice = undefined;
       window.removeEventListener("floating-action", handleAction);
+      window.removeEventListener("shortcut-retry", promptRetry);
       clearInterval(interval);
       clearTimeout(expiry);
     };

@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   clipboardWriteText: vi.fn(),
   clipboardReadText: vi.fn(),
   quit: vi.fn(),
+  revealRunningApp: vi.fn(),
+  requestAccessibilityAccess: vi.fn(),
+  hasActiveRecording: vi.fn(),
   startSession: vi.fn(),
   writeChunk: vi.fn(),
   writeChunkSync: vi.fn(),
@@ -32,7 +35,10 @@ vi.mock("electrobun/main", () => ({
     defineRPC: (options: object) => ({ ...options, send: mocks.send }),
   },
 }));
+vi.mock("./services/RunningApp.js", () => ({ revealRunningApp: mocks.revealRunningApp }));
+vi.mock("./services/PermissionStatus.js", () => ({ requestAccessibilityAccess: mocks.requestAccessibilityAccess }));
 vi.mock("./services/FileService.js", () => ({
+  hasActiveRecording: mocks.hasActiveRecording,
   startSession: mocks.startSession,
   writeChunk: mocks.writeChunk,
   writeChunkSync: mocks.writeChunkSync,
@@ -78,6 +84,24 @@ it.each(["mic", "system"] as const)("forbids API fallback on Library %s retries 
   expect(startTranscription).toHaveBeenLastCalledWith(
     "saved", trackKind, expect.any(Function), { allowNativeFallback: false },
   );
+});
+
+it("never forwards renderer paths to Finder or the accessibility helper", async () => {
+  const forged = { path: "/tmp/another.app" } as unknown as Record<string, never>;
+  mocks.revealRunningApp.mockResolvedValueOnce(true);
+  mocks.requestAccessibilityAccess.mockResolvedValueOnce(true);
+  expect(await withPlatform("darwin", () => requests.revealRunningApp(forged))).toEqual({ success: true });
+  expect(await withPlatform("darwin", () => requests.requestAccessibilityAccess(forged))).toEqual({ success: true });
+  expect(mocks.revealRunningApp).toHaveBeenCalledExactlyOnceWith();
+  expect(mocks.requestAccessibilityAccess).toHaveBeenCalledExactlyOnceWith();
+});
+
+it("suppresses the accessibility prompt outside macOS and during capture", async () => {
+  mocks.requestAccessibilityAccess.mockClear();
+  expect(await withPlatform("linux", () => requests.requestAccessibilityAccess({}))).toEqual({ success: false });
+  mocks.hasActiveRecording.mockReturnValueOnce(true);
+  expect(await withPlatform("darwin", () => requests.requestAccessibilityAccess({}))).toEqual({ success: false });
+  expect(mocks.requestAccessibilityAccess).not.toHaveBeenCalled();
 });
 
 describe("dictation clipboard", () => {

@@ -46,6 +46,10 @@ export type WriteChunkResult = {
 
 const sessions = new Map<string, SessionState>();
 
+export function hasActiveRecording(): boolean {
+  return sessions.size > 0;
+}
+
 const recordingsDir = path.join(
   os.homedir(),
   APP_DATA_DIR,

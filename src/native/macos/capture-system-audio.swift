@@ -12,6 +12,7 @@
 
 import Foundation
 import ScreenCaptureKit
+import CoreGraphics
 import CoreMedia
 import AVFoundation
 import CryptoKit
@@ -78,6 +79,27 @@ func writeStatus(_ dict: [String: Any]) {
 func fail(_ message: String) -> Never {
     writeStatus(["error": message])
     exit(1)
+}
+
+// Do not enumerate screens or create a capture session from Settings.
+// Preflight cannot distinguish first use from a refusal.
+@available(macOS 13.0, *)
+func printPermissionStatus() {
+    let microphone: String
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized: microphone = "granted"
+    case .denied: microphone = "denied"
+    case .restricted: microphone = "restricted"
+    case .notDetermined: microphone = "prompt"
+    @unknown default: microphone = "unknown"
+    }
+    let permissions = [
+        "microphone": microphone,
+        "screen": CGPreflightScreenCaptureAccess() ? "granted" : "not-granted",
+    ]
+    if let data = try? JSONSerialization.data(withJSONObject: permissions) {
+        FileHandle.standardOutput.write(data)
+    }
 }
 
 // MARK: - Microphone
@@ -372,6 +394,10 @@ class SystemAudioRecorder: NSObject, SCStreamDelegate, SCStreamOutput {
 // MARK: - Main
 
 if #available(macOS 13.0, *) {
+    if CommandLine.arguments.dropFirst().elementsEqual(["--mic", "--check", "--permission-status"]) {
+        printPermissionStatus()
+        exit(0)
+    }
     if CommandLine.arguments.dropFirst().elementsEqual(["--mic", "--check", "--list-mics"]) {
         listMicrophones()
     }

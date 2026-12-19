@@ -58,6 +58,14 @@ export type CrossRecorderRPC = {
         params: { enabled: boolean };
         response: DesktopControls;
       };
+      revealRunningApp: {
+        params: Record<string, never>;
+        response: { success: boolean };
+      };
+      requestAccessibilityAccess: {
+        params: Record<string, never>;
+        response: { success: boolean };
+      };
       getPermissionStatus: {
         params: Record<string, never>;
         response: PermissionReport;

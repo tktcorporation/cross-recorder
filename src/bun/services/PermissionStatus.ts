@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import type { Access, PermissionReport } from "../../shared/permissions.js";
 
@@ -22,17 +23,51 @@ export function parsePermissionReport(text: string): PermissionReport {
   }
 }
 
-// Resolve only an already-built helper relative to our own code. In particular
-// the older --check commands may prompt for access, so never fall back to them.
-export function getPermissionStatus(): Promise<PermissionReport> {
-  if (process.platform !== "darwin") return Promise.resolve({});
-  const dir = import.meta.dir ?? import.meta.dirname;
-  const helper = path.resolve(dir,
-    path.basename(dir) === "services" ? "../../../build/native" : "../native",
-    "transcribe-audio");
+// Bound to the app's helpers, never the launch directory or PATH. No
+// on-demand build, permission request, or fallback to a recording command.
+const dir = import.meta.dir ?? import.meta.dirname;
+const nativeDir = path.resolve(dir,
+  path.basename(dir) === "services" ? "../../../build/native" : "../native");
+const statusFlag = "--permission-status";
+
+async function runHelper(helper: string, flag: string, prefix: string[] = []): Promise<string> {
+  // Older helpers ignore unknown arguments and would inspect the focused
+  // field or start capture. Check the individual executable, not a version
+  // file that can be stale when an update replaces only some of the helpers.
+  // build-native.sh verifies this exact selector survives Swift optimization.
+  const compatible = await readFile(helper).then((data) => data.includes(flag), () => false);
+  if (!compatible) return "";
   return new Promise((resolve) => {
-    execFile(helper, ["--permission-status"], { timeout: 2500, maxBuffer: 4096 }, (error, stdout) => {
-      resolve(error ? {} : parsePermissionReport(stdout));
+    execFile(helper, [...prefix, flag], { timeout: 2500, maxBuffer: 4096 }, (error, stdout) => {
+      resolve(error ? "" : stdout.trim());
     });
   });
+}
+
+// AXIsProcessTrustedWithOptions may show its dialog later. A successful
+// invocation does not mean the application has acquired Accessibility access.
+export async function requestAccessibilityAccess(directory = nativeDir): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  const status = await runHelper(path.join(directory, "dictation-target"), "--request-accessibility");
+  return status === "requested";
+}
+
+export async function getPermissionStatus(directory = nativeDir): Promise<PermissionReport> {
+  if (process.platform !== "darwin") return {};
+  const probe = (name: string, prefix?: string[]) =>
+    runHelper(path.join(directory, name), statusFlag, prefix).then(parsePermissionReport);
+  const [target, capture, recognizer] = await Promise.all([
+    probe("dictation-target"),
+    // A pre-status mic helper rejects this combination before requesting access.
+    probe("capture-system-audio", ["--mic", "--check"]),
+    probe("transcribe-audio"),
+  ]);
+  // A previous speech helper reports all four keys from its own process.
+  // Only accept each permission from the executable that uses it.
+  const result: PermissionReport = {};
+  if (target.accessibility) result.accessibility = target.accessibility;
+  if (capture.screen) result.screen = capture.screen;
+  if (capture.microphone) result.microphone = capture.microphone;
+  if (recognizer.speech) result.speech = recognizer.speech;
+  return result;
 }

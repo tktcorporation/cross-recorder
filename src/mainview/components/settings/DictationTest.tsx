@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useDictationStore } from "../../stores/dictationStore.js";
 import { useMeetingStore } from "../../stores/meetingStore.js";
-import { useRecordingStore } from "../../stores/recordingStore.js";
+import { selectRecordingState, useRecordingStore } from "../../stores/recordingStore.js";
 import { Button } from "../ui/button.js";
 
 export function isPracticeTarget(field: Element, page: Pick<Document, "hasFocus" | "activeElement">) {
@@ -17,6 +17,16 @@ export function addAtCaret(
   const caret = field.selectionStart;
   if (caret !== field.selectionEnd) return false;
   field.setRangeText(text, caret, caret, "end");
+  return true;
+}
+
+export function enableVoiceMicForPractice() {
+  // A shortcut can change the active profile while the button is focused.
+  const recorder = useRecordingStore.getState();
+  if (recorder.audioMode !== "voice" || useMeetingStore.getState().armed ||
+      selectRecordingState(recorder.sessionState) !== "idle" ||
+      useDictationStore.getState().phase !== "idle") return false;
+  recorder.setMicEnabled(true);
   return true;
 }
 
@@ -36,6 +46,9 @@ export function DictationTest({
   const result = useDictationStore((s) => s.result);
   const error = useRecordingStore((s) => s.recordingError);
   const armed = useMeetingStore((s) => s.armed);
+  const micOff = useRecordingStore((s) => s.audioMode === "voice" && !s.micEnabled);
+  const idle = useRecordingStore((s) => selectRecordingState(s.sessionState) === "idle");
+  const needsMic = !preview && !armed && micOff && idle && phase === "idle";
   const [testing, setTesting] = useState(false);
   const [applied, setApplied] = useState(false);
   const [selected, setSelected] = useState(false);
@@ -89,10 +102,28 @@ export function DictationTest({
       {armed && !preview && (
         <Button
           variant="outline"
-          onClick={() => useMeetingStore.getState().setArmed(false)}
+          onClick={() => {
+            useMeetingStore.getState().setArmed(false);
+            input.current?.focus();
+          }}
         >
           Turn off meeting mode to test
         </Button>
+      )}
+      {needsMic && (
+        <div className="space-y-2">
+          <p id="practice-mic" role="status" className="text-sm text-muted-foreground">
+            The Voice microphone is off. Dictation needs it to record your speech.
+          </p>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (enableVoiceMicForPractice()) input.current?.focus();
+            }}
+          >
+            Turn on Voice microphone
+          </Button>
+        </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label htmlFor="dictation-test" className="text-sm font-medium">
@@ -109,7 +140,7 @@ export function DictationTest({
         onSelect={({ currentTarget }) => setSelected(currentTarget.selectionStart !== currentTarget.selectionEnd)}
         spellCheck={false}
         autoComplete="off"
-        aria-describedby="practice-help"
+        aria-describedby={needsMic ? "practice-mic practice-help" : "practice-help"}
         placeholder="Your words will appear here…"
         className="w-full resize-y rounded-xl border border-border bg-surface p-4 text-base leading-6 outline-hidden focus:border-playback focus:ring-2 focus:ring-playback/20"
       />

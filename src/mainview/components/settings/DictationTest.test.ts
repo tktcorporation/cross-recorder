@@ -1,7 +1,33 @@
 import { describe, expect, it, vi } from "vitest";
-import { addAtCaret, isPracticeTarget } from "./DictationTest.js";
+import { useMeetingStore } from "../../stores/meetingStore.js";
+import { useRecordingStore } from "../../stores/recordingStore.js";
+import { addAtCaret, enableVoiceMicForPractice, isPracticeTarget } from "./DictationTest.js";
 
 describe("practice field", () => {
+  it("enables only the idle Voice profile, even if the active mode changed after rendering", () => {
+    const recorder = useRecordingStore.getState;
+    const meeting = useMeetingStore.getState;
+    try {
+      recorder().setMicEnabled(false);
+      meeting().setArmed(true);
+      recorder().setMicEnabled(false);
+      expect(enableVoiceMicForPractice()).toBe(false);
+      expect(recorder().micEnabled).toBe(false);
+      meeting().setArmed(false);
+      recorder().setSessionState({ type: "acquiring", requestedTracks: ["system"] });
+      expect(enableVoiceMicForPractice()).toBe(false);
+      expect(recorder().micEnabled).toBe(false);
+      recorder().setSessionState({ type: "idle" });
+      expect(enableVoiceMicForPractice()).toBe(true);
+      expect(recorder().micEnabled).toBe(true);
+      meeting().setArmed(true);
+      expect(recorder().micEnabled).toBe(false);
+    } finally {
+      meeting().reset();
+      recorder().reset();
+    }
+  });
+
   it("requires both foreground focus and an active practice field at the shortcut", () => {
     const field = {} as Element;
     expect(isPracticeTarget(field, { activeElement: field, hasFocus: () => false })).toBe(false);

@@ -101,7 +101,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "#!/bin/bash\nset -euo pipefail\nsource_app=\"${CROSS_POC_APP:-${SRCROOT:?}/../../build/stable-macos-arm64/Cross Recorder.app}\"\ndestination=\"${TARGET_BUILD_DIR:?}/${FULL_PRODUCT_NAME:?}\"\n[[ \"$destination\" == */\"Cross Recorder.app\" && \"$source_app\" != \"$destination\" ]]\n[[ -f \"$source_app/Contents/Info.plist\" && -d \"$destination\" ]]\n/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \"$source_app/Contents/Info.plist\" | grep -Fx 'dev.crossrecorder.app'\n# Replace only the Xcode-created product in this verification target, not the source bundle.\n/usr/bin/rsync -a --delete \"$source_app/\" \"$destination/\"\n";
+			shellScript = "/bin/bash \"${SRCROOT}/StageBundle.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

@@ -7,3 +7,5 @@ destination="${TARGET_BUILD_DIR:?}/${FULL_PRODUCT_NAME:?}"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$source_app/Contents/Info.plist" | grep -Fx 'dev.crossrecorder.app'
 # Replace only the Xcode-created product in this verification target, not the source bundle.
 /usr/bin/rsync -a --delete "$source_app/" "$destination/"
+
+/bin/bash "${SRCROOT:?}/PrepareNestedCode.sh" "$destination"

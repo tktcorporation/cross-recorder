@@ -23,6 +23,7 @@ targets:
         DEBUG_INFORMATION_FORMAT: dwarf
     postBuildScripts:
       - name: Stage original Electrobun bundle
-        path: StageBundle.sh
+        script: |
+          /bin/bash "${SRCROOT}/StageBundle.sh"
         basedOnDependencyAnalysis: false
     scheme: {}

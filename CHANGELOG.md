@@ -1,5 +1,13 @@
 # cross-recorder
 
+## 0.17.0
+
+### Minor Changes
+
+- [#98](https://github.com/tktcorporation/cross-recorder/pull/98) [`e7cc302`](https://github.com/tktcorporation/cross-recorder/commit/e7cc302f0b69a9b8db79cf99ba2839f4e4dccdfc) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の音声入力で長い録音を区切って順番に文字起こしし、元の入力欄の有効期限を 2 分から 5 分に延ばしました。マイクを機器ごとに選んで保存できます。録音開始と波形表示の待ち時間を短縮し、フローティングバーから保存ボタンを外しました。
+
+  文の間に無音があると最後の発話しか残らない問題に対応しました。ライブラリで再文字起こしに成功すると、録音のタイトルとコピーに最新の結果を使います。Mac 標準の認識で冒頭や末尾の欠落が疑われる区間は、さらに短く分けて再試行します。
+
 ## 0.16.0
 
 ### Minor Changes

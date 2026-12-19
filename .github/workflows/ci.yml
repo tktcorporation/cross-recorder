@@ -41,6 +41,15 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Test macOS updater manifest and archive integrity checks
+        run: node --test scripts/macos-update-integrity.test.mjs
+
+      - name: Test macOS release secret provisioning without real credentials
+        run: node --test scripts/sync-macos-release-secrets.test.mjs
+
+      - name: Test draft release and updater publication
+        run: node --test scripts/publish-release.test.mjs
+
       - name: Test native Linux capture script
         run: pnpm test:bats
 

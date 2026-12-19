@@ -1,7 +1,10 @@
 import type { ElectrobunConfig } from "electrobun";
 import pkg from "./package.json" with { type: "json" };
 
+const signedMacRelease = process.platform === "darwin" && process.env.CROSS_SIGN_MAC_RELEASE === "1";
+
 export default {
+  scripts: { postBuild: "scripts/macos-bundle-plist.ts" },
   app: {
     name: "Cross Recorder",
     identifier: "dev.crossrecorder.app",
@@ -17,9 +20,14 @@ export default {
   build: {
     mainProcess: "bun",
     mac: {
+      // Hutch signs and staples the runnable app before generating update archives.
+      bundleMode: "expanded",
+      codesign: signedMacRelease,
+      notarize: signedMacRelease,
       entitlements: {
-        "com.apple.security.device.audio-input": "Cross Recorder uses the microphone to record audio and take dictation.",
-        "com.apple.security.personal-information.speech-recognition": "Cross Recorder transcribes recordings and dictation with Apple Speech.",
+        "com.apple.security.device.audio-input": true,
+        // WKWebView and the bundled native code do not need third-party libraries.
+        "com.apple.security.cs.disable-library-validation": false,
       },
     },
     bun: {

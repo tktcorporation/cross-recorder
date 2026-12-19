@@ -17,14 +17,23 @@ Developer ID Application で署名し、公証とステープルに成功した 
 | `APPLE_API_ISSUER_ID` | Team の Issuer ID |
 | `APPLE_API_PRIVATE_KEY` | .p8 のファイル内容 |
 
-値を表示せずにファイルから登録する例（GitHub CLI に認証済みの管理者端末でのみ実行）：
+### 鍵の復旧・登録を再現する
+
+リリースのたびに鍵を操作する必要はない。OpenTofu が署名ジョブの入口を定義し、GitHub が実行時の値を保持する。鍵のバックアップが必要なら、非公開のインフラ管理リポジトリに Cross Recorder 専用の SOPS 暗号化ファイルを置く。この公開リポジトリには暗号化した鍵も追加しない。GitHub Actions に infra 全体の復号権限を渡さない。
+
+バックアップは表にある5項目の JSON オブジェクトとする。`.p12` は改行なしの Base64、`.p8` は PEM の文字列として保持する。暗号化ファイルの編集・復号と GitHub への登録は、管理者の端末で行う。復号結果をファイルに書き出さず、`set -x` は使わない。
 
 ```bash
-base64 < "$P12_PATH" | gh secret set APPLE_CERTIFICATE_P12_BASE64 --env macos-release --repo tktcorporation/cross-recorder
-gh secret set APPLE_API_PRIVATE_KEY --env macos-release --repo tktcorporation/cross-recorder < "$P8_PATH"
+set -o pipefail
+# まず形式だけ検査する。GitHub への通信・変更なし。
+sops decrypt --output-type json "$CROSS_RECORDER_SOPS_FILE" | node scripts/sync-macos-release-secrets.mjs
+# 専用 Environment を OpenTofu で適用・確認した後に、初回登録または更新。
+sops decrypt --output-type json "$CROSS_RECORDER_SOPS_FILE" | node scripts/sync-macos-release-secrets.mjs --apply
 ```
 
-残りは Environment の UI に直接登録する。一時キーチェーンと公証キーのファイルは、署名ビルドと同じステップの終了時に削除する。
+登録コマンドは、管理者による保護ルールのバイパスが無効で、`main` だけに限定した専用 Environment と一致する場合だけ書き込む。値は `gh` の標準入力に渡し、コマンド引数やログには出さない。登録は一括トランザクションではないため、公開処理のない時間に行う。途中で失敗したら別の鍵を混ぜず、同じ一式で登録をやり直し、公開なしの署名検証を通す。
+
+SOPS を使わない場合は GitHub の Environment UI に直接登録してもよい。署名鍵・公証用の値を OpenTofu の変数、plan、state に入れない。GitHub の保護設定とリリースワークフローを変更できる人は引き続き信頼境界に含まれる。
 
 ## 公開前の確認・鍵の更新
 

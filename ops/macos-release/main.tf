@@ -13,8 +13,9 @@ variable "apple_team_id" {
 }
 
 resource "github_repository_environment" "macos_release" {
-  repository  = "cross-recorder"
-  environment = "macos-release"
+  repository        = "cross-recorder"
+  environment       = "macos-release"
+  can_admins_bypass = false
 
   deployment_branch_policy {
     protected_branches     = false

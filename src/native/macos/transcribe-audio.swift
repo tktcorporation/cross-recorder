@@ -34,12 +34,13 @@ final class FileTranscript {
     private func appendUntimed(_ result: Result) {
         fileTimes = false
         func key(_ text: String) -> String {
-            let words = text.lowercased().filter { $0.isLetter || $0.isNumber }
-            return words.isEmpty ? text : words
+            // Preserve word boundaries so "Nobody" never supersedes "No.".
+            let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+            return (words.isEmpty ? text : words.joined(separator: separator)) + separator
         }
 
         let next = key(result.text)
-        let previous = utterances.map { $0.text }.joined()
+        let previous = utterances.map { $0.text }.joined(separator: separator)
         if utterances.count > 1 && next.hasPrefix(key(previous)) {
             utterances.removeAll()
         } else if let last = utterances.last, next.hasPrefix(key(last.text)) {
@@ -51,10 +52,12 @@ final class FileTranscript {
     private func useFileTimes(_ start: Double, _ stop: Double) -> Bool {
         guard let last = utterances.last else { return true }
         guard fileTimes, let previous = last.first, let end = last.end else { return false }
-        // A return to zero is ambiguous unless it spans multiple earlier
-        // utterances whose timestamps had advanced through the file.
-        if start == 0 { return utterances.count > 1 && previous > 0 && stop >= end }
-        return true
+        if start >= end { return true }
+        // Utterance-relative times can include a little leading silence.
+        // Trust an overlapping start in the first second only when it spans
+        // earlier utterances whose timestamps had advanced through the file.
+        if start < 1 { return utterances.count > 1 && previous >= 1 && stop >= end }
+        return stop >= end
     }
 
     func receive(_ value: String, _ first: Double?, _ end: Double?, final: Bool) -> Result? {

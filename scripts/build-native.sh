@@ -38,6 +38,10 @@ case "$(uname -s)" in
     SWIFT_SRC="$PROJECT_ROOT/src/native/macos/transcribe-audio.swift"
     OUTPUT="$OUTPUT_DIR/transcribe-audio"
 
+    if [[ "${CI:-}" == "true" ]]; then
+      cat "$SWIFT_SRC" "$SCRIPT_DIR/check-speech-results.swift" | swift -D SPEECH_TEST -
+    fi
+
     swiftc \
       -O \
       -o "$OUTPUT" \

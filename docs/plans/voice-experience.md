@@ -167,3 +167,20 @@ Macの音声認識には録音全体を一度に渡していた。さらに、�
 - 認識では、音声が続いているのに Apple Speech が最後の数秒だけを返すケースを時刻データで模擬した。2分のうち疑わしい中央の41.7秒だけをさらに分割し、採用した音声をつなぐと元と一致した。再試行も失敗した場合に、前回の全文と録音が残ることを確認した。
 - Library では、再認識が成功しても元の整形文が先に表示され、一覧のコピーも元の文章を返していた。再認識後は最新の文章を優先し、前の整形文は別に開けるようにした。
 - Linux で2分の音声を保存し、前回のローカル認識結果を返す模擬プロセスで再文字起こしを実行した。保存したテキストと読み直した録音情報が一致し、原稿12行の目印を順に確認した。Apple Speech 実機の最終結果は未確認。認識時刻が得られない場合や文章の途中だけの欠落は検出できない。
+
+### 13周目　間を置いて話した文を、順番に一度ずつ残す
+
+**録音の長さと、発話の区切りを別々に検証する。** 45秒以下のファイルでも、発話ごとに結果が届く場合がある。以前の Swift ヘルパーは最後の通知の文字列だけを返していたため、前の通知にしか入っていない文を失う。自動入力も Library の再文字起こしもこの処理を通る。
+
+#### 調査した資料と判断
+
+- 公開されている macOS SDK の [SFSpeechRecognitionResult.h](https://github.com/phracker/MacOSX-SDKs/blob/041600eda65c6a668f66cb7d56b7d1da3e8bcc93/MacOSX11.3.sdk/System/Library/Frameworks/Speech.framework/Versions/A/Headers/SFSpeechRecognitionResult.h#L14-L24) では認識結果を発話単位で説明している。最後の結果がファイル全体を含む保証は見つからなかった。[途中結果の通知は既定で有効](https://github.com/phracker/MacOSX-SDKs/blob/041600eda65c6a668f66cb7d56b7d1da3e8bcc93/MacOSX11.3.sdk/System/Library/Frameworks/Speech.framework/Versions/A/Headers/SFSpeechRecognitionRequest.h#L20-L22)なので、録音済みファイルでは明示的に無効にする。
+- [Paradev の報告](https://github.com/ParadevAI/Paradev/issues/10472)では、macOS 14.7.8で約18秒の録音でも間を置くと最後の文だけが残った。[同プロジェクトの検証](https://github.com/ParadevAI/Paradev/pull/11246)では、macOS 26.5で従来の認識処理を使い、2秒の間を挟んだ3文で途中結果の通知を無効にしても3回の結果が届いた。最後の1回だけが確定扱いだった。これは外部の再現例で、利用者のMacで同じ通知が届いたかは未確認。
+- [Owo Speak の重複報告](https://github.com/OwO-Workshop/owo-speak/issues/52)では、ライブ認識中に時刻がゼロの仮説が返った。録音済みファイルとは条件が違うが、通知を無条件に追加する方法にもリスクがある。時刻が明確なら、別の時間に話した同じ語は残し、同一区間の訂正は置き換える。時刻が不明なときの文章比較には限界がある。
+- [SDK の旧版](https://github.com/phracker/MacOSX-SDKs/blob/041600eda65c6a668f66cb7d56b7d1da3e8bcc93/MacOSX11.3.sdk/System/Library/Frameworks/Speech.framework/Versions/A/Headers/SFTranscriptionSegment.h#L19-L21)は時刻の基準を発話の先頭、[iOS 18 SDK](https://github.com/xybp888/iOS-SDKs/blob/e006ed40fc54e646622695c057bf430cc4babd57/iPhoneOS18.0.sdk/System/Library/Frameworks/Speech.framework/Headers/SFTranscriptionSegment.h#L19-L21)は音声の先頭と説明している。この記載差だけでは現行macOSの挙動を決められない。時刻がリセットされて全体の範囲を判断できない場合は、推定した時刻で再試行を起動しない。
+
+#### 検証
+
+[検証スクリプト](../../scripts/fixtures/README.md)の短い例は日本語の冒頭3行に2秒ずつ無音を追加し、末尾の無音を含む36.21秒をSwiftに一度だけ渡す。別の2分の例では分割・再試行も通す。各行の目印が順に一度ずつ出ることを確認する。Linux でローカルの Whisper small に冒頭3行を渡したところ、無音追加の有無にかかわらず目印は3語とも順に一度ずつ残った。これは音源の確認であり、Apple Speech の実機検証は引き続き必要。
+
+[PRの再現例](https://github.com/tktcorporation/cross-recorder/pull/98#discussion_r4986428090)に合わせ、長い休止に微小なノイズだけが入った例も追加した。16ビット音声で区間全体の絶対値が4未満の場合だけ認識を省く。声を含み得る区間で認識に失敗したときは、残りの文章だけを成功扱いにしない。

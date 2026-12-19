@@ -49,13 +49,47 @@ it("covers two minutes of stereo exactly once, splitting in pauses and preservin
   for (const path of paths) expect(fs.existsSync(path)).toBe(false);
 });
 
-it("keeps repeated English words and skips only complete digital silence", async () => {
+it("keeps repeated English words and skips digital silence", async () => {
   const samples = Buffer.alloc(120 * rate * 2, 1);
   samples.fill(0, 35 * rate * 2, 85 * rate * 2);
   writeRecording(samples);
   const recognize = vi.fn(async () => "again");
   expect(await transcribeWav(file, "en", recognize)).toBe("again again");
   expect(recognize).toHaveBeenCalledTimes(2);
+});
+
+it("keeps both ends of a two-minute recording with a long, nonzero noise floor", async () => {
+  const second = rate * 2;
+  const samples = Buffer.alloc(120 * second, Buffer.from([1, 0, 255, 255])); // PCM16 +1, -1
+  samples.fill(5, 0, second);
+  samples.fill(7, 119 * second);
+  writeRecording(samples);
+  const recognize = vi.fn(async (part: string) => {
+    const pcm = fs.readFileSync(part).subarray(44);
+    if (pcm[0] === 5) return "最初";
+    if (pcm.at(-1) === 7) return "最後";
+    return "";
+  });
+  expect(await transcribeWav(file, "ja", recognize)).toBe("最初最後");
+  expect(recognize).toHaveBeenCalledTimes(2);
+});
+
+it("does not discard a quiet voice on just one channel or mask its recognition failure", async () => {
+  const second = rate * 4;
+  const samples = Buffer.alloc(120 * second, 1);
+  samples.fill(0, 35 * second, 85 * second);
+  samples.fill(Buffer.from([0, 0, 4, 0, 0, 0, 252, 255]), 60 * second, 61 * second);
+  writeRecording(samples, 2);
+  const recognize = vi.fn(async (part: string) => fs.readFileSync(part)[44] ? "voice" : "");
+  await expect(transcribeWav(file, "en", recognize)).rejects.toThrow(/No speech/);
+  expect(recognize).toHaveBeenCalledTimes(2);
+});
+
+it("does not submit a recording containing only low-level dither", async () => {
+  writeRecording(Buffer.alloc(rate * 2, Buffer.from([3, 0, 253, 255])));
+  const recognize = vi.fn(async () => "spurious result");
+  await expect(transcribeWav(file, "en", recognize)).rejects.toThrow(/No speech/);
+  expect(recognize).not.toHaveBeenCalled();
 });
 
 it.each(["error", "empty"])("rejects the whole job on a middle segment %s and cleans up", async (failure) => {

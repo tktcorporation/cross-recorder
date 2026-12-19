@@ -37,6 +37,16 @@ function parseHeader(header: Buffer, size: number) {
 // Older helpers do not include timings.
 export type SpeechResult = string | { text: string; firstWord: number; lastWordEnd: number };
 
+// Skip only near-digital silence (peak below -80 dBFS in PCM16). A single
+// sample above this floor on either channel keeps the whole section, so
+// long pauses cannot dilute a quiet phrase as they could with average power.
+function nearSilence(pcm: Buffer) {
+  for (let i = 0; i < pcm.length; i += 2) {
+    if (Math.abs(pcm.readInt16LE(i)) >= 4) return false;
+  }
+  return true;
+}
+
 function meanSquare(pcm: Buffer, start: number, end: number) {
   let energy = 0;
   for (let i = start; i < end; i += 2) energy += pcm.readInt16LE(i) ** 2;
@@ -101,9 +111,9 @@ export async function transcribeWav(
     const limit = MAX_SECONDS * rate * frame;
     const results: string[] = [];
     async function processPart(pcm: Buffer, offset: number, retry: boolean): Promise<void> {
+      if (nearSilence(pcm)) return;
       let part = file;
       if (pcm.length !== bytes) {
-        if (pcm.every((byte) => byte === 0)) return;
         dir ??= await mkdtemp(join(tmpdir(), "cross-recorder-speech-"));
         header.writeUInt32LE(pcm.length + 36, 4);
         header.writeUInt32LE(pcm.length, 40);

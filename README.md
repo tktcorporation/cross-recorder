@@ -73,7 +73,7 @@ For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_di
 
 ### Longer dictations
 
-On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio. On macOS 13 or later, if Apple returns word timings and substantial audio appears to be missing from the beginning or end of a section, the app tries that section once more in two smaller parts. This check cannot detect every omission. If a section fails, the app keeps your recording in **Library** so you can retry. Select the recording and choose **Transcribe** or **Re-transcribe** on the microphone track. The [two-minute Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
+On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio and keeps separate utterances returned for each section. On macOS 13 or later, if Apple returns word timings and substantial audio appears to be missing from the beginning or end of a section, the app tries that section once more in two smaller parts. This check cannot detect every omission. If a section fails, the app keeps your recording in **Library** so you can retry. Select the recording and choose **Transcribe** or **Re-transcribe** on the microphone track. The [two-minute Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
 
 ## Personal dictionary
 

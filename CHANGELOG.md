@@ -1,5 +1,13 @@
 # cross-recorder
 
+## 0.16.0
+
+### Minor Changes
+
+- [#95](https://github.com/tktcorporation/cross-recorder/pull/95) [`1eed5ba`](https://github.com/tktcorporation/cross-recorder/commit/1eed5ba6c6588fb2d49087a8cc33b2f21a77116c) Thanks [@tktcorporation](https://github.com/tktcorporation)! - ライブラリを起動画面にし、Voice と Meeting でマイクとシステム音声の設定を別々に保存できるようにしました。macOS ではメイン画面を閉じたままショートカットからマイク録音を開始できます。設定画面に権限の状態と不足時の手順を表示します。
+
+- [#97](https://github.com/tktcorporation/cross-recorder/pull/97) [`91e186a`](https://github.com/tktcorporation/cross-recorder/commit/91e186af97c9f1538876f0179ddf6292efed336d) Thanks [@tktcorporation](https://github.com/tktcorporation)! - ライブラリで検索中でも、入力できなかった文章をその場でコピーできます。文字起こしから辞書に登録し、録音を 5 秒ずつ移動したり、最大 1.5 倍速で聞いたりできます。macOS のショートカット録音では、マイクから音声データが 2 秒以上届かないと警告し、自動入力を止めます。
+
 ## 0.15.0
 
 ### Minor Changes

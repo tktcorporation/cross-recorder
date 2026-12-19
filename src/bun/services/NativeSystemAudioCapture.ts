@@ -62,6 +62,7 @@ const PLATFORM_CONFIGS: Partial<Record<NodeJS.Platform, PlatformCaptureConfig>> 
 
 interface ActiveCapture {
   process: ReturnType<typeof Bun.spawn>;
+  microphone: boolean;
   sessionId: string;
   onLevel?: LevelCallback;
   onError?: ErrorCallback;
@@ -231,7 +232,7 @@ export class NativeSystemAudioCapture {
     );
 
     const capture: ActiveCapture = {
-      process: proc, sessionId, onLevel, onError, onReceiveState,
+      process: proc, microphone: Boolean(microphone), sessionId, onLevel, onError, onReceiveState,
       receipt: { status: "ended" }, errorReported: false,
     };
     this.capture = capture;
@@ -316,8 +317,13 @@ export class NativeSystemAudioCapture {
     if (proc.exitCode === null) {
       proc.kill("SIGKILL");
     }
-    if (timedOut && capture.draining) {
+    if (!capture.draining) return;
+    if (timedOut) {
       this.reportStdoutFailure(capture, "Timed out saving the last audio samples.");
+    } else if (capture.microphone && (proc.exitCode !== 0 || proc.signalCode)) {
+      // The microphone helper exits cleanly after flushing its sample queue.
+      // System audio producers may instead terminate directly on SIGTERM.
+      this.reportStdoutFailure(capture, "Microphone stopped before all audio could be saved.");
     }
   }
 

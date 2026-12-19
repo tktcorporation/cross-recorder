@@ -608,6 +608,24 @@ describe("macOS native microphone", () => {
     expect(capture.isActive()).toBe(false);
   });
 
+  it.each(["mic", "system"] as const)("checks the microphone exit contract only for %s", async (source) => {
+    installHelper([
+      "trap 'exit 1' TERM",
+      `echo '{"status":"started","source":"${source}"}' >&2`,
+      "while :; do sleep 0.01; done",
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const failure = vi.fn();
+    await capture.start("clip", 48000, vi.fn(), undefined, failure, undefined, source === "mic" ? { label: null } : undefined);
+    await capture.stopIfActive("clip", true);
+    if (source === "mic") {
+      expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Microphone"));
+    } else {
+      expect(failure).not.toHaveBeenCalled();
+    }
+    expect(capture.isActive()).toBe(false);
+  });
+
   it("reports a write failure on the last microphone frames after SIGTERM", async () => {
     installHelper([
       'trap \'printf "tail"; exit 0\' TERM',

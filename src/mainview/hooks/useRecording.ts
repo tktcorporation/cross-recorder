@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import {
   useRecordingStore,
+  DICTATION_MIC_ERROR,
+  SHORTCUT_MIC_ERROR,
   NO_SOURCES_ERROR,
   PICKER_REQUIRED_ERROR,
   selectRecordingState,
@@ -10,7 +12,7 @@ import { useDictationStore } from "../stores/dictationStore.js";
 import { useRpc } from "./useRpc.js";
 import { useWindowEvent } from "./useWindowEvent.js";
 import { RecordingSession } from "@audio/RecordingSession.js";
-import type { AudioCaptureManager } from "@audio/AudioCaptureManager.js";
+import { AudioCaptureManager } from "@audio/AudioCaptureManager.js";
 import type { SessionState } from "@audio/types.js";
 import type { MeetingNotes, RecordingTrackLimit, TrackKind } from "@shared/types.js";
 
@@ -24,7 +26,7 @@ function needsPickerGesture() {
 }
 
 type NativeNotification =
-  | { type: "error"; sessionId: string; reason: string }
+  | { type: "error"; track: TrackKind; sessionId: string; reason: string }
   | { type: "receive"; sessionId: string; status: "gap" | "receiving" };
 
 export function useRecording() {
@@ -51,7 +53,8 @@ export function useRecording() {
   const addRecordingLimitTrack = useRecordingStore((s) => s.addRecordingLimitTrack);
   const clearRecordingLimits = useRecordingStore((s) => s.clearRecordingLimits);
   const platformReady = useRef<Promise<void> | null>(null);
-  const shortcutStart = useRef(false);
+  const backgroundStart = useRef(false);
+  const setNativeMicLevel = useRecordingStore((s) => s.setNativeMicLevel);
   const setNativeSystemAudioAvailable = useRecordingStore(
     (s) => s.setNativeSystemAudioAvailable,
   );
@@ -68,6 +71,7 @@ export function useRecording() {
     platformReady.current = request.getPlatform({}).then((result) => {
       if (!active) return;
       setNativeSystemAudioAvailable(result.nativeSystemAudioAvailable);
+      useRecordingStore.getState().setNativeMicAvailable(result.nativeMicAvailable === true);
       setPlatform(result.platform);
     }).catch(() => {
       // Ignore — default to false (use getDisplayMedia fallback)
@@ -108,6 +112,7 @@ export function useRecording() {
     setNativeSystemReceiveState(null);
     setCurrentSessionId(null);
     setMicAnalyser(null);
+    setNativeMicLevel(0);
     setSystemAnalyser(null);
     setNativeSystemLevel(0);
     updateStatus(0, 0);
@@ -118,26 +123,33 @@ export function useRecording() {
     const manager = managerRef.current;
     if (!session || !manager || manager.getSessionId() !== notification.sessionId) return;
     const state = session.getState();
+    const track = notification.type === "error" ? notification.track : "system";
     if (state.type === "acquiring") {
-      if (state.requestedTracks.includes("system")) pendingNativeRef.current.push(notification);
+      if (state.requestedTracks.includes(track)) pendingNativeRef.current.push(notification);
       return;
     }
     if (
       (state.type !== "recording" && state.type !== "degraded") ||
       state.sessionId !== notification.sessionId ||
-      !state.activeTracks.includes("system")
+      !state.activeTracks.includes(track)
     ) return;
     if (notification.type === "receive") {
       setNativeSystemReceiveState(notification.status);
       if (notification.status === "gap") setNativeSystemLevel(0);
       return;
     }
-    setRecordingError(`System audio stopped. ${notification.reason}`);
-    setNativeSystemReceiveState(null);
-    setNativeSystemLevel(0);
-    setSystemAnalyser(null);
-    manager.stopTrack("system");
-    session.dispatch({ type: "TRACK_LOST", track: "system" });
+    if (track === "mic") {
+      setRecordingError(`Microphone stopped. ${notification.reason}`);
+      setNativeMicLevel(0);
+      setMicAnalyser(null);
+    } else {
+      setRecordingError(`System audio stopped. ${notification.reason}`);
+      setNativeSystemReceiveState(null);
+      setNativeSystemLevel(0);
+      setSystemAnalyser(null);
+    }
+    manager.stopTrack(track);
+    session.dispatch({ type: "TRACK_LOST", track });
   }
 
   async function handleAcquiring(requestedTracks: TrackKind[]) {
@@ -150,12 +162,10 @@ export function useRecording() {
       // A microphone prompt can take focus. Stay in the cancellable acquiring
       // state until the backend has captured the target or committed to copy-only.
       const dictation = useDictationStore.getState();
-      const [{ AudioCaptureManager: ACM }, targetReady] = await Promise.all([
-        import("@audio/AudioCaptureManager.js"),
+      const [targetReady] = await Promise.all([
         dictation.phase === "recording" ? dictation.waitForTarget() : true,
+        backgroundStart.current || requestedTracks.includes("system") ? platformReady.current : undefined,
       ]);
-
-      if (requestedTracks.includes("system")) await platformReady.current;
       if (sessionRef.current !== session) return;
       if (session.getState().type === "cancelling") {
         session.dispatch({ type: "CANCELLED" });
@@ -164,7 +174,7 @@ export function useRecording() {
 
       // The shortcut can arrive before the initial platform query resolves.
       // Never try a display picker from a hidden owner or consume a stale click.
-      if (shortcutStart.current && requestedTracks.includes("system") && needsPickerGesture()) {
+      if (backgroundStart.current && requestedTracks.includes("system") && needsPickerGesture()) {
         session.dispatch({ type: "ERROR", reason: PICKER_REQUIRED_ERROR });
         return;
       }
@@ -178,7 +188,7 @@ export function useRecording() {
       // even if the view unmounts and the next recording starts meanwhile.
       const metadata: { meeting?: MeetingNotes } = {};
       finalization.current = metadata;
-      const manager = new ACM({
+      const manager = new AudioCaptureManager({
         checkSystemAudioPermission: (p) =>
           request.checkSystemAudioPermission(p),
         startRecordingSession: (p) => request.startRecordingSession(p),
@@ -219,16 +229,25 @@ export function useRecording() {
         }
       }));
 
-      const useNative =
-        useRecordingStore.getState().nativeSystemAudioAvailable && requestedTracks.includes("system");
-
+      // WKWebView can defer getUserMedia and device enumeration until the
+      // owning window is visible. Never replace an unknown device with default.
+      const { selectedMicId, selectedMicLabel, nativeMicAvailable, nativeSystemAudioAvailable, platform } =
+        useRecordingStore.getState();
+      const micEnabled = requestedTracks.includes("mic");
+      const systemAudioEnabled = requestedTracks.includes("system");
+      const nativeMic = micEnabled && backgroundStart.current && platform === "darwin" && nativeMicAvailable;
+      if (micEnabled && backgroundStart.current && !nativeMic && (platform === "darwin" || !platform) &&
+          typeof document !== "undefined" && document.hidden) {
+        throw new Error("Background microphone unavailable. Open Recorder to start or reinstall the app.");
+      }
+      if (nativeMic && selectedMicId && !selectedMicLabel?.trim()) throw new Error(SHORTCUT_MIC_ERROR);
       const sessionId = await manager.start({
         signal: controller.signal,
-        micEnabled: requestedTracks.includes("mic"),
-        systemAudioEnabled: requestedTracks.includes("system"),
-        micDeviceId: requestedTracks.includes("mic")
-          ? useRecordingStore.getState().selectedMicId ?? undefined : undefined,
-        nativeSystemAudio: useNative,
+        micEnabled,
+        systemAudioEnabled,
+        micDeviceId: micEnabled ? selectedMicId ?? undefined : undefined,
+        nativeSystemAudio: nativeSystemAudioAvailable && systemAudioEnabled,
+        nativeMic: nativeMic ? { label: selectedMicId ? selectedMicLabel : null } : undefined,
       });
       acquired = true;
       // Device prompts cannot be aborted. Wait for start to settle before
@@ -380,8 +399,10 @@ export function useRecording() {
     });
     const unsubLimits = session.on("trackLimitReached", (notification) => {
       managerRef.current?.stopTrack(notification.trackKind);
-      if (notification.trackKind === "mic") setMicAnalyser(null);
-      else {
+      if (notification.trackKind === "mic") {
+        setNativeMicLevel(0);
+        setMicAnalyser(null);
+      } else {
         setSystemAnalyser(null);
         setNativeSystemReceiveState(null);
         setNativeSystemLevel(0);
@@ -418,6 +439,18 @@ export function useRecording() {
     }
   }, [updateStatus]);
 
+  useWindowEvent("native-mic-level", (detail) => {
+    const state = sessionRef.current?.getState();
+    if ((state?.type === "recording" || state?.type === "degraded") &&
+        state.sessionId === detail.sessionId && state.activeTracks.includes("mic")) {
+      setNativeMicLevel(detail.level);
+    }
+  }, [setNativeMicLevel]);
+
+  useWindowEvent("native-mic-error", (detail) => {
+    handleNativeNotification({ type: "error", track: "mic", ...detail });
+  }, []);
+
   // Listen for native system audio level updates from bun process
   useWindowEvent("native-system-audio-level", (detail) => {
     const state = sessionRef.current?.getState();
@@ -433,7 +466,7 @@ export function useRecording() {
 
   // Listen for native system audio errors (subprocess crash etc.)
   useWindowEvent("native-system-audio-error", (detail) => {
-    handleNativeNotification({ type: "error", ...detail });
+    handleNativeNotification({ type: "error", track: "system", ...detail });
   }, []);
 
   useWindowEvent("native-system-audio-receive-state", (detail) => {
@@ -461,7 +494,7 @@ export function useRecording() {
     useDictationStore.getState().receive(result);
   }, []);
 
-  const startWithSources = useCallback((viaShortcut: boolean) => {
+  const startWithSources = useCallback((background: boolean) => {
     if (useDictationStore.getState().phase !== "idle") return;
     const state = sessionRef.current?.getState();
     if (state?.type !== "idle" && state?.type !== "error") return;
@@ -474,15 +507,15 @@ export function useRecording() {
       setRecordingError(NO_SOURCES_ERROR);
       return;
     }
-    if (viaShortcut && systemAudioEnabled && platform && needsPickerGesture()) {
+    if (background && systemAudioEnabled && platform && needsPickerGesture()) {
       setRecordingError(PICKER_REQUIRED_ERROR);
       return;
     }
-    shortcutStart.current = viaShortcut;
+    backgroundStart.current = background;
     sessionRef.current?.dispatch({ type: "START", requestedTracks: tracks });
   }, [setRecordingError]);
 
-  const startRecording = useCallback(() => startWithSources(false), [startWithSources]);
+  const startRecording = useCallback((origin?: "floating") => startWithSources(origin === "floating"), [startWithSources]);
 
   const stopRecording = useCallback(() => {
     const session = sessionRef.current;
@@ -526,8 +559,13 @@ export function useRecording() {
         const dictation = useDictationStore.getState();
         if (dictation.phase !== "idle") return;
         if (dictation.enabled && !useMeetingStore.getState().armed) {
-          dictation.begin(request);
           setRecordingError(null);
+          if (!useRecordingStore.getState().micEnabled) {
+            setRecordingError(DICTATION_MIC_ERROR);
+            return;
+          }
+          backgroundStart.current = true;
+          dictation.begin(request);
           sessionRef.current?.dispatch({ type: "START", requestedTracks: ["mic"] });
         } else {
           startWithSources(true);

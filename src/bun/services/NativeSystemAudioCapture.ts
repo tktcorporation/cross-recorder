@@ -71,6 +71,8 @@ interface ActiveCapture {
   startupTimer?: ReturnType<typeof setTimeout>;
   cancelStartup?: () => void;
   errorReported: boolean;
+  stdoutDone?: Promise<void>;
+  draining?: boolean;
 }
 
 export class NativeSystemAudioCapture {
@@ -201,6 +203,7 @@ export class NativeSystemAudioCapture {
     onLevel?: LevelCallback,
     onError?: ErrorCallback,
     onReceiveState?: (status: "gap" | "receiving") => void,
+    microphone?: { label: string | null },
   ): Promise<void> {
     if (this.capture) {
       throw new Error("Native system audio capture is already active");
@@ -211,8 +214,19 @@ export class NativeSystemAudioCapture {
       throw new Error("Native system audio capture binary not found");
     }
 
+    const args = [binaryPath, "--sample-rate", String(sampleRate), "--channels", microphone ? "1" : "2"];
+    if (microphone) {
+      if (process.platform !== "darwin") throw new Error("Native microphone capture requires macOS.");
+      args.push("--mic");
+      if (microphone.label !== null) {
+        if (!microphone.label?.trim() || microphone.label.includes("\0")) {
+          throw new Error("Select the microphone again before recording.");
+        }
+        args.push("--device-label", microphone.label);
+      }
+    }
     const proc = Bun.spawn(
-      [binaryPath, "--sample-rate", String(sampleRate), "--channels", "2"],
+      args,
       { stdout: "pipe", stderr: "pipe" },
     );
 
@@ -230,17 +244,25 @@ export class NativeSystemAudioCapture {
       if (firstMsg.message.status !== "started") {
         throw new Error(`Unexpected native capture status: ${JSON.stringify(firstMsg.message)}`);
       }
+      // A system-only helper can ignore unknown flags. Never write its output
+      // into the microphone track or submit it for dictation.
+      if (microphone && firstMsg.message.source !== "mic") {
+        throw new Error("The installed audio helper does not support microphone capture.");
+      }
       capture.receipt = beginPcmReceipt(performance.now());
       capture.receiptTimer = setInterval(() => {
         if (this.capture !== capture) return;
         this.updateReceipt(capture, checkPcmReceipt(capture.receipt, performance.now()));
       }, PCM_RECEIPT_POLICY.checkEveryMs);
       this.readStderrLoop(capture, stderrReader, decoder, firstMsg.remaining);
-      this.readStdoutLoop(capture, (proc.stdout as ReadableStream<Uint8Array>).getReader(), writeChunk, sampleRate);
+      capture.stdoutDone = this.readStdoutLoop(capture, (proc.stdout as ReadableStream<Uint8Array>).getReader(), writeChunk, sampleRate);
     } catch (err) {
       if (this.capture === capture) this.capture = null;
       this.endReceipt(capture);
-      proc.kill();
+      // A stalled AVFoundation startup can block the queue handling SIGTERM.
+      // An unacknowledged microphone has no audio to flush.
+      if (microphone) proc.kill("SIGKILL");
+      else proc.kill();
       // Cancel only this producer's pending startup read; a replacement owns its own reader.
       try {
         await stderrReader.cancel();
@@ -251,20 +273,31 @@ export class NativeSystemAudioCapture {
     }
   }
 
+  resetReceipt(sessionId: string): void {
+    const capture = this.capture;
+    if (capture?.sessionId === sessionId && capture.receipt.status !== "ended") {
+      capture.receipt = beginPcmReceipt(performance.now());
+    }
+  }
+
   /** Stop any active capture, waiting for the subprocess to exit. */
-  async stop(): Promise<void> {
+  async stop(flush = false): Promise<void> {
     if (!this.capture) return;
 
     const capture = this.capture;
     const proc = capture.process;
-    this.capture = null;
+    // The helper can still have samples queued when it receives SIGTERM.
+    // Keep the reader attached until EOF only for a normal save. Revocation,
+    // limits and cancellation must stop accepting bytes synchronously.
+    capture.draining = flush && capture.stdoutDone !== undefined;
+    if (!capture.draining) this.capture = null;
     this.endReceipt(capture);
     capture.cancelStartup?.();
 
     proc.kill("SIGTERM");
 
     // Wait for exit with a timeout
-    const exitPromise = proc.exited;
+    const exitPromise = capture.draining ? Promise.all([proc.exited, capture.stdoutDone]) : proc.exited;
     let stopTimer: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<void>((resolve) => {
       stopTimer = setTimeout(resolve, 3000);
@@ -273,6 +306,7 @@ export class NativeSystemAudioCapture {
       await Promise.race([exitPromise, timeoutPromise]);
     } finally {
       clearTimeout(stopTimer);
+      if (this.capture === capture) this.capture = null;
     }
 
     if (proc.exitCode === null) {
@@ -281,9 +315,9 @@ export class NativeSystemAudioCapture {
   }
 
   /** Convenience: stop only if there is an active capture (optionally for a session). */
-  async stopIfActive(sessionId?: string): Promise<void> {
+  async stopIfActive(sessionId?: string, flush = false): Promise<void> {
     if (this.isActive(sessionId)) {
-      await this.stop();
+      await this.stop(flush);
     }
   }
 
@@ -326,6 +360,7 @@ export class NativeSystemAudioCapture {
               /* skip non-JSON lines */
             }
           }
+          continue;
         }
 
         const { value, done } = await reader.read();
@@ -434,7 +469,7 @@ export class NativeSystemAudioCapture {
     reader: ReadableStreamDefaultReader<Uint8Array>,
     writeChunk: WriteChunkFn,
     sampleRate: number,
-  ): void {
+  ): Promise<void> {
     // A stopped reader may still wake after a later capture has started.
     // Bind callbacks to the producer that owns this reader.
     // ~100ms ごとにレベルを報告するためのサンプル数閾値
@@ -443,13 +478,13 @@ export class NativeSystemAudioCapture {
     let squareSum = 0;
     let sampleCount = 0;
 
-    void (async () => {
+    return (async () => {
       try {
         for (;;) {
           const { value, done } = await reader.read();
           if (this.capture !== capture) break;
           if (done) {
-            this.reportStdoutFailure(capture, "Native capture stdout ended unexpectedly");
+            if (!capture.draining) this.reportStdoutFailure(capture, "Native capture stdout ended unexpectedly");
             break;
           }
           this.updateReceipt(capture, receivePcm(capture.receipt, value.byteLength, performance.now()));
@@ -457,6 +492,7 @@ export class NativeSystemAudioCapture {
 
           writeChunk(Buffer.from(value));
           if (this.capture !== capture) break;
+          if (capture.draining) continue;
 
           // PCM Int16LE のサンプルから RMS レベルを計算
           const view = new DataView(value.buffer, value.byteOffset, value.byteLength);

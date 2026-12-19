@@ -9,14 +9,22 @@ import type {
 } from "@shared/types.js";
 import type { SessionState } from "../audio/types.js";
 import {
-  loadAudioPreferences, MIC_UNAVAILABLE_ERROR, reconcileSelectedMic, saveAudioPreferences, type AudioPreferences,
+  loadAudioProfiles, MIC_UNAVAILABLE_ERROR, reconcileSelectedMic, saveAudioProfiles, type AudioPreferences,
 } from "../lib/audioPreferences.js";
 
+export const DICTATION_MIC_ERROR = "Turn on the Voice microphone to dictate.";
+export const SHORTCUT_MIC_ERROR = "For shortcut recording, choose Default or a uniquely named microphone.";
 export const NO_SOURCES_ERROR = "Turn on Microphone or System audio to start recording.";
 export const PICKER_REQUIRED_ERROR = "Start from the recorder to choose which system audio to share.";
 
+const sourceErrors = [NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, MIC_UNAVAILABLE_ERROR, DICTATION_MIC_ERROR, SHORTCUT_MIC_ERROR];
+
+type AudioMode = "voice" | "meeting";
+
 type RecordingStore = AudioPreferences & {
-  // State
+  // The active profile is exposed as flat fields to capture and UI consumers.
+  audioMode: AudioMode;
+  inactiveAudio: AudioPreferences;
   sessionState: SessionState;
   devices: AudioDevice[];
   recordings: RecordingMetadata[];
@@ -28,12 +36,17 @@ type RecordingStore = AudioPreferences & {
   systemAnalyser: AnalyserNode | null;
   recordingError: string | null;
   recordingLimitTracks: TrackKind[];
+  nativeMicAvailable: boolean;
+  nativeMicLevel: number;
   nativeSystemAudioAvailable: boolean;
   nativeSystemLevel: number;
   nativeSystemReceiveState: "gap" | "receiving" | null;
   platform: string;
 
   // Actions
+  setAudioMode: (mode: AudioMode, reason: "select" | "cleanup") => void;
+  setNativeMicAvailable: (available: boolean) => void;
+  setNativeMicLevel: (level: number) => void;
   setSessionState: (state: SessionState) => void;
   setSelectedMicId: (id: string | null) => void;
   setMicEnabled: (enabled: boolean) => void;
@@ -63,9 +76,20 @@ type RecordingStore = AudioPreferences & {
   reset: () => void;
 };
 
+function activeAudio({
+  selectedMicId, selectedMicLabel, micEnabled, systemAudioEnabled,
+}: AudioPreferences): AudioPreferences {
+  return { selectedMicId, selectedMicLabel, micEnabled, systemAudioEnabled };
+}
+
+const profiles = loadAudioProfiles();
 const initialState = {
   sessionState: { type: "idle" } as SessionState,
-  ...loadAudioPreferences(),
+  ...profiles.voice,
+  audioMode: "voice" as const,
+  inactiveAudio: profiles.meeting,
+  nativeMicAvailable: false,
+  nativeMicLevel: 0,
   devices: [],
   recordings: [],
   elapsedMs: 0,
@@ -101,14 +125,26 @@ export function selectRecordingState(state: SessionState): RecordingState {
 export const useRecordingStore = create<RecordingStore>((set, get) => ({
   ...initialState,
 
+  setAudioMode: (audioMode, reason) => set((state) => state.audioMode === audioMode ? state : {
+    audioMode,
+    ...state.inactiveAudio,
+    inactiveAudio: activeAudio(state),
+    // A failed meeting must still explain why it stopped after returning to Voice.
+    recordingError: reason === "select" && state.recordingError && sourceErrors.includes(state.recordingError)
+      ? null : state.recordingError,
+  }),
+  setNativeMicAvailable: (nativeMicAvailable) => set({ nativeMicAvailable }),
+  setNativeMicLevel: (nativeMicLevel) => set({ nativeMicLevel }),
   setSessionState: (state) => set({ sessionState: state }),
   setSelectedMicId: (id) => set((state) => ({
     ...reconcileSelectedMic(state.devices, id, state.devices.find((d) => d.deviceId === id)?.label ?? null),
-    recordingError: state.recordingError === MIC_UNAVAILABLE_ERROR ? null : state.recordingError,
+    recordingError: state.recordingError === MIC_UNAVAILABLE_ERROR || state.recordingError === SHORTCUT_MIC_ERROR
+      ? null : state.recordingError,
   })),
   setMicEnabled: (enabled) => set((s) => ({
     micEnabled: enabled,
-    recordingError: enabled && s.recordingError === NO_SOURCES_ERROR ? null : s.recordingError,
+    recordingError: enabled && (s.recordingError === NO_SOURCES_ERROR || s.recordingError === DICTATION_MIC_ERROR)
+      ? null : s.recordingError,
   })),
   setSystemAudioEnabled: (enabled) => set((s) => ({
     systemAudioEnabled: enabled,
@@ -118,9 +154,15 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   setDevices: (list) => set((state) => {
     const devices = list.filter((d) => d.kind === "audioinput" && d.deviceId);
     const mic = reconcileSelectedMic(devices, state.selectedMicId, state.selectedMicLabel);
+    // A duplicate name can appear and disappear while the other mode is inactive.
+    const other = state.inactiveAudio;
+    const otherMic = reconcileSelectedMic(devices, other.selectedMicId, other.selectedMicLabel);
+    const inactiveAudio = otherMic.selectedMicId === other.selectedMicId &&
+      otherMic.selectedMicLabel === other.selectedMicLabel
+      ? other : { ...other, ...otherMic };
     const recovered = state.recordingError === MIC_UNAVAILABLE_ERROR &&
       devices.some((d) => d.deviceId === mic.selectedMicId);
-    return { devices, ...mic, recordingError: recovered ? null : state.recordingError };
+    return { devices, ...mic, inactiveAudio, recordingError: recovered ? null : state.recordingError };
   }),
   setRecordings: (recordings) => set({ recordings }),
   addRecording: (recording) =>
@@ -186,10 +228,15 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
 }));
 
 useRecordingStore.subscribe((state, previous) => {
-  if (state.selectedMicId !== previous.selectedMicId ||
+  if (state.audioMode !== previous.audioMode) return;
+  if (state.inactiveAudio !== previous.inactiveAudio ||
+      state.selectedMicId !== previous.selectedMicId ||
       state.selectedMicLabel !== previous.selectedMicLabel ||
       state.micEnabled !== previous.micEnabled ||
       state.systemAudioEnabled !== previous.systemAudioEnabled) {
-    saveAudioPreferences(state);
+    const active = activeAudio(state);
+    saveAudioProfiles(state.audioMode === "voice"
+      ? { voice: active, meeting: state.inactiveAudio }
+      : { voice: state.inactiveAudio, meeting: active });
   }
 });

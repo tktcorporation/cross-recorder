@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useRecorderSetup } from "../components/settings/useSetupStatus.js";
+import type { useRecorderSetup } from "../components/settings/useSetupStatus.js";
 import { useFloatingRecorder } from "../hooks/useFloatingRecorder.js";
 import { FloatingBar } from "../floating/FloatingBar.js";
 import "../components/recording/recorder.css";
@@ -22,7 +22,6 @@ import {
   IdleScale,
   RecordingWaveform,
 } from "../components/recording/RecordingWaveform.js";
-import { PostRecordingPlayer } from "../components/recording/PostRecordingPlayer.js";
 import { cn } from "@/lib/utils.js";
 import {
   formatShortcut,
@@ -33,6 +32,7 @@ import { formatClock } from "@/lib/format.js";
 
 type RecordingViewProps = {
   visible: boolean;
+  setup: ReturnType<typeof useRecorderSetup>;
   onSettings: () => void;
   onSetup: () => void;
   onOpenMinutes: (id: string) => void;
@@ -54,6 +54,7 @@ function Keycaps({ shortcut }: { shortcut: string }) {
 
 export function RecordingView({
   visible,
+  setup,
   onSettings,
   onSetup,
   desktop,
@@ -86,11 +87,6 @@ export function RecordingView({
   const clock = useRecordingStore((s) => formatClock(s.elapsedMs));
   const recordings = useRecordingStore((s) => s.recordings);
   const preview = platform === "browser-preview";
-  const setup = useRecorderSetup(
-    visible && Boolean(platform) && !preview,
-    desktop,
-    dictationEnabled,
-  );
   const micEnabled = useRecordingStore((s) => s.micEnabled);
   const systemAudioEnabled = useRecordingStore((s) => s.systemAudioEnabled);
   const recordingError = useRecordingStore((s) => s.recordingError);
@@ -103,7 +99,9 @@ export function RecordingView({
   const nativeSystemLevel = useRecordingStore((s) => s.nativeSystemLevel);
 
   const showMeters = visible && !desktop.compact;
-  const micLevel = useAudioLevel(showMeters ? micAnalyser : null);
+  const nativeMicLevel = useRecordingStore((s) => s.nativeMicLevel);
+  const webMicLevel = useAudioLevel(showMeters ? micAnalyser : null);
+  const micLevel = micAnalyser ? webMicLevel : nativeMicLevel;
   const webSystemLevel = useAudioLevel(showMeters ? systemAnalyser : null);
   const systemLevel = systemAnalyser ? webSystemLevel : nativeSystemLevel;
 
@@ -256,237 +254,233 @@ export function RecordingView({
     !recordingError;
 
   return (
-    <div
+    <section aria-label="Recording controls"
       className="capture-stage"
       data-meeting={meetingReady || hasMeeting}
       data-live={isRecording}
-      data-dense={isRecording || hasResult}
     >
-      <div className="capture-content">
-        <div className="capture-mode-row">
-          {showMode && (
-            <MeetingMode
-              tracks={isRecording ? sessionState.activeTracks : null}
-              shortcut={meetingShortcut}
-            />
-          )}
-        </div>
+      <div className="capture-mode-row">
+        {showMode && (
+          <MeetingMode
+            tracks={isRecording ? sessionState.activeTracks : null}
+            shortcut={meetingShortcut}
+          />
+        )}
+      </div>
 
-        <div className="capture-time">
-          <p role="timer" aria-label="Duration">
-            {duration.split(":").map((part, index) => (
-              <span key={index}>
-                {index > 0 && <span className="capture-colon">:</span>}
-                {part}
-              </span>
-            ))}
-          </p>
-          <p
-            role="status"
-            className={cn(
-              "capture-status",
-              isRecording && "is-live",
-              sessionState.type === "degraded" && "text-amber-300",
-            )}
-          >
-            {status}
-          </p>
-        </div>
-
-        {transcribing ? (
-          <p className="text-sm text-muted-foreground">
-            Keep the original text field active.
-          </p>
-        ) : savedMeeting && lastRecording ? (
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <span className="text-xs text-muted-foreground">
-              {savedMeeting.notes.length}{" "}
-              {savedMeeting.notes.length === 1 ? "note" : "notes"}
+      <div className="capture-time">
+        <p role="timer" aria-label="Duration">
+          {duration.split(":").map((part, index) => (
+            <span key={index}>
+              {index > 0 && <span className="capture-colon">:</span>}
+              {part}
             </span>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => onOpenMinutes(lastRecording.id)}
-            >
-              Open minutes
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setCompletedId(null)}
-            >
-              Done
-            </Button>
-          </div>
-        ) : currentResult ? (
-          <div className="w-full max-w-lg">
-            <DictationFeedback
-              onSettings={onSettings}
-              onOpenRecording={
-                lastRecording
-                  ? () => onOpenMinutes(lastRecording.id)
-                  : undefined
-              }
-            />
-          </div>
-        ) : lastRecording && !meetingReady && visible && !desktop.compact ? (
-          <div className="w-full max-w-lg">
-            <PostRecordingPlayer
-              key={lastRecording.id}
-              recording={lastRecording}
-              onDismiss={() => setCompletedId(null)}
-            />
-          </div>
-        ) : null}
+          ))}
+        </p>
+        <p
+          role="status"
+          className={cn(
+            "capture-status",
+            isRecording && "is-live",
+            sessionState.type === "degraded" && "text-amber-300",
+          )}
+        >
+          {status}
+        </p>
+      </div>
 
-        <div className="capture-action">
-          {transcribing ? (
-            <Button
-              variant="secondary"
-              className="rounded-full px-6"
-              onClick={cancel}
-            >
-              <span
-                aria-hidden
-                className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent"
-              />
-              Cancel insertion
-            </Button>
-          ) : (
-            <>
-              <div className="capture-control">
-                {isIdle && !hasResult && !recordButtonDisabled && <IdleScale />}
-                {isRecording && showMeters && (
-                  <RecordingWaveform
-                    micLevel={
-                      sessionState.activeTracks.includes("mic") ? micLevel : 0
-                    }
-                    systemLevel={
-                      sessionState.activeTracks.includes("system")
-                        ? systemLevel
-                        : 0
-                    }
-                  />
-                )}
-                <RecordButton
-                  meetingReady={meetingReady}
-                  phase={sessionState.type}
-                  disabled={recordButtonDisabled}
-                  onClick={handleRecordClick}
+      {transcribing ? (
+        <p className="text-sm text-muted-foreground">
+          Keep the original text field active.
+        </p>
+      ) : savedMeeting && lastRecording ? (
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <span className="text-xs text-muted-foreground">
+            {savedMeeting.notes.length}{" "}
+            {savedMeeting.notes.length === 1 ? "note" : "notes"}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onOpenMinutes(lastRecording.id)}
+          >
+            Open minutes
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setCompletedId(null)}
+          >
+            Done
+          </Button>
+        </div>
+      ) : currentResult ? (
+        <div className="w-full max-w-lg">
+          <DictationFeedback
+            onSettings={onSettings}
+            onOpenRecording={
+              lastRecording
+                ? () => onOpenMinutes(lastRecording.id)
+                : undefined
+            }
+          />
+        </div>
+      ) : lastRecording && !meetingReady ? (
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => onOpenMinutes(lastRecording.id)}>
+            Open recording
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setCompletedId(null)}>Done</Button>
+        </div>
+      ) : null}
+
+      <div className="capture-action">
+        {transcribing ? (
+          <Button
+            variant="secondary"
+            className="rounded-full px-6"
+            onClick={cancel}
+          >
+            <span
+              aria-hidden
+              className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent"
+            />
+            Cancel insertion
+          </Button>
+        ) : (
+          <>
+            <div className="capture-control">
+              {isIdle && !hasResult && !recordButtonDisabled && <IdleScale />}
+              {isRecording && showMeters && (
+                <RecordingWaveform
+                  micLevel={
+                    sessionState.activeTracks.includes("mic") ? micLevel : 0
+                  }
+                  systemLevel={
+                    sessionState.activeTracks.includes("system")
+                      ? systemLevel
+                      : 0
+                  }
                 />
-              </div>
-              <div className="capture-hints">
-                {!recordButtonDisabled && (
+              )}
+              <RecordButton
+                meetingReady={meetingReady}
+                phase={sessionState.type}
+                disabled={recordButtonDisabled}
+                onClick={handleRecordClick}
+              />
+            </div>
+            <div className="capture-hints">
+              {!recordButtonDisabled && (
+                <p className="capture-shortcut">
+                  {isAcquiring
+                    ? "Cancel"
+                    : isRecording
+                    ? (dictating ? "Stop & transcribe" : "Stop")
+                    : meetingReady
+                    ? "Start meeting"
+                    : preview
+                    ? "Record"
+                    : "Record locally"}
+                  <Keycaps shortcut={shortcut} />
+                </p>
+              )}
+              {dictating && sessionState.type === "recording" && (
+                <button
+                  type="button"
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-foreground/20 px-3 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  title="Save to the library without transcribing or inserting text"
+                  onClick={saveLocally}
+                >
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden
+                  >
+                    <path d="M12 3v11m-4.5-4.5L12 14l4.5-4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+                  </svg>
+                  Save audio only
+                </button>
+              )}
+              {showDictation &&
+                setup &&
+                (!setup.action ? (
                   <p className="capture-shortcut">
-                    {isAcquiring
-                      ? "Cancel"
-                      : isRecording
-                      ? (dictating ? "Stop & transcribe" : "Stop")
-                      : meetingReady
-                      ? "Start meeting"
-                      : preview
-                      ? "Record"
-                      : "Record locally"}
-                    <Keycaps shortcut={shortcut} />
+                    <span title="Focus a text field in another app first">
+                      {micEnabled ? "Dictate" : "Enable mic to dictate"}
+                      <span className="sr-only">
+                        {" "}
+                        in a focused text field
+                      </span>
+                    </span>
+                    {micEnabled && <Keycaps shortcut={accelerator} />}
                   </p>
-                )}
-                {dictating && sessionState.type === "recording" && (
+                ) : (
                   <button
                     type="button"
-                    className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-foreground/20 px-3 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                    title="Save to the library without transcribing or inserting text"
-                    onClick={saveLocally}
+                    className="capture-setup"
+                    onClick={onSetup}
                   >
+                    {setup.action}
                     <svg
                       width="15"
                       height="15"
-                      viewBox="0 0 24 24"
+                      viewBox="0 0 16 16"
+                      aria-hidden
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.75"
+                      strokeWidth="1.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      aria-hidden
                     >
-                      <path d="M12 3v11m-4.5-4.5L12 14l4.5-4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+                      <path d="M2 8h11M9 4l4 4-4 4" />
                     </svg>
-                    Save audio only
                   </button>
-                )}
-                {showDictation &&
-                  setup &&
-                  (!setup.action ? (
-                    <p className="capture-shortcut">
-                      <span title="Focus a text field in another app first">
-                        Dictate
-                        <span className="sr-only">
-                          {" "}
-                          in a focused text field
-                        </span>
-                      </span>
-                      <Keycaps shortcut={accelerator} />
-                    </p>
-                  ) : (
-                    <button
-                      type="button"
-                      className="capture-setup"
-                      onClick={onSetup}
-                    >
-                      {setup.action}
-                      <svg
-                        width="15"
-                        height="15"
-                        viewBox="0 0 16 16"
-                        aria-hidden
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M2 8h11M9 4l4 4-4 4" />
-                      </svg>
-                    </button>
-                  ))}
-              </div>
-            </>
-          )}
-        </div>
-
-        {meetingLive && <MeetingNotesEditor />}
-        <MeetingNotesRecovery />
-        {recordingError && (
-          <p className="capture-alert text-destructive" role="alert">
-            {recordingError}
-            {/permission|denied|notallowed|not allowed/i.test(
-              recordingError,
-            ) && (
-              <button
-                className="ml-2 underline"
-                onClick={setup?.blocked ? onSetup : onSettings}
-              >
-                Permissions
-              </button>
-            )}
-          </p>
+                ))}
+            </div>
+          </>
         )}
-        {recordingLimitTracks.length > 0 && (
-          <p className="capture-alert text-amber-300" role="alert">
-            {recordingLimitTracks
-              .map((track) => (track === "mic" ? "Microphone" : "System audio"))
-              .join(" + ")}
-            {" reached the WAV size limit. Earlier audio is preserved."}
-          </p>
-        )}
-        {nativeSystemReceiveState === "gap" &&
-          isRecording &&
-          sessionState.activeTracks.includes("system") && (
-            <p className="capture-alert text-amber-300" role="status">
-              No system audio received. Check the source if sound is playing.
-            </p>
-          )}
       </div>
-      <div className="flex w-full flex-col items-center gap-3">
+
+      {meetingLive && <MeetingNotesEditor />}
+      <MeetingNotesRecovery />
+      {recordingError && (
+        <p className="capture-alert text-destructive" role="alert">
+          {recordingError}
+          {/permission|denied|notallowed|not allowed/i.test(
+            recordingError,
+          ) && (
+            <button
+              className="ml-2 underline"
+              onClick={setup?.blocked ? onSetup : onSettings}
+            >
+              Permissions
+            </button>
+          )}
+        </p>
+      )}
+      {recordingLimitTracks.length > 0 && (
+        <p className="capture-alert text-amber-300" role="alert">
+          {recordingLimitTracks
+            .map((track) => (track === "mic" ? "Microphone" : "System audio"))
+            .join(" + ")}
+          {" reached the WAV size limit. Earlier audio is preserved."}
+        </p>
+      )}
+      {nativeSystemReceiveState === "gap" &&
+        isRecording &&
+        sessionState.activeTracks.includes("system") && (
+          <p className="capture-alert text-amber-300" role="status">
+            No system audio received. Check the source if sound is playing.
+          </p>
+        )}
+      <div className="capture-inputs">
         {showSystemHint && (
           <p
             id="meeting-source-hint"
@@ -506,6 +500,6 @@ export function RecordingView({
           activeTracks={isRecording ? sessionState.activeTracks : null}
         />
       </div>
-    </div>
+    </section>
   );
 }

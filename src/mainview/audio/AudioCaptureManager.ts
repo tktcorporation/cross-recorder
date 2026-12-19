@@ -26,6 +26,7 @@ interface CaptureOptions {
   micEnabled: boolean;
   systemAudioEnabled: boolean;
   nativeSystemAudio?: boolean;
+  nativeMic?: { label: string | null };
 }
 
 export class AudioCaptureManager {
@@ -75,6 +76,13 @@ export class AudioCaptureManager {
     });
 
     let started = false;
+    let pendingCancellation: Promise<boolean> | undefined;
+    const abortNative = () => {
+      // Native acquisition can be waiting on an OS prompt. Revoke the
+      // opening session immediately, then settle it before allowing a retry.
+      pendingCancellation = this.rpcRequest.cancelRecording({ sessionId })
+        .then(({ success }) => success, () => false);
+    };
     const pendingMic: ArrayBuffer[] = [];
     let released = false;
     const abortStartup = () => {
@@ -89,7 +97,7 @@ export class AudioCaptureManager {
 
       // Never open files or start native capture while a device prompt is pending.
       const streams = new Map<TrackKind, MediaStream>();
-      if (config.micEnabled) {
+      if (config.micEnabled && !config.nativeMic) {
         this.micCapture.onTrackEnded(() => this.onTrackEndedCallback?.("mic"));
         streams.set("mic", await this.micCapture.start(config.micDeviceId));
         config.signal?.throwIfAborted();
@@ -108,7 +116,7 @@ export class AudioCaptureManager {
 
       // Start a lone mic as soon as access is granted. For mixed recordings
       // keep both inputs on the same timeline after native capture is ready.
-      const micOnly = config.micEnabled && !config.systemAudioEnabled;
+      const micOnly = config.micEnabled && !config.nativeMic && !config.systemAudioEnabled;
       const limit = Math.min(
         MAX_STARTUP_BYTES,
         recordingConfig.sampleRate * Int16Array.BYTES_PER_ELEMENT * MAX_STARTUP_SECONDS,
@@ -133,11 +141,13 @@ export class AudioCaptureManager {
       };
       if (micOnly) connectTracks();
       config.signal?.addEventListener("abort", abortStartup, { once: true });
+      if (config.nativeMic) config.signal?.addEventListener("abort", abortNative, { once: true });
       const result = await this.rpcRequest.startRecordingSession({
         sessionId,
         config: recordingConfig,
         tracks: this.activeTracks,
         nativeSystemAudio: this.usingNativeSystemAudio,
+        nativeMic: config.nativeMic,
       });
       if (!result.success) throw new Error("Could not create the recording files.");
       started = true;
@@ -157,20 +167,31 @@ export class AudioCaptureManager {
       await this.chunkWriter.discard();
       this.chunkWriter = null;
       this.sessionId = null;
-      if (started) await this.rpcRequest.cancelRecording({ sessionId });
+      const cancelled = await pendingCancellation;
+      // The opening RPC may have succeeded after a cancellation overtook it.
+      if (started || cancelled === false) {
+        const result = await this.rpcRequest.cancelRecording({ sessionId });
+        if (!result.success) throw new Error("Could not cancel the recording session.");
+      }
+      if (pendingCancellation) config.signal?.throwIfAborted();
       throw err;
     } finally {
       config.signal?.removeEventListener("abort", abortStartup);
+      config.signal?.removeEventListener("abort", abortNative);
     }
   }
 
   private async prepare(config: CaptureOptions): Promise<RecordingConfig> {
-    await this.pipeline.initialize(DEFAULT_SAMPLE_RATE);
+    // A hidden WKWebView can suspend AudioContext.resume indefinitely.
+    // Native tracks already produce PCM at the requested sample rate.
+    const webAudio = (config.micEnabled && !config.nativeMic) ||
+      (config.systemAudioEnabled && !this.usingNativeSystemAudio);
+    if (webAudio) await this.pipeline.initialize(DEFAULT_SAMPLE_RATE);
     config.signal?.throwIfAborted();
 
     // AudioContext が要求通りのサンプルレートで動作しない場合がある
     // （特に Windows の WebView2 環境）。WAV ヘッダには実際のレートを使う。
-    const actualSampleRate = this.pipeline.getSampleRate();
+    const actualSampleRate = webAudio ? this.pipeline.getSampleRate() : DEFAULT_SAMPLE_RATE;
     if (actualSampleRate !== DEFAULT_SAMPLE_RATE) {
       console.warn(
         `[AudioCaptureManager] AudioContext のサンプルレートが要求値と異なります: ` +

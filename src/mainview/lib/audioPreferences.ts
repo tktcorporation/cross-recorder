@@ -25,36 +25,47 @@ function deviceLabel(label: string): string | null {
   return name;
 }
 
-export function loadAudioPreferences(): AudioPreferences {
-  if (typeof window === "undefined") return defaults;
+type AudioProfiles = { voice: AudioPreferences; meeting: AudioPreferences };
+
+function parsePreferences(value: unknown): AudioPreferences {
+  if (!value || typeof value !== "object") return defaults;
+  const id = "selectedMicId" in value && typeof value.selectedMicId === "string"
+    && value.selectedMicId.trim() && value.selectedMicId !== "default" ? value.selectedMicId : null;
+  return {
+    selectedMicId: id,
+    selectedMicLabel: id && "selectedMicLabel" in value && typeof value.selectedMicLabel === "string"
+      ? deviceLabel(value.selectedMicLabel) : null,
+    micEnabled: !("micEnabled" in value && value.micEnabled === false),
+    systemAudioEnabled: "systemAudioEnabled" in value && value.systemAudioEnabled === true,
+  };
+}
+
+export function loadAudioProfiles(): AudioProfiles {
+  const fallback = { voice: defaults, meeting: defaults };
+  if (typeof window === "undefined") return fallback;
   try {
     const raw = window.localStorage?.getItem(key);
-    if (!raw) return defaults;
+    if (!raw) return fallback;
     const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== "object") return defaults;
-    const id = "selectedMicId" in value && typeof value.selectedMicId === "string"
-      && value.selectedMicId.trim() && value.selectedMicId !== "default" ? value.selectedMicId : null;
-    return {
-      selectedMicId: id,
-      selectedMicLabel: id && "selectedMicLabel" in value && typeof value.selectedMicLabel === "string"
-        ? deviceLabel(value.selectedMicLabel) : null,
-      micEnabled: !("micEnabled" in value && value.micEnabled === false),
-      systemAudioEnabled: "systemAudioEnabled" in value && value.systemAudioEnabled === true,
-    };
+    if (value && typeof value === "object" && ("voice" in value || "meeting" in value)) {
+      return {
+        voice: "voice" in value ? parsePreferences(value.voice) : defaults,
+        meeting: "meeting" in value ? parsePreferences(value.meeting) : defaults,
+      };
+    }
+    // Both modes previously shared one selection. Never enable another source during migration.
+    const legacy = parsePreferences(value);
+    return { voice: legacy, meeting: legacy };
   } catch (error) {
     if (!(error instanceof SyntaxError || error instanceof DOMException)) throw error;
-    return defaults;
+    return fallback;
   }
 }
 
-export function saveAudioPreferences({
-  selectedMicId, selectedMicLabel, micEnabled, systemAudioEnabled,
-}: AudioPreferences): void {
+export function saveAudioProfiles(profiles: AudioProfiles): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage?.setItem(key, JSON.stringify({
-      selectedMicId, selectedMicLabel, micEnabled, systemAudioEnabled,
-    }));
+    window.localStorage?.setItem(key, JSON.stringify(profiles));
   } catch (error) {
     // A restricted webview can still use its in-memory selections.
     if (!(error instanceof DOMException)) throw error;

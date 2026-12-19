@@ -3,12 +3,12 @@ import type { FloatingAction, FloatingCommand, FloatingState } from "@shared/flo
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
-import { NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, useRecordingStore } from "../stores/recordingStore.js";
+import { DICTATION_MIC_ERROR, NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, useRecordingStore } from "../stores/recordingStore.js";
 import type { DesktopControls } from "./useDesktopControls.js";
 
 type Options = {
   desktop: DesktopControls;
-  startRecording: () => void;
+  startRecording: (origin: "floating") => void;
   stopRecording: () => void;
   saveLocally: () => void;
   onOpenMinutes: (id: string) => void;
@@ -97,9 +97,9 @@ export function useFloatingRecorder(options: Options) {
       const recorder = useRecordingStore.getState();
       if (next.phase === "recording") {
         lastIssue = next.audioIssue;
-        const { micAnalyser, systemAnalyser, nativeSystemLevel } = recorder;
+        const { micAnalyser, systemAnalyser, nativeMicLevel, nativeSystemLevel } = recorder;
         next.level = Math.max(
-          next.mic ? meter(micAnalyser) : 0,
+          next.mic ? (micAnalyser ? meter(micAnalyser) : nativeMicLevel) : 0,
           next.system ? (systemAnalyser ? meter(systemAnalyser) : nativeSystemLevel) : 0,
         );
         interval ??= setInterval(publish, 84);
@@ -140,11 +140,13 @@ export function useFloatingRecorder(options: Options) {
       const session = next.sessionState;
       if ((session.type === "idle" || session.type === "error") &&
           next.recordingError !== prev.recordingError && useDictationStore.getState().phase === "idle") {
-        // Only send the two known setup cues to the bar. Keep error details in the owner.
+        // Only send known setup cues to the bar. Keep error details in the owner.
         const audioIssue = next.recordingError === NO_SOURCES_ERROR ? "no-input"
+          : next.recordingError === DICTATION_MIC_ERROR ? "mic-disabled"
           : next.recordingError === PICKER_REQUIRED_ERROR ? "share-required" : undefined;
         if (audioIssue) return show({ phase: "error", mode: snapshot().mode, audioIssue });
-        if (notice?.audioIssue === "no-input" || notice?.audioIssue === "share-required") return show();
+        if (notice?.audioIssue === "no-input" || notice?.audioIssue === "mic-disabled" ||
+            notice?.audioIssue === "share-required") return show();
       }
       if (session !== prev.sessionState) {
         finalizedId = undefined;
@@ -195,7 +197,7 @@ export function useFloatingRecorder(options: Options) {
       const meeting = useMeetingStore.getState();
       switch (action) {
         case "start":
-          if (canStart) startRecording();
+          if (canStart) startRecording("floating");
           break;
         case "stop":
           if (phase === "recording" || phase === "starting") stopRecording();

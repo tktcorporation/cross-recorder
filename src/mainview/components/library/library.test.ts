@@ -124,3 +124,13 @@ it.each(["Updated speech", ""])("separates delivered text from a new transcript 
   expect(card).toContain(text || "No speech detected.");
   expect(card.includes("Copy latest transcript")).toBe(Boolean(text));
 });
+
+it("combines local calendar dates and relative days with words across midnight", () => {
+  const today = new Date(2026, 2, 1, 0, 30);
+  const entries = [today, new Date(2026, 1, 28, 23, 59)].map((date, index) =>
+    libraryEntry({ ...recording, id: String(index), createdAt: date.toISOString(), transcripts: { mic: "議題" } }),
+  );
+  expect([...groupEntries(entries, "All", "today 議題", today).keys()]).toEqual(["Today"]);
+  expect([...groupEntries(entries, "All", "議題 yesterday", today).keys()]).toEqual(["Yesterday"]);
+  expect([...groupEntries(entries, "All", "2026-02-28 議題", today).keys()]).toEqual(["Yesterday"]);
+});

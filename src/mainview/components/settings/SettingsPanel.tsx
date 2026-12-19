@@ -167,7 +167,16 @@ export function SettingsPanel({
       (!setup && desktop.meetingShortcutAvailable === false) ||
       Boolean(desktop.error?.toLowerCase().includes("shortcut")));
   const dirty = saved !== config;
-  const microphone = useMicrophonePermission(Boolean(platform) && !preview);
+  const microphone = useMicrophonePermission(Boolean(platform));
+  const permissionHelp = (
+    <PermissionHelp
+      platform={platform}
+      desktop={desktop}
+      conflict={conflict}
+      microphone={microphone}
+      appleSpeech={saved ? Boolean(native) : undefined}
+    />
+  );
   const speech = saved
     ? speechAction(saved, nativeAvailable)
     : "Check speech settings";
@@ -599,9 +608,7 @@ export function SettingsPanel({
               : "Continue"}
           </Button>
         </div>
-        {(step === 1 || step === 3) && (
-          <PermissionHelp platform={platform} conflict={conflict} />
-        )}
+        {(step === 1 || step === 3) && permissionHelp}
       </section>
     );
   }
@@ -666,7 +673,7 @@ export function SettingsPanel({
           />
         </SettingRow>
       </div>
-      <PermissionHelp platform={platform} conflict={conflict} />
+      {permissionHelp}
       {!preview && !saved && speechLoading}
       {saved && (
         <details className="group border-t border-border">

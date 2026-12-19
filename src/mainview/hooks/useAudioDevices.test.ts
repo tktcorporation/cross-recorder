@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AudioDevice } from "@shared/types.js";
 import { MIC_UNAVAILABLE_ERROR } from "../lib/audioPreferences.js";
-import { useRecordingStore } from "../stores/recordingStore.js";
+import { useMeetingStore } from "../stores/meetingStore.js";
+import { DICTATION_MIC_ERROR, SHORTCUT_MIC_ERROR, useRecordingStore } from "../stores/recordingStore.js";
 
 function device(deviceId: string, label: string): AudioDevice {
   return { deviceId, label, kind: "audioinput", isDefault: deviceId === "default" };
@@ -23,7 +24,93 @@ function mockStorage() {
 describe("audio source preferences", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    useMeetingStore.getState().reset();
     state().reset();
+  });
+
+  it("restores each mode's microphone and switches independently across restarts", async () => {
+    mockStorage();
+    state().setDevices([mic, other]);
+    state().setSelectedMicId("a");
+    useMeetingStore.getState().setArmed(true);
+    expect(state()).toMatchObject({ selectedMicId: null, micEnabled: true, systemAudioEnabled: false });
+    state().setSelectedMicId("b");
+    state().setSystemAudioEnabled(true);
+    state().setMicEnabled(false);
+    const voice = { selectedMicId: "a", selectedMicLabel: mic.label, micEnabled: true, systemAudioEnabled: false };
+    const meeting = { selectedMicId: "b", selectedMicLabel: other.label, micEnabled: false, systemAudioEnabled: true };
+    useMeetingStore.getState().setArmed(false);
+    expect(state()).toMatchObject(voice);
+    useMeetingStore.getState().setArmed(true);
+    expect(state()).toMatchObject(meeting);
+
+    vi.resetModules();
+    const next = (await import("../stores/recordingStore.js")).useRecordingStore.getState;
+    const mode = (await import("../stores/meetingStore.js")).useMeetingStore.getState;
+    expect(next()).toMatchObject(voice);
+    next().setDevices([mic, device("new-b", other.label)]);
+    mode().setArmed(true);
+    expect(next()).toMatchObject({ ...meeting, selectedMicId: "new-b" });
+    mode().beginIfArmed();
+    expect(next().selectedMicId).toBe("new-b");
+    mode().reset();
+    expect(next()).toMatchObject(voice);
+  });
+
+  it("initializes both modes from a legacy choice without enabling any extra source", async () => {
+    const storage = mockStorage();
+    const old = { selectedMicId: "a", selectedMicLabel: mic.label, micEnabled: false, systemAudioEnabled: true };
+    storage.set("cross-recorder-audio-sources", JSON.stringify(old));
+    vi.resetModules();
+    const next = (await import("../stores/recordingStore.js")).useRecordingStore.getState;
+    const mode = (await import("../stores/meetingStore.js")).useMeetingStore.getState;
+    expect(next()).toMatchObject(old);
+    next().setMicEnabled(true);
+    next().setSystemAudioEnabled(false);
+    mode().setArmed(true);
+    expect(next()).toMatchObject(old);
+    mode().reset();
+    expect(next()).toMatchObject({ ...old, micEnabled: true, systemAudioEnabled: false });
+  });
+
+  it("remembers duplicate devices seen while a profile was inactive", () => {
+    state().setDevices([mic]);
+    state().setSelectedMicId("a");
+    useMeetingStore.getState().setArmed(true);
+    const duplicate = device("duplicate", mic.label);
+    state().setDevices([mic, duplicate]);
+    state().setDevices([duplicate]);
+    useMeetingStore.getState().setArmed(false);
+    expect(state()).toMatchObject({ selectedMicId: "a", selectedMicLabel: null });
+  });
+
+  it("retains in-memory profiles and existing capture sources through live promotion", () => {
+    vi.stubGlobal("window", { get localStorage() { throw new DOMException("denied", "SecurityError"); } });
+    useMeetingStore.getState().setArmed(true);
+    state().setSystemAudioEnabled(true);
+    useMeetingStore.getState().setArmed(false);
+    state().setSessionState({ type: "recording", sessionId: "clip", activeTracks: ["mic"], startTime: 0 });
+    useMeetingStore.getState().setArmed(true);
+    useMeetingStore.getState().promoteToMeeting();
+    expect(state().systemAudioEnabled).toBe(false);
+    state().setSessionState({ type: "idle" });
+    useMeetingStore.getState().reset();
+    expect(state().systemAudioEnabled).toBe(false);
+    useMeetingStore.getState().setArmed(true);
+    expect(state().systemAudioEnabled).toBe(true);
+  });
+
+  it("clears only stale source errors on selection and preserves failed meeting feedback", () => {
+    const mode = useMeetingStore.getState;
+    state().setRecordingError(DICTATION_MIC_ERROR);
+    mode().setArmed(true);
+    expect(state().recordingError).toBeNull();
+    state().setRecordingError(MIC_UNAVAILABLE_ERROR);
+    mode().reset();
+    expect(state().recordingError).toBe(MIC_UNAVAILABLE_ERROR);
+    state().setRecordingError("Disk full");
+    mode().setArmed(true);
+    expect(state().recordingError).toBe("Disk full");
   });
 
   it("keeps the explicit choice through empty scans, disconnects and reconnects", () => {
@@ -116,6 +203,15 @@ describe("audio source preferences", () => {
     state().setRecordingError("Storage full");
     state().setDevices([mic]);
     expect(state().recordingError).toBe("Storage full");
+  });
+
+  it("keeps shortcut mic warnings until a deliberate choice, even if the selected ID is visible", () => {
+    state().setSelectedMicId("a");
+    state().setRecordingError(SHORTCUT_MIC_ERROR);
+    state().setDevices([mic]);
+    expect(state().recordingError).toBe(SHORTCUT_MIC_ERROR);
+    state().setSelectedMicId(null);
+    expect(state().recordingError).toBeNull();
   });
 
   it("keeps the live setting if storage is unavailable", () => {

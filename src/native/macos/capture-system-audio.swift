@@ -1,8 +1,10 @@
 // capture-system-audio.swift
-// Captures system audio using ScreenCaptureKit and outputs raw PCM Int16LE to stdout.
+// Each process captures a single source. System audio uses ScreenCaptureKit,
+// microphone audio uses AVFoundation independently of WebKit visibility.
 // Requires macOS 13.0+.
 //
 // Usage: capture-system-audio [--sample-rate 48000] [--channels 2]
+//        capture-system-audio --mic --channels 1 [--device-label NAME]
 // Output: Raw PCM Int16LE interleaved data on stdout
 // Status: JSON messages on stderr ({"status":"started"}, {"level":0.42}, {"error":"..."})
 // Stop:   SIGTERM or SIGINT
@@ -10,6 +12,7 @@
 import Foundation
 import ScreenCaptureKit
 import CoreMedia
+import AVFoundation
 
 // MARK: - Configuration
 
@@ -17,6 +20,8 @@ struct Config {
     var sampleRate: Int = 48000
     var channels: Int = 2
     var checkOnly: Bool = false
+    var microphone = false
+    var deviceLabel: String?
 }
 
 func parseArgs() -> Config {
@@ -37,6 +42,14 @@ func parseArgs() -> Config {
             }
         case "--check":
             config.checkOnly = true
+        case "--mic":
+            config.microphone = true
+        case "--device-label":
+            i += 1
+            guard i < args.count, !args[i].isEmpty else {
+                fail("Select the microphone again before recording.")
+            }
+            config.deviceLabel = args[i]
         default:
             break
         }
@@ -52,7 +65,122 @@ func writeStatus(_ dict: [String: Any]) {
     }
 }
 
-// MARK: - Audio Recorder
+func fail(_ message: String) -> Never {
+    writeStatus(["error": message])
+    exit(1)
+}
+
+// MARK: - Microphone
+
+@available(macOS 13.0, *)
+final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    private let session = AVCaptureSession()
+    private let control = DispatchQueue(label: "microphone-control", qos: .userInitiated)
+    private let samples = DispatchQueue(label: "microphone-samples", qos: .userInitiated)
+    private var announced = false
+
+    func run(_ config: Config) -> Never {
+        guard config.channels == 1, config.sampleRate == 48000, !config.checkOnly else {
+            fail("Microphone capture requires 48 kHz mono audio.")
+        }
+        let signals = [SIGTERM, SIGINT].map { number -> DispatchSourceSignal in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: control)
+            source.setEventHandler {
+                if self.session.isRunning { self.session.stopRunning() }
+                self.samples.sync {}
+                writeStatus(["status": "stopped"])
+                exit(0)
+            }
+            source.resume()
+            return source
+        }
+        // A pending OS prompt must not block cancellation from the parent.
+        AVCaptureDevice.requestAccess(for: .audio) { allowed in
+            guard allowed else {
+                fail("Microphone permission denied. Allow Cross Recorder in System Settings → Privacy & Security → Microphone.")
+            }
+            self.control.async { self.start(label: config.deviceLabel) }
+        }
+        return withExtendedLifetime(signals) { dispatchMain() }
+    }
+
+    private func start(label: String?) {
+        let device: AVCaptureDevice
+        if let label = label {
+            // WebKit device IDs are origin-specific. Never substitute another
+            // microphone when the selected one cannot be identified uniquely.
+            let matches = AVCaptureDevice.devices(for: .audio).filter { $0.localizedName == label }
+            guard matches.count == 1, let selected = matches.first else {
+                fail("Cannot identify the selected microphone. Choose another microphone or System default.")
+            }
+            device = selected
+        } else if let current = AVCaptureDevice.default(for: .audio) {
+            device = current
+        } else {
+            fail("No default microphone found.")
+        }
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(disconnected(_:)),
+                           name: AVCaptureDevice.wasDisconnectedNotification, object: device)
+        center.addObserver(self, selector: #selector(disconnected(_:)),
+                           name: AVCaptureSession.runtimeErrorNotification, object: session)
+        guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
+            fail("Cannot open the selected microphone. Check the device and its permissions.")
+        }
+        session.addInput(input)
+
+        // Ask AVFoundation to resample Bluetooth and other device-native rates
+        // before the first buffer. The WAV writer accepts only mono Int16LE.
+        let output = AVCaptureAudioDataOutput()
+        output.audioSettings = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 48000.0,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+        output.setSampleBufferDelegate(self, queue: samples)
+        guard session.canAddOutput(output) else { fail("Cannot configure microphone output.") }
+        session.addOutput(output)
+        session.startRunning()
+        if !session.isRunning { fail("The microphone did not start.") }
+    }
+
+    @objc private func disconnected(_ notification: Notification) {
+        fail("Microphone stopped. Reconnect it or choose another input.")
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        guard CMSampleBufferGetNumSamples(sampleBuffer) > 0 else { return }
+        guard let description = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let format = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+              format.mFormatID == kAudioFormatLinearPCM, format.mSampleRate == 48000,
+              format.mChannelsPerFrame == 1, format.mBitsPerChannel == 16, format.mBytesPerFrame == 2,
+              format.mFormatFlags & kAudioFormatFlagIsSignedInteger != 0,
+              format.mFormatFlags & kAudioFormatFlagIsBigEndian == 0,
+              let buffer = CMSampleBufferGetDataBuffer(sampleBuffer) else {
+            fail("Unexpected microphone audio format.")
+        }
+        let length = CMSampleBufferGetNumSamples(sampleBuffer) * 2
+        var pcm = Data(count: length)
+        let result = pcm.withUnsafeMutableBytes { (destination: UnsafeMutableRawBufferPointer) in
+            CMBlockBufferCopyDataBytes(buffer, atOffset: 0, dataLength: length, destination: destination.baseAddress!)
+        }
+        guard result == kCMBlockBufferNoErr else { fail("Could not read microphone audio.") }
+        if !announced {
+            announced = true
+            writeStatus(["status": "started", "source": "mic"])
+        }
+        FileHandle.standardOutput.write(pcm)
+    }
+}
+
+// MARK: - System Audio
 
 @available(macOS 13.0, *)
 class SystemAudioRecorder: NSObject, SCStreamDelegate, SCStreamOutput {
@@ -197,8 +325,11 @@ class SystemAudioRecorder: NSObject, SCStreamDelegate, SCStreamOutput {
 if #available(macOS 13.0, *) {
     let config = parseArgs()
 
-    // --check: verify ScreenCaptureKit access and exit
-    if config.checkOnly {
+    if config.microphone {
+        MicrophoneRecorder().run(config)
+    } else if config.deviceLabel != nil {
+        fail("A microphone label requires microphone capture.")
+    } else if config.checkOnly {
         Task {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(

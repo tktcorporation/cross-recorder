@@ -34,6 +34,9 @@ const requests: PreviewHandlers = {
     await navigator.clipboard.writeText(text);
     return { success: true };
   },
+  async getPermissionStatus() {
+    return {};
+  },
   async openPermissionSettings() {
     return { success: false };
   },

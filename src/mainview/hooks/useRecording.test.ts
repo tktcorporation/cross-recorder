@@ -7,6 +7,7 @@ const fixtures = vi.hoisted(() => ({
   sessionId: "s1",
   request: {
     finalizeRecording: vi.fn(),
+    getPlatform: vi.fn(),
     beginDictation: vi.fn(),
     finishDictation: vi.fn(),
     discardDictation: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock("../stores/recordingStore.js", async (original) => {
   return { ...store, useRecordingStore: Object.assign(useStore, store.useRecordingStore) };
 });
 vi.mock("./useRpc.js", () => ({
-  useRpc: () => ({ request: { ...fixtures.request, getPlatform: vi.fn().mockResolvedValue({ platform: "linux", nativeSystemAudioAvailable: true }) } }),
+  useRpc: () => ({ request: fixtures.request }),
 }));
 vi.mock("./useWindowEvent.js", () => ({
   useWindowEvent: (name: string, handler: (notification: Record<string, never> | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void) => {
@@ -95,6 +96,7 @@ describe("useRecording lifecycle", () => {
     fixtures.effects = [];
     fixtures.handlers.clear();
     fixtures.sessionId = "s1";
+    fixtures.request.getPlatform.mockResolvedValue({ platform: "linux", nativeSystemAudioAvailable: true });
     useRecordingStore.getState().reset();
     useMeetingStore.setState({ unsavedMeetings: [] });
     fixtures.manager.getSessionId.mockImplementation(() => fixtures.sessionId);
@@ -294,9 +296,9 @@ describe("useRecording lifecycle", () => {
     });
 
     it("gives an armed meeting priority for one shortcut start, then restores dictation", async () => {
+      useMeetingStore.getState().setArmed(true);
       useRecordingStore.getState().setMicEnabled(false);
       useRecordingStore.getState().setSystemAudioEnabled(true);
-      useMeetingStore.getState().setArmed(true);
       const clock = vi.spyOn(performance, "now").mockReturnValue(100);
       try {
         const actions = dictate();
@@ -354,8 +356,32 @@ describe("useRecording lifecycle", () => {
       expect(useMeetingStore.getState().meeting).toBeNull();
     });
 
-    it("binds shortcut speech to its target, preserving the raw transcript and normal input choices", async () => {
+    it("uses the native default mic for a hotkey even before the platform is known", async () => {
+      let resolve!: (platform: object) => void;
+      fixtures.request.getPlatform.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+      const actions = dictate();
+      await vi.dynamicImportSettled();
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      resolve({ platform: "darwin", nativeMicAvailable: true, nativeSystemAudioAvailable: true });
+      await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({
+        nativeMic: { label: null }, micEnabled: true, systemAudioEnabled: false,
+      })));
+      actions.stopRecording();
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+    });
+
+    it("never re-enables a disabled Voice microphone for dictation", () => {
       useRecordingStore.getState().setMicEnabled(false);
+      useRecordingStore.getState().setSystemAudioEnabled(true);
+      dictate();
+      expect(fixtures.request.beginDictation).not.toHaveBeenCalled();
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      expect(useRecordingStore.getState().recordingError).toContain("Voice microphone");
+      useRecordingStore.getState().setMicEnabled(true);
+      expect(useRecordingStore.getState().recordingError).toBeNull();
+    });
+
+    it("binds shortcut speech to its target, preserving the raw transcript and normal input choices", async () => {
       useRecordingStore.getState().setSystemAudioEnabled(true);
       const actions = dictate();
       expect(fixtures.request.beginDictation).toHaveBeenCalledOnce();
@@ -380,10 +406,10 @@ describe("useRecording lifecycle", () => {
       receive?.(result);
       expect(useDictationStore.getState()).toMatchObject({ phase: "idle", result });
       expect(useRecordingStore.getState().recordings[0]?.transcripts).toEqual({ mic: "um hello" });
-      expect(useRecordingStore.getState()).toMatchObject({ micEnabled: false, systemAudioEnabled: true });
+      expect(useRecordingStore.getState()).toMatchObject({ micEnabled: true, systemAudioEnabled: true });
       actions.startRecording();
       await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenLastCalledWith(expect.objectContaining({
-        micEnabled: false, systemAudioEnabled: true,
+        micEnabled: true, systemAudioEnabled: true,
       })));
       expect(fixtures.request.beginDictation).toHaveBeenCalledOnce();
     });
@@ -549,14 +575,72 @@ describe("useRecording lifecycle", () => {
 
   it.each(["button", "shortcut", "meeting"])("uses current microphone and toggles on %s", async (mode) => {
     const actions = mount();
+    if (mode === "meeting") useMeetingStore.getState().setArmed(true);
     useRecordingStore.getState().setSelectedMicId("studio");
     useRecordingStore.getState().setSystemAudioEnabled(true);
-    if (mode === "meeting") useMeetingStore.getState().setArmed(true);
     if (mode === "button") actions.startRecording();
     else fixtures.handlers.get("toggle-recording")?.({});
     await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({
       micDeviceId: "studio", micEnabled: true, systemAudioEnabled: true, nativeSystemAudio: true,
     })));
+  });
+
+  it.each(["floating", "shortcut"] as const)("uses the selected native meeting mic and system audio via %s", async (origin) => {
+    fixtures.request.getPlatform.mockResolvedValueOnce({
+      platform: "darwin", nativeSystemAudioAvailable: true, nativeMicAvailable: true,
+    });
+    const recorder = useRecordingStore.getState;
+    const actions = mount();
+    useMeetingStore.getState().setArmed(true);
+    recorder().setDevices([{ deviceId: "usb", label: "Studio 42", isDefault: false, kind: "audioinput" }]);
+    recorder().setSelectedMicId("usb");
+    recorder().setSystemAudioEnabled(true);
+    if (origin === "shortcut") fixtures.handlers.get("toggle-recording")?.({});
+    else actions.startRecording("floating");
+    await vi.waitFor(() => expect(recorder().sessionState.type).toBe("recording"));
+    expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({
+      nativeMic: { label: "Studio 42" }, micDeviceId: "usb", nativeSystemAudio: true,
+    }));
+
+    const level = fixtures.handlers.get("native-mic-level");
+    const lost = fixtures.handlers.get("native-mic-error");
+    level?.({ sessionId: "s1", level: 0.6 });
+    level?.({ sessionId: "other", level: 1 });
+    lost?.({ sessionId: "other", reason: "Disconnected" });
+    expect(recorder().nativeMicLevel).toBe(0.6);
+    lost?.({ sessionId: "s1", reason: "Disconnected" });
+    level?.({ sessionId: "s1", level: 1 });
+    expect(recorder().nativeMicLevel).toBe(0);
+    expect(recorder().sessionState).toMatchObject({ type: "degraded", activeTracks: ["system"] });
+    actions.stopRecording();
+    await vi.waitFor(() => expect(recorder().sessionState.type).toBe("idle"));
+    expect(recorder().selectedMicId).toBeNull();
+    actions.startRecording();
+    await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenLastCalledWith(expect.objectContaining({
+      nativeMic: undefined, micEnabled: true, systemAudioEnabled: false,
+    })));
+  });
+
+  it("never substitutes a default microphone for a device with an ambiguous label", async () => {
+    fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
+    useRecordingStore.getState().setSelectedMicId("unknown");
+    mount();
+    fixtures.handlers.get("toggle-recording")?.({});
+    await vi.waitFor(() => expect(useRecordingStore.getState().recordingError).toContain("uniquely named microphone"));
+    expect(fixtures.manager.start).not.toHaveBeenCalled();
+  });
+
+  it("fails quickly when hidden without a macOS capture helper", async () => {
+    vi.stubGlobal("document", { hidden: true });
+    try {
+      fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: false });
+      mount();
+      fixtures.handlers.get("toggle-recording")?.({});
+      await vi.waitFor(() => expect(useRecordingStore.getState().recordingError).toContain("Background microphone"));
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("routes a system shortcut requiring a screen picker back to the owner", async () => {
@@ -584,7 +668,7 @@ describe("useRecording lifecycle", () => {
     expect(useRecordingStore.getState().recordingError).toBeNull();
   });
 
-  it("cancels before the lazy module loads without prompting for a device", async () => {
+  it("cancels before acquisition without prompting for a device", async () => {
     const actions = mount();
     actions.startRecording();
     actions.stopRecording();

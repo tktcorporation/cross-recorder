@@ -14,7 +14,7 @@ mkdir -p "$OUTPUT_DIR"
 
 case "$(uname -s)" in
   Darwin)
-    echo "Building macOS native system audio capture..."
+    echo "Building macOS native microphone and system audio capture..."
 
     SWIFT_SRC="$PROJECT_ROOT/src/native/macos/capture-system-audio.swift"
     OUTPUT="$OUTPUT_DIR/capture-system-audio"
@@ -22,6 +22,9 @@ case "$(uname -s)" in
     swiftc \
       -O \
       -o "$OUTPUT" \
+      -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
+      -Xlinker "$PROJECT_ROOT/src/native/macos/capture-info.plist" \
+      -framework AVFoundation \
       -framework ScreenCaptureKit \
       -framework CoreMedia \
       -framework Foundation \
@@ -40,6 +43,8 @@ case "$(uname -s)" in
       -o "$OUTPUT" \
       -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
       -Xlinker "$PROJECT_ROOT/src/native/macos/transcribe-info.plist" \
+      -framework AVFoundation \
+      -framework ApplicationServices \
       -framework Speech \
       -framework Foundation \
       "$SWIFT_SRC"

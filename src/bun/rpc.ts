@@ -1,5 +1,6 @@
 import type { FloatingState } from "../shared/floating.js";
 import type { PermissionKind } from "../shared/permissions.js";
+import { getPermissionStatus } from "./services/PermissionStatus.js";
 import { permissionSettingsUrl } from "./services/PermissionSettings.js";
 import { BrowserView, Utils } from "electrobun/main";
 import { Effect } from "effect";
@@ -46,7 +47,84 @@ export function setFloatingPublisher(publish: (state: FloatingState) => void) {
 }
 
 export const desktopControls = new DesktopControlsService();
-const nativeCapture = new NativeSystemAudioCapture();
+const nativeCaptures = {
+  system: new NativeSystemAudioCapture(),
+  mic: new NativeSystemAudioCapture(),
+};
+type StartRequest = CrossRecorderRPC["bun"]["requests"]["startRecordingSession"]["params"];
+const opening = new Map<string, AbortController>();
+
+async function stopNativeTracks(sessionId?: string, flush = false) {
+  await Promise.all(Object.values(nativeCaptures).map((capture) => capture.stopIfActive(sessionId, flush)));
+}
+
+export function disposeNativeTracks() {
+  for (const controller of opening.values()) controller.abort();
+  void stopNativeTracks().catch((error) => console.error("[RPC] Native shutdown failed:", error));
+}
+
+function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => boolean) {
+  const { sessionId } = params;
+  const capture = nativeCaptures[track];
+  const stopProducer = () => {
+    void capture.stopIfActive(sessionId).catch((error) => {
+      console.error("[RPC] Failed to stop native capture:", error);
+    });
+  };
+  return capture.start(
+    sessionId,
+    params.config.sampleRate,
+    (buffer) => {
+      if (!ready()) return;
+      const written = FileService.writeChunkSync(sessionId, track, buffer);
+      notifyTrackLimit(sessionId, track, written);
+      if (written.limitReached) stopProducer();
+    },
+    (level) => {
+      if (!ready()) return;
+      if (track === "mic") rpc.send.nativeMicLevel({ sessionId, level });
+      else rpc.send.nativeSystemAudioLevel({ sessionId, level });
+    },
+    (reason) => {
+      // A failed writer must release its input even while another track is live.
+      stopProducer();
+      if (track === "mic") rpc.send.nativeMicError({ sessionId, reason });
+      else rpc.send.nativeSystemAudioError({ sessionId, reason });
+    },
+    track === "system" ? (status) => {
+      if (ready()) rpc.send.nativeSystemAudioReceiveState({ sessionId, status });
+    } : undefined,
+    track === "mic" ? params.nativeMic : undefined,
+  );
+}
+
+function startNativeTracks(params: StartRequest, signal: AbortSignal) {
+  const { sessionId } = params;
+  return Effect.tryPromise({
+    try: async () => {
+      signal.throwIfAborted();
+      // Discard early frames rather than letting a permission prompt
+      // put one WAV track ahead of the other. A lone mic can write
+      // immediately, including its first buffer during the handshake.
+      let waiting = Boolean(params.nativeMic && params.nativeSystemAudio);
+      const ready = () => !waiting && !signal.aborted;
+      await Promise.all([
+        params.nativeMic && startNativeTrack(params, "mic", ready),
+        params.nativeSystemAudio && startNativeTrack(params, "system", ready),
+      ]);
+      signal.throwIfAborted();
+      if (waiting) {
+        for (const capture of Object.values(nativeCaptures)) capture.resetReceipt(sessionId);
+        waiting = false;
+      }
+    },
+    catch: (err) => err as Error,
+  }).pipe(
+    Effect.tapError(() => Effect.promise(() => stopNativeTracks(sessionId)).pipe(
+      Effect.ensuring(FileService.cancelSession(sessionId).pipe(Effect.catchAll(() => Effect.void))),
+    )),
+  );
+}
 
 function notifyTrackLimit(
   sessionId: string,
@@ -70,6 +148,7 @@ function notifyTrackLimit(
 export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {
+      getPermissionStatus: () => getPermissionStatus(),
       openPermissionSettings: async ({ kind }: { kind: PermissionKind }) => {
         const url = permissionSettingsUrl(process.platform, kind);
         return { success: url !== null && Utils.openExternal(url) };
@@ -132,6 +211,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         return {
           platform: process.platform,
           nativeSystemAudioAvailable: NativeSystemAudioCapture.isAvailable(),
+          nativeMicAvailable: process.platform === "darwin" && NativeSystemAudioCapture.isAvailable(),
         };
       },
 
@@ -145,61 +225,27 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         return NativeSystemAudioCapture.checkPermission();
       },
 
-      startRecordingSession: async (params: {
-        sessionId: string;
-        config: RecordingConfig;
-        tracks: Array<{ trackKind: TrackKind; channels: number }>;
-        nativeSystemAudio?: boolean;
-      }) => {
-        if (pending && !pending.binding && !pending.sessionId && params.tracks.length === 1 &&
-            params.tracks[0]?.trackKind === "mic" && !params.nativeSystemAudio) {
-          pending.sessionId = params.sessionId;
+      startRecordingSession: async (params: StartRequest) => {
+        const { sessionId, tracks, config } = params;
+        if (params.nativeMic && (!config.micEnabled ||
+            !tracks.some((track) => track.trackKind === "mic" && track.channels === 1))) {
+          throw new Error("Native microphone capture requires a mono microphone track.");
         }
-        const result = await Effect.runPromise(
-          FileService.startSession(params.sessionId, params.config, params.tracks),
-        );
-
-        // ネイティブシステム音声キャプチャを開始（macOS/Linux で利用可能）
-        // 失敗時はファイルセッションをクリーンアップしてからエラーを伝播する
-        if (params.nativeSystemAudio) {
-          await Effect.runPromise(
-            Effect.tryPromise({
-              try: () =>
-                nativeCapture.start(
-                  params.sessionId,
-                  params.config.sampleRate,
-                  (buffer) => {
-                    const written = FileService.writeChunkSync(
-                      params.sessionId,
-                      "system",
-                      buffer,
-                    );
-                    notifyTrackLimit(params.sessionId, "system", written);
-                    if (written.limitReached) {
-                      // Stop at the writer boundary even if UI delivery fails.
-                      // The session guard prevents a stale callback from stopping
-                      // another recording's native producer.
-                      void nativeCapture.stopIfActive(params.sessionId).catch((error) => {
-                        console.error("[RPC] Failed to stop capped native capture:", error);
-                      });
-                    }
-                  },
-                  (level) => rpc.send.nativeSystemAudioLevel({ sessionId: params.sessionId, level }),
-                  (reason) => rpc.send.nativeSystemAudioError({ sessionId: params.sessionId, reason }),
-                  (status) => rpc.send.nativeSystemAudioReceiveState({ sessionId: params.sessionId, status }),
-                ),
-              catch: (err) => err as Error,
-            }).pipe(
-              Effect.tapError(() =>
-                FileService.cancelSession(params.sessionId).pipe(
-                  Effect.catchAll(() => Effect.void),
-                ),
-              ),
-            ),
-          );
+        if (pending && !pending.binding && !pending.sessionId && tracks.length === 1 &&
+            tracks[0]?.trackKind === "mic" && !params.nativeSystemAudio) {
+          pending.sessionId = sessionId;
         }
 
-        return result;
+        // Cancellation can arrive between file creation and the helper handshake.
+        // Keep both producers scoped to this session throughout startup.
+        const controller = new AbortController();
+        opening.set(sessionId, controller);
+        return Effect.runPromise(FileService.startSession(sessionId, config, tracks).pipe(
+          Effect.tap(() => params.nativeMic || params.nativeSystemAudio
+            ? startNativeTracks(params, controller.signal)
+            : Effect.void),
+          Effect.ensuring(Effect.sync(() => opening.delete(sessionId))),
+        ));
       },
 
       saveRecordingChunk: async (params: {
@@ -228,7 +274,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           pending = undefined;
         }
         // Stop native capture first to flush remaining PCM data
-        await nativeCapture.stopIfActive(params.sessionId);
+        await stopNativeTracks(params.sessionId, true);
 
         const metadata = await Effect.runPromise(
           FileService.finalizeRecording(
@@ -244,7 +290,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       cancelRecording: async (params: { sessionId: string }) => {
-        await nativeCapture.stopIfActive(params.sessionId);
+        opening.get(params.sessionId)?.abort();
+        await stopNativeTracks(params.sessionId);
         return Effect.runPromise(FileService.cancelSession(params.sessionId));
       },
 

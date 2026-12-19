@@ -22,7 +22,8 @@ export function useAudioDevices() {
     };
     enumerate();
     const unsubscribe = useRecordingStore.subscribe((next, prev) => {
-      if (next.micAnalyser && !prev.micAnalyser) enumerate();
+      if (next.sessionState.type === "recording" && prev.sessionState.type !== "recording" &&
+          next.sessionState.activeTracks.includes("mic")) enumerate();
     });
     navigator.mediaDevices?.addEventListener("devicechange", enumerate);
 

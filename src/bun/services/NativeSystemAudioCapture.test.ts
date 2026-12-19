@@ -566,3 +566,87 @@ describe("NativeSystemAudioCapture terminal notification", () => {
     }
   });
 });
+
+describe("macOS native microphone", () => {
+  function installHelper(body: string) {
+    pinPlatform("darwin");
+    writeStub("#!/usr/bin/env bash\n" + body);
+    const dir = path.join(tempDir, "build", "native");
+    fs.renameSync(path.join(dir, LINUX_BINARY_NAME), path.join(dir, "capture-system-audio"));
+  }
+
+  it.each([null, "録音用 USB Mic (12)"])("requests mono PCM from the selected microphone (%s)", async (label) => {
+    installHelper([
+      "printf '%s\\n' \"$@\" > args",
+      'printf \'diagnostic\\n{"status":"started","source":"mic"}\\n\' >&2',
+      "printf '\\x01\\x02'",
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const chunks: Buffer[] = [];
+    await capture.start("mic", 48000, (data) => chunks.push(data), undefined, undefined, undefined, { label });
+    await vi.waitFor(() => expect(Buffer.concat(chunks)).toEqual(Buffer.from([1, 2])));
+    expect(fs.readFileSync("args", "utf8").trim().split("\n")).toEqual([
+      "--sample-rate", "48000", "--channels", "1", "--mic",
+      ...(label ? ["--device-label", label] : []),
+    ]);
+    await capture.stop();
+  });
+
+  it.each([true, false])("reads the final microphone frames only on save (flush=%s)", async (flush) => {
+    installHelper([
+      'trap \'printf "tail"; exit 0\' TERM',
+      'echo \'{"status":"started","source":"mic"}\' >&2',
+      "while :; do sleep 0.01; done",
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const chunks: Buffer[] = [];
+    const failure = vi.fn();
+    await capture.start("mic", 48000, (data) => chunks.push(data), undefined, failure, undefined, { label: null });
+    await capture.stopIfActive("mic", flush);
+    expect(Buffer.concat(chunks).toString()).toBe(flush ? "tail" : "");
+    expect(failure).not.toHaveBeenCalled();
+    expect(capture.isActive()).toBe(false);
+  });
+
+  it("forcibly stops a stalled microphone helper that ignores SIGTERM on startup timeout", async () => {
+    installHelper([
+      "trap '' TERM",
+      "echo $$ > mic-pid",
+      "exec sleep 30",
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const start = capture.start("held", 48000, vi.fn(), undefined, undefined, undefined, { label: null });
+      const rejected = expect(start).rejects.toThrow(/Timeout/);
+      await vi.waitFor(() => expect(fs.existsSync("mic-pid")).toBe(true));
+      const pid = Number(fs.readFileSync("mic-pid", "utf8"));
+      const expire = timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+      if (typeof expire !== "function") throw new Error("Missing startup timeout");
+      expire();
+      await rejected;
+      expect(capture.isActive()).toBe(false);
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })));
+    } finally {
+      timers.mockRestore();
+      await capture.stop();
+    }
+  });
+
+  it("rejects an older system-only helper before consuming any microphone data", async () => {
+    installHelper('echo \'{"status":"started"}\' >&2\nprintf "abcd"');
+    const capture = new NativeSystemAudioCapture();
+    const write = vi.fn();
+    await expect(capture.start("mic", 48000, write, undefined, undefined, undefined, { label: null }))
+      .rejects.toThrow("does not support microphone");
+    expect(write).not.toHaveBeenCalled();
+    expect(capture.isActive()).toBe(false);
+  });
+
+  it("never substitutes the default device for an empty explicit selection", async () => {
+    installHelper("exit 1");
+    const capture = new NativeSystemAudioCapture();
+    await expect(capture.start("mic", 48000, vi.fn(), undefined, undefined, undefined, { label: "" }))
+      .rejects.toThrow("Select the microphone");
+  });
+});

@@ -13,6 +13,7 @@ export function useRpc() {
         await rpc.send.quitApp({});
         return { success: true };
       },
+      getPermissionStatus: () => rpc.request.getPermissionStatus({}),
       openPermissionSettings: (kind: PermissionKind) => rpc.request.openPermissionSettings({ kind }),
       beginDictation: (params: Record<string, never>) => rpc.request.beginDictation(params),
       finishDictation: (params: Parameters<typeof rpc.request.finishDictation>[0]) => rpc.request.finishDictation(params),

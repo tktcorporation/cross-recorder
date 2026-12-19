@@ -8,6 +8,85 @@
 // macOS 10.15+ 必須（Speech.framework の要件）
 
 import Foundation
+
+// A file request can produce one result per utterance, with only the last
+// callback marked final. Serialize updates on the recognizer's callback queue.
+final class FileTranscript {
+    struct Result {
+        let text: String
+        let first: Double?
+        let end: Double?
+    }
+
+    private let separator: String
+    private var utterances: [Result] = []
+    private var fileTimes = true
+    private(set) var finished = false
+
+    init(language: String) {
+        let code = language.lowercased().prefix(2)
+        separator = code == "ja" || code == "zh" ? "" : " "
+    }
+
+    // Some recognizers restart timestamps at each utterance, or supply (0, 0).
+    // With partial reporting disabled, retain distinct utterances, but replace
+    // repeated or extended hypotheses. Never report local times as file times.
+    private func appendUntimed(_ result: Result) {
+        fileTimes = false
+        func key(_ text: String) -> String {
+            // Preserve word boundaries so "Nobody" never supersedes "No.".
+            let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+            return (words.isEmpty ? text : words.joined(separator: separator)) + separator
+        }
+
+        let next = key(result.text)
+        let previous = utterances.map { $0.text }.joined(separator: separator)
+        if utterances.count > 1 && next.hasPrefix(key(previous)) {
+            utterances.removeAll()
+        } else if let last = utterances.last, next.hasPrefix(key(last.text)) {
+            utterances.removeLast()
+        }
+        utterances.append(result)
+    }
+
+    private func useFileTimes(_ start: Double, _ stop: Double) -> Bool {
+        guard let last = utterances.last else { return true }
+        guard fileTimes, let previous = last.first, let end = last.end else { return false }
+        if start >= end { return true }
+        // Utterance-relative times can include a little leading silence.
+        // Trust an overlapping start in the first second only when it spans
+        // earlier utterances whose timestamps had advanced through the file.
+        if start < 1 { return utterances.count > 1 && previous >= 1 && stop >= end }
+        return stop >= end
+    }
+
+    func receive(_ value: String, _ first: Double?, _ end: Double?, final: Bool) -> Result? {
+        guard !finished else { return nil }
+        finished = final
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty {
+            let result = Result(text: text, first: first, end: end)
+            if let start = first, let stop = end, start >= 0, stop.isFinite, stop > start,
+               useFileTimes(start, stop) {
+                // A revised or cumulative hypothesis replaces overlapping spans.
+                // Identical words at disjoint times are actual repetitions.
+                while let last = utterances.last?.end, last > start {
+                    utterances.removeLast()
+                }
+                utterances.append(result)
+            } else {
+                appendUntimed(result)
+            }
+        }
+        guard final else { return nil }
+        // A final callback after trailing silence can itself be empty.
+        return Result(text: utterances.map { $0.text }.joined(separator: separator),
+                      first: fileTimes ? utterances.first?.first : nil,
+                      end: fileTimes ? utterances.last?.end : nil)
+    }
+}
+
+#if !SPEECH_TEST
 import Speech
 import AVFoundation
 import ApplicationServices
@@ -134,6 +213,7 @@ func transcribeFile(filePath: String, language: String) {
     }
 
     let request = SFSpeechURLRecognitionRequest(url: fileURL)
+    request.shouldReportPartialResults = false
 
     // macOS 13+ ではオンデバイス認識を強制し、プライバシーを保護
     if #available(macOS 13, *) {
@@ -150,21 +230,37 @@ func transcribeFile(filePath: String, language: String) {
     callbacks.name = "dev.crossrecorder.app.speech"
     callbacks.maxConcurrentOperationCount = 1
     recognizer.queue = callbacks
+    let transcript = FileTranscript(language: language)
+    var remainingCallbacks = 512 // An app-generated file is at most 45 seconds.
     let task = recognizer.recognitionTask(with: request) { result, error in
+        guard !transcript.finished else { return }
         if let error = error {
             writeStatus(["error": "Transcription failed: \(error.localizedDescription)"])
             exit(1)
         }
 
         guard let result = result else { return }
-
-        if result.isFinal {
-            // 最終結果を stdout に出力
-            let text = result.bestTranscription.formattedString
-            FileHandle.standardOutput.write(Data(text.utf8))
-            writeStatus(["status": "completed"])
-            resultSemaphore.signal()
+        guard remainingCallbacks > 0 else {
+            writeStatus(["error": "Too many speech recognition callbacks"])
+            exit(1)
         }
+        remainingCallbacks -= 1
+
+        let best = result.bestTranscription
+        let segments = best.segments
+        let start = segments.first?.timestamp
+        let end = segments.last.map { $0.timestamp + $0.duration }
+        guard let complete = transcript.receive(best.formattedString, start, end, final: result.isFinal)
+        else { return }
+        FileHandle.standardOutput.write(Data(complete.text.utf8))
+        var completion: [String: Any] = ["status": "completed"]
+        // Permit a local retry only with on-device recognition. Keep words off stderr.
+        if #available(macOS 13, *), let first = complete.first, let last = complete.end {
+            completion["firstWord"] = first
+            completion["lastWordEnd"] = last
+        }
+        writeStatus(completion)
+        resultSemaphore.signal()
     }
 
     // 完了を待つ（最大5分）
@@ -245,3 +341,4 @@ if #available(macOS 10.15, *) {
     writeStatus(["error": "macOS 10.15 or later is required for speech recognition"])
     exit(1)
 }
+#endif

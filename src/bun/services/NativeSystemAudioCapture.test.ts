@@ -575,6 +575,63 @@ describe("macOS native microphone", () => {
     fs.renameSync(path.join(dir, LINUX_BINARY_NAME), path.join(dir, "capture-system-audio"));
   }
 
+  it("lets the helper load but blocks a first-use permission prompt until focus is bound", async () => {
+    installHelper([
+      '[[ "$*" == *"--wait-before-prompt"* ]] || exit 1',
+      "touch loaded",
+      "read -r -n 1 permission || exit 1",
+      "touch prompted",
+      'echo \'{"status":"started","source":"mic"}\' >&2',
+      "printf '\\x01\\x02'",
+    ].join("\n"));
+    let bind!: () => void;
+    const ready = new Promise<void>((resolve) => { bind = resolve; });
+    const capture = new NativeSystemAudioCapture();
+    const write = vi.fn();
+    const started = capture.start("mic", 48000, write, undefined, undefined, undefined, { label: null }, ready);
+    try {
+      await vi.waitFor(() => expect(fs.existsSync("loaded")).toBe(true));
+      expect(fs.existsSync("prompted")).toBe(false);
+      expect(write).not.toHaveBeenCalled();
+      bind();
+      await started;
+      expect(fs.existsSync("prompted")).toBe(true);
+      await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    } finally {
+      await capture.stop();
+    }
+  });
+
+  it("lists macOS microphones without opening an audio stream", async () => {
+    installHelper([
+      '[[ "$*" == "--mic --check --list-mics" ]] || exit 1',
+      'echo \'[{"deviceId":"avf:1111","label":"USB","isDefault":true},{"deviceId":"avf:2222","label":"USB","isDefault":false}]\'',
+    ].join("\n"));
+    expect(await NativeSystemAudioCapture.listMicrophones()).toEqual([
+      { deviceId: "avf:1111", kind: "audioinput", label: "USB", isDefault: true },
+      { deviceId: "avf:2222", kind: "audioinput", label: "USB", isDefault: false },
+    ]);
+  });
+
+  it.each([true, false])("requires the microphone helper to confirm its exact ID (match: %s)", async (match) => {
+    installHelper([
+      '[[ "$*" == *"--device-id avf:2222" ]] || exit 1',
+      `echo '{"status":"started","source":"mic","deviceId":"${match ? "avf:2222" : "avf:1111"}"}' >&2`,
+      "printf '\\x01\\x02'",
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const write = vi.fn();
+    const startup = capture.start("mic", 48000, write, undefined, undefined, undefined, { label: null, deviceId: "avf:2222" });
+    if (match) {
+      await startup;
+      await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    } else {
+      await expect(startup).rejects.toThrow("selected microphone");
+      expect(write).not.toHaveBeenCalled();
+    }
+    await capture.stop();
+  });
+
   it.each([null, "録音用 USB Mic (12)"])("requests mono PCM from the selected microphone (%s)", async (label) => {
     installHelper([
       "printf '%s\\n' \"$@\" > args",
@@ -589,6 +646,18 @@ describe("macOS native microphone", () => {
       "--sample-rate", "48000", "--channels", "1", "--mic",
       ...(label ? ["--device-label", label] : []),
     ]);
+    await capture.stop();
+  });
+
+  it("reports a mic attack from just 40 ms of PCM", async () => {
+    installHelper([
+      'echo \'{"status":"started","source":"mic"}\' >&2',
+      `printf '${"\\x00\\x20".repeat(1920)}'`,
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const level = vi.fn();
+    await capture.start("mic", 48000, vi.fn(), level, undefined, undefined, { label: null });
+    await vi.waitFor(() => expect(level).toHaveBeenCalledWith(0.5));
     await capture.stop();
   });
 

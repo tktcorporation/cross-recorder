@@ -80,7 +80,6 @@ export function RecordingView({
     desktop,
     startRecording,
     stopRecording,
-    saveLocally,
     onOpenMinutes,
   });
 
@@ -101,7 +100,7 @@ export function RecordingView({
   const nativeSystemLevel = useRecordingStore((s) => s.nativeSystemLevel);
 
   const showMeters = visible && !desktop.compact;
-  const nativeMicLevel = useRecordingStore((s) => s.nativeMicLevel);
+  const nativeMicLevel = useRecordingStore((s) => showMeters ? s.nativeMicLevel : 0);
   const webMicLevel = useAudioLevel(showMeters ? micAnalyser : null);
   const micLevel = micAnalyser ? webMicLevel : nativeMicLevel;
   const webSystemLevel = useAudioLevel(showMeters ? systemAnalyser : null);

@@ -87,8 +87,11 @@ export const useDictationStore = create<DictationState>((set, get) => {
     },
     begin(request) {
       if (!get().enabled || job) return;
-      // Capture the target before any audio permission prompts can take focus.
-      const target = request.beginDictation({}).then(({ token }) => token, (cause) => {
+      // The native helper can defer a permission prompt without delaying
+      // an authorized microphone. Unknown platforms take the serial path.
+      const { platform, nativeMicAvailable } = useRecordingStore.getState();
+      const nativeMic = platform === "darwin" && nativeMicAvailable;
+      const target = request.beginDictation({ nativeMic }).then(({ token }) => token, (cause) => {
         console.error("Could not start dictation", cause);
         return null;
       });

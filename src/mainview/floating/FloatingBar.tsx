@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { FloatingAction, FloatingState } from "@shared/floating.js";
 import { formatClock } from "../lib/format.js";
 import "./FloatingBar.css";
 
 const symbols = {
-  local: <path d="M12 3v11m-4.5-4.5L12 14l4.5-4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />,
   dictation: <><rect x="8.5" y="2" width="7" height="13" rx="3.5" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4" /></>,
   meeting: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 19.5v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 5a3.3 3.3 0 0 1 0 6.4m2 2.4a5 5 0 0 1 3.5 4.7v1" /></>,
   mark: <path d="M6 20V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v15l-6-4-6 4ZM9.5 9H14.5M12 6.5v5" />,
@@ -42,22 +41,31 @@ const issueLabels = {
   "system-gap": "No system signal",
 } satisfies Record<NonNullable<FloatingState["audioIssue"]>, string>;
 
-const sampleCount = 15;
-const silence = Array<number>(sampleCount).fill(0);
+function Meter({ state }: { state: FloatingState }) {
+  const path = useRef<SVGPathElement>(null);
+  const history = useRef(Array<number>(8).fill(0));
 
-function Meter({ level, elapsedMs }: Pick<FloatingState, "level" | "elapsedMs">) {
-  const [samples, setSamples] = useState(silence);
-  useEffect(() => {
-    const value = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
-    setSamples((previous) => [...previous.slice(1), value]);
-  }, [level, elapsedMs]);
+  // Each snapshot is a sample, even if the level is steady or the clock is throttled.
+  // Update a single path before paint, without scheduling a second React render.
+  useLayoutEffect(() => {
+    if (!path.current) return;
+    const { level } = state;
+    const samples = history.current;
+    samples.pop();
+    samples.unshift(Number.isFinite(level) ? Math.sqrt(Math.min(1, Math.max(0, level))) : 0);
+    let d = "";
+    for (let index = 0; index < 15; index++) {
+      // Show attacks at the center and taper recent levels toward both edges.
+      const age = Math.abs(index - 7);
+      const amplitude = (samples[age] ?? 0) * (11 - age);
+      d += `M${index * 4 + 2} ${13 - amplitude}v${amplitude * 2 + 0.1}`;
+    }
+    path.current.setAttribute("d", d);
+  }, [state]);
 
   return (
     <svg className="fb-wave" viewBox="0 0 60 26" aria-hidden="true">
-      {samples.map((sample, index) => {
-        const amplitude = Math.sqrt(sample) * 11;
-        return <path key={index} d={`M${index * 4 + 2} ${13 - amplitude}v${amplitude * 2 + 0.1}`} />;
-      })}
+      <path ref={path} />
     </svg>
   );
 }
@@ -68,7 +76,7 @@ type Props = {
 };
 
 export function FloatingBar({ state, onAction }: Props) {
-  const { phase, mode, elapsedMs, level, noteCount } = state;
+  const { phase, mode, elapsedMs, noteCount } = state;
   const idle = phase === "idle";
   const live = phase === "recording";
   const meeting = mode === "meeting";
@@ -144,7 +152,7 @@ export function FloatingBar({ state, onAction }: Props) {
           {!showMode && !issue && <span role="status" className={idle || live ? "fb-sr" : undefined}>{labels[phase]}</span>}
           {(idle || live) && (
             <>
-              {!issue && <Meter key={phase} level={live ? level : 0} elapsedMs={elapsedMs} />}
+              {!issue && <Meter key={phase} state={state} />}
               <span className="fb-time">
                 {showMode && (
                   <span role="status" className="fb-mode">
@@ -158,8 +166,6 @@ export function FloatingBar({ state, onAction }: Props) {
             </>
           )}
         </div>
-        {live && mode === "dictation" && !partialDictation && button("save-local", "Save audio only", icon("local"),
-          "Save audio only · No transcription or insertion")}
         {live && meeting ? (
           button("mark", "Mark timestamp", <>
             {icon("mark")}

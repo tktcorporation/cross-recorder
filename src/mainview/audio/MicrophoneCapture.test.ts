@@ -10,6 +10,23 @@ describe("MicrophoneCapture", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([true, false])("only prompts on demand and releases the probe after enumeration (success=%s)", async (success) => {
+    const track = createMockTrack();
+    const getUserMedia = vi.fn().mockResolvedValue(createMockStream([track]));
+    const enumerateDevices = vi.fn().mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+      expect(track.stop).not.toHaveBeenCalled();
+      if (!success) throw new Error("Enumeration failed");
+      return [{ deviceId: "usb", label: "Headset", kind: "audioinput" }];
+    });
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia, enumerateDevices } });
+    await MicrophoneCapture.enumerateDevices();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    const result = MicrophoneCapture.enumerateDevices(true);
+    if (success) expect(await result).toEqual([{ deviceId: "usb", label: "Headset", kind: "audioinput", isDefault: false }]);
+    else await expect(result).rejects.toThrow("Enumeration failed");
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
+
   it("requests audio with the given deviceId as an exact constraint", async () => {
     const track = createMockTrack();
     const mockStream = createMockStream([track]);

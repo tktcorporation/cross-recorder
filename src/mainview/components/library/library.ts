@@ -1,6 +1,6 @@
 import { formatMeetingMinutes } from "@shared/meetingMinutes.js";
 import { transcriptTexts } from "@shared/transcripts.js";
-import type { RecordingMetadata } from "@shared/types.js";
+import type { LibraryRecording } from "../../stores/recordingStore.js";
 
 const dayFormat = new Intl.DateTimeFormat("en", {
   month: "short",
@@ -23,7 +23,7 @@ function firstLine(text: string) {
   }
 }
 
-export function libraryEntry(recording: RecordingMetadata, sessionText?: string) {
+export function libraryEntry(recording: LibraryRecording, sessionText?: string) {
   const date = new Date(recording.createdAt);
   const valid = Number.isFinite(date.getTime());
   const day = valid ? dayFormat.format(date) : "Unknown date";
@@ -44,7 +44,8 @@ export function libraryEntry(recording: RecordingMetadata, sessionText?: string)
   const transcripts = [mic, system].filter((text): text is string => Boolean(text?.trim()));
   if (!transcripts.length && legacy?.trim()) transcripts.push(legacy);
   const content = [...notes, ...transcripts];
-  const line = formatted?.trim().split(/\r?\n/, 1)[0]?.trim() || content.map(firstLine).find(Boolean);
+  const retry = formatted && recording.micRetranscribed && mic?.trim() ? mic : undefined;
+  const line = (retry ?? formatted)?.trim().split(/\r?\n/, 1)[0]?.trim() || content.map(firstLine).find(Boolean);
   const title = line
     ? line.length > 100
       ? line.slice(0, 100).replace(/[\uD800-\uDBFF]$/, "") + "…"
@@ -52,8 +53,9 @@ export function libraryEntry(recording: RecordingMetadata, sessionText?: string)
     : [meeting ? "Meeting" : "Recording", valid && day].filter(Boolean).join(" · ");
 
   const single = transcripts[0];
-  const copy = formatted
-    ? () => formatted
+  const primary = retry ?? formatted;
+  const copy = primary
+    ? () => primary
     : meeting
     ? () => formatMeetingMinutes(recording)
     : transcripts.length === 2
@@ -66,6 +68,7 @@ export function libraryEntry(recording: RecordingMetadata, sessionText?: string)
     recording,
     kind,
     formatted,
+    retry,
     transcripts,
     title,
     time,

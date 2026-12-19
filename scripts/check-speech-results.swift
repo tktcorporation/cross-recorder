@@ -1,0 +1,94 @@
+// Run on macOS or Linux with Swift installed:
+// cat src/native/macos/transcribe-audio.swift scripts/check-speech-results.swift | swift -D SPEECH_TEST -
+// These are synthetic file callbacks. No speech engine or authorization is needed.
+let paused = FileTranscript(language: "ja-JP")
+precondition(paused.receive("東京駅。", 0, 1, final: false) == nil)
+precondition(paused.receive("図書館。", 3, 4, final: false) == nil)
+let complete = paused.receive("青い空。", 6, 7, final: true)
+precondition(complete?.text == "東京駅。図書館。青い空。")
+precondition(complete?.first == 0 && complete?.end == 7)
+precondition(paused.receive("青い空。", 6, 7, final: true) == nil)
+
+let repeated = FileTranscript(language: "en-US")
+_ = repeated.receive("Yes.", 0, 1, final: false)
+_ = repeated.receive("Yes.", 3, 4, final: false)
+precondition(repeated.receive("Yes.", 3, 4, final: true)?.text == "Yes. Yes.")
+
+let corrected = FileTranscript(language: "en")
+_ = corrected.receive("First.", 0, 1, final: false)
+_ = corrected.receive("To", 3, 3.7, final: false)
+precondition(corrected.receive("Two.", 3.1, 4, final: true)?.text == "First. Two.")
+
+let cumulative = FileTranscript(language: "ja")
+_ = cumulative.receive("最初", 0, 1, final: false)
+_ = cumulative.receive("最後", 3, 4, final: false)
+precondition(cumulative.receive("最初と最後。", 0, 4.1, final: true)?.text == "最初と最後。")
+
+let invalid = FileTranscript(language: "en")
+_ = invalid.receive("Test", 0, 0, final: false)
+_ = invalid.receive("Test test", nil, nil, final: false)
+let untimed = invalid.receive("Test test.", 0, 0, final: true)
+precondition(untimed?.text == "Test test." && untimed?.first == nil && untimed?.end == nil)
+
+let trailing = FileTranscript(language: "ja-JP")
+_ = trailing.receive("結論。", 2, 3, final: false)
+_ = trailing.receive("", nil, nil, final: false)
+precondition(trailing.receive(" ", nil, nil, final: true)?.text == "結論。")
+precondition(FileTranscript(language: "ja").receive("", nil, nil, final: true)?.text == "")
+
+for duration in [0.0, 1.0] {
+    let relative = FileTranscript(language: "ja-JP")
+    _ = relative.receive("東京駅。", 0, duration, final: false)
+    _ = relative.receive("図書館。", 0, duration, final: false)
+    let merged = relative.receive("青い空。", 0, duration, final: true)
+    precondition(merged?.text == "東京駅。図書館。青い空。")
+    precondition(merged?.first == nil && merged?.end == nil)
+
+    let duplicates = FileTranscript(language: "en")
+    _ = duplicates.receive("One.", 0, duration, final: false)
+    _ = duplicates.receive("Two", 0, duration, final: false)
+    precondition(duplicates.receive("Two.", 0, duration, final: true)?.text == "One. Two.")
+
+    let resetCumulative = FileTranscript(language: "en")
+    _ = resetCumulative.receive("One", 0, duration, final: false)
+    _ = resetCumulative.receive("Two", 0, duration, final: false)
+    precondition(resetCumulative.receive("One, two, three.", 0, duration, final: true)?.text == "One, two, three.")
+}
+
+let reset = FileTranscript(language: "ja")
+_ = reset.receive("赤", 0, 1, final: false)
+_ = reset.receive("青", 0, 1, final: false)
+_ = reset.receive("緑", 0, 1, final: false)
+precondition(reset.receive("赤と緑", 0, 1, final: true)?.text == "赤青緑赤と緑")
+
+let shifted = FileTranscript(language: "ja")
+_ = shifted.receive("一。", 0, 2, final: false)
+_ = shifted.receive("二。", 0, 2, final: false)
+_ = shifted.receive("三。", 0.1, 2.1, final: false)
+precondition(shifted.receive("四。", 0, 0, final: true)?.text == "一。二。三。四。")
+
+let distinct = FileTranscript(language: "en")
+_ = distinct.receive("I", 0, 0, final: false)
+_ = distinct.receive("need this", 0, 0, final: false)
+precondition(distinct.receive("it will need this", 0, 0, final: true)?.text == "I need this it will need this")
+
+let overlapping = FileTranscript(language: "en")
+_ = overlapping.receive("A", 0.1, 1, final: false)
+_ = overlapping.receive("B", 2.2, 3, final: false)
+precondition(overlapping.receive("B revised", 2.1, 3.2, final: true)?.text == "A B revised")
+
+let nearZero = FileTranscript(language: "ja")
+_ = nearZero.receive("東京駅。", 0.2, 2, final: false)
+let restored = nearZero.receive("図書館。", 0.1, 1, final: true)
+precondition(restored?.text == "東京駅。図書館。")
+precondition(restored?.first == nil && restored?.end == nil)
+
+let wordBoundary = FileTranscript(language: "en")
+_ = wordBoundary.receive("No.", nil, nil, final: false)
+precondition(wordBoundary.receive("Nobody came.", nil, nil, final: true)?.text == "No. Nobody came.")
+
+let phraseBoundary = FileTranscript(language: "en")
+_ = phraseBoundary.receive("I", 0, 0, final: false)
+_ = phraseBoundary.receive("go", 0, 0, final: false)
+precondition(phraseBoundary.receive("I got here.", 0, 0, final: true)?.text == "I go I got here.")
+print("Speech file callback checks passed")

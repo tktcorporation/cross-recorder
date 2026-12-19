@@ -6,6 +6,7 @@ import { Button } from "../ui/button.js";
 
 const reasons: Record<string, string> = {
   "focus-changed": "The field or cursor changed.",
+  expired: "The original field expired after five minutes. Copy the text to paste it yourself.",
   permission: "Allow Accessibility access to insert text automatically.",
   unsupported: "This field or selection doesn’t support insertion.",
   failed: "Text may already be there. Check before pasting.",

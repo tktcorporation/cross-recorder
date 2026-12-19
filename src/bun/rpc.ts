@@ -24,7 +24,7 @@ import { dictation } from "./services/DictationService.js";
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 let shortcutAt = -Infinity;
-let pending: { token: string; binding: boolean; sessionId?: string; saved?: boolean } | undefined;
+let pending: { token: string; binding?: Promise<void>; sessionId?: string; saved?: boolean } | undefined;
 
 export function canPromoteMeeting(): boolean {
   return Boolean(pending?.sessionId && !pending.saved);
@@ -67,7 +67,7 @@ export function disposeNativeTracks() {
   void stopNativeTracks().catch((error) => console.error("[RPC] Native shutdown failed:", error));
 }
 
-function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => boolean) {
+function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => boolean, beforePrompt?: Promise<void>) {
   const { sessionId } = params;
   const capture = nativeCaptures[track];
   const stopProducer = () => {
@@ -108,6 +108,7 @@ function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => b
       }
     },
     track === "mic" ? params.nativeMic : undefined,
+    beforePrompt,
   );
 }
 
@@ -121,8 +122,12 @@ function startNativeTracks(params: StartRequest, signal: AbortSignal) {
       // immediately, including its first buffer during the handshake.
       let waiting = Boolean(params.nativeMic && params.nativeSystemAudio);
       const ready = () => !waiting && !signal.aborted;
+      // Keep the first PCM even when it arrives before focus is bound.
+      // Do not acknowledge startup to the UI until both are ready.
+      const binding = pending?.sessionId === sessionId ? pending.binding : undefined;
       await Promise.all([
-        params.nativeMic && startNativeTrack(params, "mic", ready),
+        binding,
+        params.nativeMic && startNativeTrack(params, "mic", ready, binding),
         params.nativeSystemAudio && startNativeTrack(params, "system", ready),
       ]);
       signal.throwIfAborted();
@@ -177,17 +182,20 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         }));
         return { success: write._tag === "Success" && write.value };
       },
-      beginDictation: async () => {
+      beginDictation: async ({ nativeMic }: { nativeMic?: boolean }) => {
         if (!desktopControls.getState().shortcutEnabled || performance.now() - shortcutAt > 2500) {
           throw new Error("Start dictation with the global recording shortcut.");
         }
         const pressedAt = shortcutAt;
         shortcutAt = -Infinity;
         const { token, ready } = dictation.begin(pressedAt);
-        pending = { token, binding: true };
+        pending = { token, binding: ready };
+        // Only the native mic can defer its permission prompt independently
+        // of hardware startup. WebView prompts must still wait here.
+        if (nativeMic && process.platform === "darwin") return { token };
         await ready;
         if (pending?.token !== token) throw new Error("Dictation was cancelled.");
-        pending.binding = false;
+        pending.binding = undefined;
         return { token };
       },
       finishDictation: async ({
@@ -228,6 +236,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         };
       },
 
+      listMicrophones: () => NativeSystemAudioCapture.listMicrophones(),
+
       checkSystemAudioPermission: async () => {
         if (!NativeSystemAudioCapture.isAvailable()) {
           return {
@@ -244,7 +254,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
             !tracks.some((track) => track.trackKind === "mic" && track.channels === 1))) {
           throw new Error("Native microphone capture requires a mono microphone track.");
         }
-        if (pending && !pending.binding && !pending.sessionId && tracks.length === 1 &&
+        if (pending && (!pending.binding || params.nativeMic) && !pending.sessionId && tracks.length === 1 &&
             tracks[0]?.trackKind === "mic" && !params.nativeSystemAudio) {
           pending.sessionId = sessionId;
         }
@@ -371,6 +381,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           params.recordingId,
           params.trackKind,
           (result) => rpc.send.transcriptionStatus({ recordingId: params.recordingId, result }),
+          { allowNativeFallback: false },
         );
       },
 

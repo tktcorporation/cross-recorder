@@ -7,6 +7,7 @@
 // PCM data is read from stdout and written to the WAV file through the
 // provided callback. Status/level/error messages arrive as JSON on stderr.
 
+import type { AudioDevice, NativeMicrophone } from "../../shared/types.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -120,6 +121,26 @@ export class NativeSystemAudioCapture {
     return NativeSystemAudioCapture.findBinaryPath() !== null;
   }
 
+  static async listMicrophones(): Promise<AudioDevice[]> {
+    const binary = NativeSystemAudioCapture.findBinaryPath();
+    if (process.platform !== "darwin" || !binary) return [];
+    // An older helper must reject this probe, not start a capture.
+    const proc = Bun.spawn([binary, "--mic", "--check", "--list-mics"], {
+      stdout: "pipe", stderr: "ignore", timeout: 5000,
+    });
+    const output = await new Response(proc.stdout).text();
+    if (await proc.exited !== 0) throw new Error("Microphone discovery failed.");
+    const entries: unknown = JSON.parse(output);
+    if (!Array.isArray(entries)) throw new Error("Invalid microphone list.");
+    return entries.map((entry) => {
+      if (typeof entry?.deviceId !== "string" || !entry.deviceId.startsWith("avf:") ||
+          typeof entry.label !== "string" || typeof entry.isDefault !== "boolean") {
+        throw new Error("Invalid microphone entry.");
+      }
+      return { deviceId: entry.deviceId, kind: "audioinput", label: entry.label, isDefault: entry.isDefault };
+    });
+  }
+
   /**
    * プリフライトチェック: キャプチャバイナリの起動可否と権限を確認する。
    * 失敗時の reason にはプラットフォーム適切なガイダンスが含まれる。
@@ -205,7 +226,8 @@ export class NativeSystemAudioCapture {
     onLevel?: LevelCallback,
     onError?: ErrorCallback,
     onReceiveState?: (status: "gap" | "receiving") => void,
-    microphone?: { label: string | null },
+    microphone?: NativeMicrophone,
+    beforePrompt?: Promise<void>,
   ): Promise<void> {
     if (this.capture) {
       throw new Error("Native system audio capture is already active");
@@ -220,23 +242,37 @@ export class NativeSystemAudioCapture {
     if (microphone) {
       if (process.platform !== "darwin") throw new Error("Native microphone capture requires macOS.");
       args.push("--mic");
-      if (microphone.label !== null) {
+      if (beforePrompt) args.push("--wait-before-prompt");
+      if (microphone.deviceId !== undefined) {
+        if (!/^avf:[a-f0-9]+$/.test(microphone.deviceId)) throw new Error("Select the microphone again.");
+        args.push("--device-id", microphone.deviceId);
+      } else if (microphone.label !== null) {
         if (!microphone.label?.trim() || microphone.label.includes("\0")) {
           throw new Error("Select the microphone again before recording.");
         }
         args.push("--device-label", microphone.label);
       }
     }
-    const proc = Bun.spawn(
-      args,
-      { stdout: "pipe", stderr: "pipe" },
-    );
+    const proc = Bun.spawn(args, {
+      stdin: beforePrompt ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe",
+    });
 
     const capture: ActiveCapture = {
       process: proc, microphone: Boolean(microphone), sessionId, onLevel, onError, onReceiveState,
       receipt: { status: "ended" }, errorReported: false,
     };
     this.capture = capture;
+    // An already authorized mic streams without waiting for this byte.
+    // Only unblock a prompt in this session's still-live helper.
+    if (beforePrompt && proc.stdin) {
+      const input = proc.stdin;
+      void beforePrompt.then(async () => {
+        if (this.capture === capture && proc.exitCode === null) input.write(new Uint8Array([1]));
+        await input.end();
+      }).catch(() => {
+        if (this.capture === capture && proc.exitCode === null) proc.kill("SIGKILL");
+      });
+    }
     const decoder = new TextDecoder();
     const stderrReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
     try {
@@ -250,6 +286,9 @@ export class NativeSystemAudioCapture {
       // into the microphone track or submit it for dictation.
       if (microphone && firstMsg.message.source !== "mic") {
         throw new Error("The installed audio helper does not support microphone capture.");
+      }
+      if (microphone?.deviceId && firstMsg.message.deviceId !== microphone.deviceId) {
+        throw new Error("Could not verify the selected microphone. Choose a microphone again.");
       }
       capture.receipt = beginPcmReceipt(performance.now());
       const policy = microphone ? MIC_RECEIPT_POLICY : PCM_RECEIPT_POLICY;
@@ -474,7 +513,7 @@ export class NativeSystemAudioCapture {
 
   /**
    * stdout から PCM Int16LE データを読み、writeChunk に渡す。
-   * 同時に RMS レベルを計算し、~100ms ごとに onLevel コールバックに報告する。
+   * 同時に RMS レベルを計算し、マイクは約40ms、システム音声は約100msごとに onLevel コールバックに報告する。
    *
    * レベル計算をここで行うことで、ネイティブバイナリ/スクリプト側は
    * 「PCM を stdout に出す」だけに専念でき、プラットフォーム間で一貫した
@@ -488,9 +527,7 @@ export class NativeSystemAudioCapture {
   ): Promise<void> {
     // A stopped reader may still wake after a later capture has started.
     // Bind callbacks to the producer that owns this reader.
-    // ~100ms ごとにレベルを報告するためのサンプル数閾値
-    // (サンプルレート / 10) で約100msぶんのサンプル
-    const levelReportInterval = Math.floor(sampleRate / 10);
+    const levelReportInterval = Math.max(1, Math.floor(sampleRate / (capture.microphone ? 25 : 10)));
     let squareSum = 0;
     let sampleCount = 0;
 

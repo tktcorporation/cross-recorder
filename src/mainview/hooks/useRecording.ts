@@ -164,12 +164,16 @@ export function useRecording() {
     acquisitionRef.current = controller;
     let acquired = false;
     try {
-      // A microphone prompt can take focus. Stay in the cancellable acquiring
-      // state until the backend has captured the target or committed to copy-only.
+      // WebView prompts wait for focus binding. The native macOS mic may
+      // overlap binding, with the native helper gating any permission prompt.
       const dictation = useDictationStore.getState();
+      // The saved AVFoundation input also needs native capture on a cold
+      // foreground start, before the platform RPC has populated the store.
+      const needsPlatform = backgroundStart.current || requestedTracks.includes("system") ||
+        useRecordingStore.getState().selectedMicId?.startsWith("avf:");
       const [targetReady] = await Promise.all([
         dictation.phase === "recording" ? dictation.waitForTarget() : true,
-        backgroundStart.current || requestedTracks.includes("system") ? platformReady.current : undefined,
+        needsPlatform ? platformReady.current : undefined,
       ]);
       if (sessionRef.current !== session) return;
       if (session.getState().type === "cancelling") {
@@ -240,19 +244,23 @@ export function useRecording() {
         useRecordingStore.getState();
       const micEnabled = requestedTracks.includes("mic");
       const systemAudioEnabled = requestedTracks.includes("system");
-      const nativeMic = micEnabled && backgroundStart.current && platform === "darwin" && nativeMicAvailable;
+      const deviceId = selectedMicId?.startsWith("avf:") ? selectedMicId : undefined;
+      const nativeMic = micEnabled && (backgroundStart.current || Boolean(deviceId)) &&
+        platform === "darwin" && nativeMicAvailable;
+      if (micEnabled && deviceId && !nativeMic) throw new Error("Choose a microphone in Recorder or reinstall the app.");
       if (micEnabled && backgroundStart.current && !nativeMic && (platform === "darwin" || !platform) &&
           typeof document !== "undefined" && document.hidden) {
         throw new Error("Background microphone unavailable. Open Recorder to start or reinstall the app.");
       }
-      if (nativeMic && selectedMicId && !selectedMicLabel?.trim()) throw new Error(SHORTCUT_MIC_ERROR);
+      if (nativeMic && !deviceId && selectedMicId && !selectedMicLabel?.trim()) throw new Error(SHORTCUT_MIC_ERROR);
       const sessionId = await manager.start({
         signal: controller.signal,
         micEnabled,
         systemAudioEnabled,
         micDeviceId: micEnabled ? selectedMicId ?? undefined : undefined,
         nativeSystemAudio: nativeSystemAudioAvailable && systemAudioEnabled,
-        nativeMic: nativeMic ? { label: selectedMicId ? selectedMicLabel : null } : undefined,
+        nativeMic: deviceId && nativeMic ? { deviceId, label: null }
+          : nativeMic ? { label: selectedMicId ? selectedMicLabel : null } : undefined,
       });
       acquired = true;
       // Device prompts cannot be aborted. Wait for start to settle before

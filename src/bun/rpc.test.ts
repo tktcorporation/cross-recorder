@@ -52,6 +52,8 @@ vi.mock("./services/UpdateService.js", () => ({}));
 
 import { rpc, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
 import { dictation } from "./services/DictationService.js";
+import { startTranscription } from "./services/TranscriptionService.js";
+import { withPlatform } from "./services/testHelpers/platformMock.js";
 
 // The mock exposes the real handler functions registered with Electrobun.
 type BunRequests = CrossRecorderRPC["bun"]["requests"];
@@ -67,6 +69,15 @@ it("dispatches quit from the main window without waiting for a shutdown reply", 
   expect(requests).not.toHaveProperty("quitApp");
   expect(messages.quitApp({})).toBeUndefined();
   expect(mocks.quit).toHaveBeenCalledExactlyOnceWith();
+});
+
+it.each(["mic", "system"] as const)("forbids API fallback on Library %s retries when Mac recognition is unavailable", async (trackKind) => {
+  const pending = { status: "transcribing", trackKind } as const;
+  vi.mocked(startTranscription).mockReturnValueOnce(pending);
+  expect(await requests.transcribeRecording({ recordingId: "saved", trackKind })).toEqual(pending);
+  expect(startTranscription).toHaveBeenLastCalledWith(
+    "saved", trackKind, expect.any(Function), { allowNativeFallback: false },
+  );
 });
 
 describe("dictation clipboard", () => {
@@ -188,6 +199,44 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.send.nativeSystemAudioLevel).toHaveBeenCalledExactlyOnceWith({ sessionId: "background", level: 0.1 });
     expect(mocks.stopCapture).toHaveBeenCalledExactlyOnceWith("background");
     expect(mocks.stopCapture.mock.contexts[0]).toBe(mocks.startCapture.mock.contexts[0]);
+  });
+
+  it("stores first native microphone PCM while the original target is still binding", async ({ onTestFinished }) => {
+    const snapshot = desktopControls.getState();
+    const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
+    let bind!: () => void;
+    const ready = new Promise<void>((resolve) => { bind = resolve; });
+    const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "binding", ready });
+    onTestFinished(() => {
+      bind();
+      state.mockRestore();
+      begin.mockRestore();
+      disposeDictation();
+    });
+
+    onRecordingShortcut();
+    const accepted = vi.fn();
+    const job = withPlatform("darwin", () => requests.beginDictation({ nativeMic: true }));
+    void job.then(accepted);
+    await Promise.resolve();
+    expect(accepted).toHaveBeenCalledWith({ token: "binding" });
+    const started = vi.fn();
+    const session = requests.startRecordingSession({
+      ...mixed, config: { ...mixed.config, systemAudioEnabled: false },
+      tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+    }).then(started);
+    await vi.waitFor(() => expect(mocks.startCapture).toHaveBeenCalledOnce());
+    const mic = mocks.startCapture.mock.calls[0];
+    if (!mic) throw new Error("Expected microphone startup during focus lookup");
+    expect(mic[7]).toBe(ready);
+    mocks.writeChunkSync.mockReturnValue({ success: true, chunkSizeBytes: 2, limitReached: false });
+    const firstSamples = Buffer.from([1, 2]);
+    mic[2](firstSamples);
+    expect(mocks.writeChunkSync).toHaveBeenCalledExactlyOnceWith(mixed.sessionId, "mic", firstSamples);
+    expect(started).not.toHaveBeenCalled();
+    bind();
+    await session;
+    expect(started).toHaveBeenCalledOnce();
   });
 
   it.for(["write failure", "gap", "recovery"])("revokes backend insertion after %s", async (condition, { onTestFinished }) => {

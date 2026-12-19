@@ -44,6 +44,22 @@ describe("session dictation history", () => {
     library().reset();
   });
 
+  it("requests parallel binding only with a known native macOS microphone", () => {
+    const beginDictation = vi.fn(async () => ({ token: "bound" }));
+    const transport = {
+      beginDictation,
+      finishDictation: async () => ({ success: true }),
+      discardDictation: async () => ({ success: true }),
+    };
+    state().begin(transport);
+    expect(beginDictation).toHaveBeenLastCalledWith({ nativeMic: false });
+    state().cancel();
+    library().setPlatform("darwin");
+    library().setNativeMicAvailable(true);
+    state().begin(transport);
+    expect(beginDictation).toHaveBeenLastCalledWith({ nativeMic: true });
+  });
+
   it("retains only delivered text across dismissal and later dictations", async () => {
     const first = await start("first");
     state().receive(first);

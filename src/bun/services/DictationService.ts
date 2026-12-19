@@ -72,7 +72,10 @@ type Session = {
 
 // Never type old speech into an application long after the shortcut was pressed.
 const BIND_TIMEOUT_MS = 200;
-const TARGET_LIFETIME_MS = 120_000;
+// The destination expires from the shortcut, independently of how long
+// recognition takes after stop. A two-minute utterance must fit both.
+const TARGET_LIFETIME_MS = 300_000;
+const TRANSCRIPTION_TIMEOUT_MS = 120_000;
 const INSERT_TIMEOUT_MS = 5_000;
 const unsafeInput = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
@@ -91,13 +94,17 @@ export class DictationService {
     const late = performance.now() >= deadline;
     const opened = late ? null : Effect.runSyncExit(Effect.sync(this.open));
     const target = opened?._tag === "Success" ? opened.value : null;
+    const remaining = Math.max(0, TARGET_LIFETIME_MS - Math.max(0, performance.now() - shortcutAt));
     const session: Session = {
       token,
       target,
       unavailable: late ? "timeout" : undefined,
       phase: target?.ready ? "binding" : "recording",
-      expiresAt: Date.now() + TARGET_LIFETIME_MS,
-      expiry: setTimeout(() => this.closeTarget(session), TARGET_LIFETIME_MS),
+      expiresAt: Date.now() + remaining,
+      expiry: setTimeout(() => {
+        session.unavailable = "expired";
+        this.closeTarget(session);
+      }, remaining),
     };
     this.current = session;
     const ready = target?.ready
@@ -166,7 +173,7 @@ export class DictationService {
     // Expiring the target never cancels the user's saved transcription.
     session.timer = setTimeout(() => complete({
       status: "error", text: "", reason: "timeout",
-    }), TARGET_LIFETIME_MS);
+    }), TRANSCRIPTION_TIMEOUT_MS);
     let settled = false;
     const onTranscription = (update: TranscriptionResult) => {
       if (settled || (update.status !== "done" && update.status !== "error")) return;
@@ -187,7 +194,7 @@ export class DictationService {
       const text = formatDictation(raw, preferences);
       const copy = (reason: string) => complete({ status: "copy", text: text || raw, raw, reason });
       if (!text.trim() || unsafeInput.test(raw) || unsafeInput.test(text)) return copy("unsafe-text");
-      if (Date.now() >= session.expiresAt) return copy("timeout");
+      if (Date.now() >= session.expiresAt) return copy("expired");
       const target = session.target;
       if (!target) return copy(session.unavailable ?? "unsupported");
 

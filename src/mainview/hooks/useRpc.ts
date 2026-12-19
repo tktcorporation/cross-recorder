@@ -15,7 +15,7 @@ export function useRpc() {
       },
       getPermissionStatus: () => rpc.request.getPermissionStatus({}),
       openPermissionSettings: (kind: PermissionKind) => rpc.request.openPermissionSettings({ kind }),
-      beginDictation: (params: Record<string, never>) => rpc.request.beginDictation(params),
+      beginDictation: (params: Parameters<typeof rpc.request.beginDictation>[0]) => rpc.request.beginDictation(params),
       finishDictation: (params: Parameters<typeof rpc.request.finishDictation>[0]) => rpc.request.finishDictation(params),
       discardDictation: (params: { token: string }) => rpc.request.discardDictation(params),
       getDesktopControls: () => rpc.request.getDesktopControls({}),
@@ -26,6 +26,7 @@ export function useRpc() {
       setGlobalShortcut: (enabled: boolean) => rpc.request.setGlobalShortcut({ enabled }),
       getPlatform: (params: Parameters<typeof rpc.request.getPlatform>[0]) =>
         rpc.request.getPlatform(params),
+      listMicrophones: () => rpc.request.listMicrophones({}),
       checkSystemAudioPermission: (params: Parameters<typeof rpc.request.checkSystemAudioPermission>[0]) =>
         rpc.request.checkSystemAudioPermission(params),
       startRecordingSession: (params: Parameters<typeof rpc.request.startRecordingSession>[0]) =>

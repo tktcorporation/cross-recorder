@@ -170,10 +170,3 @@
   .fb-pill button[data-action=mark] { padding-inline: 3px; gap: 2px; }
   .fb-pill [data-action=mark] svg { width: 17px; }
 }
-
-.fb-pill[data-mode=dictation] .fb-wave { max-width: 44px; }
-@container (max-width: 309px) {
-  .fb-pill[data-mode=dictation] .fb-wave { display: none; }
-  .fb-pill[data-mode=dictation] :is([data-action=meeting], [data-action=save-local]) { width: 26px; }
-  .fb-pill[data-mode=dictation] button:not([data-action=stop]) svg { width: 17px; }
-}

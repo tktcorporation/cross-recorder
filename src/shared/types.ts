@@ -19,6 +19,8 @@ export type DesktopControls = {
   meetingAccelerator?: string;
 };
 
+export type NativeMicrophone = { label: string | null; deviceId?: string };
+
 export type AudioDevice = {
   deviceId: string;
   label: string;

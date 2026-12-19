@@ -1,49 +1,77 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRecordingStore } from "../stores/recordingStore.js";
 import { MicrophoneCapture } from "@audio/MicrophoneCapture.js";
 import type { AudioDevice } from "@shared/types.js";
+import { useRpc } from "./useRpc.js";
 
 export function useAudioDevices() {
   const devices = useRecordingStore((s) => s.devices);
   const setDevices = useRecordingStore((s) => s.setDevices);
   const selectedMicId = useRecordingStore((s) => s.selectedMicId);
   const setSelectedMicId = useRecordingStore((s) => s.setSelectedMicId);
+  const native = useRecordingStore((s) => s.nativeMicAvailable);
+  const { request } = useRpc();
+  const revision = useRef(0);
+  const manual = useRef(false);
+  const [notice, setNotice] = useState("");
+
+  const enumerate = useCallback(async (explicit = false, requestAccess = false) => {
+    if (manual.current) return;
+    const version = ++revision.current;
+    manual.current = explicit;
+    if (explicit) setNotice("Checking microphones…");
+    try {
+      const list = native
+        ? await request.listMicrophones()
+        : await MicrophoneCapture.enumerateDevices(requestAccess);
+      if (version !== revision.current) return;
+      setDevices(list);
+      const found = list.some((d) => d.deviceId && d.deviceId !== "default");
+      setNotice(explicit && !found ? "Check your microphone connection and access in Settings." : "");
+    } catch {
+      if (explicit && version === revision.current) {
+        setNotice("Check microphone access in Settings, then refresh.");
+      }
+    } finally {
+      if (version === revision.current) manual.current = false;
+    }
+  }, [native, request, setDevices]);
 
   useEffect(() => {
-    // Do not prompt for access on launch. Refresh device names once the
-    // first explicit microphone capture has unlocked them.
-    let revision = 0;
-    const enumerate = () => {
-      if (!navigator.mediaDevices?.enumerateDevices) return;
-      const request = ++revision;
-      void MicrophoneCapture.enumerateDevices().then((list) => {
-        if (request === revision) setDevices(list);
-      }, () => { /* The OS may restrict enumeration before capture. */ });
-    };
-    enumerate();
+    // Native shortcuts don't unlock WebKit media device names. Enumerate
+    // directly through AVFoundation on macOS, without requesting access.
+    const refresh = () => { void enumerate(); };
+    refresh();
     const unsubscribe = useRecordingStore.subscribe((next, prev) => {
-      if (next.sessionState.type === "recording" && prev.sessionState.type !== "recording" &&
-          next.sessionState.activeTracks.includes("mic")) enumerate();
+      if (!native && next.sessionState.type === "recording" && prev.sessionState.type !== "recording" &&
+          next.sessionState.activeTracks.includes("mic")) refresh();
     });
-    navigator.mediaDevices?.addEventListener("devicechange", enumerate);
-
-    // Listen for device list changes from bun process
+    navigator.mediaDevices?.addEventListener("devicechange", refresh);
+    window.addEventListener("focus", refresh);
     const onDeviceListChanged = (e: Event) => {
-      const detail = (e as CustomEvent).detail as {
-        devices: AudioDevice[];
-      };
-      revision++;
-      setDevices(detail.devices);
+      if (native || manual.current) return;
+      revision.current++;
+      setDevices((e as CustomEvent<{ devices: AudioDevice[] }>).detail.devices);
     };
     window.addEventListener("device-list-changed", onDeviceListChanged);
 
     return () => {
-      revision++;
+      revision.current++;
+      manual.current = false;
       unsubscribe();
-      navigator.mediaDevices?.removeEventListener("devicechange", enumerate);
+      navigator.mediaDevices?.removeEventListener("devicechange", refresh);
+      window.removeEventListener("focus", refresh);
       window.removeEventListener("device-list-changed", onDeviceListChanged);
     };
-  }, [setDevices]);
+  }, [enumerate, native, setDevices]);
 
-  return { devices, selectedMicId, setSelectedMicId };
+  const needsAccess = !native && !devices.some((d) => d.deviceId !== "default" && d.label);
+  return {
+    devices, selectedMicId, needsAccess, notice,
+    refresh: () => enumerate(true, needsAccess),
+    setSelectedMicId: (id: string | null) => {
+      setNotice("");
+      setSelectedMicId(id);
+    },
+  };
 }

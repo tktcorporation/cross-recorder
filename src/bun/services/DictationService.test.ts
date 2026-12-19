@@ -3,7 +3,7 @@ import type { DictationPreferences } from "../../shared/dictationPreferences.js"
 import type { TranscriptionResult } from "../../shared/types.js";
 import { DictationService } from "./DictationService.js";
 
-function setup(status = "inserted", preferences?: DictationPreferences) {
+function setup(status = "inserted", preferences?: DictationPreferences, recordingMs = 0) {
   const target = { insert: vi.fn(async (_text: string) => status), cancel: vi.fn() };
   const open = vi.fn(() => target);
   const callbacks: Array<(result: TranscriptionResult) => void> = [];
@@ -16,6 +16,7 @@ function setup(status = "inserted", preferences?: DictationPreferences) {
   const { token } = service.begin();
   expect(open).toHaveBeenCalledOnce();
   const library = vi.fn();
+  if (recordingMs) vi.advanceTimersByTime(recordingMs);
   service.finish(token, "clip", notify, library, preferences);
   function done(text: string) {
     callbacks[0]?.({ status: "done", trackKind: "mic", text });
@@ -64,6 +65,30 @@ it.each(["focus-changed", "permission", "unsupported", "failed"])("offers manual
   await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(
     expect.objectContaining({ status: "copy", reason, text: "hello" }),
   ));
+});
+
+it.each(["inserted", "focus-changed"])("keeps the original target for a 125s recording and 15s of recognition (%s)", async (status) => {
+  vi.useFakeTimers();
+  const { target, notify, done } = setup(status, undefined, 125_000);
+  vi.advanceTimersByTime(15_000);
+  expect(target.cancel).not.toHaveBeenCalled();
+  done("冒頭から最後まで");
+  await Promise.resolve();
+  expect(target.insert).toHaveBeenCalledExactlyOnceWith("冒頭から最後まで");
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+    status: status === "inserted" ? "inserted" : "copy", text: "冒頭から最後まで",
+  }));
+});
+
+it("expires the destination five minutes from start even while recognizing speech", () => {
+  vi.useFakeTimers();
+  const { target, notify, done, library } = setup("inserted", undefined, 290_000);
+  vi.advanceTimersByTime(10_000);
+  expect(target.cancel).toHaveBeenCalledOnce();
+  done("全文");
+  expect(target.insert).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", text: "全文", reason: "expired" }));
+  expect(library).toHaveBeenCalledWith(expect.objectContaining({ text: "全文" }));
 });
 
 it("times out a stalled transcription and ignores its late result", () => {

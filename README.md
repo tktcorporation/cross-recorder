@@ -42,11 +42,11 @@ The Vite browser preview keeps recordings in memory until reload. Window pinning
 
 **Voice** and **Meeting** each remember the microphone device and the two audio switches. For example, enable only the microphone in Voice. Then choose Meeting and turn on both the microphone and system audio. The app saves each change locally. Existing installations start with the previous selection in both modes. On a new installation only the microphone is enabled.
 
-- Choose the default microphone to follow the OS default. A disconnected device stays selected. Reconnect it or choose another device.
+- In **Recorder**, pick **Voice** or **Meeting**, then select the microphone name. Choose **System default** to follow the OS or choose a specific input. Use **Refresh microphones** after connecting a device. If you see **Allow access to list microphones**, choose it to reveal available inputs.
 - When **Dictation** is on, the Voice shortcut uses only the selected microphone. If the microphone is off, enable it in Voice before dictating. The recorder button still uses both switches.
 - Select Meeting **before** starting to use its saved sources. Switching a live recording to Meeting keeps the current sources. Stopping a meeting returns to Voice.
 
-Closing the desktop window keeps Cross Recorder running. Enable **Global shortcut** to start and stop while the window is closed. On macOS, shortcut and floating bar recording use a native microphone helper, so the main window can stay hidden. The OS may ask for microphone permission on first use. For a specific microphone, the helper needs a unique device name. If it cannot identify the device, choose another input or the system default. If system audio needs a screen picker, start from the recorder and select a source there.
+Closing the desktop window keeps Cross Recorder running. Enable **Global shortcut** to start and stop while the window is closed. On macOS, shortcut and floating bar recording use a native microphone helper, so the main window can stay hidden. The OS may ask for microphone permission on first use. On macOS, each listed microphone has a stable identifier. A short code distinguishes identical names. If a saved device is disconnected, reconnect it or choose a different input. If system audio needs a screen picker, start from the recorder and select a source there.
 
 Reopen from the tray menu, the macOS Dock or the floating bar. On systems without a usable tray or Dock, closing minimizes to the taskbar. To stop background operation, finish your recording and choose **Quit Cross Recorder** from Settings or the app menu. This does not start the app automatically at login.
 
@@ -60,16 +60,20 @@ Use different keys for the two actions. If the operating system rejects a replac
 
 ## Dictate into another app
 
-1. Follow the suggested action in **Library**, **Recorder** or at the top of **Settings**. Setup opens at the first missing step. You can revisit a completed step to change macOS Speech Recognition or your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, dictation never falls back to the configured API.
+1. Follow the suggested action in **Library**, **Recorder** or at the top of **Settings**. Setup opens at the first missing step. You can revisit a completed step to change macOS Speech Recognition or your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, neither dictation nor Library retries fall back to the configured API.
 2. Turn on **Global shortcut** and **Dictation**. Both switches take effect immediately. Try the shortcut in the practice field. Clearing the field leaves the test recording in Library. Dictation uses just the microphone. The recorder button and Space still use the selected recording sources.
 3. Place the cursor in a writable field in another app. Press your global shortcut, speak, and press again to stop. Keep that field focused and leave the caret in place with no text selected. Cross Recorder cleans up filler words, spacing and punctuation locally, then inserts text without pressing Enter.
-4. If the field or caret changes, the app cannot verify an empty selection, the target expires after two minutes, or insertion is unsupported, choose **Copy text** on the bar or in the recorder, or **Copy all** in Library. Library shows an uninserted result even when it falls outside the current search. If the bar says **Check field**, check for text before pasting to avoid duplicates. The clipboard changes only when you choose to copy. **Cancel insertion** stops pending input. Transcription may still finish. Audio and original transcripts remain in the library until you delete the recording.
+4. If the field or caret changes, the app cannot verify an empty selection, the original field expires five minutes after starting, or insertion is unsupported, choose **Copy text** on the bar or in the recorder, or **Copy all** in Library. Library shows an uninserted result even when it falls outside the current search. If the bar says **Check field**, check for text before pasting to avoid duplicates. The clipboard changes only when you choose to copy. **Cancel insertion** stops pending input. Transcription may still finish. Audio and original transcripts remain in the library until you delete the recording.
 
 If the native macOS microphone stops delivering data for at least two seconds during shortcut recording, the app warns you and saves the captured audio without inserting text, even if the microphone reconnects. Quiet audio still counts as incoming data.
 
 On macOS, allow Microphone and Accessibility in Privacy & Security, plus Speech Recognition for native recognition. Windows supports standard Edit and RichEdit controls. Linux requires an AT-SPI accessible text field and system Python with PyGObject and AT-SPI bindings (Debian packages `python3-gi` and `gir1.2-atspi-2.0`). Some custom editors and desktop environments do not support these features.
 
 For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_dictation_gtk.py --run` with the AT-SPI bindings above, `xvfb`, `xauth`, `dbus-run-session`, `at-spi2-core` and `gir1.2-gtk-3.0`. The test uses an isolated display and session bus.
+
+### Longer dictations
+
+On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio and keeps separate utterances returned for each section. On macOS 13 or later, if Apple returns word timings and substantial audio appears to be missing from the beginning or end of a section, the app tries that section once more in two smaller parts. This check cannot detect every omission. If a section fails, the app keeps your recording in **Library** so you can retry. Select the recording and choose **Transcribe** or **Re-transcribe** on the microphone track. The [two-minute Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
 
 ## Personal dictionary
 
@@ -79,13 +83,13 @@ Rules apply locally after recognition, before insertion or copying from the dict
 
 ## Finding a recording
 
-While dictating, choose **Save audio only** in the recorder or use the down arrow in the floating bar to stop without transcribing or inserting text. The audio stays in **Library**. Once transcription starts, **Cancel insertion** can still prevent the paste.
+While dictating, choose **Save audio only** in the recorder to stop without transcribing or inserting text. The audio stays in **Library**. Once transcription starts, **Cancel insertion** can still prevent the paste.
 
 In **Library**, press **Cmd+F** on macOS or **Ctrl+F** on Windows or Linux to search filenames, meeting notes, current transcripts and formatted text. Combine words with **today**, **yesterday** or a local date such as **2026-01-15**. Press **↓** from the search field to reach the first match and **Esc** to clear filters. When several types are available, filter by **Dictations**, **Meetings** or **Recordings**. Select a matching note’s timestamp to jump to it, then press Play to listen.
 
 In the expanded player, jump back or forward five seconds or choose **Playback speed** (1×, 1.25× or 1.5×). Faster playback raises the pitch. The original audio, exported files and note timestamps stay unchanged.
 
-Use **Copy formatted** on a dictation row to reuse the text, even after dismissing the result or starting another recording. Expand the row and choose **Copy latest transcript** to get the most recent recognition output. Re-transcribing can replace that transcript without changing the formatted text you originally received. The app keeps up to 50 recent formatted results in memory. Deleting a recording clears its result. Reloading or quitting clears all formatted results, and the recordings appear under **Recordings** with their latest transcripts.
+Use **Copy formatted** on a dictation row to reuse the text, even after dismissing the result or starting another recording. Expand the row and choose **Copy latest transcript** to get the most recent recognition output. After a successful microphone retry, the title and **Copy latest** use the new transcript. Expand **Earlier formatted text** to recover a different, previously formatted result. The app keeps up to 50 recent formatted results in memory. Deleting a recording clears its result. Reloading or quitting clears all formatted results, and the recordings appear under **Recordings** with their latest transcripts.
 
 
 ## Switch from dictation to meeting notes

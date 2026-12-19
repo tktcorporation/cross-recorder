@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import type { RecordingConfig, RecordingMetadata, TrackKind } from "@shared/types.js";
+import type { NativeMicrophone, RecordingConfig, RecordingMetadata, TrackKind } from "@shared/types.js";
 import { DEFAULT_SAMPLE_RATE, DEFAULT_BIT_DEPTH } from "@shared/constants.js";
 import { MicrophoneCapture } from "./MicrophoneCapture.js";
 import { SystemAudioCapture } from "./SystemAudioCapture.js";
@@ -26,7 +26,7 @@ interface CaptureOptions {
   micEnabled: boolean;
   systemAudioEnabled: boolean;
   nativeSystemAudio?: boolean;
-  nativeMic?: { label: string | null };
+  nativeMic?: NativeMicrophone;
 }
 
 export class AudioCaptureManager {

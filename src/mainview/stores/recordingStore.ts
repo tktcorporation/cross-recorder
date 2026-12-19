@@ -21,13 +21,16 @@ const sourceErrors = [NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, MIC_UNAVAILABLE_E
 
 type AudioMode = "voice" | "meeting";
 
+// Session-only. Different raw and formatted strings alone do not indicate a retry.
+export type LibraryRecording = RecordingMetadata & { micRetranscribed?: true };
+
 type RecordingStore = AudioPreferences & {
   // The active profile is exposed as flat fields to capture and UI consumers.
   audioMode: AudioMode;
   inactiveAudio: AudioPreferences;
   sessionState: SessionState;
   devices: AudioDevice[];
-  recordings: RecordingMetadata[];
+  recordings: LibraryRecording[];
   elapsedMs: number;
   fileSizeBytes: number;
   currentSessionId: string | null;
@@ -211,6 +214,10 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
         const transcripts = transcription.status === "done" && transcription.trackKind
           ? { ...r.transcripts, [transcription.trackKind]: transcription.text ?? "" }
           : r.transcripts;
+        if (transcription.status === "done" && transcription.trackKind === "mic" &&
+            transcription.text?.trim() && r.transcripts?.mic !== undefined) {
+          return { ...r, transcription, transcripts, micRetranscribed: true as const };
+        }
         return { ...r, transcription, transcripts };
       }),
     }));

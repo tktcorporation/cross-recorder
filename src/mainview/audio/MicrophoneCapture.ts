@@ -65,8 +65,20 @@ export class MicrophoneCapture {
     }
   }
 
-  static async enumerateDevices(): Promise<AudioDevice[]> {
-    const devices = await navigator.mediaDevices.enumerateDevices();
+  static async enumerateDevices(requestAccess = false): Promise<AudioDevice[]> {
+    // Some webviews expose physical inputs only while a stream is active.
+    // Only the explicit permission action may open one. Never save samples.
+    const probe = requestAccess ? await navigator.mediaDevices.getUserMedia({ audio: true }) : null;
+    const release = () => probe?.getTracks().forEach((track) => track.stop());
+    // Enumeration may suspend if the window is hidden during the prompt.
+    const timeout = probe ? setTimeout(release, 3000) : undefined;
+    let devices: MediaDeviceInfo[];
+    try {
+      devices = await navigator.mediaDevices.enumerateDevices();
+    } finally {
+      clearTimeout(timeout);
+      release();
+    }
     return devices
       .filter((d) => d.kind === "audioinput")
       .map((d) => ({

@@ -97,9 +97,9 @@ export function searchDetails(entry: LibraryEntry, query: string) {
   const moments = complete.length ? complete : partial;
   const first = moments[0];
   const note = first === undefined ? undefined : notes[first];
-  // Prefer formatted text on ties, but show a complete transcript match
-  // before a formatted excerpt containing only part of the query.
-  const candidates = entry.formatted ? [entry.formatted, ...entry.transcripts] : entry.transcripts;
+  // Prefer the current row text on ties, then other complete matches.
+  const candidates = !entry.formatted ? entry.transcripts
+    : entry.retry ? [...entry.transcripts, entry.formatted] : [entry.formatted, ...entry.transcripts];
   let matchedText: string | undefined;
   if (!note) {
     for (const candidate of candidates) {
@@ -111,7 +111,7 @@ export function searchDetails(entry: LibraryEntry, query: string) {
       if (!matchedText && terms.some((term) => value.includes(term))) matchedText = candidate;
     }
   }
-  const formatted = matchedText === entry.formatted ? matchedText : undefined;
+  const formatted = matchedText === entry.formatted && matchedText !== entry.retry ? matchedText : undefined;
   const transcript = formatted ? undefined : matchedText;
   const source =
     note?.text ??

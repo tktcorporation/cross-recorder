@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import { searchDetails } from "./search.js";
 import { RecordingCard } from "./RecordingCard.js";
 import type { RecordingMetadata } from "@shared/types.js";
 import { groupEntries, libraryEntry, libraryFilters } from "./library.js";
@@ -123,6 +124,26 @@ it.each(["Updated speech", ""])("separates delivered text from a new transcript 
   expect(card).not.toContain("Copy original");
   expect(card).toContain(text || "No speech detected.");
   expect(card.includes("Copy latest transcript")).toBe(Boolean(text));
+});
+
+it("puts the latest microphone retry first and retains the original formatted result", () => {
+  const mic = "東京駅から図書館へ。最後は青い空です。";
+  const formatted = "最後は青い空でした。";
+  const entry = libraryEntry({
+    ...recording, micRetranscribed: true, transcripts: { mic, system: "Speaker" },
+  }, formatted);
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(entry.kind).toBe("Dictations");
+  expect(entry.title).toBe(mic);
+  expect(entry.copy?.()).toBe(mic);
+  expect(entry.search).toContain(formatted);
+  expect(searchDetails(entry, "青い空").transcript).toBe(mic);
+  expect(searchDetails(entry, "でした").formatted).toBe(formatted);
+  expect(card.indexOf("Latest transcript")).toBeLessThan(card.indexOf(formatted));
+  expect(card).toContain("Copy formatted");
+  expect(card).toContain("<details");
 });
 
 it("combines local calendar dates and relative days with words across midnight", () => {

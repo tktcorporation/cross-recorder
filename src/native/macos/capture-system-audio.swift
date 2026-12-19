@@ -4,7 +4,8 @@
 // Requires macOS 13.0+.
 //
 // Usage: capture-system-audio [--sample-rate 48000] [--channels 2]
-//        capture-system-audio --mic --channels 1 [--device-label NAME]
+//        capture-system-audio --mic --channels 1 [--device-id ID | --device-label NAME]
+//        capture-system-audio --mic --check --list-mics
 // Output: Raw PCM Int16LE interleaved data on stdout
 // Status: JSON messages on stderr ({"status":"started"}, {"level":0.42}, {"error":"..."})
 // Stop:   SIGTERM or SIGINT
@@ -13,6 +14,7 @@ import Foundation
 import ScreenCaptureKit
 import CoreMedia
 import AVFoundation
+import CryptoKit
 
 // MARK: - Configuration
 
@@ -21,7 +23,9 @@ struct Config {
     var channels: Int = 2
     var checkOnly: Bool = false
     var microphone = false
+    var waitBeforePrompt = false
     var deviceLabel: String?
+    var deviceID: String?
 }
 
 func parseArgs() -> Config {
@@ -42,8 +46,14 @@ func parseArgs() -> Config {
             }
         case "--check":
             config.checkOnly = true
+        case "--wait-before-prompt":
+            config.waitBeforePrompt = true
         case "--mic":
             config.microphone = true
+        case "--device-id":
+            i += 1
+            guard i < args.count, !args[i].isEmpty else { fail("Missing microphone ID.") }
+            config.deviceID = args[i]
         case "--device-label":
             i += 1
             guard i < args.count, !args[i].isEmpty else {
@@ -72,12 +82,34 @@ func fail(_ message: String) -> Never {
 
 // MARK: - Microphone
 
+// Keep hardware identifiers (e.g. Bluetooth addresses) out of preferences.
+@available(macOS 13.0, *)
+func microphoneID(_ device: AVCaptureDevice) -> String {
+    let digest = SHA256.hash(data: Data(device.uniqueID.utf8))
+    return "avf:" + digest.map { String(format: "%02x", $0) }.joined()
+}
+
+@available(macOS 13.0, *)
+func listMicrophones() -> Never {
+    let defaultID = AVCaptureDevice.default(for: .audio)?.uniqueID
+    let devices: [[String: Any]] = AVCaptureDevice.devices(for: .audio).map { device in
+        ["deviceId": microphoneID(device), "label": device.localizedName,
+         "isDefault": device.uniqueID == defaultID]
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: devices) else {
+        fail("Cannot list microphones.")
+    }
+    FileHandle.standardOutput.write(data)
+    exit(0)
+}
+
 @available(macOS 13.0, *)
 final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     private let session = AVCaptureSession()
     private let control = DispatchQueue(label: "microphone-control", qos: .userInitiated)
     private let samples = DispatchQueue(label: "microphone-samples", qos: .userInitiated)
     private var announced = false
+    private var selectedID = ""
 
     func run(_ config: Config) -> Never {
         guard config.channels == 1, config.sampleRate == 48000, !config.checkOnly else {
@@ -95,19 +127,33 @@ final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDe
             source.resume()
             return source
         }
-        // A pending OS prompt must not block cancellation from the parent.
-        AVCaptureDevice.requestAccess(for: .audio) { allowed in
-            guard allowed else {
-                fail("Microphone permission denied. Allow Cross Recorder in System Settings → Privacy & Security → Microphone.")
+        // Only a permission dialog can take focus from the text field.
+        // An authorized mic can start while the AX helper binds that field.
+        let begin = { self.control.async { self.start(id: config.deviceID, label: config.deviceLabel) } }
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+            begin()
+        } else {
+            if config.waitBeforePrompt {
+                guard FileHandle.standardInput.readData(ofLength: 1) == Data([1]) else { exit(1) }
             }
-            self.control.async { self.start(label: config.deviceLabel) }
+            AVCaptureDevice.requestAccess(for: .audio) { allowed in
+                guard allowed else {
+                    fail("Microphone permission denied. Allow Cross Recorder in System Settings → Privacy & Security → Microphone.")
+                }
+                begin()
+            }
         }
         return withExtendedLifetime(signals) { dispatchMain() }
     }
 
-    private func start(label: String?) {
+    private func start(id: String?, label: String?) {
         let device: AVCaptureDevice
-        if let label = label {
+        if let id = id {
+            guard let selected = AVCaptureDevice.devices(for: .audio).first(where: { microphoneID($0) == id }) else {
+                fail("Selected microphone unavailable. Reconnect it or choose another microphone.")
+            }
+            device = selected
+        } else if let label = label {
             // WebKit device IDs are origin-specific. Never substitute another
             // microphone when the selected one cannot be identified uniquely.
             let matches = AVCaptureDevice.devices(for: .audio).filter { $0.localizedName == label }
@@ -121,6 +167,7 @@ final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDe
             fail("No default microphone found.")
         }
 
+        selectedID = microphoneID(device)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(disconnected(_:)),
                            name: AVCaptureDevice.wasDisconnectedNotification, object: device)
@@ -129,6 +176,7 @@ final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDe
         guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
             fail("Cannot open the selected microphone. Check the device and its permissions.")
         }
+        session.beginConfiguration()
         session.addInput(input)
 
         // Ask AVFoundation to resample Bluetooth and other device-native rates
@@ -146,6 +194,7 @@ final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDe
         output.setSampleBufferDelegate(self, queue: samples)
         guard session.canAddOutput(output) else { fail("Cannot configure microphone output.") }
         session.addOutput(output)
+        session.commitConfiguration()
         session.startRunning()
         if !session.isRunning { fail("The microphone did not start.") }
     }
@@ -174,7 +223,7 @@ final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDe
         guard result == kCMBlockBufferNoErr else { fail("Could not read microphone audio.") }
         if !announced {
             announced = true
-            writeStatus(["status": "started", "source": "mic"])
+            writeStatus(["status": "started", "source": "mic", "deviceId": selectedID])
         }
         FileHandle.standardOutput.write(pcm)
     }
@@ -323,11 +372,14 @@ class SystemAudioRecorder: NSObject, SCStreamDelegate, SCStreamOutput {
 // MARK: - Main
 
 if #available(macOS 13.0, *) {
+    if CommandLine.arguments.dropFirst().elementsEqual(["--mic", "--check", "--list-mics"]) {
+        listMicrophones()
+    }
     let config = parseArgs()
 
     if config.microphone {
         MicrophoneRecorder().run(config)
-    } else if config.deviceLabel != nil {
+    } else if config.deviceLabel != nil || config.deviceID != nil {
         fail("A microphone label requires microphone capture.")
     } else if config.checkOnly {
         Task {

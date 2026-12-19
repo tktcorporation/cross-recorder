@@ -48,6 +48,11 @@ password="$(openssl rand -hex 32)"
 security create-keychain -p "$password" "$keychain" >/dev/null
 security set-keychain-settings -lut 7200 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
+
+# An ephemeral runner may not have Apple’s Developer ID G2 intermediate yet.
+# Import only into the temporary keychain; never override trust settings.
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+security import "$script_dir/certificates/AppleDeveloperIDG2CA.pem" -k "$keychain" >/dev/null
 printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | /usr/bin/base64 -D > "$tmp/release.p12"
 printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$tmp/notary-key.p8"
 unset APPLE_CERTIFICATE_P12_BASE64 APPLE_API_PRIVATE_KEY

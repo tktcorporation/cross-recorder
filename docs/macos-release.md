@@ -35,6 +35,8 @@ sops decrypt --output-type json "$CROSS_RECORDER_SOPS_FILE" | node scripts/sync-
 
 SOPS を使わない場合は GitHub の Environment UI に直接登録してもよい。署名鍵・公証用の値を OpenTofu の変数、plan、state に入れない。GitHub の保護設定とリリースワークフローを変更できる人は引き続き信頼境界に含まれる。
 
+署名ジョブは [Apple公式の Developer ID G2 中間証明書](https://www.apple.com/certificateauthority/) を一時キーチェーンに取り込みます。これは公開の証明書で、署名用の秘密鍵とは別です。macOSの信頼設定は変更しません。
+
 ## 公開前の確認・鍵の更新
 
 - コードを main に取り込んだら、Actions → Release → Run workflow を main で手動実行する。**タグ作成・アップロード・公開なし**で署名と配布物検査まで実行できる。この実行と、管理下のMacで同じ署名工程を通したビルドの実機確認が済むまでは Changesets のリリースPRをマージしない。公開リポジトリの Actions 成果物は公開前の受け渡しに使わない。

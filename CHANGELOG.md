@@ -1,5 +1,13 @@
 # cross-recorder
 
+## 0.15.0
+
+### Minor Changes
+
+- [#92](https://github.com/tktcorporation/cross-recorder/pull/92) [`bfe7fb2`](https://github.com/tktcorporation/cross-recorder/commit/bfe7fb24a327cbbf33c2b5c1d62301e5f2770568) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 選んだマイクと録音する音源を保存し、ウィンドウを閉じた後もショートカットで録音できるようにしました。録音画面と設定画面から、音声入力に必要な未設定の項目へ直接進めます。
+
+- [#94](https://github.com/tktcorporation/cross-recorder/pull/94) [`3635414`](https://github.com/tktcorporation/cross-recorder/commit/3635414b3d335bf180443fb4f4c9c4c0d774ac3b) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力中に文字起こしや貼り付けを行わず、音声だけを保存できるようになりました。起動中は直近 50 件の整形済みの文章をライブラリから検索・コピーできます。議事録のメモには書き始めた時刻が付きます。
+
 ## 0.14.0
 
 ### Minor Changes

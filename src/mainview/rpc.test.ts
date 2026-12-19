@@ -33,6 +33,7 @@ describe("native RPC window events", () => {
     messages.promoteMeeting({});
     messages.toggleRecording({});
     messages.nativeMicLevel({ sessionId: "current-session", level: 0.7 });
+    messages.nativeMicReceiveState({ sessionId: "live", status: "gap" });
     messages.nativeMicError({ sessionId: "old-session", reason: "EOF" });
     messages.nativeSystemAudioError({ sessionId: "old-session", reason: "EOF" });
     messages.nativeSystemAudioReceiveState({ sessionId: "current-session", status: "gap" });
@@ -43,6 +44,7 @@ describe("native RPC window events", () => {
       { type: "promote-meeting", detail: {} },
       { type: "toggle-recording", detail: {} },
       { type: "native-mic-level", detail: { sessionId: "current-session", level: 0.7 } },
+      { type: "native-mic-receive-state", detail: { sessionId: "live", status: "gap" } },
       { type: "native-mic-error", detail: { sessionId: "old-session", reason: "EOF" } },
       { type: "native-system-audio-error", detail: { sessionId: "old-session", reason: "EOF" } },
       { type: "native-system-audio-receive-state", detail: { sessionId: "current-session", status: "gap" } },

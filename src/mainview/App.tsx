@@ -39,7 +39,7 @@ export default function App() {
     };
   }, []);
 
-  const openMinutes = useCallback((id: string) => {
+  const openRecording = useCallback((id: string) => {
     setOpenRequest({ id });
     setPage("library");
   }, []);
@@ -98,11 +98,12 @@ export default function App() {
           <div id="recorder" hidden={page !== "record" && !previewBar}
             className={previewBar ? "grid h-full place-items-center" : undefined}>
             <RecordingView onSetup={() => navigate("setup")} onSettings={() => navigate("settings")}
-              setup={setup} onOpenMinutes={openMinutes} visible={page === "record"} desktop={desktop} />
+              setup={setup} onOpenMinutes={openRecording} visible={page === "record"} desktop={desktop} />
           </div>
           <div hidden={previewBar}>
             <LibrarySidebar desktop={desktop} openRequest={openRequest} page={page}
-              setup={setup} onSetup={() => navigate("setup")} onRecorder={() => navigate("record")} />
+              setup={setup} onSetup={() => navigate("setup")} onRecorder={() => navigate("record")}
+              onSettings={() => navigate("settings")} onOpenRecording={openRecording} />
             <footer hidden={page !== "settings"} className="pb-8 text-center">
               <UpdateNotification />
             </footer>

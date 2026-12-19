@@ -6,9 +6,6 @@
  * 背景: AudioBufferSourceNode は使い捨て — stop() 後は再利用できない。
  * play/seek のたびに新しいノードを生成し、古いノードの onended が
  * 誤発火しないよう generation カウンタで世代管理する。
- *
- * 呼び出し元: WaveformPlayer コンポーネント
- * 対になるクラス: なし（単独で使い切り）
  */
 export class PlaybackController {
   private ctx: AudioContext;
@@ -17,6 +14,7 @@ export class PlaybackController {
   private startCtxTime = 0;
   private offset = 0;
   private _duration = 0;
+  private _rate = 1;
   private _playing = false;
   /**
    * play/seek のたびにインクリメントされる世代番号。
@@ -45,15 +43,37 @@ export class PlaybackController {
 
   get currentTime(): number {
     if (!this._playing) return this.offset;
-    const elapsed = this.ctx.currentTime - this.startCtxTime + this.offset;
-    return Math.min(elapsed, this._duration);
+    return this.positionAt(this.ctx.currentTime);
+  }
+
+  private positionAt(now: number): number {
+    return Math.min(this.offset + (now - this.startCtxTime) * this._rate, this._duration);
+  }
+
+  get rate(): number {
+    return this._rate;
+  }
+
+  setRate(rate: number): void {
+    if (!Number.isFinite(rate) || rate <= 0 || rate === this._rate) return;
+    if (this._playing) {
+      // One clock sample keeps the tracks and playhead on the same timeline.
+      const now = this.ctx.currentTime;
+      this.offset = this.positionAt(now);
+      this.startCtxTime = now;
+      for (const node of this.sourceNodes) node.playbackRate.setValueAtTime(rate, now);
+    }
+    this._rate = rate;
+  }
+
+  skip(seconds: number): void {
+    this.seek(this.currentTime + seconds);
   }
 
   /** Start or resume playback from a given offset. */
   play(fromOffset?: number): void {
-    if (fromOffset !== undefined) {
-      this.offset = fromOffset;
-    }
+    if (!this._duration) return;
+    if (fromOffset !== undefined) this.offset = fromOffset;
 
     this.destroySources();
 
@@ -63,6 +83,7 @@ export class PlaybackController {
     for (const buffer of this.buffers) {
       const source = this.ctx.createBufferSource();
       source.buffer = buffer;
+      source.playbackRate.value = this._rate;
       source.connect(this.ctx.destination);
       nodes.push(source);
     }
@@ -84,7 +105,7 @@ export class PlaybackController {
 
     this.startCtxTime = this.ctx.currentTime;
     for (const node of nodes) {
-      node.start(0, this.offset);
+      node.start(this.startCtxTime, this.offset);
     }
     this.sourceNodes = nodes;
     this._playing = true;
@@ -104,14 +125,22 @@ export class PlaybackController {
 
   /** Seek to a position. If currently playing, restart from that position. */
   seek(time: number): void {
+    if (!Number.isFinite(time)) return;
     this.offset = Math.max(0, Math.min(time, this._duration));
-    if (this._playing) {
+    if (!this._playing) return;
+    if (this.offset === this._duration) {
+      this.destroySources();
+      this._playing = false;
+      this.onEnded?.();
+    } else {
       this.play(this.offset);
     }
   }
 
   /** Clean up all resources. */
   dispose(): void {
+    this.offset = this.currentTime;
+    this._playing = false;
     this.destroySources();
     this.onEnded = null;
   }

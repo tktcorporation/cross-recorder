@@ -13,6 +13,7 @@ import {
   beginPcmReceipt,
   checkPcmReceipt,
   receivePcm,
+  MIC_RECEIPT_POLICY,
   PCM_RECEIPT_POLICY,
   type PcmReceipt,
 } from "./PcmReceipt.js";
@@ -195,7 +196,7 @@ export class NativeSystemAudioCapture {
    * @param writeChunk Called with raw PCM Int16LE buffers to write to the WAV file
    * @param onLevel    Called periodically with the RMS audio level (0..1)
    * @param onError    Called if the subprocess reports an error or crashes
-   * @param onReceiveState Advisory receipt gaps and recovery; silence may cause gaps
+   * @param onReceiveState Receipt gaps and recovery; system audio may pause during silence
    */
   async start(
     sessionId: string,
@@ -251,10 +252,11 @@ export class NativeSystemAudioCapture {
         throw new Error("The installed audio helper does not support microphone capture.");
       }
       capture.receipt = beginPcmReceipt(performance.now());
+      const policy = microphone ? MIC_RECEIPT_POLICY : PCM_RECEIPT_POLICY;
       capture.receiptTimer = setInterval(() => {
         if (this.capture !== capture) return;
-        this.updateReceipt(capture, checkPcmReceipt(capture.receipt, performance.now()));
-      }, PCM_RECEIPT_POLICY.checkEveryMs);
+        this.updateReceipt(capture, checkPcmReceipt(capture.receipt, performance.now(), policy.gapAfterMs));
+      }, policy.checkEveryMs);
       this.readStderrLoop(capture, stderrReader, decoder, firstMsg.remaining);
       capture.stdoutDone = this.readStdoutLoop(capture, (proc.stdout as ReadableStream<Uint8Array>).getReader(), writeChunk, sampleRate);
     } catch (err) {
@@ -292,6 +294,7 @@ export class NativeSystemAudioCapture {
     // limits and cancellation must stop accepting bytes synchronously.
     capture.draining = flush && capture.stdoutDone !== undefined;
     if (!capture.draining) this.capture = null;
+    if (capture.draining && capture.microphone) this.checkMicGap(capture, performance.now());
     this.endReceipt(capture);
     capture.cancelStartup?.();
 
@@ -500,7 +503,9 @@ export class NativeSystemAudioCapture {
             if (!capture.draining) this.reportStdoutFailure(capture, "Native capture stdout ended unexpectedly");
             break;
           }
-          this.updateReceipt(capture, receivePcm(capture.receipt, value.byteLength, performance.now()));
+          const now = performance.now();
+          if (capture.microphone) this.checkMicGap(capture, now);
+          this.updateReceipt(capture, receivePcm(capture.receipt, value.byteLength, now));
           if (this.capture !== capture) break;
 
           writeChunk(Buffer.from(value));
@@ -537,6 +542,12 @@ export class NativeSystemAudioCapture {
       }
     })();
   }
+  // A resumed sample or a save can arrive before the next timer tick.
+  // Check before either can erase evidence of an interruption.
+  private checkMicGap(capture: ActiveCapture, now: number): void {
+    this.updateReceipt(capture, checkPcmReceipt(capture.receipt, now, MIC_RECEIPT_POLICY.gapAfterMs));
+  }
+
   private endReceipt(capture: ActiveCapture): void {
     capture.receipt = { status: "ended" };
     clearInterval(capture.receiptTimer);

@@ -96,9 +96,17 @@ function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => b
       if (track === "mic") rpc.send.nativeMicError({ sessionId, reason });
       else rpc.send.nativeSystemAudioError({ sessionId, reason });
     },
-    track === "system" ? (status) => {
-      if (ready()) rpc.send.nativeSystemAudioReceiveState({ sessionId, status });
-    } : undefined,
+    (status) => {
+      if (!ready()) return;
+      if (track === "mic") {
+        // Recovery cannot restore missing speech. Revoke insertion even if
+        // the window never receives this event or is already saving.
+        if (status === "gap") incompleteAudio.add(sessionId);
+        rpc.send.nativeMicReceiveState({ sessionId, status });
+      } else {
+        rpc.send.nativeSystemAudioReceiveState({ sessionId, status });
+      }
+    },
     track === "mic" ? params.nativeMic : undefined,
   );
 }

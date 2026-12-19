@@ -1,3 +1,4 @@
+import { formatDictation } from "@shared/formatDictation.js";
 import {
   defaultPreferences,
   normalizePreferences,
@@ -35,6 +36,17 @@ export function savePreferences(preferences: DictationPreferences): boolean {
     if (!(error instanceof DOMException)) throw error;
     return false;
   }
+}
+
+// Keep repeated formatting while typing bounded even for hour-long meetings.
+export function previewCorrection(
+  preferences: DictationPreferences,
+  draft: DictationPreferences["replacements"][number],
+  text: string,
+) {
+  const sample = text.length <= 160 ? text : draft.from;
+  const others = preferences.replacements.filter((rule) => rule.from !== draft.from);
+  return formatDictation(sample, { ...preferences, replacements: [...others, draft] });
 }
 
 export function saveRule(

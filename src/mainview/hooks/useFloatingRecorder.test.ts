@@ -197,6 +197,50 @@ describe("floating recorder", () => {
     expect(options.desktop.setCompactMode).not.toHaveBeenCalled();
   });
 
+  it("warns on missing microphone packets, including after they resume, without losing stop controls", () => {
+    const { onAction } = useFloatingRecorder(options);
+    useDictationStore.setState({ phase: "recording" });
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    recorder().setNativeMicReceiveState("receiving");
+    const revision = latest()?.revision;
+    vi.advanceTimersByTime(3000);
+    expect(latest()?.audioIssue).toBeUndefined();
+    recorder().setNativeMicLevel(0.7);
+    recorder().setNativeMicReceiveState("gap");
+    expect(latest()).toMatchObject({ audioIssue: "mic-gap", level: 0, revision, phase: "recording" });
+    recorder().setNativeMicReceiveState("receiving");
+    expect(latest()).toMatchObject({ audioIssue: "mic-resumed", revision, phase: "recording" });
+    onAction("stop");
+    expect(options.stopRecording).toHaveBeenCalledOnce();
+    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
+    useDictationStore.setState({ phase: "idle" });
+    recorder().setSessionState({ type: "idle" });
+    recorder().setNativeMicReceiveState(null);
+    expect(latest()).toMatchObject({ phase: "error", audioIssue: "interrupted" });
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    expect(latest()?.audioIssue).toBeUndefined();
+  });
+
+  it("prioritizes lost tracks and limits over mic warnings and keeps meeting bookmarks usable", () => {
+    const { onAction } = useFloatingRecorder(options);
+    recorder().setSessionState({ ...live, activeTracks: ["system"] });
+    recorder().setNativeMicReceiveState("gap");
+    expect(latest()?.audioIssue).toBeUndefined();
+    recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
+    onAction("meeting");
+    expect(latest()).toMatchObject({ mode: "meeting", audioIssue: "mic-gap" });
+    onAction("mark");
+    expect(latest()?.noteCount).toBe(1);
+    recorder().setNativeMicReceiveState("receiving");
+    recorder().setNativeSystemReceiveState("gap");
+    expect(latest()?.audioIssue).toBe("system-gap");
+    recorder().setNativeMicReceiveState("gap");
+    recorder().setSessionState({ ...live, type: "degraded", activeTracks: ["mic"], lostTracks: ["system"] });
+    expect(latest()?.audioIssue).toBe("system-stopped");
+    recorder().addRecordingLimitTrack("mic");
+    expect(latest()?.audioIssue).toBe("mic-limit");
+  });
+
   it("warns only during live capture for missing audio, lost tracks or track limits", () => {
     useFloatingRecorder(options);
     recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });

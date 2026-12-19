@@ -1,6 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { normalizePreferences } from "@shared/dictationPreferences.js";
-import { loadPreferences, saveCorrection } from "../../lib/dictationPreferences.js";
+import { useEffect, useState } from "react";
+import { SelectableText } from "../SelectableText.js";
 import { rpc } from "../../rpc.js";
 import { useDictationStore } from "../../stores/dictationStore.js";
 import { Button } from "../ui/button.js";
@@ -9,12 +8,12 @@ const reasons: Record<string, string> = {
   "focus-changed": "The field or cursor changed.",
   permission: "Allow Accessibility access to insert text automatically.",
   unsupported: "This field or selection doesn’t support insertion.",
-  failed: "Check the field before pasting to avoid duplicates.",
-  timeout: "No response. Check the field before pasting.",
+  failed: "Text may already be there. Check before pasting.",
+  timeout: "Text may already be there. Check before pasting.",
   "unsafe-text": "Review the text before pasting.",
 };
 
-function CopyText({ text }: { text: string }) {
+function CopyText({ text, label }: { text: string; label: string }) {
   const [feedback, setFeedback] = useState<"ready" | "copying" | "copied" | "failed">(
     "ready",
   );
@@ -43,11 +42,11 @@ function CopyText({ text }: { text: string }) {
         className="h-7 min-w-20 px-2 text-xs text-playback"
       >
         <span aria-live="polite">
-          {feedback === "copied" ? "Copied" : feedback === "copying" ? "Copying…" : "Copy text"}
+          {feedback === "copied" ? "Copied" : feedback === "copying" ? "Copying…" : label}
         </span>
       </Button>
       {feedback === "failed" && (
-        <span role="alert" className="w-full text-xs text-amber-300">
+        <span role="alert" className="order-last w-full text-xs text-amber-300">
           Select the text below and copy it manually.
         </span>
       )}
@@ -55,139 +54,20 @@ function CopyText({ text }: { text: string }) {
   );
 }
 
-function CorrectionForm({ from, close }: { from: string; close: (saved: boolean) => void }) {
-  const [{ preferences, error: loadError }] = useState(loadPreferences);
-  const existing = preferences.replacements.find((rule) => rule.from === from);
-  const [to, setTo] = useState(existing?.to ?? "");
-  const [error, setError] = useState<string | null>(null);
-
-  return (
-    <form className="mt-2 space-y-2 rounded-lg border border-border p-3 text-xs"
-      autoComplete="off" aria-label="Personal dictionary"
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) close(false);
-      }}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (loadError) return;
-        const failure = saveCorrection(from, to, existing?.to);
-        if (failure) setError(failure);
-        else close(true);
-      }}>
-      <p className="wrap-anywhere text-muted-foreground">
-        {existing ? "Update rule for " : "When I say "}<strong className="text-foreground">{from}</strong>
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex min-w-0 flex-[1_1_12rem] items-center gap-2">
-          Write
-          <input required autoFocus value={to} maxLength={80}
-            className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-            onFocus={(event) => event.currentTarget.select()}
-            onChange={(event) => setTo(event.target.value)} />
-        </label>
-        <div>
-          <Button type="button" size="sm" variant="ghost" onClick={() => close(false)}>Cancel</Button>
-          <Button type="submit" size="sm" variant="secondary"
-            disabled={Boolean(loadError) || !to.trim() || to.trim() === (existing?.to ?? from)}>Save</Button>
-        </div>
-      </div>
-      {loadError || error
-        ? <p role="alert" className="text-destructive">{loadError || error}</p>
-        : <p className="text-muted-foreground">Applies to future dictation on this device.</p>}
-    </form>
-  );
-}
-
-// Chromium does not move the caret with arrow keys in read-only textareas.
-function moveCaret(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
-  const { key, shiftKey, currentTarget: field } = event;
-  if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End") return;
-  event.preventDefault();
-  const { value, selectionDirection, selectionStart, selectionEnd } = field;
-  const backward = selectionDirection === "backward";
-  const anchor = backward ? selectionEnd : selectionStart;
-  const caret = backward ? selectionStart : selectionEnd;
-  let next = caret;
-  if (key === "Home") next = 0;
-  if (key === "End") next = value.length;
-  if (key === "ArrowLeft") next -= value.slice(0, caret).match(/.$/su)?.[0].length ?? 0;
-  if (key === "ArrowRight") next += value.slice(caret).match(/^./su)?.[0].length ?? 0;
-  if (!shiftKey) field.setSelectionRange(next, next);
-  else field.setSelectionRange(Math.min(anchor, next), Math.max(anchor, next), next < anchor ? "backward" : "forward");
-}
-
-function SelectableText({ text, label }: { text: string; label: string }) {
-  const hintId = useId();
-  const field = useRef<HTMLTextAreaElement>(null);
-  const [phrase, setPhrase] = useState("");
-  const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    const element = field.current;
-    if (!element || editing) return;
-    function select() {
-      if (!element || document.activeElement !== element) return;
-      const { value, selectionStart, selectionEnd } = element;
-      const from = value.slice(selectionStart, selectionEnd);
-      const rule = normalizePreferences({ replacements: [{ from, to: from }] }).replacements[0];
-      setPhrase(rule?.from ?? "");
-      if (from) setSaved(false);
-    }
-    element.addEventListener("select", select);
-    element.addEventListener("selectionchange", select);
-    return () => {
-      element.removeEventListener("select", select);
-      element.removeEventListener("selectionchange", select);
-    };
-  }, [editing]);
-
-  return (
-    <div className="group/transcript mt-2">
-      <textarea aria-describedby={editing || phrase || saved ? undefined : hintId} ref={field} readOnly rows={2} onKeyDown={moveCaret} aria-label={label} value={text}
-        className="block max-h-28 w-full resize-none select-text overflow-y-auto bg-transparent text-sm leading-relaxed [field-sizing:content] focus-visible:outline-ring" />
-      {editing ? (
-        <CorrectionForm from={phrase} close={(didSave) => {
-          setEditing(false);
-          field.current?.focus();
-          setSaved(didSave);
-          if (didSave) {
-            field.current?.setSelectionRange(0, 0);
-            setPhrase("");
-          }
-        }} />
-      ) : (
-        <div className="flex min-h-6 items-center text-xs text-muted-foreground">
-          {phrase ? (
-            <Button size="sm" variant="link" className="h-6 px-0" onClick={() => setEditing(true)}>
-              Add to dictionary
-            </Button>
-          ) : saved ? (
-            <p role="status">Saved to your dictionary.</p>
-          ) : (
-            <p id={hintId} className="invisible group-focus-within/transcript:visible">
-              Select a phrase to add it to your dictionary.
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 type FeedbackProps = {
   onSettings: () => void;
-  onOpenRecording?: () => void;
+  onOpenRecording?: (recordingId: string) => void;
+  library?: boolean;
 };
 
 export function DictationFeedback({
   onSettings,
   onOpenRecording,
+  library = false,
 }: FeedbackProps) {
   const result = useDictationStore((s) => s.result);
   const dismiss = useDictationStore((s) => s.dismiss);
-  if (!result) return null;
+  if (!result || (library && result.status === "inserted")) return null;
   const { status, text, reason, raw } = result;
   const permission =
     /permission|accessibility|denied|not allowed|not authorized/i.test(
@@ -195,10 +75,15 @@ export function DictationFeedback({
     );
   const uncertain = reason === "failed" || reason === "timeout";
   const warn = uncertain || permission || reason === "unsafe-text";
-  const copy = text ? <CopyText key={result.recordingId} text={text} /> : null;
+  const copy = text ? <CopyText key={result.recordingId} text={text} label={library ? "Copy all" : "Copy text"} /> : null;
 
   return (
-    <section aria-label="Dictation result" className="w-full py-2">
+    <section
+      aria-label="Dictation result"
+      className={library
+        ? "mb-6 rounded-xl border border-border bg-surface px-4 py-3"
+        : "w-full py-2"}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <h3 role="status" className="mr-auto text-sm font-medium">
           {status === "inserted"
@@ -239,7 +124,7 @@ export function DictationFeedback({
       {(permission || status === "error") && (
         <div className="mt-2 flex flex-wrap gap-2">
           {status === "error" && onOpenRecording && (
-            <Button size="sm" variant="secondary" onClick={onOpenRecording}>
+            <Button size="sm" variant="secondary" onClick={() => onOpenRecording(result.recordingId)}>
               Open recording
             </Button>
           )}
@@ -258,7 +143,7 @@ export function DictationFeedback({
           <SelectableText key={result.recordingId} text={text} label="Dictated text" />
         </div>
       )}
-      {raw && raw !== text && (
+      {!library && raw && raw !== text && (
         <details className="mt-2 text-xs text-muted-foreground">
           <summary className="cursor-pointer py-1">Original transcript</summary>
           <SelectableText key={result.recordingId} text={raw} label="Original transcript" />

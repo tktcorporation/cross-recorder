@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultPreferences } from "@shared/dictationPreferences.js";
 import { formatDictation } from "@shared/formatDictation.js";
-import { loadPreferences, readPreferences, saveCorrection, savePreferences } from "./dictationPreferences.js";
+import { loadPreferences, previewCorrection, readPreferences, saveCorrection, savePreferences } from "./dictationPreferences.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -76,4 +76,17 @@ it("rejects stale edits when the same phrase was added, changed or removed", () 
   savePreferences(defaultPreferences);
   expect(saveCorrection("東京", "stale", "TOKYO")).toContain("changed");
   expect(readPreferences().replacements).toEqual([]);
+});
+
+it("previews future wording locally without writing the transcript or changing an existing rule", () => {
+  const data = localStorageFixture();
+  const preferences = { cleanup: true, replacements: [{ from: "ぎっとはぶ", to: "Github" }] };
+  savePreferences(preferences);
+  const before = [...data.entries()];
+  const rule = { from: "ぎっとはぶ", to: "GitHub" };
+  expect(previewCorrection(preferences, rule, "えっと、ぎっとはぶで共有")).toBe("GitHubで共有");
+  expect(previewCorrection(preferences, rule, "「ぎっとはぶ」で共有")).toBe("「ぎっとはぶ」で共有");
+  expect(previewCorrection(preferences, rule, "議事録".repeat(1000) + rule.from)).toBe("GitHub");
+  expect([...data.entries()]).toEqual(before);
+  expect(preferences.replacements[0]?.to).toBe("Github");
 });

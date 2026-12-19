@@ -8,8 +8,9 @@ import {
 } from "../../hooks/useTrackPlayback.js";
 import type { SearchDetails } from "./search.js";
 import { CopyText } from "./CopyText.js";
+import { SelectableText } from "../SelectableText.js";
 import { MeetingMinutes } from "./MeetingMinutes.js";
-import { WaveformTrack } from "../WaveformTrack.js";
+import { WaveformTrack, SKIP_SECONDS } from "../WaveformTrack.js";
 import { bytesToBase64, exportTracks } from "../../audio/AudioExporter.js";
 import { Button } from "../ui/button.js";
 import {
@@ -30,6 +31,36 @@ import type {
   RecordingMetadata,
   TrackKind,
 } from "@shared/types.js";
+
+function SkipButton({ forward = false, disabled, skip }: {
+  forward?: boolean;
+  disabled: boolean;
+  skip: (seconds: number) => void;
+}) {
+  const label = `${forward ? "Forward" : "Back"} ${SKIP_SECONDS} seconds`;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="size-8 rounded-full text-foreground sm:size-9"
+      disabled={disabled}
+      onClick={() => skip(forward ? SKIP_SECONDS : -SKIP_SECONDS)}
+      aria-label={label}
+      title={label}
+    >
+      <svg aria-hidden viewBox="0 0 24 24" className="size-6">
+        <path
+          transform={forward ? "translate(24 0) scale(-1 1)" : undefined}
+          d="M12 1.75 9 4.5l3 2.75M9.5 4.5H12a8.5 8.5 0 1 1-7.6 4.7"
+          fill="none" stroke="currentColor" strokeWidth="1.6"
+          strokeLinecap="round" strokeLinejoin="round"
+        />
+        <text x="12" y="17" textAnchor="middle" fontSize="10" fontWeight="600" fill="currentColor">{SKIP_SECONDS}</text>
+      </svg>
+    </Button>
+  );
+}
 
 type Props = {
   dictation: boolean;
@@ -57,6 +88,9 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
     waveforms,
     playPause,
     seek,
+    skip,
+    rate,
+    changeRate,
     dispose,
   } = useTrackPlayback(recording);
 
@@ -136,6 +170,12 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
     setConfirmingDelete(false);
   };
 
+  const playbackDisabled = isLoading || Boolean(loadError) || !duration;
+  const jump = (seconds: number) => {
+    resetDeleteConfirm();
+    skip(seconds);
+  };
+
   const handleDeleteClick = () => {
     if (!confirmingDelete) {
       setConfirmingDelete(true);
@@ -189,6 +229,9 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
               bars={waveform.bars}
               progress={progress}
               height={PLAYBACK_TRACK_HEIGHT}
+              duration={duration}
+              onSkip={jump}
+              onPlayPause={playPause}
               onSeek={seek}
             />
           ))}
@@ -197,13 +240,15 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
 
       {/* コントロール */}
       <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-3">
+        <div role="group" aria-label="Playback" className="flex flex-wrap items-center gap-x-1 gap-y-2 sm:gap-x-2">
+          <SkipButton disabled={playbackDisabled || currentTime <= 0} skip={jump} />
           <Button
+            type="button"
             variant="default"
             size="icon"
             onClick={playPause}
-            disabled={isLoading || Boolean(loadError)}
-            className="h-9 w-9 shrink-0 rounded-full bg-playback text-playback-foreground shadow-glow-playback hover:bg-playback/90"
+            disabled={playbackDisabled}
+            className="size-9 shrink-0 rounded-full bg-playback text-playback-foreground hover:bg-playback/90"
             aria-label={isPlaying ? "Pause" : "Play"}
           >
             {isPlaying ? (
@@ -212,10 +257,22 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
               <PlayIcon className="h-4 w-4 translate-x-px" />
             )}
           </Button>
-
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+          <SkipButton forward disabled={playbackDisabled || currentTime >= duration} skip={jump} />
+          <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
             {formatPlaybackTime(currentTime)} / {formatPlaybackTime(duration)}
           </span>
+          <select
+            className="ml-auto h-8 w-12 cursor-pointer appearance-none rounded-lg bg-elevated text-center text-xs font-medium tabular-nums hover:text-playback focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+            title="Playback speed"
+            aria-label="Playback speed"
+            disabled={playbackDisabled}
+            value={rate}
+            onChange={(event) => changeRate(Number(event.target.value))}
+          >
+            {[1, 1.25, 1.5].map((speed) => (
+              <option key={speed} value={speed}>{speed}×</option>
+            ))}
+          </select>
         </div>
 
         {recording.meeting && (
@@ -382,9 +439,13 @@ function Transcript({ source, text, dictation }: { source: TrackKind; text: stri
         </h4>
         {text && <CopyText label={dictation ? "Copy latest transcript" : "Copy"} dictation={dictation} text={text} />}
       </div>
-      <p className="max-h-60 select-text overflow-y-auto whitespace-pre-wrap wrap-break-word text-xs leading-relaxed text-card-foreground">
-        {text || "No speech detected."}
-      </p>
+      {source === "mic" && text ? (
+        <SelectableText key={text} text={text} label={dictation ? "Latest transcript" : "Microphone transcript"} library />
+      ) : (
+        <p className="max-h-60 select-text overflow-y-auto whitespace-pre-wrap wrap-break-word text-xs leading-relaxed text-card-foreground">
+          {text || "No speech detected."}
+        </p>
+      )}
     </div>
   );
 }

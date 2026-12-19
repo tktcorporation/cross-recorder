@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
+import { formatPlaybackTime } from "../lib/format.js";
+
+export const SKIP_SECONDS = 5;
 
 const BAR_WIDTH = 2;
 const BAR_GAP = 1;
@@ -13,10 +16,13 @@ type Props = {
   bars: number[];
   progress: number; // 0〜1
   height: number;
+  duration: number;
+  onSkip: (seconds: number) => void;
+  onPlayPause: () => void;
   onSeek: (progress: number) => void;
 };
 
-export function WaveformTrack({ label, bars, progress, height, onSeek }: Props) {
+export function WaveformTrack({ label, bars, progress, height, duration, onSeek, onSkip, onPlayPause }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const playedColorRef = useRef(FALLBACK_PLAYED_COLOR);
@@ -91,12 +97,29 @@ export function WaveformTrack({ label, bars, progress, height, onSeek }: Props) 
       <canvas
         ref={canvasRef}
         onClick={handleClick}
+        onKeyDown={(event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.nativeEvent.isComposing) return;
+          switch (event.key) {
+            case "ArrowLeft":
+            case "ArrowDown": onSkip(-SKIP_SECONDS); break;
+            case "ArrowRight":
+            case "ArrowUp": onSkip(SKIP_SECONDS); break;
+            case "Home": onSeek(0); break;
+            case "End": onSeek(1); break;
+            case " ":
+              if (!event.repeat) onPlayPause();
+              break;
+            default: return;
+          }
+          event.preventDefault();
+        }}
         className="w-full cursor-pointer rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         style={{ height }}
         tabIndex={0}
         role="slider"
         aria-label={`${label} waveform`}
         aria-valuenow={Math.round(progress * 100)}
+        aria-valuetext={`${formatPlaybackTime(progress * duration)} of ${formatPlaybackTime(duration)}`}
         aria-valuemin={0}
         aria-valuemax={100}
       />

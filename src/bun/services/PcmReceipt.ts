@@ -1,5 +1,8 @@
-/** A receipt gap is advisory: native backends may omit PCM during silence. */
+/** System audio gaps are advisory: native backends may omit PCM during silence. */
 export const PCM_RECEIPT_POLICY = { gapAfterMs: 10_000, checkEveryMs: 1000 } as const;
+
+/** AVFoundation sends continuous mic samples, including digital silence. */
+export const MIC_RECEIPT_POLICY = { gapAfterMs: 2000, checkEveryMs: 250 } as const;
 
 export type PcmReceipt =
   | { status: "awaiting" | "receiving" | "gap"; lastReceiptAt: number }
@@ -14,8 +17,12 @@ export function receivePcm(state: PcmReceipt, byteLength: number, now: number): 
   return { status: "receiving", lastReceiptAt: now };
 }
 
-export function checkPcmReceipt(state: PcmReceipt, now: number): PcmReceipt {
+export function checkPcmReceipt(
+  state: PcmReceipt,
+  now: number,
+  gapAfterMs: number = PCM_RECEIPT_POLICY.gapAfterMs,
+): PcmReceipt {
   if (state.status === "ended" || state.status === "gap") return state;
-  if (now - state.lastReceiptAt < PCM_RECEIPT_POLICY.gapAfterMs) return state;
+  if (now - state.lastReceiptAt < gapAfterMs) return state;
   return { status: "gap", lastReceiptAt: state.lastReceiptAt };
 }

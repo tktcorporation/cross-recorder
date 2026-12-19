@@ -9,6 +9,7 @@ function createMockSourceNode() {
     onended: null as (() => void) | null,
     connect: vi.fn(),
     disconnect: vi.fn(),
+    playbackRate: { value: 1, setValueAtTime: vi.fn() },
     start: vi.fn(),
     stop: vi.fn(),
   };
@@ -132,7 +133,7 @@ describe("PlaybackController", () => {
     ctrl.play();
 
     // Should start from the paused offset (~2 seconds)
-    expect(ctx._sources[0]!.start).toHaveBeenCalledWith(0, expect.closeTo(2));
+    expect(ctx._sources[0]!.start).toHaveBeenCalledWith(2, expect.closeTo(2));
   });
 
   it("seek while playing restarts from new position", () => {
@@ -151,7 +152,7 @@ describe("PlaybackController", () => {
     expect(firstSource.stop).toHaveBeenCalled();
     // New source should start at seek position
     const newSource = ctx._sources[ctx._sources.length - 1]!;
-    expect(newSource.start).toHaveBeenCalledWith(0, 5);
+    expect(newSource.start).toHaveBeenCalledWith(1, 5);
     expect(ctrl.playing).toBe(true);
   });
 
@@ -231,6 +232,69 @@ describe("PlaybackController", () => {
     expect(ctrl.playing).toBe(true);
   });
 
+  it("changes both tracks at the same instant without moving the playhead", () => {
+    const ctrl = new PlaybackController(ctx as unknown as AudioContext, [
+      createMockBuffer(5000), createMockBuffer(7200),
+    ]);
+    ctrl.play(3600);
+    ctx._advanceTime(4);
+    ctrl.setRate(1.25);
+    expect(ctrl.currentTime).toBe(3604);
+    expect(ctx._sources).toHaveLength(2);
+    for (const node of ctx._sources) {
+      expect(node.playbackRate.setValueAtTime).toHaveBeenCalledWith(1.25, 4);
+    }
+    ctx._advanceTime(8);
+    expect(ctrl.currentTime).toBe(3614);
+    ctrl.setRate(1.5);
+    ctx._advanceTime(2);
+    expect(ctrl.currentTime).toBe(3617);
+    ctrl.pause();
+    ctx._advanceTime(100);
+    expect(ctrl.currentTime).toBe(3617);
+    ctrl.play();
+    for (const node of ctx._sources.slice(2)) {
+      expect(node.playbackRate.value).toBe(1.5);
+      expect(node.start).toHaveBeenCalledWith(114, 3617);
+    }
+    ctx._advanceTime(2);
+    expect(ctrl.currentTime).toBe(3620);
+  });
+
+  it("skips in recording seconds, preserving paused state and clamping both ends", () => {
+    const ctrl = new PlaybackController(ctx as unknown as AudioContext, [createMockBuffer(15)]);
+    ctrl.setRate(1.5);
+    ctrl.skip(-5);
+    expect(ctrl.currentTime).toBe(0);
+    ctrl.skip(5);
+    expect(ctrl.currentTime).toBe(5);
+    expect(ctrl.playing).toBe(false);
+    ctrl.play();
+    ctx._advanceTime(2);
+    ctrl.skip(5);
+    expect(ctrl.playing).toBe(true);
+    expect(ctrl.currentTime).toBe(13);
+    expect(ctx._sources.at(-1)?.playbackRate.value).toBe(1.5);
+    const end = vi.fn();
+    ctrl.onEnded = end;
+    ctrl.skip(5);
+    expect(ctrl.currentTime).toBe(15);
+    expect(ctrl.playing).toBe(false);
+    expect(end).toHaveBeenCalledOnce();
+    ctrl.skip(-5);
+    expect(ctrl.currentTime).toBe(10);
+    expect(ctrl.playing).toBe(false);
+  });
+
+  it("ignores invalid rates and does not start empty audio", () => {
+    const ctrl = new PlaybackController(ctx as unknown as AudioContext, []);
+    for (const invalid of [NaN, 0, -1, Infinity]) ctrl.setRate(invalid);
+    expect(ctrl.rate).toBe(1);
+    ctrl.play();
+    expect(ctrl.playing).toBe(false);
+    expect(ctrl.currentTime).toBe(0);
+  });
+
   it("dispose() stops all sources and clears callback", () => {
     const ctrl = new PlaybackController(
       ctx as unknown as AudioContext,
@@ -240,6 +304,7 @@ describe("PlaybackController", () => {
     ctrl.onEnded = vi.fn();
     ctrl.play(0);
     ctrl.dispose();
+    expect(ctrl.playing).toBe(false);
 
     expect(ctx._sources[0]!.stop).toHaveBeenCalled();
     expect(ctrl.onEnded).toBeNull();

@@ -17,10 +17,9 @@ if (process.platform === "darwin") {
     NSSpeechRecognitionUsageDescription: "Cross Recorder transcribes recordings and dictation with Apple Speech.",
   })) {
     // plutil -replace covers existing keys; -insert covers keys Hutch does not emit.
-    const exists = Bun.spawnSync(["/usr/bin/plutil", "-extract", key, "raw", "-o", "-", plist], {
-      stdout: "ignore",
-      stderr: "ignore",
-    }).exitCode === 0;
+    const exists = spawnSync("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist], {
+      stdio: "ignore",
+    }).status === 0;
     execFileSync("/usr/bin/plutil", [exists ? "-replace" : "-insert", key, "-string", message, plist]);
   }
 }

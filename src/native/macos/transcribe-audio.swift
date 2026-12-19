@@ -160,9 +160,16 @@ func transcribeFile(filePath: String, language: String) {
 
         if result.isFinal {
             // 最終結果を stdout に出力
-            let text = result.bestTranscription.formattedString
-            FileHandle.standardOutput.write(Data(text.utf8))
-            writeStatus(["status": "completed"])
+            let transcript = result.bestTranscription
+            FileHandle.standardOutput.write(Data(transcript.formattedString.utf8))
+            var completion: [String: Any] = ["status": "completed"]
+            // Permit a local retry only with on-device recognition. Keep words off stderr.
+            if #available(macOS 13, *),
+               let first = transcript.segments.first, let last = transcript.segments.last {
+                completion["firstWord"] = first.timestamp
+                completion["lastWordEnd"] = last.timestamp + last.duration
+            }
+            writeStatus(completion)
             resultSemaphore.signal()
         }
     }

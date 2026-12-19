@@ -99,3 +99,51 @@ it("does not treat a completely silent long recording as a successful transcript
   await expect(transcribeWav(file, "ja", recognize)).rejects.toThrow(/No speech/);
   expect(recognize).not.toHaveBeenCalled();
 });
+
+it("replaces only the suspect section with two quiet-aligned retries and never repeats its tail", async () => {
+  const second = rate * 2;
+  const samples = Buffer.alloc(120 * second, 7);
+  samples.fill(0, 59 * second, 60 * second);
+  writeRecording(samples);
+  const accepted: Buffer[] = [];
+  const paths: string[] = [];
+  const text = await transcribeWav(file, "ja", async (part) => {
+    paths.push(part);
+    const pcm = fs.readFileSync(part).subarray(44);
+    if (paths.length === 2) return { text: "一部", firstWord: 31, lastWordEnd: 39 };
+    accepted.push(pcm);
+    return ["冒頭", "中", "盤", "結論"][accepted.length - 1] ?? "";
+  });
+  expect(text).toBe("冒頭中盤結論");
+  expect(accepted[1]?.at(-1)).toBe(0);
+  expect(Buffer.concat(accepted).equals(samples)).toBe(true);
+  expect(paths).toHaveLength(5);
+  for (const path of paths) expect(fs.existsSync(path)).toBe(false);
+});
+
+it("stops after one retry level if a loud suffix still has no recognized words", async () => {
+  const original = writeRecording(Buffer.alloc(40 * rate * 2, 5));
+  const recognize = vi.fn(async () => ({ text: "冒頭", firstWord: 0, lastWordEnd: 4 }));
+  await expect(transcribeWav(file, "ja", recognize)).rejects.toThrow(/incomplete/i);
+  expect(recognize).toHaveBeenCalledTimes(2);
+  expect(fs.readFileSync(file).equals(original)).toBe(true);
+});
+
+it("allows long quiet bookends, a short loud transient, and absent or invalid timings", async () => {
+  const second = rate * 2;
+  const pcm = Buffer.alloc(40 * second);
+  pcm.fill(1, 0, 20 * second);
+  pcm.fill(15, 5 * second, 6 * second);
+  pcm.fill(8, 20 * second, 25 * second);
+  writeRecording(pcm);
+  const recognize = vi.fn(async () => ({ text: "here", firstWord: 20, lastWordEnd: 25 }));
+  expect(await transcribeWav(file, "en", recognize)).toBe("here");
+  expect(recognize).toHaveBeenCalledOnce();
+
+  writeRecording(Buffer.alloc(40 * second, 7));
+  for (const result of ["here", { text: "here", firstWord: 21, lastWordEnd: 20 }]) {
+    const recognizeUntimed = vi.fn(async () => result);
+    expect(await transcribeWav(file, "en", recognizeUntimed)).toBe("here");
+    expect(recognizeUntimed).toHaveBeenCalledOnce();
+  }
+});

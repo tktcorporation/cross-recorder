@@ -52,6 +52,7 @@ vi.mock("./services/UpdateService.js", () => ({}));
 
 import { rpc, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
 import { dictation } from "./services/DictationService.js";
+import { startTranscription } from "./services/TranscriptionService.js";
 import { withPlatform } from "./services/testHelpers/platformMock.js";
 
 // The mock exposes the real handler functions registered with Electrobun.
@@ -68,6 +69,15 @@ it("dispatches quit from the main window without waiting for a shutdown reply", 
   expect(requests).not.toHaveProperty("quitApp");
   expect(messages.quitApp({})).toBeUndefined();
   expect(mocks.quit).toHaveBeenCalledExactlyOnceWith();
+});
+
+it.each(["mic", "system"] as const)("forbids API fallback on Library %s retries when Mac recognition is unavailable", async (trackKind) => {
+  const pending = { status: "transcribing", trackKind } as const;
+  vi.mocked(startTranscription).mockReturnValueOnce(pending);
+  expect(await requests.transcribeRecording({ recordingId: "saved", trackKind })).toEqual(pending);
+  expect(startTranscription).toHaveBeenLastCalledWith(
+    "saved", trackKind, expect.any(Function), { allowNativeFallback: false },
+  );
 });
 
 describe("dictation clipboard", () => {

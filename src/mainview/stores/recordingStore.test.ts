@@ -28,6 +28,23 @@ describe("library transcription", () => {
   beforeEach(() => state().addRecording(recording));
   afterEach(() => state().reset());
 
+  it("prefers a new microphone transcript only after a successful retry", async () => {
+    const retried = () => state().recordings[0]?.micRetranscribed;
+    await state().transcribe("clip", "mic", async () => done);
+    expect(retried()).toBeFalsy();
+    await state().transcribe("clip", "mic", async () => pending);
+    expect(retried()).toBeFalsy();
+    state().finishTranscription("clip", { status: "error", error: "offline" });
+    expect(retried()).toBeFalsy();
+    await state().transcribe("clip", "mic", async () => ({ ...done, text: "Full transcript" }));
+    expect(retried()).toBe(true);
+    await state().transcribe("clip", "mic", async () => pending);
+    expect(retried()).toBe(true);
+    state().finishTranscription("clip", { status: "error", error: "offline" });
+    expect(retried()).toBe(true);
+    expect(state().recordings[0]?.transcripts?.mic).toBe("Full transcript");
+  });
+
   it("keeps an acknowledged job active after reopening and ignores unrelated events", async () => {
     const request = vi.fn(async () => pending);
     await state().transcribe("clip", "mic", request);
@@ -78,6 +95,7 @@ describe("library transcription", () => {
     await state().transcribe("clip", "system", async () => ({ status: "transcribing" }));
     expect(texts()).toEqual({ mic: "Hello" });
     state().finishTranscription("clip", { status: "done", trackKind: "system", text: "Reply" });
+    expect(state().recordings[0]?.micRetranscribed).toBeFalsy();
     expect(texts()).toEqual({ mic: "Hello", system: "Reply" });
     await state().transcribe("clip", "mic", async () => ({ status: "error", error: "offline" }));
     expect(texts()).toEqual({ mic: "Hello", system: "Reply" });

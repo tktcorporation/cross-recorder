@@ -34,20 +34,51 @@ function parseHeader(header: Buffer, size: number) {
   return { bytes, frame, rate };
 }
 
-// Search 200 ms windows near an even division of the remaining recording.
-// Balanced cuts avoid very short final requests when speech ends just after a cut.
-function cutAtPause(pcm: Buffer, remaining: number, rate: number, frame: number) {
-  if (pcm.length === remaining) return remaining;
-  const second = rate * frame;
-  const target = Math.min(40 * second, remaining / Math.ceil(remaining / (MAX_SECONDS * second)));
+// Older helpers do not include timings.
+export type SpeechResult = string | { text: string; firstWord: number; lastWordEnd: number };
+
+function meanSquare(pcm: Buffer, start: number, end: number) {
+  let energy = 0;
+  for (let i = start; i < end; i += 2) energy += pcm.readInt16LE(i) ** 2;
+  return energy / ((end - start) / 2);
+}
+
+// Apple can return a final result for only the last phrase. A long gap alone
+// is normal. Require at least two seconds of audio within 6 dB of the words,
+// above a -50 dBFS floor. Exclude a margin for imprecise word timestamps.
+function missingEdge(pcm: Buffer, result: SpeechResult, rate: number, frame: number) {
+  if (typeof result === "string") return false;
+  const { firstWord, lastWordEnd } = result;
+  const duration = pcm.length / (rate * frame);
+  if (!(firstWord >= 0 && lastWordEnd > firstWord && lastWordEnd <= duration + 0.5)) return false;
+  if (firstWord < 8 && duration - lastWordEnd < 8) return false;
+  const start = Math.floor(firstWord * rate) * frame;
+  const end = Math.min(pcm.length, Math.ceil(lastWordEnd * rate) * frame);
+  if (start >= end) return false;
+  const threshold = Math.max(104 ** 2, meanSquare(pcm, start, end) / 4);
   const window = Math.max(1, Math.floor(rate / 5)) * frame;
-  const start = Math.floor((target - 4 * second) / frame) * frame;
-  const end = Math.min(pcm.length, target + 4 * second);
+  function sustained(from: number, to: number) {
+    let loud = 0;
+    for (let pos = from; pos + window <= to; pos += window) {
+      if (meanSquare(pcm, pos, pos + window) >= threshold) loud += window;
+      if (loud >= 2 * rate * frame) return true;
+    }
+    return false;
+  }
+  return (firstWord >= 8 && sustained(0, start - 2 * window)) ||
+    (duration - lastWordEnd >= 8 && sustained(end + 2 * window, pcm.length));
+}
+
+// Search 200 ms windows around a balanced cut, leaving room on both sides.
+function cutAtPause(pcm: Buffer, target: number, rate: number, frame: number) {
+  const radius = Math.min(4 * rate * frame, target / 3);
+  const window = Math.max(1, Math.floor(rate / 5)) * frame;
+  const start = Math.floor((target - radius) / frame) * frame;
+  const end = Math.min(pcm.length, target + radius);
   let best = Math.floor(target / frame) * frame;
   let quietest = Infinity;
   for (let pos = start; pos + window <= end; pos += window) {
-    let energy = 0;
-    for (let i = pos; i < pos + window; i += 2) energy += pcm.readInt16LE(i) ** 2;
+    const energy = meanSquare(pcm, pos, pos + window);
     const midpoint = pos + Math.floor(window / frame / 2) * frame;
     if (energy < quietest || (energy === quietest && Math.abs(midpoint - target) < Math.abs(best - target))) {
       quietest = energy;
@@ -60,7 +91,7 @@ function cutAtPause(pcm: Buffer, remaining: number, rate: number, frame: number)
 export async function transcribeWav(
   file: string,
   language: string,
-  recognize: (part: string) => Promise<string>,
+  recognize: (part: string) => Promise<SpeechResult>,
 ): Promise<string> {
   const input = await open(file, "r");
   let dir: string | undefined;
@@ -69,30 +100,39 @@ export async function transcribeWav(
     const { rate, frame, bytes } = parseHeader(header, (await input.stat()).size);
     const limit = MAX_SECONDS * rate * frame;
     const results: string[] = [];
-    if (bytes > limit) dir = await mkdtemp(join(tmpdir(), "cross-recorder-speech-"));
+    async function processPart(pcm: Buffer, offset: number, retry: boolean): Promise<void> {
+      let part = file;
+      if (pcm.length !== bytes) {
+        if (pcm.every((byte) => byte === 0)) return;
+        dir ??= await mkdtemp(join(tmpdir(), "cross-recorder-speech-"));
+        header.writeUInt32LE(pcm.length + 36, 4);
+        header.writeUInt32LE(pcm.length, 40);
+        part = join(dir, `${offset}.wav`);
+        await writeFile(part, Buffer.concat([header, pcm]), { mode: 0o600 });
+      }
+      const result = await recognize(part);
+      if (part !== file) await unlink(part);
+      const text = (typeof result === "string" ? result : result.text).trim();
+      const at = Math.floor(offset / (rate * frame));
+      if (!text) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
+      if (!missingEdge(pcm, result, rate, frame)) {
+        results.push(text);
+        return;
+      }
+      // Replace the suspect result entirely. Never append its tail twice.
+      if (retry) throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
+      const cut = cutAtPause(pcm, pcm.length / 2, rate, frame);
+      await processPart(pcm.subarray(0, cut), offset, true);
+      await processPart(pcm.subarray(cut), offset + cut, true);
+    }
+
     let offset = 0;
     while (offset < bytes) {
       const remaining = bytes - offset;
-      let length = remaining;
-      let part = file;
-      if (dir) {
-        const pcm = await readExactly(input, WAV_HEADER_SIZE + offset, Math.min(remaining, limit));
-        length = cutAtPause(pcm, remaining, rate, frame);
-        const slice = pcm.subarray(0, length);
-        // Only skip exact digital silence. Quieter speakers must still be recognized.
-        if (slice.every((byte) => byte === 0)) {
-          offset += length;
-          continue;
-        }
-        header.writeUInt32LE(length + 36, 4);
-        header.writeUInt32LE(length, 40);
-        part = join(dir, `${offset}.wav`);
-        await writeFile(part, Buffer.concat([header, slice]), { mode: 0o600 });
-      }
-      const text = (await recognize(part)).trim();
-      if (!text) throw new Error(`No speech recognized at ${Math.floor(offset / (rate * frame))}s. Retry in Library.`);
-      results.push(text);
-      if (dir) await unlink(part);
+      const pcm = await readExactly(input, WAV_HEADER_SIZE + offset, Math.min(remaining, limit));
+      const target = Math.min(40 * rate * frame, remaining / Math.ceil(remaining / limit));
+      const length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
+      await processPart(pcm.subarray(0, length), offset, false);
       offset += length;
     }
     if (!results.length) throw new Error("No speech recognized in this recording.");

@@ -58,6 +58,10 @@ export function LibrarySidebar({
   const formatted = useDictationStore((s) => s.formattedById);
   const recordings = useRecordingStore((s) => s.recordings);
   const setRecordings = useRecordingStore((s) => s.setRecordings);
+  // Stale "Copy all" feedback can otherwise outrank the corrected row.
+  const result = useDictationStore((s) => s.result);
+  const superseded = result && recordings.some((item) => item.id === result.recordingId &&
+    (item.micRetranscribed || (result.status === "error" && item.transcripts?.mic?.trim())));
 
   // The player unmounts when its card collapses. Keep listening for all jobs.
   const finishTranscription = useRecordingStore((s) => s.finishTranscription);
@@ -329,7 +333,7 @@ export function LibrarySidebar({
             )}
           </div>
           {/* The last result may be outside the user's current search. */}
-          {page === "library" && !activity && (
+          {page === "library" && !activity && !superseded && (
             <DictationFeedback library onSettings={onSettings} onOpenRecording={onOpenRecording} />
           )}
           {!groups.size && (

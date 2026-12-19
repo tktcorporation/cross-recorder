@@ -381,6 +381,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           params.recordingId,
           params.trackKind,
           (result) => rpc.send.transcriptionStatus({ recordingId: params.recordingId, result }),
+          { allowNativeFallback: false },
         );
       },
 

@@ -16,7 +16,7 @@ type Props = {
 };
 
 export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Props) {
-  const { recording, title, time, copy, formatted } = entry;
+  const { recording, title, time, copy, formatted, retry } = entry;
   const search = useMemo(() => searchDetails(entry, query), [entry, query]);
   const [jumpQuery, setJumpQuery] = useState<string | null>(null);
   const moment = search.note && formatDurationMs(search.note.atMs);
@@ -86,7 +86,9 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
           )}
         />
       </button>
-      {formatted && <CopyText compact dictation label="Copy formatted" text={formatted} />}
+      {formatted && (
+        <CopyText compact dictation label={retry ? "Copy latest" : "Copy formatted"} text={retry ?? formatted} />
+      )}
       {!formatted && !isExpanded && copy && (
         <CopyText compact label={meeting ? "Copy minutes" : "Copy transcript"} text={copy} />
       )}
@@ -115,7 +117,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
       )}
       {isExpanded && (
         <div className="col-span-2 border-t border-border p-2 sm:p-4">
-          {formatted && (
+          {formatted && !retry && (
             <div className="mb-4">
               <p className="mb-1 text-xs font-medium text-muted-foreground">
                 {matchesTranscript ? "Formatted text matches the latest transcript." : "Formatted text · This session only"}
@@ -134,6 +136,17 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
             initialJump={jumpQuery === query}
             onJumpHandled={() => setJumpQuery(null)}
           />
+          {retry && formatted && formatted !== retry && (
+            <details className="mt-3 text-sm" open={Boolean(search.formatted)}>
+              <summary className="cursor-pointer text-xs text-muted-foreground">
+                Earlier formatted text · This session only
+              </summary>
+              <p tabIndex={0} className="mt-2 max-h-40 select-text overflow-y-auto whitespace-pre-wrap wrap-anywhere">
+                {formatted}
+              </p>
+              <CopyText dictation label="Copy formatted" text={formatted} />
+            </details>
+          )}
           <p
             className="mt-3 truncate select-text text-xs text-muted-foreground"
             title={recording.fileName}

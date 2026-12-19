@@ -60,7 +60,7 @@ Use different keys for the two actions. If the operating system rejects a replac
 
 ## Dictate into another app
 
-1. Follow the suggested action in **Library**, **Recorder** or at the top of **Settings**. Setup opens at the first missing step. You can revisit a completed step to change macOS Speech Recognition or your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, dictation never falls back to the configured API.
+1. Follow the suggested action in **Library**, **Recorder** or at the top of **Settings**. Setup opens at the first missing step. You can revisit a completed step to change macOS Speech Recognition or your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, neither dictation nor Library retries fall back to the configured API.
 2. Turn on **Global shortcut** and **Dictation**. Both switches take effect immediately. Try the shortcut in the practice field. Clearing the field leaves the test recording in Library. Dictation uses just the microphone. The recorder button and Space still use the selected recording sources.
 3. Place the cursor in a writable field in another app. Press your global shortcut, speak, and press again to stop. Keep that field focused and leave the caret in place with no text selected. Cross Recorder cleans up filler words, spacing and punctuation locally, then inserts text without pressing Enter.
 4. If the field or caret changes, the app cannot verify an empty selection, the original field expires five minutes after starting, or insertion is unsupported, choose **Copy text** on the bar or in the recorder, or **Copy all** in Library. Library shows an uninserted result even when it falls outside the current search. If the bar says **Check field**, check for text before pasting to avoid duplicates. The clipboard changes only when you choose to copy. **Cancel insertion** stops pending input. Transcription may still finish. Audio and original transcripts remain in the library until you delete the recording.
@@ -73,7 +73,7 @@ For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_di
 
 ### Longer dictations
 
-On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio. If a section fails, the app keeps your recording in **Library** so you can retry. Select the recording and choose **Transcribe** or **Re-transcribe** on the microphone track. The [two-minute Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
+On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio. On macOS 13 or later, if Apple returns word timings and substantial audio appears to be missing from the beginning or end of a section, the app tries that section once more in two smaller parts. This check cannot detect every omission. If a section fails, the app keeps your recording in **Library** so you can retry. Select the recording and choose **Transcribe** or **Re-transcribe** on the microphone track. The [two-minute Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
 
 ## Personal dictionary
 
@@ -89,7 +89,7 @@ In **Library**, press **Cmd+F** on macOS or **Ctrl+F** on Windows or Linux to se
 
 In the expanded player, jump back or forward five seconds or choose **Playback speed** (1×, 1.25× or 1.5×). Faster playback raises the pitch. The original audio, exported files and note timestamps stay unchanged.
 
-Use **Copy formatted** on a dictation row to reuse the text, even after dismissing the result or starting another recording. Expand the row and choose **Copy latest transcript** to get the most recent recognition output. Re-transcribing can replace that transcript without changing the formatted text you originally received. The app keeps up to 50 recent formatted results in memory. Deleting a recording clears its result. Reloading or quitting clears all formatted results, and the recordings appear under **Recordings** with their latest transcripts.
+Use **Copy formatted** on a dictation row to reuse the text, even after dismissing the result or starting another recording. Expand the row and choose **Copy latest transcript** to get the most recent recognition output. After a successful microphone retry, the title and **Copy latest** use the new transcript. Expand **Earlier formatted text** to recover a different, previously formatted result. The app keeps up to 50 recent formatted results in memory. Deleting a recording clears its result. Reloading or quitting clears all formatted results, and the recordings appear under **Recordings** with their latest transcripts.
 
 
 ## Switch from dictation to meeting notes

@@ -189,3 +189,18 @@ fi
     expect(result).toBe("audio.wav --language en-US");
   });
 });
+
+it("retries a completed Apple Speech result with only the last words of a long utterance", async () => {
+  const dataSize = 40 * 16000 * 2;
+  const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize });
+  fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+  writeStub(`#!/usr/bin/env bash
+if [ "$1" = audio.wav ]; then
+  echo '{"status":"completed","firstWord":36,"lastWordEnd":39.5}' >&2
+  echo 最後
+elif [ ! -f first ]; then touch first; echo 最初
+else echo 中盤と最後
+fi
+`);
+  expect(await NativeTranscription.transcribe("audio.wav", "ja")).toBe("最初中盤と最後");
+});

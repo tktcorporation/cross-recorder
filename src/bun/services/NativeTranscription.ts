@@ -10,7 +10,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { transcribeWav } from "./SpeechChunks.js";
+import { transcribeWav, type SpeechResult } from "./SpeechChunks.js";
 
 /** ネイティブ文字起こしバイナリの名前 */
 const BINARY_NAME = "transcribe-audio";
@@ -208,7 +208,7 @@ export async function transcribe(
   );
 }
 
-async function recognizeFile(binaryPath: string, file: string, language: string): Promise<string> {
+async function recognizeFile(binaryPath: string, file: string, language: string): Promise<SpeechResult> {
   const proc = Bun.spawn(
     [binaryPath, file, "--language", language],
     { stdout: "pipe", stderr: "pipe" },
@@ -224,6 +224,7 @@ async function recognizeFile(binaryPath: string, file: string, language: string)
 
   // stderr からエラーを確認。ネイティブバイナリは非 JSON の情報ログも
   // stderr に書きうるため、パース失敗行は無条件でスキップする。
+  let result: SpeechResult = stdout.trim();
   for (const rawLine of stderr.trim().split("\n")) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -234,12 +235,12 @@ async function recognizeFile(binaryPath: string, file: string, language: string)
     } catch {
       continue;
     }
-    if (
-      typeof msg === "object" &&
-      msg !== null &&
-      typeof (msg as Record<string, unknown>).error === "string"
-    ) {
-      throw new Error((msg as Record<string, unknown>).error as string);
+    if (!msg || typeof msg !== "object") continue;
+    const status = msg as Record<string, unknown>;
+    if (typeof status.error === "string") throw new Error(status.error);
+    if (status.status === "completed" && typeof status.firstWord === "number" &&
+        typeof status.lastWordEnd === "number") {
+      result = { text: stdout.trim(), firstWord: status.firstWord, lastWordEnd: status.lastWordEnd };
     }
   }
 
@@ -249,7 +250,7 @@ async function recognizeFile(binaryPath: string, file: string, language: string)
     );
   }
 
-  return stdout.trim();
+  return result;
 }
 
 /**

@@ -187,6 +187,37 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.stopCapture.mock.contexts[0]).toBe(mocks.startCapture.mock.contexts[0]);
   });
 
+  it("saves a partial clip but revokes backend insertion if the writer fails on stop", async ({ onTestFinished }) => {
+    const snapshot = desktopControls.getState();
+    const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
+    const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "late", ready: Promise.resolve() });
+    const discard = vi.spyOn(dictation, "discard");
+    onTestFinished(() => {
+      state.mockRestore();
+      begin.mockRestore();
+      discard.mockRestore();
+      disposeDictation();
+    });
+    onRecordingShortcut();
+    await requests.beginDictation({});
+    const config = { ...mixed.config, systemAudioEnabled: false };
+    await requests.startRecordingSession({
+      ...mixed, config, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+    });
+    const mic = mocks.startCapture.mock.calls[0];
+    if (!mic) throw new Error("Expected a native microphone");
+    mocks.stopCapture.mockImplementationOnce(async () => mic[4]("Disk full"));
+    const original = { id: mixed.sessionId };
+    mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed(original));
+    const saved = await requests.finalizeRecording({
+      sessionId: mixed.sessionId, config, totalChunks: { mic: 0, system: 0 },
+    });
+    expect(saved).toEqual({ ...original, incompleteAudio: true });
+    expect(original).not.toHaveProperty("incompleteAudio");
+    expect(discard).toHaveBeenCalledExactlyOnceWith("late");
+    await expect(requests.finishDictation({ token: "late", recordingId: saved.id })).rejects.toThrow("current dictation");
+  });
+
   it("waits for both final pipe reads before sealing either WAV file", async () => {
     let release!: () => void;
     mocks.stopCapture.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));

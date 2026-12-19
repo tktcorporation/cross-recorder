@@ -53,6 +53,9 @@ const nativeCaptures = {
 };
 type StartRequest = CrossRecorderRPC["bun"]["requests"]["startRecordingSession"]["params"];
 const opening = new Map<string, AbortController>();
+// A native error can race the stop request, after the renderer stops
+// accepting live track events. Carry the failure into the save reply.
+const incompleteAudio = new Set<string>();
 
 async function stopNativeTracks(sessionId?: string, flush = false) {
   await Promise.all(Object.values(nativeCaptures).map((capture) => capture.stopIfActive(sessionId, flush)));
@@ -60,6 +63,7 @@ async function stopNativeTracks(sessionId?: string, flush = false) {
 
 export function disposeNativeTracks() {
   for (const controller of opening.values()) controller.abort();
+  incompleteAudio.clear();
   void stopNativeTracks().catch((error) => console.error("[RPC] Native shutdown failed:", error));
 }
 
@@ -86,6 +90,7 @@ function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => b
       else rpc.send.nativeSystemAudioLevel({ sessionId, level });
     },
     (reason) => {
+      incompleteAudio.add(sessionId);
       // A failed writer must release its input even while another track is live.
       stopProducer();
       if (track === "mic") rpc.send.nativeMicError({ sessionId, reason });
@@ -240,10 +245,12 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         // Keep both producers scoped to this session throughout startup.
         const controller = new AbortController();
         opening.set(sessionId, controller);
+        incompleteAudio.delete(sessionId);
         return Effect.runPromise(FileService.startSession(sessionId, config, tracks).pipe(
           Effect.tap(() => params.nativeMic || params.nativeSystemAudio
             ? startNativeTracks(params, controller.signal)
             : Effect.void),
+          Effect.tapError(() => Effect.sync(() => incompleteAudio.delete(sessionId))),
           Effect.ensuring(Effect.sync(() => opening.delete(sessionId))),
         ));
       },
@@ -275,6 +282,11 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         }
         // Stop native capture first to flush remaining PCM data
         await stopNativeTracks(params.sessionId, true);
+        const partial = incompleteAudio.delete(params.sessionId);
+        if (partial && pending?.sessionId === params.sessionId) {
+          dictation.discard(pending.token);
+          pending = undefined;
+        }
 
         const metadata = await Effect.runPromise(
           FileService.finalizeRecording(
@@ -286,12 +298,13 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (params.meeting) metadata.meeting = params.meeting;
         await Effect.runPromise(RecordingManager.addRecording(metadata));
         if (pending && pending.sessionId === metadata.id) pending.saved = true;
-        return metadata;
+        return partial ? { ...metadata, incompleteAudio: true as const } : metadata;
       },
 
       cancelRecording: async (params: { sessionId: string }) => {
         opening.get(params.sessionId)?.abort();
         await stopNativeTracks(params.sessionId);
+        incompleteAudio.delete(params.sessionId);
         return Effect.runPromise(FileService.cancelSession(params.sessionId));
       },
 

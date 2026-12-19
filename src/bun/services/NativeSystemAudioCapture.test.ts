@@ -608,6 +608,44 @@ describe("macOS native microphone", () => {
     expect(capture.isActive()).toBe(false);
   });
 
+  it("reports a write failure on the last microphone frames after SIGTERM", async () => {
+    installHelper([
+      'trap \'printf "tail"; exit 0\' TERM',
+      'echo \'{"status":"started","source":"mic"}\' >&2',
+      "while :; do sleep 0.01; done",
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const failure = vi.fn();
+    await capture.start("mic", 48000, () => { throw new Error("Disk full"); }, undefined, failure, undefined, { label: null });
+    await capture.stopIfActive("mic", true);
+    expect(failure).toHaveBeenCalledExactlyOnceWith("Disk full");
+    expect(capture.isActive()).toBe(false);
+  });
+
+  it("reports a drain timeout if the microphone process ignores SIGTERM", async () => {
+    installHelper([
+      "trap '' TERM",
+      'echo \'{"status":"started","source":"mic"}\' >&2',
+      "exec sleep 10",
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const failure = vi.fn();
+    await capture.start("mic", 48000, vi.fn(), undefined, failure, undefined, { label: null });
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const stop = capture.stopIfActive("mic", true);
+      const expire = timers.mock.calls.find(([, delay]) => delay === 3000)?.[0];
+      if (typeof expire !== "function") throw new Error("Missing drain timeout");
+      expire();
+      await stop;
+      expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Timed out"));
+      expect(capture.isActive()).toBe(false);
+    } finally {
+      timers.mockRestore();
+      await capture.stop();
+    }
+  });
+
   it("forcibly stops a stalled microphone helper that ignores SIGTERM on startup timeout", async () => {
     installHelper([
       "trap '' TERM",

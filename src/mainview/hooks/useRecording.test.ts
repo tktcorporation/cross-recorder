@@ -257,6 +257,28 @@ describe("useRecording lifecycle", () => {
       return actions;
     }
 
+    it.each(["insert", "local"] as const)("keeps partially saved native audio without reporting %s success", async (destination) => {
+      const saved = vi.fn();
+      vi.stubGlobal("window", new EventTarget());
+      try {
+        window.addEventListener("dictation-audio-saved", saved);
+        const actions = dictate();
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        fixtures.request.finalizeRecording.mockResolvedValueOnce({ id: "s1", incompleteAudio: true });
+        if (destination === "insert") actions.stopRecording();
+        else actions.saveLocally();
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+        expect(useRecordingStore.getState().recordings[0]).toEqual({ id: "s1" });
+        expect(useRecordingStore.getState().recordingError).toContain("partial recording");
+        expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "target" });
+        expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+        expect(useDictationStore.getState().phase).toBe("idle");
+        expect(saved).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it.each([true, false])("revokes insertion before a local-only save (success=%s)", async (success) => {
       const saved = vi.fn();
       vi.stubGlobal("window", new EventTarget());

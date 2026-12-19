@@ -66,6 +66,8 @@ export type MeetingNotes = {
 };
 
 export type RecordingMetadata = {
+  /** Finalize reply only. Never auto-insert speech from a partial recording. */
+  incompleteAudio?: true;
   meeting?: MeetingNotes;
   id: string;
   fileName: string;

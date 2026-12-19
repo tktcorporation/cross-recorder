@@ -307,7 +307,7 @@ export function useRecording() {
     try {
       if (managerRef.current) {
         if (meeting) payload.meeting = meeting;
-        const metadata = await managerRef.current.stop();
+        const { incompleteAudio, ...metadata } = await managerRef.current.stop();
         const saved = metadata.meeting;
         if (meeting && saved) {
           notesSaved = saved.startedAtMs === meeting.startedAtMs &&
@@ -317,7 +317,12 @@ export function useRecording() {
         }
         const dictation = useDictationStore.getState();
         addRecording(metadata);
-        if (sessionRef.current === session && dictation.phase === "recording" && destination === "insert") {
+        if (incompleteAudio && sessionRef.current === session) {
+          dictation.cancel();
+          if (!useRecordingStore.getState().recordingError) {
+            setRecordingError("Only a partial recording was saved. Review the audio in Library.");
+          }
+        } else if (sessionRef.current === session && dictation.phase === "recording" && destination === "insert") {
           dictation.finish(metadata.id);
         } else if (destination === "local") {
           localRecordingId = metadata.id;

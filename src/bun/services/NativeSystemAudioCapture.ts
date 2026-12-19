@@ -299,8 +299,12 @@ export class NativeSystemAudioCapture {
     // Wait for exit with a timeout
     const exitPromise = capture.draining ? Promise.all([proc.exited, capture.stdoutDone]) : proc.exited;
     let stopTimer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     const timeoutPromise = new Promise<void>((resolve) => {
-      stopTimer = setTimeout(resolve, 3000);
+      stopTimer = setTimeout(() => {
+        timedOut = true;
+        resolve();
+      }, 3000);
     });
     try {
       await Promise.race([exitPromise, timeoutPromise]);
@@ -311,6 +315,9 @@ export class NativeSystemAudioCapture {
 
     if (proc.exitCode === null) {
       proc.kill("SIGKILL");
+    }
+    if (timedOut && capture.draining) {
+      this.reportStdoutFailure(capture, "Timed out saving the last audio samples.");
     }
   }
 

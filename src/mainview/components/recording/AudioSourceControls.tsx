@@ -1,4 +1,4 @@
-import type { TrackKind } from "@shared/types.js";
+import type { AudioDevice, TrackKind } from "@shared/types.js";
 import { Switch } from "../ui/switch.js";
 import {
   ChevronDownIcon,
@@ -35,78 +35,103 @@ export function AudioSourceControls({
   );
   const setMic = useRecordingStore((s) => s.setMicEnabled);
   const setSystem = useRecordingStore((s) => s.setSystemAudioEnabled);
-  const { devices, selectedMicId, setSelectedMicId } = useAudioDevices();
+  const { devices, selectedMicId, setSelectedMicId, refresh, needsAccess, notice } = useAudioDevices();
   const savedLabel = useRecordingStore((s) => s.selectedMicLabel);
+  const inputs = devices.filter((d) => d.deviceId !== "default");
+  const label = (device: AudioDevice) => {
+    if (!device.label) return `Microphone ${inputs.indexOf(device) + 1}`;
+    if (inputs.some((d) => d !== device && d.label === device.label)) {
+      return `${device.deviceId.slice(-4)} · ${device.label}`;
+    }
+    return device.label;
+  };
   const selected = devices.find((device) => device.deviceId === selectedMicId);
   const missing = selectedMicId && !selected;
-  const defaultName = devices.find((device) => device.isDefault)?.label || "Default microphone";
+  const current = devices.find((device) => device.isDefault);
+  const defaultName = current?.deviceId.startsWith("avf:")
+    ? `System default · ${label(current)}` : current?.label || "Default microphone";
+  const savedId = selectedMicId?.startsWith("avf:") ? `${selectedMicId.slice(-4)} · ` : "";
   const deviceName = missing
-    ? `${devices.length ? "Unavailable" : "Saved"} · ${savedLabel || "Microphone"}`
-    : selectedMicId ? selected?.label || savedLabel || "Microphone" : defaultName;
+    ? `${devices.length ? "Unavailable" : "Saved"} · ${savedId}${savedLabel || "Microphone"}`
+    : selected ? label(selected) : defaultName;
   const Microphone = micEnabled ? MicIcon : MicOffIcon;
 
   return (
-    <section aria-label="Audio sources" className="capture-sources">
-      <div className="capture-source" data-active={micEnabled}>
-        <Microphone className="size-[18px] shrink-0" />
-        {!disabled ? (
-          <label className="relative flex min-w-0 items-center gap-1 rounded-sm focus-within:ring-2 focus-within:ring-ring">
-            <span className={missing && devices.length ? "truncate text-amber-300" : "truncate"} aria-hidden>
-              {deviceName}
-            </span>
-            <ChevronDownIcon className="size-3.5 shrink-0" />
-            <select
-              aria-label="Microphone device"
-              title={deviceName}
-              value={selectedMicId ?? ""}
-              onChange={(e) => setSelectedMicId(e.target.value || null)}
-              className="absolute inset-0 w-full cursor-pointer bg-surface opacity-0"
-            >
-              {missing && <option disabled value={selectedMicId}>{deviceName}</option>}
-              <option value="">{defaultName}</option>
-              {devices.filter((device) => device.deviceId !== "default").map((device, index) => (
-                <option key={device.deviceId} value={device.deviceId}>
-                  {device.label || `Microphone ${index + 1}`}
-                </option>
-              ))}
-            </select>
+    <>
+      <section aria-label="Audio sources" className="capture-sources">
+        <div className="capture-source" data-active={micEnabled}>
+          <Microphone className="size-[18px] shrink-0" />
+          {!disabled ? (
+            <label className="relative flex min-w-0 items-center gap-1 rounded-sm focus-within:ring-2 focus-within:ring-ring">
+              <span className={missing && devices.length ? "truncate text-amber-300" : "truncate"} aria-hidden>
+                {deviceName}
+              </span>
+              <ChevronDownIcon className="size-3.5 shrink-0" />
+              <select
+                aria-label="Microphone device"
+                title={deviceName}
+                value={selectedMicId ?? ""}
+                onChange={(e) => {
+                  if (e.target.value === "refresh-mics") void refresh();
+                  else setSelectedMicId(e.target.value || null);
+                }}
+                className="absolute inset-0 w-full cursor-pointer bg-surface opacity-0"
+              >
+                {missing && <option disabled value={selectedMicId}>{deviceName}</option>}
+                <option value="">{defaultName}</option>
+                {inputs.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {label(device)}
+                  </option>
+                ))}
+                {!needsAccess && <option value="refresh-mics">Refresh microphones</option>}
+              </select>
+            </label>
+          ) : (
+            <label className="truncate" htmlFor="mic-switch" title={deviceName}>
+              {micEnabled ? deviceName : "Microphone"}
+            </label>
+          )}
+          {activeTracks && micEnabled ? (
+            <LevelMeter label="Microphone level" level={micLevel} />
+          ) : (
+            <Switch
+              id="mic-switch"
+              checked={micEnabled}
+              onCheckedChange={setMic}
+              disabled={disabled}
+              aria-label="Microphone"
+            />
+          )}
+        </div>
+        <div className="capture-source" data-active={systemEnabled}>
+          <SpeakerIcon className="size-[18px] shrink-0" />
+          <label htmlFor="system-audio-switch" className="whitespace-nowrap">
+            System audio
           </label>
-        ) : (
-          <label className="truncate" htmlFor="mic-switch" title={deviceName}>
-            {micEnabled ? deviceName : "Microphone"}
-          </label>
-        )}
-        {activeTracks && micEnabled ? (
-          <LevelMeter label="Microphone level" level={micLevel} />
-        ) : (
-          <Switch
-            id="mic-switch"
-            checked={micEnabled}
-            onCheckedChange={setMic}
-            disabled={disabled}
-            aria-label="Microphone"
-          />
-        )}
-      </div>
-      <div className="capture-source" data-active={systemEnabled}>
-        <SpeakerIcon className="size-[18px] shrink-0" />
-        <label htmlFor="system-audio-switch" className="whitespace-nowrap">
-          System audio
-        </label>
-        {activeTracks && systemEnabled ? (
-          <LevelMeter label="System audio level" level={systemLevel} />
-        ) : (
-          <Switch
-            id="system-audio-switch"
-            checked={systemEnabled}
-            onCheckedChange={setSystem}
-            disabled={disabled}
-            aria-label="System Audio"
-            aria-describedby={systemDescription}
-          />
-        )}
-      </div>
-    </section>
+          {activeTracks && systemEnabled ? (
+            <LevelMeter label="System audio level" level={systemLevel} />
+          ) : (
+            <Switch
+              id="system-audio-switch"
+              checked={systemEnabled}
+              onCheckedChange={setSystem}
+              disabled={disabled}
+              aria-label="System Audio"
+              aria-describedby={systemDescription}
+            />
+          )}
+        </div>
+      </section>
+      {!disabled && needsAccess && (
+        <button type="button" onClick={() => void refresh()} className="text-xs text-playback hover:underline">
+          Allow access to list microphones
+        </button>
+      )}
+      {!disabled && notice && (
+        <p role="status" className="text-center text-xs text-muted-foreground">{notice}</p>
+      )}
+    </>
   );
 }
 

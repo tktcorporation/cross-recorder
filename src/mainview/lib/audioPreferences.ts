@@ -34,7 +34,7 @@ function parsePreferences(value: unknown): AudioPreferences {
   return {
     selectedMicId: id,
     selectedMicLabel: id && "selectedMicLabel" in value && typeof value.selectedMicLabel === "string"
-      ? deviceLabel(value.selectedMicLabel) : null,
+      ? id.startsWith("avf:") ? value.selectedMicLabel : deviceLabel(value.selectedMicLabel) : null,
     micEnabled: !("micEnabled" in value && value.micEnabled === false),
     systemAudioEnabled: "systemAudioEnabled" in value && value.systemAudioEnabled === true,
   };
@@ -81,6 +81,11 @@ export function reconcileSelectedMic(
     return { selectedMicId: null, selectedMicLabel: null };
   }
   const exact = devices.find((d) => d.deviceId === selectedMicId);
+  // AVFoundation identifiers are stable. Names are only for display, even
+  // when the selected microphone is unplugged or shares a name with another.
+  if (selectedMicId.startsWith("avf:")) {
+    return { selectedMicId, selectedMicLabel: exact?.label ?? selectedMicLabel };
+  }
   if (selectedMicId === "communications") return { selectedMicId, selectedMicLabel: null };
   // Null is a persisted ID-only choice. A scan with fewer devices cannot
   // prove that a previously ambiguous name has become safe to reuse.
@@ -88,7 +93,8 @@ export function reconcileSelectedMic(
   const label = deviceLabel(selectedMicLabel);
   if (exact?.label.trim() && exact.label.trim() !== label) return { selectedMicId, selectedMicLabel: null };
   const matches = label ? devices.filter((d) =>
-    !d.isDefault && d.deviceId !== "default" && d.deviceId !== "communications" && d.label.trim() === label,
+    (!d.isDefault || d.deviceId.startsWith("avf:")) &&
+    d.deviceId !== "default" && d.deviceId !== "communications" && d.label.trim() === label,
   ) : [];
   if (matches.length > 1) return { selectedMicId, selectedMicLabel: null };
   return {

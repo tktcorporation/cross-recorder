@@ -672,6 +672,22 @@ describe("useRecording lifecycle", () => {
     })));
   });
 
+  it.each([true, false])("uses the saved native microphone ID for shortcut=%s", async (shortcut) => {
+    fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
+    const deviceId = "avf:2222";
+    const state = useRecordingStore.getState();
+    state.setDevices([deviceId, "avf:1111"].map((id) => ({
+      deviceId: id, label: "USB Audio Device", isDefault: false, kind: "audioinput",
+    })));
+    state.setSelectedMicId(deviceId);
+    const actions = mount();
+    if (shortcut) fixtures.handlers.get("toggle-recording")?.({});
+    else actions.startRecording();
+    await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({
+      nativeMic: { label: null, deviceId }, micDeviceId: deviceId,
+    })));
+  });
+
   it("never substitutes a default microphone for a device with an ambiguous label", async () => {
     fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
     useRecordingStore.getState().setSelectedMicId("unknown");

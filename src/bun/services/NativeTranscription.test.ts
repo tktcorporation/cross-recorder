@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import { withPlatform } from "./testHelpers/platformMock.js";
 
@@ -106,19 +107,37 @@ describe("NativeTranscription.checkPermission", () => {
 });
 
 describe("NativeTranscription.transcribe", () => {
+  beforeEach(() => {
+    const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize: 2 });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.from([3, 1])]));
+  });
+
+  it("runs the native helper for all parts and returns the entire ordered text", async () => {
+    const dataSize = 120 * 16000 * 2;
+    const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+    writeStub(`#!/usr/bin/env bash
+if [ ! -f first ]; then touch first; echo 冒頭
+elif [ ! -f second ]; then touch second; echo 中盤
+else echo 結論
+fi
+`);
+    expect(await NativeTranscription.transcribe("audio.wav", "ja")).toBe("冒頭中盤結論");
+  });
+
   it("throws the reported reason when stderr contains an error", async () => {
     writeStub(
       '#!/usr/bin/env bash\necho \'{"error":"speech recognition unavailable"}\' >&2\nexit 1\n',
     );
     await expect(
-      NativeTranscription.transcribe("/fake/audio.wav", "ja"),
+      NativeTranscription.transcribe("audio.wav", "ja"),
     ).rejects.toThrow("speech recognition unavailable");
   });
 
   it("returns the trimmed stdout on success even when stderr is empty", async () => {
     writeStub("#!/usr/bin/env bash\nprintf '  hello world  \\n'\nexit 0\n");
     const result = await NativeTranscription.transcribe(
-      "/fake/audio.wav",
+      "audio.wav",
       "en-US",
     );
     expect(result).toBe("hello world");
@@ -129,7 +148,7 @@ describe("NativeTranscription.transcribe", () => {
       "#!/usr/bin/env bash\necho 'loading acoustic model...' >&2\nprintf 'hello world\\n'\nexit 0\n",
     );
     const result = await NativeTranscription.transcribe(
-      "/fake/audio.wav",
+      "audio.wav",
       "en-US",
     );
     expect(result).toBe("hello world");
@@ -142,7 +161,7 @@ describe("NativeTranscription.transcribe", () => {
       "#!/usr/bin/env bash\necho 'unexpected crash' >&2\nexit 3\n",
     );
     await expect(
-      NativeTranscription.transcribe("/fake/audio.wav", "en-US"),
+      NativeTranscription.transcribe("audio.wav", "en-US"),
     ).rejects.toThrow(/exit code: 3/);
   });
 
@@ -153,10 +172,10 @@ describe("NativeTranscription.transcribe", () => {
       "#!/usr/bin/env bash\necho '{\"status\":\"ok\"}' >&2\necho \"$@\"\n",
     );
     const result = await NativeTranscription.transcribe(
-      "/fake/audio.wav",
+      "audio.wav",
       "ja",
     );
-    expect(result).toBe("/fake/audio.wav --language ja-JP");
+    expect(result).toBe("audio.wav --language ja-JP");
   });
 
   it("passes an already-BCP47 language code through unchanged", async () => {
@@ -164,9 +183,9 @@ describe("NativeTranscription.transcribe", () => {
       "#!/usr/bin/env bash\necho '{\"status\":\"ok\"}' >&2\necho \"$@\"\n",
     );
     const result = await NativeTranscription.transcribe(
-      "/fake/audio.wav",
+      "audio.wav",
       "en-US",
     );
-    expect(result).toBe("/fake/audio.wav --language en-US");
+    expect(result).toBe("audio.wav --language en-US");
   });
 });

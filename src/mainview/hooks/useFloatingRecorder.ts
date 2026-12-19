@@ -10,7 +10,6 @@ type Options = {
   desktop: DesktopControls;
   startRecording: (origin: "floating") => void;
   stopRecording: () => void;
-  saveLocally: () => void;
   onOpenMinutes: (id: string) => void;
 };
 
@@ -86,7 +85,7 @@ export function useFloatingRecorder(options: Options) {
 
   useEffect(() => {
     const meter = createMeter();
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let tick: ReturnType<typeof setTimeout> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let notice: Notice | undefined;
     let lastIssue: AudioIssue;
@@ -94,7 +93,8 @@ export function useFloatingRecorder(options: Options) {
     // Revisions change with control ownership, never with meter samples or notes.
     let revision = Date.now();
 
-    function publish() {
+    function publish(meterOnly = false) {
+      clearTimeout(tick);
       const next = snapshot(notice, revision);
       const recorder = useRecordingStore.getState();
       if (next.phase === "recording") {
@@ -105,12 +105,13 @@ export function useFloatingRecorder(options: Options) {
           next.mic ? (micAnalyser ? meter(micAnalyser) : nativeMicLevel) : 0,
           next.system ? (systemAnalyser ? meter(systemAnalyser) : nativeSystemLevel) : 0,
         );
-        interval ??= setInterval(publish, 84);
-      } else {
-        clearInterval(interval);
-        interval = undefined;
+        // Native mic updates arrive directly, even with throttled background timers.
+        // Keep a slower fallback for steady levels/silence and the clock.
+        const nativeMic = next.mic && !micAnalyser;
+        tick = setTimeout(() => publish(true), nativeMic && !systemAnalyser ? 80 : 40);
       }
-      setState(next);
+      // Desktop meters render in their own WebView, not in the hidden recorder.
+      if (!meterOnly || recorder.platform === "browser-preview") setState(next);
       if (recorder.platform !== "browser-preview") rpc.send.floatingState(next);
     }
 
@@ -173,6 +174,9 @@ export function useFloatingRecorder(options: Options) {
                  next.nativeMicReceiveState !== prev.nativeMicReceiveState ||
                  next.nativeSystemReceiveState !== prev.nativeSystemReceiveState ||
                  next.recordingLimitTracks !== prev.recordingLimitTracks) publish();
+      else if ((session.type === "recording" || session.type === "degraded") &&
+               session.activeTracks.includes("mic") && !next.micAnalyser &&
+               next.nativeMicLevel !== prev.nativeMicLevel) publish(true);
     });
     const unsubscribeMeeting = useMeetingStore.subscribe((next, prev) => {
       if (next.armed !== prev.armed) show();
@@ -194,7 +198,7 @@ export function useFloatingRecorder(options: Options) {
 
     dispatch.current = (requested) => {
       const { desktop, startRecording, stopRecording, onOpenMinutes } = current.current;
-      const { phase, mode, canStart, needsPicker } = snapshot(notice);
+      const { phase, canStart, needsPicker } = snapshot(notice);
       // getDisplayMedia needs a direct click in the owning WebView. A click
       // relayed from a different window cannot transfer user activation.
       const action = requested === "start" && canStart && needsPicker ? "expand" : requested;
@@ -205,11 +209,6 @@ export function useFloatingRecorder(options: Options) {
           break;
         case "stop":
           if (phase === "recording" || phase === "starting") stopRecording();
-          break;
-        case "save-local":
-          if (phase === "recording" && mode === "dictation" && useDictationStore.getState().phase === "recording") {
-            current.current.saveLocally();
-          }
           break;
         case "meeting":
           if (phase === "idle") meeting.setArmed(!meeting.armed);
@@ -274,7 +273,7 @@ export function useFloatingRecorder(options: Options) {
       window.removeEventListener("floating-action", handleAction);
       window.removeEventListener("shortcut-retry", promptRetry);
       window.removeEventListener("dictation-audio-saved", confirmLocalSave);
-      clearInterval(interval);
+      clearTimeout(tick);
       clearTimeout(expiry);
     };
   }, [onAction]);

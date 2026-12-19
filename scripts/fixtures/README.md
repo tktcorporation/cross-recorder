@@ -1,0 +1,28 @@
+# 日本語の長文を最後まで認識できるか確認する
+
+[2分間の音声](./long-ja.m4a) と [読み上げ原稿](./long-ja.txt) を使う。先頭は「東京駅」、中盤に「図書館」があり、最後は「青い空です」で終わる。
+
+macOS 13 以降で日本語のオンデバイス音声認識を利用できる環境と、Xcode Command Line Tools、Bun が必要。リポジトリのルートで次を実行する。
+
+```sh
+bash scripts/build-native.sh
+bun scripts/check-long-speech.ts
+```
+
+初回は音声認識を許可する。スクリプトは macOS の afconvert で音声を録音と同じ形式の WAV に変換し、アプリの NativeTranscription 経由で文字起こしする。マイクや入力先アプリは使わない。終了時に一時ファイルを削除する。
+
+結果の全文を表示し、原稿の各行から選んだ12語が順番に現れることと、句読点と空白を除いた文字数が原稿の ±10% 以内であることを確認する。最後の一行しか返らない場合や途中の行が抜けた場合は失敗する。表記の揺れで失敗することや、短い脱落を見逃すこともあるため、表示された文と原稿も見比べる。
+
+アプリで同じ音声を録音した場合は、ライブラリから最新の文字起こしをコピーし、UTF-8 のテキストファイルに保存すると同じ判定を試せる。この場合は音声認識を実行しない。
+
+```sh
+bun scripts/check-long-speech.ts transcript.txt
+```
+
+## 合成音声の出典
+
+原稿を pyopenjtalk-plus 0.4.1.post11 で1行ずつ音声合成し、連結して末尾に無音を加えた。音声は AAC、モノラル、16 kHz、120秒。合成時の設定は `speed=0.7933`。音声モデル自体は含まない。
+
+[HTS Voice “Mei”](http://www.mmdagent.jp/) (mei_normal), released by the MMDAgent Project Team.
+Copyright © 2009–2013 Nagoya Institute of Technology, Department of Computer Science.
+[Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/).

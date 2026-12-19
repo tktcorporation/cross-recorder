@@ -57,6 +57,22 @@ describe("audio source preferences", () => {
     expect(next()).toMatchObject(voice);
   });
 
+  it("restores a native choice by stable ID, even when names are generic or identical", async () => {
+    mockStorage();
+    const a = device("avf:1111", "USB Audio Device");
+    const b = device("avf:2222", a.label);
+    state().setDevices([a, b]);
+    state().setSelectedMicId(b.deviceId);
+    vi.resetModules();
+    const next = (await import("../stores/recordingStore.js")).useRecordingStore.getState;
+    next().setDevices([a]);
+    expect(next()).toMatchObject({ selectedMicId: b.deviceId, selectedMicLabel: b.label });
+    next().setDevices([{ ...b, label: "Desk" }, a]);
+    expect(next()).toMatchObject({ selectedMicId: b.deviceId, selectedMicLabel: "Desk" });
+    next().setDevices([device("avf:3333", "Desk")]);
+    expect(next().selectedMicId).toBe(b.deviceId);
+  });
+
   it("initializes both modes from a legacy choice without enabling any extra source", async () => {
     const storage = mockStorage();
     const old = { selectedMicId: "a", selectedMicLabel: mic.label, micEnabled: false, systemAudioEnabled: true };

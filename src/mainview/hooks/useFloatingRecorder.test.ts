@@ -28,7 +28,6 @@ const live = { type: "recording", sessionId: "clip", activeTracks: ["mic"], star
 const options = {
   startRecording: vi.fn(),
   stopRecording: vi.fn(),
-  saveLocally: vi.fn(),
   onOpenMinutes: vi.fn(),
   desktop: {
     compact: true, pending: false, error: null, shortcutEnabled: false,
@@ -54,25 +53,22 @@ describe("floating recorder", () => {
     vi.useRealTimers();
   });
 
-  it("routes save-local only for the current live dictation revision", () => {
-    const { onAction } = useFloatingRecorder(options);
-    onAction("save-local");
+  it("forwards a native mic attack before the next timer, then stays quiet after stop", () => {
+    useFloatingRecorder(options);
     recorder().setSessionState({ ...live, activeTracks: ["mic"] });
-    onAction("save-local");
     const revision = latest()?.revision;
-    useDictationStore.setState({ phase: "recording" });
-    window.dispatchEvent(new CustomEvent("floating-action", { detail: { action: "save-local", revision } }));
-    expect(options.saveLocally).not.toHaveBeenCalled();
-    window.dispatchEvent(new CustomEvent("floating-action", {
-      detail: { action: "save-local", revision: latest()?.revision },
-    }));
-    expect(options.saveLocally).toHaveBeenCalledOnce();
-    expect(latest()?.phase).toBe("recording");
-    onAction("meeting");
-    onAction("save-local");
-    expect(options.saveLocally).toHaveBeenCalledOnce();
-    expect(options.stopRecording).not.toHaveBeenCalled();
-    expect(fixture.copy).not.toHaveBeenCalled();
+    fixture.send.mockClear();
+    recorder().setNativeMicLevel(0.7);
+    expect(fixture.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ level: 0.7, revision }));
+    vi.advanceTimersByTime(40);
+    recorder().setNativeMicLevel(0);
+    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ level: 0, revision });
+    expect(fixture.send).toHaveBeenCalledTimes(2);
+    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
+    fixture.send.mockClear();
+    recorder().setNativeMicLevel(1);
+    vi.advanceTimersByTime(1000);
+    expect(fixture.send).not.toHaveBeenCalled();
   });
 
   it.each(["success", "failure", "missing", "cancelled"])("checks local finalization before feedback (%s)", (outcome) => {
@@ -338,9 +334,8 @@ describe("floating recorder", () => {
     for (let n = 0; n < 100; n++) recorder().setNativeSystemLevel(1);
     recorder().updateStatus(897.7, 1024);
     vi.advanceTimersByTime(1000);
-    expect(fixture.send.mock.calls.length).toBeGreaterThan(9);
-    expect(fixture.send.mock.calls.length).toBeLessThanOrEqual(12);
-    expect(latest()).toMatchObject({ phase: "recording", level: 0.5, elapsedMs: 897, mic: true, system: false });
+    expect(fixture.send).toHaveBeenCalledTimes(25);
+    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ phase: "recording", level: 0.5, elapsedMs: 897, mic: true, system: false });
     recorder().setSessionState({ ...live, activeTracks: ["system"] });
     expect(latest()).toMatchObject({ level: 1, system: true, mic: false });
     fixture.dispose?.();

@@ -8,6 +8,7 @@ import type {
   DictationResult,
   ExportFormat,
   MeetingNotes,
+  NativeMicrophone,
   RecordingConfig,
   RecordingMetadata,
   RecordingState,
@@ -26,7 +27,7 @@ export type CrossRecorderRPC = {
         response: { success: boolean };
       };
       beginDictation: {
-        params: Record<string, never>;
+        params: { nativeMic?: boolean };
         response: { token: string };
       };
       finishDictation: {
@@ -73,6 +74,10 @@ export type CrossRecorderRPC = {
           nativeMicAvailable?: boolean;
         };
       };
+      listMicrophones: {
+        params: Record<string, never>;
+        response: AudioDevice[];
+      };
       checkSystemAudioPermission: {
         params: Record<string, never>;
         response: {
@@ -88,7 +93,7 @@ export type CrossRecorderRPC = {
           config: RecordingConfig;
           tracks: Array<{ trackKind: TrackKind; channels: number }>;
           nativeSystemAudio?: boolean;
-          nativeMic?: { label: string | null };
+          nativeMic?: NativeMicrophone;
         };
         response: { success: boolean; filePath: string };
       };

@@ -17,7 +17,7 @@ export type FloatingState = {
   mic: boolean;
   system: boolean;
 };
-export type FloatingAction = "start" | "stop" | "save-local" | "meeting" | "mark" | "expand" | "cancel" | "minutes" | "dismiss" | "copy";
+export type FloatingAction = "start" | "stop" | "meeting" | "mark" | "expand" | "cancel" | "minutes" | "dismiss" | "copy";
 export type FloatingCommand = { action: FloatingAction; revision?: number };
 export type FloatingRPC = {
   bun: RPCSchema<{

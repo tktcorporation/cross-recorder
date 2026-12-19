@@ -10,6 +10,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { transcribeWav } from "./SpeechChunks.js";
 
 /** ネイティブ文字起こしバイナリの名前 */
 const BINARY_NAME = "transcribe-audio";
@@ -202,49 +203,24 @@ export async function transcribe(
   // SFSpeechRecognizer は BCP 47 ロケールを期待する
   const bcp47Language = toBcp47(language);
 
+  return transcribeWav(audioFilePath, bcp47Language, (file) =>
+    recognizeFile(binaryPath, file, bcp47Language),
+  );
+}
+
+async function recognizeFile(binaryPath: string, file: string, language: string): Promise<string> {
   const proc = Bun.spawn(
-    [binaryPath, audioFilePath, "--language", bcp47Language],
+    [binaryPath, file, "--language", language],
     { stdout: "pipe", stderr: "pipe" },
   );
 
-  // stderr からステータスメッセージを読み取る
-  const decoder = new TextDecoder();
-  let stderr = "";
-  const stderrReader = (
-    proc.stderr as ReadableStream<Uint8Array>
-  ).getReader();
-
-  const stderrPromise = (async () => {
-    try {
-      for (;;) {
-        const { value, done } = await stderrReader.read();
-        if (done) break;
-        stderr += decoder.decode(value, { stream: true });
-      }
-    } catch {
-      /* stream closed */
-    }
-  })();
-
-  // stdout から文字起こし結果を読み取る
-  let stdout = "";
-  const stdoutReader = (
-    proc.stdout as ReadableStream<Uint8Array>
-  ).getReader();
-
-  const stdoutPromise = (async () => {
-    try {
-      for (;;) {
-        const { value, done } = await stdoutReader.read();
-        if (done) break;
-        stdout += decoder.decode(value, { stream: true });
-      }
-    } catch {
-      /* stream closed */
-    }
-  })();
-
-  await Promise.all([proc.exited, stderrPromise, stdoutPromise]);
+  // Decode both streams independently and reject interrupted reads instead of
+  // accepting a prefix as a complete transcription.
+  const [, stdout, stderr] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
 
   // stderr からエラーを確認。ネイティブバイナリは非 JSON の情報ログも
   // stderr に書きうるため、パース失敗行は無条件でスキップする。

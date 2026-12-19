@@ -323,7 +323,7 @@ export function RecordingView({
             Done
           </Button>
         </div>
-      ) : currentResult && visible ? (
+      ) : currentResult ? (
         <div className="w-full max-w-lg">
           <DictationFeedback
             onSettings={onSettings}

@@ -47,6 +47,9 @@ jobs:
       - name: Test macOS release secret provisioning without real credentials
         run: node --test scripts/sync-macos-release-secrets.test.mjs
 
+      - name: Test draft release and updater publication
+        run: node --test scripts/publish-release.test.mjs
+
       - name: Test native Linux capture script
         run: pnpm test:bats
 

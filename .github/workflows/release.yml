@@ -182,7 +182,7 @@ jobs:
           retention-days: 30
 
   create-release:
-    name: Create GitHub Release
+    name: Publish verified GitHub Release
     needs: [changesets, build, build-macos]
     if: needs.changesets.outputs.published == 'true'
     concurrency:
@@ -193,36 +193,21 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Download all artifacts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download verified distribution files
         uses: actions/download-artifact@v4
         with:
+          pattern: cross-recorder-*
           path: artifacts
-          merge-multiple: true
 
-      # Manifests must not point clients at a partially uploaded release.
-      - name: Stage update manifests for last
-        run: |
-          mkdir manifests
-          for target in macos-arm64 win-x64; do
-            test -s "artifacts/stable-$target-checksum.json"
-            mv "artifacts/stable-$target-update.json" manifests/
-          done
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ needs.changesets.outputs.version }}
-          name: Cross Recorder v${{ needs.changesets.outputs.version }}
-          generate_release_notes: true
-          # Include every generated file, including optional delta patches.
-          files: artifacts/*
-          fail_on_unmatched_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish update manifests
+      - name: Verify the draft and publish all assets together
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: v${{ needs.changesets.outputs.version }}
-        run: gh release upload "$TAG" manifests/* --clobber
+          VERSION: ${{ needs.changesets.outputs.version }}
+        run: node scripts/publish-release.mjs artifacts "$VERSION"

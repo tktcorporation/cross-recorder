@@ -1,6 +1,11 @@
-import { expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it, vi } from "vitest";
+import { RecordingCard } from "./RecordingCard.js";
 import type { RecordingMetadata } from "@shared/types.js";
 import { groupEntries, libraryEntry, libraryFilters } from "./library.js";
+
+vi.mock("../../rpc.js", () => ({ rpc: { request: {} } }));
 
 const recording: RecordingMetadata = {
   id: "one",
@@ -100,4 +105,22 @@ it("offers only distinct types, excluding meetings and blanks from dictation", (
   expect(rows[2]?.title).toBe("Bookmark");
   expect(rows[2]?.copy?.()).toBe("Bookmark");
   expect(groupEntries(rows, "Dictations", "ignored").size).toBe(0);
+});
+
+it.each(["Updated speech", ""])("separates delivered text from a new transcript of %j", (text) => {
+  const entry = libraryEntry({
+    ...recording,
+    transcripts: { mic: "Earlier speech" },
+    transcription: { status: "done", trackKind: "mic", text },
+  }, "Delivered wording");
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(entry.copy?.()).toBe("Delivered wording");
+  expect(entry.search).not.toContain("earlier speech");
+  expect(card).toContain("Copy formatted");
+  expect(card).toContain("Latest transcript");
+  expect(card).not.toContain("Copy original");
+  expect(card).toContain(text || "No speech detected.");
+  expect(card.includes("Copy latest transcript")).toBe(Boolean(text));
 });

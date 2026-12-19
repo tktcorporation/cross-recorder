@@ -21,7 +21,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
   const [jumpQuery, setJumpQuery] = useState<string | null>(null);
   const moment = search.note && formatDurationMs(search.note.atMs);
   const { meeting, transcription, tracks } = recording;
-  const matchesOriginal = Boolean(formatted && entry.transcripts.includes(formatted));
+  const matchesTranscript = Boolean(formatted && entry.transcripts.includes(formatted));
   const systemOnly = tracks?.length === 1 && tracks[0]?.trackKind === "system";
 
   return (
@@ -106,7 +106,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
           ) : search.formatted ? (
             <span className="text-xs">Formatted</span>
           ) : search.transcript ? (
-            <span className="text-xs">{formatted ? "Original" : "Transcript"}</span>
+            <span className="text-xs">{formatted ? "Latest transcript" : "Transcript"}</span>
           ) : null}
           <span className="min-w-0 flex-[1_1_10rem] wrap-anywhere">
             <Highlights parts={search.snippet} />
@@ -118,9 +118,9 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
           {formatted && (
             <div className="mb-4">
               <p className="mb-1 text-xs font-medium text-muted-foreground">
-                {matchesOriginal ? "Formatted text matches the original transcript." : "Formatted text · This session only"}
+                {matchesTranscript ? "Formatted text matches the latest transcript." : "Formatted text · This session only"}
               </p>
-              {!matchesOriginal && (
+              {!matchesTranscript && (
                 <p tabIndex={0} className="max-h-40 select-text overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
                   {formatted}
                 </p>

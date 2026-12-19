@@ -388,9 +388,9 @@ function Transcript({ source, text, dictation }: { source: TrackKind; text: stri
     <div className="rounded-lg border border-border bg-card/50 p-3">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
         <h4 role="status" className="text-xs font-semibold text-muted-foreground">
-          {dictation ? "Original transcript" : <>Transcript · {trackKindLabel(source)}</>}
+          {dictation ? "Latest transcript" : <>Transcript · {trackKindLabel(source)}</>}
         </h4>
-        {text && <CopyText label={dictation ? "Copy original" : "Copy"} dictation={dictation} text={text} />}
+        {text && <CopyText label={dictation ? "Copy latest transcript" : "Copy"} dictation={dictation} text={text} />}
       </div>
       <p className="max-h-60 select-text overflow-y-auto whitespace-pre-wrap wrap-break-word text-xs leading-relaxed text-card-foreground">
         {text || "No speech detected."}

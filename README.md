@@ -75,9 +75,9 @@ Rules apply locally after recognition, before insertion or copying from the dict
 
 While dictating, choose **Save audio only** in the recorder or use the down arrow in the floating bar to stop without transcribing or inserting text. The audio stays in **Library**. Once transcription starts, **Cancel insertion** can still prevent the paste.
 
-In **Library**, press **Cmd+F** on macOS or **Ctrl+F** on Windows or Linux to search filenames, meeting notes, original transcripts and formatted text. When several types are available, filter by **Dictations**, **Meetings** or **Recordings**. Select a matching note’s timestamp to jump to it, then press Play to listen.
+In **Library**, press **Cmd+F** on macOS or **Ctrl+F** on Windows or Linux to search filenames, meeting notes, current transcripts and formatted text. When several types are available, filter by **Dictations**, **Meetings** or **Recordings**. Select a matching note’s timestamp to jump to it, then press Play to listen.
 
-Use **Copy formatted** on a dictation row to reuse the text, even after dismissing the result or starting another recording. Expand the row and choose **Copy original** to get the recognition output before dictionary changes. The app keeps up to 50 recent formatted results in memory. Deleting a recording clears its result. Reloading or quitting clears all formatted results, and the recordings appear under **Recordings** with their original transcripts.
+Use **Copy formatted** on a dictation row to reuse the text, even after dismissing the result or starting another recording. Expand the row and choose **Copy latest transcript** to get the most recent recognition output. Re-transcribing can replace that transcript without changing the formatted text you originally received. The app keeps up to 50 recent formatted results in memory. Deleting a recording clears its result. Reloading or quitting clears all formatted results, and the recordings appear under **Recordings** with their latest transcripts.
 
 
 ## Switch from dictation to meeting notes

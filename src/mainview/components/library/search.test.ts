@@ -75,7 +75,7 @@ it("waits for a decoded duration and consumes only the latest request once", () 
   expect(takeSeek({ current: 0 }, 4500)).toBe(0);
 });
 
-it("distinguishes formatted excerpts from terms found only in the original", () => {
+it("distinguishes formatted excerpts from terms in the latest transcript", () => {
   const dictation = libraryEntry({
     ...entry.recording,
     meeting: undefined,
@@ -85,4 +85,10 @@ it("distinguishes formatted excerpts from terms found only in the original", () 
   expect(result.formatted).toBe(dictation.formatted);
   expect(result.snippet?.find((part) => part.hit)?.text).toBe("ＧｉｔＨｕｂ");
   expect(searchDetails(dictation, "ぎっとはぶ").transcript).toBe("ぎっとはぶ の予定");
+  const complete = searchDetails(dictation, "ぎっとはぶ 予定");
+  expect(complete.formatted).toBeUndefined();
+  expect(complete.transcript).toBe("ぎっとはぶ の予定");
+  expect(complete.snippet?.filter((part) => part.hit).map((part) => part.text)).toEqual(["ぎっとはぶ", "予定"]);
+  expect(searchDetails(dictation, "github 予定").formatted).toBe(dictation.formatted);
+  expect(searchDetails(dictation, "予定").formatted).toBe(dictation.formatted);
 });

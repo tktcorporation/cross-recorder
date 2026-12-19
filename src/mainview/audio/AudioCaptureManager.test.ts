@@ -124,6 +124,7 @@ describe("AudioCaptureManager", () => {
   beforeEach(() => {
     rpc = createMockRpc();
     vi.mocked(performance.now).mockReturnValue(1000);
+    mockMicCapture.start.mockClear();
     mockMicCapture.start.mockResolvedValue({ getTracks: () => [] });
     mockMicCapture.stop.mockClear();
     mockMicCapture.onTrackEnded.mockClear();
@@ -131,6 +132,7 @@ describe("AudioCaptureManager", () => {
     mockSystemCapture.start.mockResolvedValue({ getTracks: () => [] });
     mockSystemCapture.stop.mockClear();
     mockSystemCapture.onTrackEnded.mockClear();
+    mockPipeline.initialize.mockClear();
     mockPipeline.initialize.mockResolvedValue(undefined);
     mockPipeline.addTrack.mockClear();
     mockPipeline.stop.mockClear();
@@ -640,6 +642,43 @@ describe("AudioCaptureManager", () => {
         totalChunks: { mic: 5, system: 0 },
       }),
     );
+  });
+
+  it.each(["mic", "mixed", "system"])("opens native %s without a visible WebView or AudioContext", async (mode) => {
+    const manager = new AudioCaptureManager(rpc);
+    const nativeMic = mode === "system" ? undefined : { label: "Studio" };
+    await manager.start({
+      micEnabled: Boolean(nativeMic), systemAudioEnabled: mode !== "mic",
+      nativeMic, nativeSystemAudio: mode !== "mic",
+    });
+    expect(mockPipeline.initialize).not.toHaveBeenCalled();
+    expect(mockPipeline.addTrack).not.toHaveBeenCalled();
+    expect(mockMicCapture.start).not.toHaveBeenCalled();
+    expect(mockSystemCapture.start).not.toHaveBeenCalled();
+    expect(rpc.startRecordingSession).toHaveBeenCalledWith(expect.objectContaining({
+      nativeMic, nativeSystemAudio: mode !== "mic",
+      config: expect.objectContaining({ sampleRate: 48000 }),
+    }));
+    await manager.stop();
+    expect(rpc.finalizeRecording).toHaveBeenCalledOnce();
+    expect(rpc.saveRecordingChunk).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("revokes a pending native session before startup settles (late success=%s)", async (late) => {
+    const controller = new AbortController();
+    const manager = new AudioCaptureManager(rpc);
+    rpc.startRecordingSession.mockImplementationOnce(async () => {
+      controller.abort();
+      expect(rpc.cancelRecording).toHaveBeenCalledExactlyOnceWith({ sessionId: "test-session-id" });
+      if (!late) throw new Error("Native start cancelled");
+      return { success: true, filePath: "/tmp/test" };
+    });
+    await expect(manager.start({
+      signal: controller.signal, micEnabled: true, systemAudioEnabled: false, nativeMic: { label: null },
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(rpc.cancelRecording).toHaveBeenCalledTimes(late ? 2 : 1);
+    expect(rpc.finalizeRecording).not.toHaveBeenCalled();
+    expect(manager.getSessionId()).toBeNull();
   });
 
   it("runs permission check before starting native system audio", async () => {

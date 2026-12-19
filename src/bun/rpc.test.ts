@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   send: {
     toggleRecording: vi.fn(),
     recordingTrackLimitReached: vi.fn(),
+    nativeMicLevel: vi.fn(),
+    nativeMicError: vi.fn(),
     nativeSystemAudioLevel: vi.fn(),
     nativeSystemAudioError: vi.fn(),
     nativeSystemAudioReceiveState: vi.fn(),
@@ -17,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   writeChunk: vi.fn(),
   writeChunkSync: vi.fn(),
   cancelSession: vi.fn(),
+  finalizeRecording: vi.fn(),
+  resetReceipt: vi.fn(),
   startCapture: vi.fn(),
   stopCapture: vi.fn(),
 }));
@@ -32,14 +36,16 @@ vi.mock("./services/FileService.js", () => ({
   writeChunk: mocks.writeChunk,
   writeChunkSync: mocks.writeChunkSync,
   cancelSession: mocks.cancelSession,
+  finalizeRecording: mocks.finalizeRecording,
 }));
 vi.mock("./services/NativeSystemAudioCapture.js", () => ({
   NativeSystemAudioCapture: class {
+    resetReceipt = mocks.resetReceipt;
     start = mocks.startCapture;
     stopIfActive = mocks.stopCapture;
   },
 }));
-vi.mock("./services/RecordingManager.js", () => ({}));
+vi.mock("./services/RecordingManager.js", () => ({ addRecording: () => Effect.void }));
 vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn() }));
 vi.mock("./services/UpdateService.js", () => ({}));
 
@@ -100,8 +106,159 @@ describe("RPC WAV track limit notifications", () => {
     vi.clearAllMocks();
     mocks.send.recordingTrackLimitReached.mockReset();
     mocks.startSession.mockReturnValue(Effect.succeed({ success: true, filePath: "/tmp/fake-session" }));
+    mocks.cancelSession.mockReturnValue(Effect.succeed({ success: true }));
     mocks.startCapture.mockResolvedValue(undefined);
     mocks.stopCapture.mockResolvedValue(undefined);
+  });
+
+  const mixed: BunRequests["startRecordingSession"]["params"] = {
+    sessionId: "background",
+    config: { sampleRate: 48000, channels: 2, bitDepth: 16, micEnabled: true, systemAudioEnabled: true, micDeviceId: "id" },
+    tracks: [{ trackKind: "mic", channels: 1 }, { trackKind: "system", channels: 2 }],
+    nativeMic: { label: "USB Mic" },
+    nativeSystemAudio: true,
+  };
+
+  it.each(["mic", "system"] as const)("discards early PCM while waiting for %s without advancing gap timing", async (waiting) => {
+    let release!: () => void;
+    if (waiting === "system") mocks.startCapture.mockResolvedValueOnce(undefined);
+    mocks.startCapture.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    mocks.writeChunkSync.mockReturnValue({ success: true, chunkSizeBytes: 4, limitReached: false });
+    const started = requests.startRecordingSession(mixed);
+    await vi.waitFor(() => expect(mocks.startCapture).toHaveBeenCalledTimes(2));
+    const [mic, system] = mocks.startCapture.mock.calls;
+    if (!mic || !system) throw new Error("Expected both native tracks");
+    const early = waiting === "mic" ? system : mic;
+    early[2](Buffer.alloc(8));
+    early[3](0.6);
+    system[5]("gap");
+    expect(mocks.writeChunkSync).not.toHaveBeenCalled();
+    expect(mocks.send.nativeMicLevel).not.toHaveBeenCalled();
+    expect(mocks.send.nativeSystemAudioLevel).not.toHaveBeenCalled();
+    expect(mocks.send.nativeSystemAudioReceiveState).not.toHaveBeenCalled();
+    expect(mocks.resetReceipt).not.toHaveBeenCalled();
+    release();
+    await started;
+    expect(mocks.resetReceipt.mock.calls).toEqual([["background"], ["background"]]);
+    mocks.writeChunkSync.mockReturnValueOnce({ success: true, chunkSizeBytes: 4, limitReached: true });
+    mic[2](Buffer.alloc(4));
+    system[2](Buffer.alloc(16));
+    expect(mocks.writeChunkSync.mock.calls).toEqual([
+      ["background", "mic", Buffer.alloc(4)],
+      ["background", "system", Buffer.alloc(16)],
+    ]);
+    expect(mocks.stopCapture.mock.contexts).toEqual([mocks.startCapture.mock.contexts[0]]);
+    expect(mocks.send.recordingTrackLimitReached).toHaveBeenCalledExactlyOnceWith({
+      sessionId: "background", trackKind: "mic", reason: "wav-size-limit",
+    });
+  });
+
+  it("saves single-mic audio even when the first frames precede the RPC acknowledgement", async () => {
+    mocks.writeChunkSync.mockReturnValue({ success: true, chunkSizeBytes: 4, limitReached: false });
+    mocks.startCapture.mockImplementationOnce(async (_id, _rate, write) => write(Buffer.from("head")));
+    await requests.startRecordingSession({
+      ...mixed, config: { ...mixed.config, systemAudioEnabled: false },
+      tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+    });
+    expect(mocks.writeChunkSync).toHaveBeenCalledExactlyOnceWith("background", "mic", Buffer.from("head"));
+    expect(mocks.resetReceipt).not.toHaveBeenCalled();
+  });
+
+  it("routes microphone PCM, levels and failures independently of the system track", async () => {
+    await requests.startRecordingSession(mixed);
+    const [mic, system] = mocks.startCapture.mock.calls;
+    if (!mic || !system) throw new Error("Expected both native tracks");
+    expect(mic[6]).toEqual({ label: "USB Mic" });
+    expect(system[6]).toBeUndefined();
+    mocks.writeChunkSync.mockReturnValue({ success: true, chunkSizeBytes: 4, limitReached: false });
+    mic[2](Buffer.alloc(4));
+    system[2](Buffer.alloc(8));
+    mic[3](0.6);
+    mic[4]("disconnected");
+    system[3](0.1);
+    expect(mocks.writeChunkSync.mock.calls).toEqual([
+      ["background", "mic", Buffer.alloc(4)],
+      ["background", "system", Buffer.alloc(8)],
+    ]);
+    expect(mocks.send.nativeMicLevel).toHaveBeenCalledExactlyOnceWith({ sessionId: "background", level: 0.6 });
+    expect(mocks.send.nativeMicError).toHaveBeenCalledExactlyOnceWith({ sessionId: "background", reason: "disconnected" });
+    expect(mocks.send.nativeSystemAudioLevel).toHaveBeenCalledExactlyOnceWith({ sessionId: "background", level: 0.1 });
+    expect(mocks.stopCapture).toHaveBeenCalledExactlyOnceWith("background");
+    expect(mocks.stopCapture.mock.contexts[0]).toBe(mocks.startCapture.mock.contexts[0]);
+  });
+
+  it("saves a partial clip but revokes backend insertion if the writer fails on stop", async ({ onTestFinished }) => {
+    const snapshot = desktopControls.getState();
+    const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
+    const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "late", ready: Promise.resolve() });
+    const discard = vi.spyOn(dictation, "discard");
+    onTestFinished(() => {
+      state.mockRestore();
+      begin.mockRestore();
+      discard.mockRestore();
+      disposeDictation();
+    });
+    onRecordingShortcut();
+    await requests.beginDictation({});
+    const config = { ...mixed.config, systemAudioEnabled: false };
+    await requests.startRecordingSession({
+      ...mixed, config, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+    });
+    const mic = mocks.startCapture.mock.calls[0];
+    if (!mic) throw new Error("Expected a native microphone");
+    mocks.stopCapture.mockImplementationOnce(async () => mic[4]("Disk full"));
+    const original = { id: mixed.sessionId };
+    mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed(original));
+    const saved = await requests.finalizeRecording({
+      sessionId: mixed.sessionId, config, totalChunks: { mic: 0, system: 0 },
+    });
+    expect(saved).toEqual({ ...original, incompleteAudio: true });
+    expect(original).not.toHaveProperty("incompleteAudio");
+    expect(discard).toHaveBeenCalledExactlyOnceWith("late");
+    await expect(requests.finishDictation({ token: "late", recordingId: saved.id })).rejects.toThrow("current dictation");
+  });
+
+  it("waits for both final pipe reads before sealing either WAV file", async () => {
+    let release!: () => void;
+    mocks.stopCapture.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: mixed.sessionId }));
+    const saved = requests.finalizeRecording({
+      sessionId: mixed.sessionId, config: mixed.config, totalChunks: { mic: 0, system: 0 },
+    });
+    await vi.waitFor(() => expect(mocks.stopCapture.mock.calls).toEqual([["background", true], ["background", true]]));
+    expect(mocks.finalizeRecording).not.toHaveBeenCalled();
+    release();
+    await expect(saved).resolves.toEqual({ id: mixed.sessionId });
+  });
+
+  it("tears down both producers and discards files if microphone permission was denied", async () => {
+    mocks.startCapture.mockRejectedValueOnce(new Error("Microphone permission denied"));
+    await expect(requests.startRecordingSession(mixed)).rejects.toThrow("Microphone permission denied");
+    expect(mocks.stopCapture.mock.calls).toEqual([["background", false], ["background", false]]);
+    expect(mocks.cancelSession).toHaveBeenCalledExactlyOnceWith("background");
+  });
+
+  it("does not open a microphone if cancellation overtakes creation of the WAV files", async () => {
+    let release!: () => void;
+    const created = new Promise<void>((resolve) => { release = resolve; });
+    mocks.startSession.mockReturnValueOnce(Effect.promise(() => created));
+    const request = requests.startRecordingSession(mixed);
+    await requests.cancelRecording({ sessionId: "background" });
+    release();
+    await expect(request).rejects.toThrow();
+    expect(mocks.startCapture).not.toHaveBeenCalled();
+    expect(mocks.cancelSession).toHaveBeenCalledWith("background");
+  });
+
+  it("rejects a late startup acknowledgement after cancelling an open microphone", async () => {
+    let release!: () => void;
+    mocks.startCapture.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    const request = requests.startRecordingSession(mixed);
+    await vi.waitFor(() => expect(mocks.startCapture).toHaveBeenCalledTimes(2));
+    await requests.cancelRecording({ sessionId: "background" });
+    expect(mocks.stopCapture.mock.calls).toEqual([["background", false], ["background", false]]);
+    release();
+    await expect(request).rejects.toThrow();
   });
 
   it("notifies the renderer for browser chunks with the affected session and track", async () => {

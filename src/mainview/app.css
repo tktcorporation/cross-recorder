@@ -1,6 +1,8 @@
 .app-bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: 1fr auto auto;
+  gap: 16px;
+  border-bottom: 1px solid hsl(var(--foreground) / .07);
   align-items: center;
   height: 64px;
   flex: none;
@@ -37,7 +39,7 @@
   outline-offset: 2px;
 }
 
-.app-bar nav { gap: 12px; }
+.app-bar nav { gap: 4px; }
 .app-bar nav button {
   position: relative;
   padding-inline: 10px;
@@ -45,16 +47,9 @@
   font-weight: 500;
   letter-spacing: -.012em;
 }
-.app-bar nav button[aria-current]::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  width: 20px;
-  height: 2px;
-  border-radius: 1px;
-  background: hsl(var(--recording));
+.app-bar nav button:is([aria-current],:hover) {
+  background: hsl(var(--foreground) / .075);
 }
-
 .app-actions { justify-self: end; gap: 4px; }
 .app-actions button { width: 36px; }
 .app-actions svg { width: 18px; height: 18px; }
@@ -75,7 +70,7 @@
     width: 1px;
     overflow: hidden;
   }
-  .app-bar { height: 56px; padding-inline: 12px; }
+  .app-bar { height: 56px; padding-inline: 12px; gap: 8px; }
   .app-brand svg { width: 22px; }
   .app-bar nav { gap: 4px; }
   .app-bar nav button { padding-inline: 7px; }

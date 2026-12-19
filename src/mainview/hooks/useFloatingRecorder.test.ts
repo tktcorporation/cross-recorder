@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FloatingState } from "@shared/floating.js";
-import { NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, useRecordingStore } from "../stores/recordingStore.js";
+import { DICTATION_MIC_ERROR, NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, useRecordingStore } from "../stores/recordingStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { useFloatingRecorder } from "./useFloatingRecorder.js";
@@ -104,6 +104,16 @@ describe("floating recorder", () => {
     }
   });
 
+  it("starts from the bar without expanding and meters the native mic", () => {
+    const { onAction } = useFloatingRecorder(options);
+    onAction("start");
+    expect(options.startRecording).toHaveBeenCalledExactlyOnceWith("floating");
+    expect(options.desktop.setCompactMode).not.toHaveBeenCalled();
+    recorder().setNativeMicLevel(0.52);
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    expect(latest()?.level).toBe(0.52);
+  });
+
   it("gates delayed window actions on the current session and unsubscribes on unmount", () => {
     const { onAction } = useFloatingRecorder(options);
     const start = () => window.dispatchEvent(new CustomEvent("floating-action", { detail: { action: "start", revision: latest()?.revision } }));
@@ -135,6 +145,7 @@ describe("floating recorder", () => {
     const { onAction } = useFloatingRecorder(options);
     expect(latest()).toMatchObject({ phase: "idle", canStart: true, needsPicker: true });
     onAction("meeting");
+    recorder().setSystemAudioEnabled(true);
     onAction("start");
     expect(options.desktop.setCompactMode).toHaveBeenCalledExactlyOnceWith(false);
     expect(show).toHaveBeenCalledOnce();
@@ -148,6 +159,7 @@ describe("floating recorder", () => {
 
   it.each([
     [NO_SOURCES_ERROR, "no-input"],
+    [DICTATION_MIC_ERROR, "mic-disabled"],
     [PICKER_REQUIRED_ERROR, "share-required"],
   ] as const)("repeats the setup cue and opens the recorder for %s", (message, audioIssue) => {
     recorder().setPlatform("win32");

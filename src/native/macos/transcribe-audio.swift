@@ -9,6 +9,39 @@
 
 import Foundation
 import Speech
+import AVFoundation
+import ApplicationServices
+
+// Opening Settings must never start capture, inspect a focused field or ask
+// for access. The preflight checks cannot distinguish denial from first use.
+@available(macOS 10.15, *)
+func printPermissionStatus() {
+    let microphone: String
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized: microphone = "granted"
+    case .denied: microphone = "denied"
+    case .restricted: microphone = "restricted"
+    case .notDetermined: microphone = "prompt"
+    @unknown default: microphone = "unknown"
+    }
+    let speech: String
+    switch SFSpeechRecognizer.authorizationStatus() {
+    case .authorized: speech = "granted"
+    case .denied: speech = "denied"
+    case .restricted: speech = "restricted"
+    case .notDetermined: speech = "prompt"
+    @unknown default: speech = "unknown"
+    }
+    let permissions = [
+        "microphone": microphone,
+        "speech": speech,
+        "accessibility": AXIsProcessTrusted() ? "granted" : "not-granted",
+        "screen": CGPreflightScreenCaptureAccess() ? "granted" : "not-granted",
+    ]
+    if let data = try? JSONSerialization.data(withJSONObject: permissions) {
+        FileHandle.standardOutput.write(data)
+    }
+}
 
 // MARK: - Configuration
 
@@ -198,6 +231,10 @@ func run() {
 }
 
 if #available(macOS 10.15, *) {
+    if CommandLine.arguments.dropFirst().elementsEqual(["--permission-status"]) {
+        printPermissionStatus()
+        exit(0)
+    }
     // Authorization may deliver its completion on the main queue as well.
     DispatchQueue.global(qos: .userInitiated).async {
         run()

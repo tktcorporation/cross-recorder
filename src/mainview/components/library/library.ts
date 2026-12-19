@@ -27,6 +27,9 @@ export function libraryEntry(recording: RecordingMetadata, sessionText?: string)
   const date = new Date(recording.createdAt);
   const valid = Number.isFinite(date.getTime());
   const day = valid ? dayFormat.format(date) : "Unknown date";
+  const calendarDate = valid
+    ? [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((n) => String(n).padStart(2, "0")).join("-")
+    : "";
   const time = valid ? timeFormat.format(date) : "—";
   const { meeting } = recording;
   // Use only the text actually delivered this session. Reformatting the raw
@@ -68,7 +71,7 @@ export function libraryEntry(recording: RecordingMetadata, sessionText?: string)
     time,
     day,
     copy,
-    search: normalize([title, day, time, recording.fileName, formatted, ...content].join("\n")),
+    search: normalize([title, day, calendarDate, time, recording.fileName, formatted, ...content].join("\n")),
     timestamp: valid ? date.getTime() : -Infinity,
   };
 }
@@ -94,9 +97,9 @@ export function groupEntries(
   const previous = dayFormat.format(yesterday);
   for (const entry of entries) {
     if (filter !== "All" && filter !== entry.kind) continue;
-    if (!terms.every((term) => entry.search.includes(term))) continue;
     const label =
       entry.day === current ? "Today" : entry.day === previous ? "Yesterday" : entry.day;
+    if (!terms.every((term) => entry.search.includes(term) || term === label.toLowerCase())) continue;
     const group = groups.get(label);
     if (group) group.push(entry);
     else groups.set(label, [entry]);

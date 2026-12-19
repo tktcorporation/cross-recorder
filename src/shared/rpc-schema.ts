@@ -1,6 +1,6 @@
 import type { DictationPreferences } from "./dictationPreferences.js";
 import type { FloatingCommand, FloatingState } from "./floating.js";
-import type { PermissionKind } from "./permissions.js";
+import type { PermissionKind, PermissionReport } from "./permissions.js";
 import type { RPCSchema } from "electrobun/main";
 import type {
   AudioDevice,
@@ -57,6 +57,10 @@ export type CrossRecorderRPC = {
         params: { enabled: boolean };
         response: DesktopControls;
       };
+      getPermissionStatus: {
+        params: Record<string, never>;
+        response: PermissionReport;
+      };
       openPermissionSettings: {
         params: { kind: PermissionKind };
         response: { success: boolean };
@@ -66,6 +70,7 @@ export type CrossRecorderRPC = {
         response: {
           platform: string;
           nativeSystemAudioAvailable: boolean;
+          nativeMicAvailable?: boolean;
         };
       };
       checkSystemAudioPermission: {
@@ -83,6 +88,7 @@ export type CrossRecorderRPC = {
           config: RecordingConfig;
           tracks: Array<{ trackKind: TrackKind; channels: number }>;
           nativeSystemAudio?: boolean;
+          nativeMic?: { label: string | null };
         };
         response: { success: boolean; filePath: string };
       };
@@ -196,6 +202,8 @@ export type CrossRecorderRPC = {
         message: string;
         progress?: number;
       };
+      nativeMicLevel: { sessionId: string; level: number };
+      nativeMicError: { sessionId: string; reason: string };
       nativeSystemAudioLevel: {
         sessionId: string;
         level: number;

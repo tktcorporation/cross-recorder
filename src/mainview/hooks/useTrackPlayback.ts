@@ -4,7 +4,7 @@ import { useWaveformData } from "./useWaveformData.js";
 import { PlaybackController } from "../audio/PlaybackController.js";
 import type { RecordingMetadata, TrackInfo } from "@shared/types.js";
 
-/** 波形バーの描画パラメータ。ExpandedPlayer / PostRecordingPlayer で共有する。 */
+/** 波形バーの描画パラメータ。 */
 export const PLAYBACK_TRACK_HEIGHT = 40;
 const BAR_WIDTH = 2;
 const BAR_GAP = 1;
@@ -33,12 +33,6 @@ async function fetchTrackBuffer(
 
 /**
  * 録音の波形再生に必要な状態と操作をまとめて提供するフック。
- *
- * 背景: ExpandedPlayer（ライブラリでの再生）と PostRecordingPlayer（録音直後の
- * インライン再生）は、音声データの取得・AudioContext/PlaybackController の
- * ライフサイクル管理・波形計算・シーク処理を全く同じロジックで行う。
- * 両者の唯一の差分は周辺 UI（アクション行、Transcribe/Export 等）なので、
- * このフックを SSOT としてロジックを共有し、各コンポーネントは表示だけを担う。
  */
 export function useTrackPlayback(recording: RecordingMetadata) {
   const { request } = useRpc();

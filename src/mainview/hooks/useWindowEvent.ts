@@ -11,6 +11,8 @@ type WindowEventDetailMap = {
     elapsedMs: number;
     fileSizeBytes: number;
   };
+  "native-mic-level": { sessionId: string; level: number };
+  "native-mic-error": { sessionId: string; reason: string };
   "native-system-audio-level": { sessionId: string; level: number };
   "native-system-audio-error": { sessionId: string; reason: string };
   "native-system-audio-receive-state": { sessionId: string; status: "gap" | "receiving" };

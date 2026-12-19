@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { FloatingAction, FloatingState } from "../../shared/floating.js";
+import { pinPlatform, restorePlatform } from "./testHelpers/platformMock.js";
 import { FloatingWindow } from "./FloatingWindow.js";
 
 type Handlers = {
@@ -43,7 +44,7 @@ const recording: FloatingState = {
 };
 
 function setup() {
-  const owner = { show: vi.fn(), showInactive: vi.fn(), hide: vi.fn(), minimize: vi.fn(), isMinimized: vi.fn(() => false), unminimize: vi.fn() };
+  const owner = { webview: { executeJavascript: vi.fn() }, show: vi.fn(), showInactive: vi.fn(), hide: vi.fn(), minimize: vi.fn(), isMinimized: vi.fn(() => false), unminimize: vi.fn() };
   const dispatch = vi.fn();
   const floating = new FloatingWindow(owner, dispatch);
   const handlers = native.configure.mock.calls[0]?.[0];
@@ -207,7 +208,9 @@ it.each(["transcribing", "saving"] as const)("keeps the resident owner hidden wh
   floating.dispose();
 });
 
-it.each(["no response", "starting"])("reveals a resident owner without focus after %s", (scenario) => {
+it.each(["no response", "starting"])("reveals a browser mic prompt without focus after %s", (scenario) => {
+  const platform = pinPlatform("win32");
+  onTestFinished(() => restorePlatform(platform));
   const { floating, owner, ready, dispatch } = setup();
   ready();
   floating.background(true);
@@ -263,3 +266,28 @@ it("can enter compact mode after a taskbar restore without an OS reopen callback
   expect(owner.hide).toHaveBeenCalledOnce();
   floating.dispose();
 });
+
+
+it.each(["idle", "starting", "error", "recording"] as const)(
+  "keeps the macOS owner hidden after a shortcut reaches %s",
+  (phase) => {
+    const platform = pinPlatform("darwin");
+    onTestFinished(() => restorePlatform(platform));
+    const { floating, owner, ready, dispatch, action } = setup();
+    ready();
+    floating.background(true);
+    floating.watchShortcut();
+    expect(owner.webview.executeJavascript).toHaveBeenCalledExactlyOnceWith("void 0");
+    floating.publish({ ...recording, phase });
+    vi.advanceTimersByTime(30000);
+    expect(owner.showInactive).not.toHaveBeenCalled();
+    expect(owner.show).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    if (phase !== "idle") {
+      expect(native.panel.showInactive).toHaveBeenCalledOnce();
+      action("expand");
+      expect(owner.show).toHaveBeenCalledOnce();
+    }
+    floating.dispose();
+  },
+);

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRecorderSetup } from "./components/settings/useSetupStatus.js";
+import { useDictationStore } from "./stores/dictationStore.js";
 import { MotionConfig } from "framer-motion";
 import { useDesktopControls } from "./hooks/useDesktopControls.js";
 import { CompactIcon, SettingsIcon } from "./components/ui/icons.js";
@@ -12,11 +14,19 @@ import "./app.css";
 type Page = "record" | "library" | "settings" | "setup";
 
 export default function App() {
-  const [page, setPage] = useState<Page>("record");
+  const [page, setPage] = useState<Page>("library");
   const [openRequest, setOpenRequest] = useState<{ id: string } | null>(null);
-  const scroll = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLElement>(null);
   const desktop = useDesktopControls();
-  const previewBar = useRecordingStore((s) => s.platform === "browser-preview") && desktop.compact;
+  const platform = useRecordingStore((s) => s.platform);
+  const previewBar = platform === "browser-preview" && desktop.compact;
+  const dictationEnabled = useDictationStore((s) => s.enabled);
+  const workspace = page === "library" || page === "record";
+  const setup = useRecorderSetup(
+    workspace && Boolean(platform) && platform !== "browser-preview",
+    desktop,
+    dictationEnabled,
+  );
 
   useEffect(() => {
     const show = () => navigate("record");
@@ -53,13 +63,13 @@ export default function App() {
               <h1>Cross Recorder</h1>
             </div>
             <nav aria-label="Workspace">
-              <button type="button" aria-current={page === "record" ? "page" : undefined}
-                onClick={() => navigate("record")}>
-                {page === "record" ? "Recorder" : <RecorderLink />}
-              </button>
               <button type="button" aria-current={page === "library" ? "page" : undefined}
                 onClick={() => navigate("library")}>
                 Library
+              </button>
+              <button type="button" aria-label="Recorder" aria-controls="recorder" aria-current={page === "record" ? "page" : undefined}
+                onClick={() => navigate("record")}>
+                <RecorderLink />
               </button>
             </nav>
             <div className="app-actions">
@@ -73,7 +83,7 @@ export default function App() {
               </button>
               <button type="button" aria-label="Settings" title="Settings"
                 aria-current={page === "settings" || page === "setup" ? "page" : undefined}
-                onClick={() => navigate(page === "settings" ? "record" : "settings")}>
+                onClick={() => navigate(page === "settings" ? "library" : "settings")}>
                 <SettingsIcon aria-hidden />
               </button>
             </div>
@@ -84,31 +94,40 @@ export default function App() {
         )}
         {/* The recorder owns the streams and the library owns transcript events.
             Keep both mounted while navigating or hiding the native window. */}
-        <main className={previewBar ? "grid min-h-0 flex-1 place-items-center" : "min-h-0 flex-1 overflow-y-auto"} hidden={page !== "record"}>
-          <RecordingView onSetup={() => navigate("setup")} onSettings={() => navigate("settings")} onOpenMinutes={openMinutes} visible={page === "record"} desktop={desktop} />
+        <main ref={scroll} className="app-pages min-h-0 flex-1 overflow-y-auto">
+          <div id="recorder" hidden={page !== "record" && !previewBar}
+            className={previewBar ? "grid h-full place-items-center" : undefined}>
+            <RecordingView onSetup={() => navigate("setup")} onSettings={() => navigate("settings")}
+              setup={setup} onOpenMinutes={openMinutes} visible={page === "record"} desktop={desktop} />
+          </div>
+          <div hidden={previewBar}>
+            <LibrarySidebar desktop={desktop} openRequest={openRequest} page={page}
+              setup={setup} onSetup={() => navigate("setup")} onRecorder={() => navigate("record")} />
+            <footer hidden={page !== "settings"} className="pb-8 text-center">
+              <UpdateNotification />
+            </footer>
+          </div>
         </main>
-        <div hidden={page === "record"} ref={scroll} className="app-pages min-h-0 flex-1 overflow-y-auto">
-          <LibrarySidebar desktop={desktop} openRequest={openRequest}
-            page={page} />
-          <footer hidden={page !== "settings"} className="pb-8 text-center">
-            <UpdateNotification />
-          </footer>
-        </div>
       </div>
     </MotionConfig>
   );
 }
 
 function RecorderLink() {
-  const active = useRecordingStore((s) =>
-    s.sessionState.type === "recording" || s.sessionState.type === "degraded");
+  const phase = useRecordingStore((s) => s.sessionState.type);
   const elapsed = useRecordingStore((s) => formatClock(s.elapsedMs));
-  if (!active) return <>Recorder</>;
+  const transcribing = useDictationStore((s) => s.phase === "transcribing");
+  const error = useRecordingStore((s) => s.recordingError);
+  const active = phase === "recording" || phase === "degraded";
+  const label = active ? elapsed.replace(/^00:/, "")
+    : phase === "acquiring" ? "Connecting…"
+    : phase === "stopping" ? "Saving…"
+    : transcribing ? "Transcribing…"
+    : "Recorder";
   return (
-    <span className="inline-flex items-center gap-2 tabular-nums text-recording" title="Return to recording">
-      <span className="sr-only">Recorder</span>
-      <span className="size-1.5 rounded-full bg-current" />
-      {elapsed}
+    <span className="inline-flex items-center gap-2 tabular-nums">
+      <span aria-hidden className={`size-2 rounded-full ${error ? "bg-amber-300" : active ? "bg-recording" : "border-[1.5px] border-recording"}`} />
+      {label}
     </span>
   );
 }

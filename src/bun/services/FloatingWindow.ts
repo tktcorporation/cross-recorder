@@ -2,7 +2,9 @@ import { BrowserView, BrowserWindow, Screen } from "electrobun/main";
 import { Effect } from "effect";
 import type { FloatingAction, FloatingRPC, FloatingState } from "../../shared/floating.js";
 
-type Owner = Pick<BrowserWindow, "hide" | "show" | "showInactive" | "minimize" | "isMinimized" | "unminimize">;
+type Owner = Pick<BrowserWindow, "hide" | "show" | "showInactive" | "minimize" | "isMinimized" | "unminimize"> & {
+  readonly webview?: { executeJavascript: (js: string) => void };
+};
 type Panel = {
   window: BrowserWindow;
   ready: boolean;
@@ -104,10 +106,18 @@ export class FloatingWindow {
     if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true);
   }
 
-  // If the hidden WebView is suspended or waiting on a permission prompt,
-  // reveal its controls once. Never retry a shortcut or grab keyboard focus.
   watchShortcut() {
-    if (!this.ownerHidden || this.mode === "disposed" || this.pinned || this.shortcutTimer) return;
+    if (this.mode === "disposed") return;
+    // Electrobun normally delivers RPC over a socket. A native evaluation wakes
+    // a suspended WKWebView without activating it or sending a second toggle.
+    // The macOS helper can open the microphone while the owner stays hidden.
+    if (process.platform === "darwin") {
+      const wake = Effect.runSyncExit(Effect.sync(() => this.owner.webview?.executeJavascript("void 0")));
+      if (wake._tag === "Failure") console.error("[FloatingWindow] WebView wake failed", wake.cause);
+      return;
+    }
+    // A browser microphone prompt may need a visible owner on other platforms.
+    if (!this.ownerHidden || this.pinned || this.shortcutTimer) return;
     // These phases ignore toggle requests, so no renderer response is due.
     if (this.state.phase === "transcribing" || this.state.phase === "saving") return;
     this.shortcutTimer = setTimeout(() => {

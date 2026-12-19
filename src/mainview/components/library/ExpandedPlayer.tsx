@@ -31,16 +31,6 @@ import type {
   TrackKind,
 } from "@shared/types.js";
 
-/**
- * RecordingCard 展開時に表示される再生プレーヤー。
- *
- * 背景: 音声データの取得・再生制御・波形計算は useTrackPlayback を通じて
- * PostRecordingPlayer と共有する。このコンポーネントはカード内に埋め込まれる形で
- * 表示され、Transcribe/Export/Delete 等のライブラリ固有の操作を追加で提供する。
- *
- * 呼び出し元: RecordingCard (展開時)
- */
-
 type Props = {
   dictation: boolean;
   recording: RecordingMetadata;

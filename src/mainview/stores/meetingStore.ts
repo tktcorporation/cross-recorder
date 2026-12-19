@@ -46,9 +46,10 @@ function insertNote(meeting: MeetingNotes, input: string, anchor: number | null)
 export const useMeetingStore = create<MeetingState>((set, get) => ({
   ...idle,
   setArmed(armed) {
-    const { sessionState } = useRecordingStore.getState();
+    const { sessionState, setAudioMode } = useRecordingStore.getState();
     if (sessionState.type !== "idle" && sessionState.type !== "error") return;
     if (useDictationStore.getState().phase !== "idle") return;
+    setAudioMode(armed ? "meeting" : "voice", "select");
     set({ ...idle, armed });
   },
   beginIfArmed() {
@@ -94,5 +95,8 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       unsavedMeetings: state.unsavedMeetings.filter((entry) => entry !== meeting),
     }));
   },
-  reset() { set(idle); },
+  reset() {
+    useRecordingStore.getState().setAudioMode("voice", "cleanup");
+    set(idle);
+  },
 }));

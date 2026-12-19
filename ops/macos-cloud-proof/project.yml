@@ -1,0 +1,28 @@
+name: CrossRecorderArchiveProof
+options:
+  deploymentTarget:
+    macOS: "14.0"
+targets:
+  CrossRecorderArchiveProof:
+    type: application
+    platform: macOS
+    sources: [Placeholder.c]
+    settings:
+      base:
+        PRODUCT_NAME: "Cross Recorder"
+        PRODUCT_BUNDLE_IDENTIFIER: dev.crossrecorder.app
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: NO
+        EXECUTABLE_NAME: launcher
+        STRIP_INSTALLED_PRODUCT: NO
+        COPY_PHASE_STRIP: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        MARKETING_VERSION: "0.17.0"
+        CURRENT_PROJECT_VERSION: "1"
+        DEBUG_INFORMATION_FORMAT: dwarf
+    postBuildScripts:
+      - name: Stage original Electrobun bundle
+        path: StageBundle.sh
+        basedOnDependencyAnalysis: false
+    scheme: {}

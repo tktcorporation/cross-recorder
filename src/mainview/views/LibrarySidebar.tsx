@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useDictationStore } from "../stores/dictationStore.js";
 import { useRecordingStore } from "../stores/recordingStore.js";
 import type { TranscriptionResult } from "@shared/types.js";
 import { useRpc } from "../hooks/useRpc.js";
-import { groupEntries, libraryEntry, type LibraryFilter } from "../components/library/library.js";
+import { groupEntries, libraryEntry, libraryFilters, type LibraryFilter } from "../components/library/library.js";
 import { RecordingCard } from "../components/library/RecordingCard.js";
 import { Button } from "../components/ui/button.js";
 import type { DesktopControls } from "../hooks/useDesktopControls.js";
@@ -21,6 +22,7 @@ export function LibrarySidebar({
 }) {
   const { request } = useRpc();
   const preview = useRecordingStore((s) => s.platform === "browser-preview");
+  const formatted = useDictationStore((s) => s.formattedById);
   const recordings = useRecordingStore((s) => s.recordings);
   const setRecordings = useRecordingStore((s) => s.setRecordings);
 
@@ -47,14 +49,13 @@ export function LibrarySidebar({
   const entries = useMemo(
     () =>
       page === "library"
-        ? recordings.map(libraryEntry).sort((a, b) => b.timestamp - a.timestamp)
+        ? recordings.map((item) => libraryEntry(item, formatted.get(item.id))).sort((a, b) => b.timestamp - a.timestamp)
         : [],
-    [recordings, page],
+    [recordings, formatted, page],
   );
-  const mixed =
-    entries.some((item) => item.recording.meeting) &&
-    entries.some((item) => !item.recording.meeting);
-  const groups = groupEntries(entries, mixed ? filter : "All", query);
+  const filters = libraryFilters(entries);
+  const activeFilter = filters.includes(filter) ? filter : "All";
+  const groups = groupEntries(entries, activeFilter, query);
 
   function clearFilters() {
     setFilter("All");
@@ -176,7 +177,7 @@ export function LibrarySidebar({
       )}
       {recordings.length > 0 && (
         <>
-          <div className="mb-6 flex flex-wrap items-center gap-3">
+          <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
             <label className="flex min-w-0 flex-[1_1_14rem] items-center gap-2 rounded-lg border border-border bg-surface px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
               <svg
                 aria-hidden
@@ -195,21 +196,21 @@ export function LibrarySidebar({
                 type="search"
                 aria-keyshortcuts="Control+f Meta+f"
                 aria-label="Search library"
-                placeholder="Search transcripts and notes"
+                placeholder="Search text and notes"
                 className="h-9 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-hidden placeholder:text-muted-foreground"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
-            {mixed && (
-              <div role="group" aria-label="Recording type" className="flex gap-1">
-                {(["All", "Meetings", "Recordings"] as const).map((kind) => (
+            {filters.length > 1 && (
+              <div role="group" aria-label="Recording type" className="flex max-w-full flex-wrap items-center rounded-lg bg-surface p-0.5">
+                {filters.map((kind) => (
                   <button
                     key={kind}
                     type="button"
-                    aria-pressed={kind === filter}
+                    aria-pressed={kind === activeFilter}
                     onClick={() => setFilter(kind)}
-                    className="min-h-9 rounded-lg px-3 text-[13px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-elevated aria-pressed:text-foreground"
+                    className="min-h-8 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-elevated aria-pressed:text-foreground sm:px-3"
                   >
                     {kind}
                   </button>
@@ -218,11 +219,15 @@ export function LibrarySidebar({
             )}
           </div>
           {!groups.size && (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 pb-16">
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 pb-16 text-center">
               <p role="status" className="text-sm">
                 No matching recordings
               </p>
-              <Button variant="link" onClick={clearFilters}>
+              <p className="text-xs text-muted-foreground">
+                {activeFilter === "Dictations" ? "Formatted dictations are available for this session only." :
+                  activeFilter === "All" ? "Try a shorter phrase or a different date." : "Try another phrase or search all recordings."}
+              </p>
+              <Button variant="link" onClick={() => { clearFilters(); search.current?.focus(); }}>
                 Clear filters
               </Button>
             </div>

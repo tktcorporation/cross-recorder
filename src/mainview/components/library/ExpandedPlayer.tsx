@@ -42,13 +42,14 @@ import type {
  */
 
 type Props = {
+  dictation: boolean;
   recording: RecordingMetadata;
   search: SearchDetails;
   initialJump: boolean;
   onJumpHandled: () => void;
 };
 
-export function ExpandedPlayer({ recording, search, initialJump, onJumpHandled }: Props) {
+export function ExpandedPlayer({ recording, dictation, search, initialJump, onJumpHandled }: Props) {
   const { request } = useRpc();
   const preview = useRecordingStore((s) => s.platform === "browser-preview");
   const removeRecording = useRecordingStore((s) => s.removeRecording);
@@ -79,9 +80,11 @@ export function ExpandedPlayer({ recording, search, initialJump, onJumpHandled }
       if (search.transcript === transcripts.mic) return "mic";
       if (search.transcript === transcripts.system) return "system";
     }
+    if (dictation) return "mic";
     return transcription?.trackKind ?? sources.find((t) => t.trackKind === "mic")?.trackKind ?? sources[0]?.trackKind;
   });
-  const text = source ? transcripts[source] : undefined;
+  const text = source ? transcripts[source] ??
+    (dictation && transcription?.status === "done" ? transcription.text : undefined) : undefined;
   const hasTranscript = text !== undefined;
 
   // エクスポート関連の状態。実行中はフォーマットを保持し、二重実行を防ぐ。
@@ -366,7 +369,7 @@ export function ExpandedPlayer({ recording, search, initialJump, onJumpHandled }
 
       {/* 文字起こし結果 */}
       {source && hasTranscript && (
-        <Transcript key={source} source={source} text={text} />
+        <Transcript key={source} source={source} text={text} dictation={dictation} />
       )}
       {transcription?.status === "error" && transcription.trackKind === source && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
@@ -380,14 +383,14 @@ export function ExpandedPlayer({ recording, search, initialJump, onJumpHandled }
   );
 }
 
-function Transcript({ source, text }: { source: TrackKind; text: string }) {
+function Transcript({ source, text, dictation }: { source: TrackKind; text: string; dictation: boolean }) {
   return (
     <div className="rounded-lg border border-border bg-card/50 p-3">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
         <h4 role="status" className="text-xs font-semibold text-muted-foreground">
-          Transcript · {trackKindLabel(source)}
+          {dictation ? "Latest transcript" : <>Transcript · {trackKindLabel(source)}</>}
         </h4>
-        {text && <CopyText label="Copy" text={text} />}
+        {text && <CopyText label={dictation ? "Copy latest transcript" : "Copy"} dictation={dictation} text={text} />}
       </div>
       <p className="max-h-60 select-text overflow-y-auto whitespace-pre-wrap wrap-break-word text-xs leading-relaxed text-card-foreground">
         {text || "No speech detected."}

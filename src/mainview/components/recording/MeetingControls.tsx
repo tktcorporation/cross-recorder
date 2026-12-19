@@ -87,6 +87,7 @@ export function MeetingMode({
 export function MeetingNotesEditor() {
   const meeting = useMeetingStore((s) => s.meeting);
   const draft = useMeetingStore((s) => s.draft);
+  const draftAtMs = useMeetingStore((s) => s.draftAtMs);
   const setDraft = useMeetingStore((s) => s.setDraft);
   const mark = useMeetingStore((s) => s.mark);
   const addNote = useMeetingStore((s) => s.addNote);
@@ -94,12 +95,26 @@ export function MeetingNotesEditor() {
   const list = useRef<HTMLOListElement>(null);
   const notes = meeting?.notes;
 
+  const previousNotes = useRef(notes);
   useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [notes?.length]);
+    const container = list.current;
+    const previous = previousNotes.current;
+    previousNotes.current = notes;
+    if (!container || !notes) return;
+    // An earlier draft can land above several bookmarks. Scroll only the
+    // list, keeping the recording controls and input in place.
+    const index = notes.findIndex((note, i) => note !== previous?.[i]);
+    const added = container.children.item(index);
+    if (added && index < notes.length - 1) {
+      container.scrollTop += added.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    } else {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [notes]);
 
   if (!notes) return null;
 
+  const occurrences = new Map<number, number>();
   const submit = () => {
     if (!draft.trim()) return;
     addNote(draft);
@@ -108,14 +123,20 @@ export function MeetingNotesEditor() {
 
   return (
     <section aria-label="Meeting notes" className="w-full max-w-lg">
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex items-center gap-2">
         <label htmlFor="meeting-note" className="text-sm font-medium">
           Meeting notes
         </label>
+        {draftAtMs !== null && (
+          <span id="meeting-note-time" className="text-xs tabular-nums text-muted-foreground">
+            <span className="sr-only">Note time </span>
+            {formatClock(draftAtMs).replace(/^00:/, "")}
+          </span>
+        )}
         <Button
           size="sm"
           variant="ghost"
-          className="h-8 gap-1.5 px-2 text-xs text-playback"
+          className="ml-auto h-8 gap-1.5 px-2 text-xs text-playback"
           onClick={mark}
           title="Bookmark the current time"
         >
@@ -143,19 +164,23 @@ export function MeetingNotesEditor() {
           aria-relevant="additions"
           className="mb-3 max-h-20 space-y-2 overflow-y-auto border-b border-border pb-2"
         >
-          {notes.map((note, index) => (
-            <li
-              key={index}
-              className="flex items-baseline gap-3 text-xs leading-relaxed"
-            >
-              <span className="shrink-0 tabular-nums text-playback">
-                {formatClock(note.atMs).replace(/^00:/, "")}
-              </span>
-              <span className="min-w-0 select-text whitespace-pre-wrap wrap-break-word">
-                {note.text}
-              </span>
-            </li>
-          ))}
+          {notes.map((note) => {
+            const order = occurrences.get(note.atMs) ?? 0;
+            occurrences.set(note.atMs, order + 1);
+            return (
+              <li
+                key={`${note.atMs}-${order}`}
+                className="flex items-baseline gap-3 text-xs leading-relaxed"
+              >
+                <span className="shrink-0 tabular-nums text-playback">
+                  {formatClock(note.atMs).replace(/^00:/, "")}
+                </span>
+                <span className="min-w-0 select-text whitespace-pre-wrap wrap-break-word">
+                  {note.text}
+                </span>
+              </li>
+            );
+          })}
         </ol>
       )}
       <div className="flex items-center gap-2">
@@ -163,6 +188,7 @@ export function MeetingNotesEditor() {
           ref={input}
           id="meeting-note"
           aria-label="Meeting note"
+          aria-describedby={draftAtMs === null ? undefined : "meeting-note-time"}
           className="h-9 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-sm placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           placeholder="Add a timestamped note…"
           value={draft}

@@ -8,7 +8,9 @@ const dayFormat = new Intl.DateTimeFormat("en", {
   year: "numeric",
 });
 const timeFormat = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
-export type LibraryFilter = "All" | "Meetings" | "Recordings";
+const categories = ["Dictations", "Meetings", "Recordings"] as const;
+type Category = (typeof categories)[number];
+export type LibraryFilter = "All" | Category;
 
 export function normalize(text: string) {
   return text.normalize("NFKC").toLowerCase().trim().replace(/\s+/gu, " ");
@@ -21,12 +23,16 @@ function firstLine(text: string) {
   }
 }
 
-export function libraryEntry(recording: RecordingMetadata) {
+export function libraryEntry(recording: RecordingMetadata, sessionText?: string) {
   const date = new Date(recording.createdAt);
   const valid = Number.isFinite(date.getTime());
   const day = valid ? dayFormat.format(date) : "Unknown date";
   const time = valid ? timeFormat.format(date) : "—";
   const { meeting } = recording;
+  // Use only the text actually delivered this session. Reformatting the raw
+  // transcript here would silently apply later changes to the dictionary.
+  const formatted = !meeting && sessionText?.trim() ? sessionText : undefined;
+  const kind: Category = meeting ? "Meetings" : formatted ? "Dictations" : "Recordings";
   const notes = meeting?.notes.map((note) => note.text) ?? [];
   const { mic, system } = transcriptTexts(recording);
   // A legacy recording may have a transcript without any track metadata.
@@ -35,7 +41,7 @@ export function libraryEntry(recording: RecordingMetadata) {
   const transcripts = [mic, system].filter((text): text is string => Boolean(text?.trim()));
   if (!transcripts.length && legacy?.trim()) transcripts.push(legacy);
   const content = [...notes, ...transcripts];
-  const line = content.map(firstLine).find(Boolean);
+  const line = formatted?.trim().split(/\r?\n/, 1)[0]?.trim() || content.map(firstLine).find(Boolean);
   const title = line
     ? line.length > 100
       ? line.slice(0, 100).replace(/[\uD800-\uDBFF]$/, "") + "…"
@@ -43,7 +49,9 @@ export function libraryEntry(recording: RecordingMetadata) {
     : [meeting ? "Meeting" : "Recording", valid && day].filter(Boolean).join(" · ");
 
   const single = transcripts[0];
-  const copy = meeting
+  const copy = formatted
+    ? () => formatted
+    : meeting
     ? () => formatMeetingMinutes(recording)
     : transcripts.length === 2
     ? () => `Microphone\n${mic}\n\nSystem audio\n${system}`
@@ -53,17 +61,24 @@ export function libraryEntry(recording: RecordingMetadata) {
 
   return {
     recording,
+    kind,
+    formatted,
     transcripts,
     title,
     time,
     day,
     copy,
-    search: normalize([title, day, time, recording.fileName, ...content].join("\n")),
+    search: normalize([title, day, time, recording.fileName, formatted, ...content].join("\n")),
     timestamp: valid ? date.getTime() : -Infinity,
   };
 }
 
 export type LibraryEntry = ReturnType<typeof libraryEntry>;
+
+export function libraryFilters(entries: LibraryEntry[]): LibraryFilter[] {
+  const present = new Set(entries.map((entry) => entry.kind));
+  return present.size > 1 ? ["All", ...categories.filter((kind) => present.has(kind))] : ["All"];
+}
 
 export function groupEntries(
   entries: LibraryEntry[],
@@ -78,7 +93,7 @@ export function groupEntries(
   const current = dayFormat.format(today);
   const previous = dayFormat.format(yesterday);
   for (const entry of entries) {
-    if (filter !== "All" && Boolean(entry.recording.meeting) !== (filter === "Meetings")) continue;
+    if (filter !== "All" && filter !== entry.kind) continue;
     if (!terms.every((term) => entry.search.includes(term))) continue;
     const label =
       entry.day === current ? "Today" : entry.day === previous ? "Yesterday" : entry.day;

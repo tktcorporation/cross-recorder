@@ -1,6 +1,11 @@
-import { expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it, vi } from "vitest";
+import { RecordingCard } from "./RecordingCard.js";
 import type { RecordingMetadata } from "@shared/types.js";
-import { groupEntries, libraryEntry } from "./library.js";
+import { groupEntries, libraryEntry, libraryFilters } from "./library.js";
+
+vi.mock("../../rpc.js", () => ({ rpc: { request: {} } }));
 
 const recording: RecordingMetadata = {
   id: "one",
@@ -72,4 +77,50 @@ it("groups by calendar day across month boundaries and handles invalid dates", (
   );
   const grouped = groupEntries(rows, "All", "", new Date(recording.createdAt));
   expect([...grouped.keys()]).toEqual(["Today", "Yesterday", "Feb 25, 2026", "Unknown date"]);
+});
+
+it("prefers exact formatted dictation while retaining original speech for search", () => {
+  const raw = "えっと、ぎっとはぶ で確認";
+  const formatted = "GitHubで確認。\n次の予定は１４時。";
+  const source = { ...recording, transcripts: { mic: raw } };
+  const row = libraryEntry(source, formatted);
+  expect(row.title).toBe("GitHubで確認。");
+  expect(row.copy?.()).toBe(formatted);
+  expect(row.transcripts).toEqual([raw]);
+  expect(groupEntries([row], "Dictations", "ぎっとはぶ 14時").size).toBe(1);
+  expect(groupEntries([row], "Recordings", "").size).toBe(0);
+  expect(libraryEntry(source).copy?.()).toBe(raw);
+  expect(libraryEntry(source).kind).toBe("Recordings");
+});
+
+it("offers only distinct types, excluding meetings and blanks from dictation", () => {
+  const rows = [
+    libraryEntry(recording, "   "),
+    libraryEntry({ ...recording, meeting }, "ignored"),
+    libraryEntry(recording, "Bookmark"),
+  ];
+  expect(libraryFilters(rows)).toEqual(["All", "Dictations", "Meetings", "Recordings"]);
+  expect(libraryFilters(rows.slice(2))).toEqual(["All"]);
+  expect(rows[1]?.copy?.()).toContain("Launch schedule");
+  expect(rows[2]?.title).toBe("Bookmark");
+  expect(rows[2]?.copy?.()).toBe("Bookmark");
+  expect(groupEntries(rows, "Dictations", "ignored").size).toBe(0);
+});
+
+it.each(["Updated speech", ""])("separates delivered text from a new transcript of %j", (text) => {
+  const entry = libraryEntry({
+    ...recording,
+    transcripts: { mic: "Earlier speech" },
+    transcription: { status: "done", trackKind: "mic", text },
+  }, "Delivered wording");
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(entry.copy?.()).toBe("Delivered wording");
+  expect(entry.search).not.toContain("earlier speech");
+  expect(card).toContain("Copy formatted");
+  expect(card).toContain("Latest transcript");
+  expect(card).not.toContain("Copy original");
+  expect(card).toContain(text || "No speech detected.");
+  expect(card.includes("Copy latest transcript")).toBe(Boolean(text));
 });

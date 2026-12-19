@@ -102,7 +102,7 @@
 .fb-pill[data-phase=idle] .fb-wave { opacity: .65; }
 .fb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-@container (max-width: 275px) {
+@container (max-width: 309px) {
   .fb-pill { gap: 1px; padding-inline: 5px; }
   .fb-wave { width: 34px; }
   .fb-readout { font-size: 12px; }
@@ -138,7 +138,7 @@
   white-space: nowrap;
 }
 .fb-pill [data-action=copy] svg { width: 17px; }
-@container (max-width: 275px) {
+@container (max-width: 309px) {
   .fb-pill [data-action=copy] { padding-inline: 8px; font-size: 12px; }
   .fb-pill [data-action=copy] svg { display: none; }
 }
@@ -158,13 +158,22 @@
 }
 .fb-warning svg { width: 15px; height: 15px; color: #fff; }
 .fb-pill[data-issue] .fb-indicator { color: #ffd184; background: rgb(255 209 132 / 10%); }
-@container (max-width: 275px) {
+@container (max-width: 309px) {
   .fb-pill[data-mode=meeting] .fb-wave { display: none; }
+  .fb-pill[data-mode=meeting][data-phase=recording] { padding-inline: 4px; }
+  .fb-pill[data-mode=meeting] .fb-mode { font-size: 10.5px; letter-spacing: -.015em; }
   .fb-warning { font-size: 11px; gap: 3px; }
   .fb-pill[data-issue] .fb-clock { font-size: 12px; }
   .fb-pill[data-issue] .fb-mode [aria-hidden] { margin-right: 2px; }
   .fb-pill[data-phase=saved][data-issue] .fb-indicator { display: none; }
   .fb-pill button[data-action=expand] { width: 28px; }
-  .fb-pill button[data-action=mark] { padding-inline: 4px; }
+  .fb-pill button[data-action=mark] { padding-inline: 3px; gap: 2px; }
   .fb-pill [data-action=mark] svg { width: 17px; }
+}
+
+.fb-pill[data-mode=dictation] .fb-wave { max-width: 44px; }
+@container (max-width: 309px) {
+  .fb-pill[data-mode=dictation] .fb-wave { display: none; }
+  .fb-pill[data-mode=dictation] :is([data-action=meeting], [data-action=save-local]) { width: 26px; }
+  .fb-pill[data-mode=dictation] button:not([data-action=stop]) svg { width: 17px; }
 }

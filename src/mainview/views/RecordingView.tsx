@@ -73,12 +73,13 @@ export function RecordingView({
     desktop.accelerator || DEFAULT_RECORDING,
     mac,
   );
-  const { recordingState, sessionState, startRecording, stopRecording } =
+  const { recordingState, sessionState, startRecording, stopRecording, saveLocally } =
     useRecording();
   const { state, onAction } = useFloatingRecorder({
     desktop,
     startRecording,
     stopRecording,
+    saveLocally,
     onOpenMinutes,
   });
 
@@ -225,6 +226,7 @@ export function RecordingView({
           return preview
             ? "Meeting saved for this session only"
             : "Meeting saved to library";
+        if (state.phase === "local-saved") return "Audio saved to library · No text inserted";
         if (currentResult) return "";
         if (noSourceSelected) return "Select an audio source";
         if (lastRecording)
@@ -379,7 +381,7 @@ export function RecordingView({
                     {isAcquiring
                       ? "Cancel"
                       : isRecording
-                      ? "Stop"
+                      ? (dictating ? "Stop & transcribe" : "Stop")
                       : meetingReady
                       ? "Start meeting"
                       : preview
@@ -387,6 +389,29 @@ export function RecordingView({
                       : "Record locally"}
                     <Keycaps shortcut={shortcut} />
                   </p>
+                )}
+                {dictating && sessionState.type === "recording" && (
+                  <button
+                    type="button"
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-foreground/20 px-3 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    title="Save to the library without transcribing or inserting text"
+                    onClick={saveLocally}
+                  >
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden
+                    >
+                      <path d="M12 3v11m-4.5-4.5L12 14l4.5-4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+                    </svg>
+                    Save audio only
+                  </button>
                 )}
                 {showDictation &&
                   setup &&

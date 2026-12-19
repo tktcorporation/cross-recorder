@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { rpc } from "../../rpc.js";
 import { Button } from "../ui/button.js";
 
-type Props = { label: string; text: string | (() => string); compact?: boolean };
+type Props = { label: string; text: string | (() => string); compact?: boolean; dictation?: boolean };
 
-export function CopyText({ label, text, compact }: Props) {
+export function CopyText({ label, text, compact, dictation }: Props) {
   const [feedback, setFeedback] = useState<{
     source: Props["text"];
     status: "copied" | "failed";
@@ -19,7 +20,15 @@ export function CopyText({ label, text, compact }: Props) {
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(read());
+      if (dictation) {
+        const { success } = await rpc.request.copyDictationText({ text: read() });
+        if (!success) {
+          setFeedback({ source: text, status: "failed" });
+          return;
+        }
+      } else {
+        await navigator.clipboard.writeText(read());
+      }
       setFeedback({ source: text, status: "copied" });
     } catch {
       setFeedback({ source: text, status: "failed" });
@@ -32,7 +41,9 @@ export function CopyText({ label, text, compact }: Props) {
         variant="ghost"
         size={compact ? "icon" : "sm"}
         title={label}
-        className={compact ? "ml-2 hover:text-playback" : "h-7 px-2 text-playback"}
+        className={compact
+          ? "ml-2 hover:text-foreground sm:w-[8.5rem] sm:justify-start sm:px-2 sm:text-xs"
+          : "h-7 px-2 text-playback"}
         onClick={copy}
       >
         {compact && (
@@ -55,7 +66,7 @@ export function CopyText({ label, text, compact }: Props) {
             )}
           </svg>
         )}
-        <span className={compact ? "sr-only" : undefined} aria-live="polite">
+        <span className={compact ? "sr-only sm:not-sr-only" : undefined} aria-live="polite">
           {copyStatus === "copied" ? "Copied" : label}
         </span>
       </Button>

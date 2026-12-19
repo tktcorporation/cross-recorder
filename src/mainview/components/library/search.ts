@@ -97,14 +97,30 @@ export function searchDetails(entry: LibraryEntry, query: string) {
   const moments = complete.length ? complete : partial;
   const first = moments[0];
   const note = first === undefined ? undefined : notes[first];
-  const transcript = !note ? entry.transcripts.find(matches) : undefined;
+  // Prefer formatted text on ties, but show a complete transcript match
+  // before a formatted excerpt containing only part of the query.
+  const candidates = entry.formatted ? [entry.formatted, ...entry.transcripts] : entry.transcripts;
+  let matchedText: string | undefined;
+  if (!note) {
+    for (const candidate of candidates) {
+      const value = normalize(candidate);
+      if (terms.every((term) => value.includes(term))) {
+        matchedText = candidate;
+        break;
+      }
+      if (!matchedText && terms.some((term) => value.includes(term))) matchedText = candidate;
+    }
+  }
+  const formatted = matchedText === entry.formatted ? matchedText : undefined;
+  const transcript = formatted ? undefined : matchedText;
   const source =
     note?.text ??
+    formatted ??
     transcript ??
     notes.find((item) => matches(item.text))?.text ??
     [entry.title, entry.recording.fileName, entry.day, entry.time].find(matches);
   const snippet = source ? highlight(source, terms, true) : null;
-  return { terms, moments, snippet, note, transcript };
+  return { terms, moments, snippet, note, transcript, formatted };
 }
 
 export type SearchDetails = ReturnType<typeof searchDetails>;

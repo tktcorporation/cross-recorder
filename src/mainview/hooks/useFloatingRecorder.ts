@@ -10,6 +10,7 @@ type Options = {
   desktop: DesktopControls;
   startRecording: () => void;
   stopRecording: () => void;
+  saveLocally: () => void;
   onOpenMinutes: (id: string) => void;
 };
 
@@ -17,7 +18,7 @@ type AudioIssue = FloatingState["audioIssue"];
 type Notice = { audioIssue?: AudioIssue } & (
   | { phase: "saved"; id: string; durationMs: number; count: number }
   | { phase: "copy"; mode: "dictation"; copyStatus?: FloatingState["copyStatus"] }
-  | { phase: "inserted" | "retry" | "error"; mode: FloatingState["mode"] });
+  | { phase: "inserted" | "local-saved" | "retry" | "error"; mode: FloatingState["mode"] });
 
 function snapshot(notice?: Notice, revision = 0): FloatingState {
   const {
@@ -87,6 +88,7 @@ export function useFloatingRecorder(options: Options) {
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let notice: Notice | undefined;
     let lastIssue: AudioIssue;
+    let finalizedId: string | undefined;
     // Revisions change with control ownership, never with meter samples or notes.
     let revision = Date.now();
 
@@ -114,7 +116,7 @@ export function useFloatingRecorder(options: Options) {
       notice = next;
       revision++;
       if (notice) {
-        const brief = notice.phase === "inserted" || notice.phase === "retry" || (notice.phase === "copy" && notice.copyStatus === "copied");
+        const brief = notice.phase === "inserted" || notice.phase === "local-saved" || notice.phase === "retry" || (notice.phase === "copy" && notice.copyStatus === "copied");
         expiry = setTimeout(() => show(), brief ? 1400 : 6000);
       }
       publish();
@@ -145,6 +147,7 @@ export function useFloatingRecorder(options: Options) {
         if (notice?.audioIssue === "no-input" || notice?.audioIssue === "share-required") return show();
       }
       if (session !== prev.sessionState) {
+        finalizedId = undefined;
         if (session.type === "acquiring") lastIssue = undefined;
         if (session.type === "error") return show({ phase: "error", mode: snapshot().mode });
         if (session.type === "idle" && prev.sessionState.type === "stopping") {
@@ -156,6 +159,7 @@ export function useFloatingRecorder(options: Options) {
             phase: "saved", id, durationMs: saved.durationMs, count: saved.meeting.notes.length,
           });
           if (audioIssue) return show({ phase: "error", mode: snapshot().mode, audioIssue });
+          finalizedId = saved?.id;
         }
         show();
       } else if (next.platform !== prev.platform || next.micEnabled !== prev.micEnabled ||
@@ -184,7 +188,7 @@ export function useFloatingRecorder(options: Options) {
 
     dispatch.current = (requested) => {
       const { desktop, startRecording, stopRecording, onOpenMinutes } = current.current;
-      const { phase, canStart, needsPicker } = snapshot(notice);
+      const { phase, mode, canStart, needsPicker } = snapshot(notice);
       // getDisplayMedia needs a direct click in the owning WebView. A click
       // relayed from a different window cannot transfer user activation.
       const action = requested === "start" && canStart && needsPicker ? "expand" : requested;
@@ -195,6 +199,11 @@ export function useFloatingRecorder(options: Options) {
           break;
         case "stop":
           if (phase === "recording" || phase === "starting") stopRecording();
+          break;
+        case "save-local":
+          if (phase === "recording" && mode === "dictation" && useDictationStore.getState().phase === "recording") {
+            current.current.saveLocally();
+          }
           break;
         case "meeting":
           if (phase === "idle") meeting.setArmed(!meeting.armed);
@@ -225,6 +234,15 @@ export function useFloatingRecorder(options: Options) {
         }
       }
     };
+    const confirmLocalSave = (event: Event) => {
+      const { sessionState, recordingError } = useRecordingStore.getState();
+      const id = (event as CustomEvent<{ recordingId: string }>).detail?.recordingId;
+      if (!id || id !== finalizedId || sessionState.type !== "idle" || recordingError ||
+          notice || useDictationStore.getState().phase !== "idle") return;
+      finalizedId = undefined;
+      show({ phase: "local-saved", mode: "recorder" });
+    };
+    window.addEventListener("dictation-audio-saved", confirmLocalSave);
     const promptRetry = () => {
       const { phase, mode } = snapshot(notice);
       if ((phase === "idle" || phase === "inserted") && !useRecordingStore.getState().recordingError) {
@@ -249,6 +267,7 @@ export function useFloatingRecorder(options: Options) {
       notice = undefined;
       window.removeEventListener("floating-action", handleAction);
       window.removeEventListener("shortcut-retry", promptRetry);
+      window.removeEventListener("dictation-audio-saved", confirmLocalSave);
       clearInterval(interval);
       clearTimeout(expiry);
     };

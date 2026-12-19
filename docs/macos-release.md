@@ -1,0 +1,52 @@
+# macOS の正式署名・公証
+
+Developer ID Application で署名し、公証とステープルに成功した macOS 配布物だけを GitHub Releases に公開する。PR ビルドに鍵は不要。Windows のビルドと配布名は変更しない。
+
+## 初回の設定
+
+1. [OpenTofu 構成](../ops/macos-release)で `macos-release` Environment、`main` 限定ルール、非秘密の `APPLE_TEAM_ID` を管理する。GitHub 管理用の認証と保護された永続 state を用意し、`TF_VAR_apple_team_id` を指定して `tofu -chdir=ops/macos-release init`、`plan`、承認を得て `apply`。既存の同名リソースがあれば対応を確認して import する。公開リポジトリに state や plan をコミットしない。
+2. GitHub Settings → Environments で `main` しか利用できないことを確認する。同じ Team の有効な **Developer ID Application** と対応する秘密鍵があれば .p12 に書き出して再利用する。なければ Account Holder が [Apple Developer で発行](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)する。Developer ID Installer や Apple Development は代用しない。
+3. App Store Connect で公証に必要な権限の [Team API Key](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api) を用意する。Individual Key は notarytool で利用できない。
+4. 次の値を `macos-release` の Environment Secrets に登録する。リポジトリ全体の Secrets、OpenTofu state、ログ、PR、チャットには置かない。
+
+| Environment Secret | 入れる値 |
+| --- | --- |
+| `APPLE_CERTIFICATE_P12_BASE64` | パスワード付き .p12 の Base64 |
+| `APPLE_CERTIFICATE_PASSWORD` | .p12 のパスワード |
+| `APPLE_API_KEY_ID` | Team API Key の Key ID |
+| `APPLE_API_ISSUER_ID` | Team の Issuer ID |
+| `APPLE_API_PRIVATE_KEY` | .p8 のファイル内容 |
+
+値を表示せずにファイルから登録する例（GitHub CLI に認証済みの管理者端末でのみ実行）：
+
+```bash
+base64 < "$P12_PATH" | gh secret set APPLE_CERTIFICATE_P12_BASE64 --env macos-release --repo tktcorporation/cross-recorder
+gh secret set APPLE_API_PRIVATE_KEY --env macos-release --repo tktcorporation/cross-recorder < "$P8_PATH"
+```
+
+残りは Environment の UI に直接登録する。一時キーチェーンと公証キーのファイルは、署名ビルドと同じステップの終了時に削除する。
+
+## 公開前の確認・鍵の更新
+
+- コードを main に取り込んだら、Actions → Release → Run workflow を main で手動実行する。**タグ作成・アップロード・公開なし**で署名と配布物検査まで実行できる。この実行と、管理下のMacで同じ署名工程を通したビルドの実機確認が済むまでは Changesets のリリースPRをマージしない。公開リポジトリの Actions 成果物は公開前の受け渡しに使わない。
+- 通常配布は既存の Changesets リリースPRをマージすると開始する。いずれかのビルド・検査が失敗すると公開ジョブは立ち上がらない。認証を修正したあと、失敗ジョブを再実行する。タグを付け直さない。
+- 証明書は期限前に同じ Team で更新し、.p12 とパスワードを差し替える。手動実行で新署名と公証を確認し、`codesign -d -r-` で旧正式署名版との Designated Requirement を照合してから配布する。通常の更新だけを理由に旧証明書をすぐ失効させない。紛失・漏えい時は Apple の失効手順に従う。
+- 公証キーの更新も同じ手動実行を通したあと、他用途がないことを確かめて旧キーを無効化する。
+
+## 署名と権限は別に検証する
+
+[Electrobun 2.0.8](https://docs.electrobun.dev/electrobun/guides/changelog/v2-0-8/) の [Hutch 0.31.0](https://github.com/blackboardsh/hutch/blob/v0.31.0/src/electrobun.zig#L1321-L1378) が Mach-O とネストしたコードを内側から署名し、最後にアプリ本体を署名する。`--deep` は検証にだけ使う。更新アーカイブは公証・ステープル後の実体から生成する。展開型DMGにして、自己展開ラッパーと実体の切替をなくす。
+
+固定版 Hutch は実行ファイル別の entitlement 設定を持たず、同じ設定を Launcher・Bun・Swift実行ファイルに付ける。Bun のJIT用既定値を維持し、ライブラリ検証を無効にしない。音声入力 entitlement は真偽値、権限の説明は Info.plist に置く。アプリID `dev.crossrecorder.app` は維持する。
+
+マイクとシステム音声は `capture-system-audio`、Apple Speechは `transcribe-audio`、他アプリへの入力は `dictation-target` が担当する。macOSは実行ファイル名だけでなく、起動元のアプリも見て権限を帰属させる（[Apple DTS](https://developer.apple.com/forums/thread/702907)）。安定した[署名要件](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)は更新に有効だが、今回の録音・自動入力の原因が署名だけとは確定していない。
+
+### 許可済みなのに使えないとき
+
+古いコピーを完全終了し、Finderで `/Applications/Cross Recorder.app` を直接起動する。ダウンロードフォルダ等に古いコピーがないか確かめ、必要な機能を使うときにだけ該当の許可を求める。許可を変更したら完全終了して起動し直す。旧アドホック版からの初回更新では再許可が必要な場合がある。TCCを直接変更・自動リセットしない。
+
+### 実機での受け入れ確認
+
+検証用macOSユーザーで、新規インストール、旧アドホック版からのアプリ内更新、正式署名版同士のアプリ内更新を別々に試す。それぞれ Spotlight で起動先を確認し、マイクのみ・システム音声のみの録音と再生、Apple Speech、Option+I、ウィンドウを閉じてからの録音、別アプリへの自動入力、再起動後の権限維持を確認する。どの署名からどの署名へ更新したか、再許可を求められた項目も記録する。
+
+CIはビルド出力・DMG内・更新アーカイブ展開後・互換 tar.gz の署名と公証を検証し、署名済みBunも起動する。アプリ本体の起動は実機で別に確認する。権限の帰属や実際の録音・入力は、この検査の合格だけでは保証しない。

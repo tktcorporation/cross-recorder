@@ -3,10 +3,12 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch: # main only: sign and verify without creating a tag or release
 
 jobs:
   changesets:
     name: Changesets
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -59,11 +61,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos
-            os: macos-latest
-            target: macos-arm64
-            archive: CrossRecorder.app.tar.zst
-            installer: macos-arm64-CrossRecorder.dmg
           - platform: windows
             os: windows-latest
             target: win-x64
@@ -98,14 +95,6 @@ jobs:
           test -s "artifacts/stable-${{ matrix.target }}-${{ matrix.archive }}"
 
       # Preserve the existing download names alongside Hutch's installers.
-      - name: Package macOS app
-        if: matrix.platform == 'macos'
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          tar -czf "artifacts/CrossRecorder-$version-macos-arm64.tar.gz" \
-            -C build/stable-macos-arm64 "Cross Recorder.app"
-
       - name: Package Windows app
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -121,9 +110,80 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-macos:
+    name: Build and verify signed macOS artifacts
+    needs: changesets
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          ((github.event_name == 'push' && needs.changesets.outputs.published == 'true') ||
+           (github.event_name == 'workflow_dispatch' && needs.changesets.result == 'skipped')) }}
+    environment: macos-release
+    concurrency:
+      group: release-build-macos
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - name: Build native helpers and web assets without signing credentials
+        run: |
+          bash scripts/ci-free-disk.sh
+          pnpm sdk:sync
+          pnpm build:native
+          pnpm build:vite
+
+      - name: Sign, notarize and package macOS app
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: bash scripts/release-macos-signed.sh
+
+      - name: Preserve the versioned macOS download
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tar -czf "artifacts/CrossRecorder-$version-macos-arm64.tar.gz" \
+            -C build/stable-macos-arm64 "Cross Recorder.app"
+
+      - name: Ensure Zstandard is available
+        run: command -v zstd || brew install zstd
+
+      - name: Verify signed app, disk image, and updater payload before upload
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: bash scripts/verify-macos-release.sh --signed
+
+      - name: Upload verified macOS artifacts for release
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-recorder-macos
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
   create-release:
     name: Create GitHub Release
-    needs: [changesets, build]
+    needs: [changesets, build, build-macos]
     if: needs.changesets.outputs.published == 'true'
     concurrency:
       group: release-create

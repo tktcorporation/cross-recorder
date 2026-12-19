@@ -41,6 +41,9 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Test macOS updater manifest and archive integrity checks
+        run: node --test scripts/macos-update-integrity.test.mjs
+
       - name: Test native Linux capture script
         run: pnpm test:bats
 

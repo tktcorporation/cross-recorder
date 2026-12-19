@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+app='Cross Recorder.app'
+prefix='stable-macos-arm64'
+dmg='artifacts/macos-arm64-CrossRecorder.dmg'
+update="artifacts/$prefix-CrossRecorder.app.tar.zst"
+bundle="build/$prefix/$app"
+mode="${1:-}"
+[[ "$mode" == --layout-only || "$mode" == --signed ]] || exit 2
+
+verify_layout() {
+  local path="$1" helper key
+  [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$path/Contents/Info.plist")" == dev.crossrecorder.app ]]
+  for key in NSMicrophoneUsageDescription NSScreenCaptureUsageDescription NSSpeechRecognitionUsageDescription; do
+    [[ -n "$(/usr/bin/plutil -extract "$key" raw -expect string -o - "$path/Contents/Info.plist")" ]]
+  done
+  for helper in Contents/MacOS/{launcher,bun} Contents/Resources/app/native/{dictation-target,capture-system-audio,transcribe-audio}; do
+    test -f "$path/$helper" && test -x "$path/$helper" || return 1
+  done
+}
+verify_layout "$bundle"
+node scripts/macos-update-integrity.mjs
+[[ "$mode" == --signed ]] || exit 0
+
+[[ "${APPLE_TEAM_ID:-}" =~ ^[A-Z0-9]{10}$ ]] || exit 2
+# Apple's Developer ID Application certificate + expected organizational unit.
+requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\""
+verify_code() {
+  local output
+  /usr/bin/codesign --verify --strict "-R=$requirement" "$1"
+  output="$(/usr/bin/codesign -dv --verbose=4 "$1" 2>&1)"
+  [[ "$output" == *"(runtime)"* && "$output" == *"Timestamp="* ]] || return 1
+  if [[ -n "${2:-}" ]]; then
+    grep -Fxq "Identifier=$2" <<< "$output" || { echo "Unexpected signing identifier: $1" >&2; return 1; }
+  fi
+}
+verify_app() {
+  local path="$1" native="$1/Contents/Resources/app/native"
+  verify_layout "$path"
+  /usr/bin/codesign --verify --deep --strict --verbose=4 "$path"
+  verify_code "$path" dev.crossrecorder.app
+  verify_code "$path/Contents/MacOS/bun"
+  verify_code "$native/dictation-target" dev.crossrecorder.app.dictation-target
+  verify_code "$native/capture-system-audio" dev.crossrecorder.app.capture
+  verify_code "$native/transcribe-audio" dev.crossrecorder.app.transcribe
+  /usr/sbin/spctl --assess --type execute --verbose=4 "$path"
+  xcrun stapler validate "$path"
+}
+
+tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cross-mac-verify.XXXXXXXX")"
+mounted=false
+cleanup() {
+  status=$?
+  trap - EXIT
+  if "$mounted"; then
+    hdiutil detach "$tmp/mount" >/dev/null || exit 1
+  fi
+  rm -rf -- "$tmp"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+verify_app "$bundle"
+# Exercise the signed runtime, not just its certificate, without launching UI.
+"$bundle/Contents/MacOS/bun" --version
+/usr/bin/codesign --verify --strict "-R=$requirement" "$dmg"
+xcrun stapler validate "$dmg"
+mkdir "$tmp/mount" "$tmp/update" "$tmp/legacy"
+hdiutil attach -readonly -nobrowse -mountpoint "$tmp/mount" "$dmg" >/dev/null
+mounted=true
+verify_app "$tmp/mount/$app"
+zstd -dc -- "$update" > "$tmp/update.tar"
+node scripts/macos-update-integrity.mjs "$tmp/update.tar"
+/usr/bin/tar -xf "$tmp/update.tar" -C "$tmp/update"
+verify_app "$tmp/update/$app"
+version="$(node -p "require('./package.json').version")"
+/usr/bin/tar -xzf "artifacts/CrossRecorder-$version-macos-arm64.tar.gz" -C "$tmp/legacy"
+verify_app "$tmp/legacy/$app"

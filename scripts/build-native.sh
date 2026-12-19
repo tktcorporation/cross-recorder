@@ -58,6 +58,8 @@ case "$(uname -s)" in
 
     OUTPUT="$OUTPUT_DIR/dictation-target"
     swiftc -O -o "$OUTPUT" -framework Foundation -framework ApplicationServices \
+      -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
+      -Xlinker "$PROJECT_ROOT/src/native/macos/dictation-info.plist" \
       "$PROJECT_ROOT/src/native/macos/dictation-target.swift"
     chmod +x "$OUTPUT"
     echo "Built: $OUTPUT"

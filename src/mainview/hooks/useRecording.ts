@@ -167,9 +167,13 @@ export function useRecording() {
       // WebView prompts wait for focus binding. The native macOS mic may
       // overlap binding, with the native helper gating any permission prompt.
       const dictation = useDictationStore.getState();
+      // The saved AVFoundation input also needs native capture on a cold
+      // foreground start, before the platform RPC has populated the store.
+      const needsPlatform = backgroundStart.current || requestedTracks.includes("system") ||
+        useRecordingStore.getState().selectedMicId?.startsWith("avf:");
       const [targetReady] = await Promise.all([
         dictation.phase === "recording" ? dictation.waitForTarget() : true,
-        backgroundStart.current || requestedTracks.includes("system") ? platformReady.current : undefined,
+        needsPlatform ? platformReady.current : undefined,
       ]);
       if (sessionRef.current !== session) return;
       if (session.getState().type === "cancelling") {

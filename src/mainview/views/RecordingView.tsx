@@ -90,6 +90,8 @@ export function RecordingView({
   const micEnabled = useRecordingStore((s) => s.micEnabled);
   const systemAudioEnabled = useRecordingStore((s) => s.systemAudioEnabled);
   const recordingError = useRecordingStore((s) => s.recordingError);
+  const nativeMicReceiveState = useRecordingStore((s) => s.nativeMicReceiveState);
+  const nativeMicInterrupted = useRecordingStore((s) => s.nativeMicInterrupted);
   const nativeSystemReceiveState = useRecordingStore(
     (s) => s.nativeSystemReceiveState,
   );
@@ -110,6 +112,8 @@ export function RecordingView({
   const isAcquiring = sessionState.type === "acquiring";
   const isIdle = recordingState === "idle";
   const isStopping = recordingState === "stopping";
+  const micInterrupted =
+    isRecording && nativeMicInterrupted && sessionState.activeTracks.includes("mic");
   const meetingLive = hasMeeting && isRecording;
   const meetingReady = armed && isIdle && !transcribing;
   const noSourceSelected =
@@ -196,6 +200,10 @@ export function RecordingView({
     if (transcribing) return "Transcribing…";
     if (meetingLive) return `Meeting · ${activeSources} · No text insertion`;
     if (dictating && isAcquiring) return "Connecting microphone…";
+    if (dictating && micInterrupted)
+      return nativeMicReceiveState === "gap"
+        ? "No mic audio · No insertion"
+        : "Mic resumed · No insertion";
     if (dictating && isRecording) return "Dictating";
     switch (sessionState.type) {
       case "acquiring":
@@ -219,6 +227,7 @@ export function RecordingView({
       case "recording":
         return "Recording";
       case "idle":
+        if (recordingError) return "";
         if (meetingReady) return noSourceSelected ? "Choose a source" : "";
         if (savedMeeting)
           return preview
@@ -282,7 +291,7 @@ export function RecordingView({
           className={cn(
             "capture-status",
             isRecording && "is-live",
-            sessionState.type === "degraded" && "text-amber-300",
+            (sessionState.type === "degraded" || micInterrupted) && "text-amber-300",
           )}
         >
           {status}
@@ -314,7 +323,7 @@ export function RecordingView({
             Done
           </Button>
         </div>
-      ) : currentResult ? (
+      ) : currentResult && visible ? (
         <div className="w-full max-w-lg">
           <DictationFeedback
             onSettings={onSettings}
@@ -376,7 +385,7 @@ export function RecordingView({
                   {isAcquiring
                     ? "Cancel"
                     : isRecording
-                    ? (dictating ? "Stop & transcribe" : "Stop")
+                    ? (dictating && !micInterrupted ? "Stop & transcribe" : "Stop")
                     : meetingReady
                     ? "Start meeting"
                     : preview
@@ -385,7 +394,7 @@ export function RecordingView({
                   <Keycaps shortcut={shortcut} />
                 </p>
               )}
-              {dictating && sessionState.type === "recording" && (
+              {dictating && !micInterrupted && sessionState.type === "recording" && (
                 <button
                   type="button"
                   className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-foreground/20 px-3 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -471,6 +480,17 @@ export function RecordingView({
             .map((track) => (track === "mic" ? "Microphone" : "System audio"))
             .join(" + ")}
           {" reached the WAV size limit. Earlier audio is preserved."}
+        </p>
+      )}
+      {micInterrupted && (
+        <p className="capture-alert text-amber-300" role="alert">
+          {dictating
+            ? nativeMicReceiveState === "gap"
+              ? "Check your microphone connection."
+              : "Stop and try again to dictate."
+            : nativeMicReceiveState === "gap"
+            ? "No mic audio. Check your microphone connection."
+            : "Mic resumed. Part of the recording may be missing."}
         </p>
       )}
       {nativeSystemReceiveState === "gap" &&

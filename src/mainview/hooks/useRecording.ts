@@ -27,7 +27,7 @@ function needsPickerGesture() {
 
 type NativeNotification =
   | { type: "error"; track: TrackKind; sessionId: string; reason: string }
-  | { type: "receive"; sessionId: string; status: "gap" | "receiving" };
+  | { type: "receive"; track: TrackKind; sessionId: string; status: "gap" | "receiving" };
 
 export function useRecording() {
   const { request } = useRpc();
@@ -54,6 +54,7 @@ export function useRecording() {
   const clearRecordingLimits = useRecordingStore((s) => s.clearRecordingLimits);
   const platformReady = useRef<Promise<void> | null>(null);
   const backgroundStart = useRef(false);
+  const setNativeMicReceiveState = useRecordingStore((s) => s.setNativeMicReceiveState);
   const setNativeMicLevel = useRecordingStore((s) => s.setNativeMicLevel);
   const setNativeSystemAudioAvailable = useRecordingStore(
     (s) => s.setNativeSystemAudioAvailable,
@@ -112,7 +113,7 @@ export function useRecording() {
     setNativeSystemReceiveState(null);
     setCurrentSessionId(null);
     setMicAnalyser(null);
-    setNativeMicLevel(0);
+    setNativeMicReceiveState(null);
     setSystemAnalyser(null);
     setNativeSystemLevel(0);
     updateStatus(0, 0);
@@ -123,7 +124,7 @@ export function useRecording() {
     const manager = managerRef.current;
     if (!session || !manager || manager.getSessionId() !== notification.sessionId) return;
     const state = session.getState();
-    const track = notification.type === "error" ? notification.track : "system";
+    const { track } = notification;
     if (state.type === "acquiring") {
       if (state.requestedTracks.includes(track)) pendingNativeRef.current.push(notification);
       return;
@@ -134,13 +135,17 @@ export function useRecording() {
       !state.activeTracks.includes(track)
     ) return;
     if (notification.type === "receive") {
-      setNativeSystemReceiveState(notification.status);
-      if (notification.status === "gap") setNativeSystemLevel(0);
+      if (track === "mic") {
+        setNativeMicReceiveState(notification.status);
+      } else {
+        setNativeSystemReceiveState(notification.status);
+        if (notification.status === "gap") setNativeSystemLevel(0);
+      }
       return;
     }
     if (track === "mic") {
       setRecordingError(`Microphone stopped. ${notification.reason}`);
-      setNativeMicLevel(0);
+      setNativeMicReceiveState(null);
       setMicAnalyser(null);
     } else {
       setRecordingError(`System audio stopped. ${notification.reason}`);
@@ -317,7 +322,8 @@ export function useRecording() {
         }
         const dictation = useDictationStore.getState();
         addRecording(metadata);
-        if (incompleteAudio && sessionRef.current === session) {
+        if (sessionRef.current === session &&
+            (incompleteAudio || useRecordingStore.getState().nativeMicInterrupted)) {
           dictation.cancel();
           if (!useRecordingStore.getState().recordingError) {
             setRecordingError("Only a partial recording was saved. Review the audio in Library.");
@@ -356,6 +362,7 @@ export function useRecording() {
         pendingTrackLimitsRef.current = [];
         pendingNativeRef.current = [];
         setNativeSystemReceiveState(null);
+        setNativeMicReceiveState(null);
         handleAcquiring(state.requestedTracks);
         break;
       case "cancelling":
@@ -405,7 +412,7 @@ export function useRecording() {
     const unsubLimits = session.on("trackLimitReached", (notification) => {
       managerRef.current?.stopTrack(notification.trackKind);
       if (notification.trackKind === "mic") {
-        setNativeMicLevel(0);
+        setNativeMicReceiveState(null);
         setMicAnalyser(null);
       } else {
         setSystemAnalyser(null);
@@ -447,13 +454,18 @@ export function useRecording() {
   useWindowEvent("native-mic-level", (detail) => {
     const state = sessionRef.current?.getState();
     if ((state?.type === "recording" || state?.type === "degraded") &&
-        state.sessionId === detail.sessionId && state.activeTracks.includes("mic")) {
+        state.sessionId === detail.sessionId && state.activeTracks.includes("mic") &&
+        useRecordingStore.getState().nativeMicReceiveState !== "gap") {
       setNativeMicLevel(detail.level);
     }
   }, [setNativeMicLevel]);
 
   useWindowEvent("native-mic-error", (detail) => {
     handleNativeNotification({ type: "error", track: "mic", ...detail });
+  }, []);
+
+  useWindowEvent("native-mic-receive-state", (detail) => {
+    handleNativeNotification({ type: "receive", track: "mic", ...detail });
   }, []);
 
   // Listen for native system audio level updates from bun process
@@ -475,7 +487,7 @@ export function useRecording() {
   }, []);
 
   useWindowEvent("native-system-audio-receive-state", (detail) => {
-    handleNativeNotification({ type: "receive", ...detail });
+    handleNativeNotification({ type: "receive", track: "system", ...detail });
   }, []);
 
   useWindowEvent("recording-track-limit-reached", (detail) => {

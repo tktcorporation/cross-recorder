@@ -38,6 +38,8 @@ type RecordingStore = AudioPreferences & {
   recordingLimitTracks: TrackKind[];
   nativeMicAvailable: boolean;
   nativeMicLevel: number;
+  nativeMicReceiveState: "gap" | "receiving" | null;
+  nativeMicInterrupted: boolean;
   nativeSystemAudioAvailable: boolean;
   nativeSystemLevel: number;
   nativeSystemReceiveState: "gap" | "receiving" | null;
@@ -47,6 +49,7 @@ type RecordingStore = AudioPreferences & {
   setAudioMode: (mode: AudioMode, reason: "select" | "cleanup") => void;
   setNativeMicAvailable: (available: boolean) => void;
   setNativeMicLevel: (level: number) => void;
+  setNativeMicReceiveState: (status: "gap" | "receiving" | null) => void;
   setSessionState: (state: SessionState) => void;
   setSelectedMicId: (id: string | null) => void;
   setMicEnabled: (enabled: boolean) => void;
@@ -90,6 +93,8 @@ const initialState = {
   inactiveAudio: profiles.meeting,
   nativeMicAvailable: false,
   nativeMicLevel: 0,
+  nativeMicReceiveState: null,
+  nativeMicInterrupted: false,
   devices: [],
   recordings: [],
   elapsedMs: 0,
@@ -135,6 +140,12 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   }),
   setNativeMicAvailable: (nativeMicAvailable) => set({ nativeMicAvailable }),
   setNativeMicLevel: (nativeMicLevel) => set({ nativeMicLevel }),
+  setNativeMicReceiveState: (status) => set((state) => ({
+    nativeMicReceiveState: status,
+    nativeMicLevel: status === "receiving" ? state.nativeMicLevel : 0,
+    // Resuming the stream cannot restore missing speech from earlier in the session.
+    nativeMicInterrupted: status === "gap" || (status === "receiving" && state.nativeMicInterrupted),
+  })),
   setSessionState: (state) => set({ sessionState: state }),
   setSelectedMicId: (id) => set((state) => ({
     ...reconcileSelectedMic(state.devices, id, state.devices.find((d) => d.deviceId === id)?.label ?? null),

@@ -4,6 +4,7 @@ import { useRecordingStore } from "../stores/recordingStore.js";
 import type { TranscriptionResult } from "@shared/types.js";
 import { useRpc } from "../hooks/useRpc.js";
 import { groupEntries, libraryEntry, libraryFilters, type LibraryFilter } from "../components/library/library.js";
+import { DictationFeedback } from "../components/recording/DictationFeedback.js";
 import { RecordingCard } from "../components/library/RecordingCard.js";
 import { Button } from "../components/ui/button.js";
 import type { DesktopControls } from "../hooks/useDesktopControls.js";
@@ -21,10 +22,14 @@ export function LibrarySidebar({
   setup,
   onSetup,
   onRecorder,
+  onSettings,
+  onOpenRecording,
 }: {
   setup: ReturnType<typeof useRecorderSetup>;
   onSetup: () => void;
   onRecorder: () => void;
+  onSettings: () => void;
+  onOpenRecording: (id: string) => void;
   desktop: DesktopControls;
   page: "record" | "library" | "settings" | "setup";
   openRequest: { id: string } | null;
@@ -36,6 +41,12 @@ export function LibrarySidebar({
   const error = useRecordingStore((s) => s.recordingError);
   const mic = useRecordingStore((s) => s.micEnabled);
   const session = useRecordingStore((s) => s.sessionState.type);
+  const micWarning = useRecordingStore(({ sessionState, nativeMicInterrupted, nativeMicReceiveState }) => {
+    if ((sessionState.type !== "recording" && sessionState.type !== "degraded") ||
+        !sessionState.activeTracks.includes("mic")) return null;
+    if (nativeMicReceiveState === "gap") return "Mic interrupted";
+    return nativeMicInterrupted ? "Mic resumed" : null;
+  });
   const transcribing = useDictationStore((s) => s.phase === "transcribing");
   const armed = useMeetingStore((s) => s.armed);
   const recovery = useMeetingStore((s) => s.unsavedMeetings.length > 0);
@@ -163,7 +174,7 @@ export function LibrarySidebar({
   const filtered = Boolean(query.trim()) || activeFilter !== "All";
   const matches = Array.from(groups.values()).reduce((sum, items) => sum + items.length, 0);
   const empty = recordings.length === 0 && loadState === "ready";
-  const attention = recovery ? "Recover unsaved notes" : error ? "Check recording" : null;
+  const attention = micWarning ?? (recovery ? "Recover unsaved notes" : error ? "Check recording" : null);
   const setupAction = !armed && !activity && !attention ? setup : null;
   const showEmpty = empty && page === "library";
   const firstId = groups.values().next().value?.[0]?.recording.id;
@@ -317,6 +328,10 @@ export function LibrarySidebar({
               </div>
             )}
           </div>
+          {/* The last result may be outside the user's current search. */}
+          {page === "library" && !activity && (
+            <DictationFeedback library onSettings={onSettings} onOpenRecording={onOpenRecording} />
+          )}
           {!groups.size && (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 pb-16 text-center">
               <p role="status" className="text-sm">

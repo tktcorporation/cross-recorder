@@ -38,6 +38,9 @@ const rpc = Electroview.defineRPC<CrossRecorderRPC>({
       nativeMicLevel: (data) => {
         window.dispatchEvent(new CustomEvent("native-mic-level", { detail: data }));
       },
+      nativeMicReceiveState: (data) => {
+        window.dispatchEvent(new CustomEvent("native-mic-receive-state", { detail: data }));
+      },
       nativeMicError: (data) => {
         window.dispatchEvent(new CustomEvent("native-mic-error", { detail: data }));
       },

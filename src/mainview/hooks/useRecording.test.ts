@@ -257,6 +257,35 @@ describe("useRecording lifecycle", () => {
       return actions;
     }
 
+    it("ignores stale microphone events and blocks insertion after a recovered gap", async () => {
+      fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
+      const actions = dictate();
+      const state = useRecordingStore.getState;
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
+      const receive = fixtures.handlers.get("native-mic-receive-state");
+      const level = fixtures.handlers.get("native-mic-level");
+      level?.({ sessionId: "s1", level: 0.7 });
+      receive?.({ sessionId: "old", status: "gap" });
+      expect(state().nativeMicLevel).toBe(0.7);
+      receive?.({ sessionId: "s1", status: "gap" });
+      level?.({ sessionId: "s1", level: 0.9 });
+      expect(state().nativeMicLevel).toBe(0);
+      expect(state().nativeMicReceiveState).toBe("gap");
+      receive?.({ sessionId: "s1", status: "receiving" });
+      level?.({ sessionId: "s1", level: 0.6 });
+      expect(state().nativeMicLevel).toBe(0.6);
+      expect(state().nativeMicInterrupted).toBe(true);
+      expect(state().sessionState.type).toBe("recording");
+      actions.stopRecording();
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("idle"));
+      expect(state().recordingError).toContain("partial recording");
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "target" });
+      receive?.({ sessionId: "s1", status: "gap" });
+      expect(state().nativeMicReceiveState).toBeNull();
+      expect(state().nativeMicInterrupted).toBe(false);
+    });
+
     it.each(["insert", "local"] as const)("keeps partially saved native audio without reporting %s success", async (destination) => {
       const saved = vi.fn();
       vi.stubGlobal("window", new EventTarget());

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
     recordingTrackLimitReached: vi.fn(),
     nativeMicLevel: vi.fn(),
     nativeMicError: vi.fn(),
+    nativeMicReceiveState: vi.fn(),
     nativeSystemAudioLevel: vi.fn(),
     nativeSystemAudioError: vi.fn(),
     nativeSystemAudioReceiveState: vi.fn(),
@@ -132,6 +133,8 @@ describe("RPC WAV track limit notifications", () => {
     early[2](Buffer.alloc(8));
     early[3](0.6);
     system[5]("gap");
+    mic[5]("gap");
+    expect(mocks.send.nativeMicReceiveState).not.toHaveBeenCalled();
     expect(mocks.writeChunkSync).not.toHaveBeenCalled();
     expect(mocks.send.nativeMicLevel).not.toHaveBeenCalled();
     expect(mocks.send.nativeSystemAudioLevel).not.toHaveBeenCalled();
@@ -187,7 +190,7 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.stopCapture.mock.contexts[0]).toBe(mocks.startCapture.mock.contexts[0]);
   });
 
-  it("saves a partial clip but revokes backend insertion if the writer fails on stop", async ({ onTestFinished }) => {
+  it.for(["write failure", "gap", "recovery"])("revokes backend insertion after %s", async (condition, { onTestFinished }) => {
     const snapshot = desktopControls.getState();
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
     const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "late", ready: Promise.resolve() });
@@ -206,7 +209,16 @@ describe("RPC WAV track limit notifications", () => {
     });
     const mic = mocks.startCapture.mock.calls[0];
     if (!mic) throw new Error("Expected a native microphone");
-    mocks.stopCapture.mockImplementationOnce(async () => mic[4]("Disk full"));
+    if (condition === "write failure") {
+      mocks.stopCapture.mockImplementationOnce(async () => mic[4]("Disk full"));
+    } else {
+      mic[5]("gap");
+      if (condition === "recovery") mic[5]("receiving");
+      expect(mocks.send.nativeMicReceiveState).toHaveBeenLastCalledWith({
+        sessionId: mixed.sessionId, status: condition === "gap" ? "gap" : "receiving",
+      });
+      expect(mocks.stopCapture).not.toHaveBeenCalled();
+    }
     const original = { id: mixed.sessionId };
     mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed(original));
     const saved = await requests.finalizeRecording({

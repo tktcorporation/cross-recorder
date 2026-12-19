@@ -592,6 +592,58 @@ describe("macOS native microphone", () => {
     await capture.stop();
   });
 
+  it.each(["poll", "resume", "stop"])("detects a stalled microphone pipe at %s without mistaking zero samples for gaps", async (trigger) => {
+    installHelper([
+      "trap 'exit 0' TERM",
+      'echo \'{"status":"started","source":"mic"}\' >&2',
+      "for i in 1 2; do",
+      "  while [ ! -f signal$i ]; do sleep 0.01; done",
+      "  printf '\\x00\\x00'",
+      "done",
+      "while :; do sleep 0.01; done",
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const chunks = vi.fn();
+    const changed = vi.fn();
+    const failure = vi.fn();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    try {
+      await capture.start("live", 48000, chunks, undefined, failure, changed, { label: null });
+      const check = intervals.mock.calls.at(-1)?.[0];
+      if (typeof check !== "function") throw new Error("Expected a receipt timer");
+      clock.mockReturnValue(5000);
+      capture.resetReceipt("live");
+      clock.mockReturnValue(6999);
+      check();
+      fs.writeFileSync("signal1", "");
+      await vi.waitFor(() => expect(chunks).toHaveBeenCalledExactlyOnceWith(Buffer.alloc(2)));
+      clock.mockReturnValue(8998);
+      check();
+      expect(changed).not.toHaveBeenCalled();
+      capture.resetReceipt("stale");
+      clock.mockReturnValue(8999);
+      if (trigger === "poll") {
+        check();
+        check();
+        expect(changed.mock.calls).toEqual([["gap"]]);
+      }
+      if (trigger !== "stop") {
+        fs.writeFileSync("signal2", "");
+        await vi.waitFor(() => expect(chunks).toHaveBeenCalledTimes(2));
+      }
+      await capture.stop(true);
+      clock.mockReturnValue(18000);
+      check();
+      expect(changed.mock.calls).toEqual(trigger === "stop" ? [["gap"]] : [["gap"], ["receiving"]]);
+      expect(failure).not.toHaveBeenCalled();
+    } finally {
+      await capture.stop();
+      intervals.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   it.each([true, false])("reads the final microphone frames only on save (flush=%s)", async (flush) => {
     installHelper([
       'trap \'printf "tail"; exit 0\' TERM',

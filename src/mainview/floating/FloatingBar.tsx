@@ -37,6 +37,8 @@ const issueLabels = {
   "system-limit": "System size limit",
   "both-limit": "File size limits",
   "interrupted": "Check recording",
+  "mic-gap": "No mic audio",
+  "mic-resumed": "Mic resumed",
   "system-gap": "No system signal",
 } satisfies Record<NonNullable<FloatingState["audioIssue"]>, string>;
 
@@ -78,12 +80,16 @@ export function FloatingBar({ state, onAction }: Props) {
   const issue = state.audioIssue && issueLabels[state.audioIssue];
   const singleSource = state.mic === state.system ? null : state.mic ? "Mic only" : "System only";
   const meetingLabel = singleSource ? `Meeting · ${singleSource}` : "Meeting";
+  const partialDictation = mode === "dictation" &&
+    (state.audioIssue === "mic-gap" || state.audioIssue === "mic-resumed");
   const stopLabel = phase === "starting" ? "Cancel connection"
+    : partialDictation ? "Stop and save partial audio"
     : mode === "dictation" ? "Stop and transcribe" : "Stop recording";
   const labels = {
     idle: state.canStart ? "Ready" : "Check audio sources in the recorder",
     starting: "Connecting…",
-    recording: meeting ? meetingLabel : mode === "dictation" ? "Dictating" : "Recording",
+    recording: partialDictation ? "Partial audio only. No automatic insertion."
+      : meeting ? meetingLabel : mode === "dictation" ? "Dictating" : "Recording",
     saving: "Saving…",
     transcribing: "Transcribing…",
     error: "Check recorder",
@@ -143,6 +149,7 @@ export function FloatingBar({ state, onAction }: Props) {
                 {showMode && (
                   <span role="status" className="fb-mode">
                     <span className={issue ? "fb-sr" : undefined}>{labels[phase]}</span>
+                    {partialDictation && <span aria-hidden="true">No paste</span>}
                     {issue && meeting && singleSource && <span aria-hidden="true">{singleSource}</span>}
                   </span>
                 )}
@@ -151,7 +158,7 @@ export function FloatingBar({ state, onAction }: Props) {
             </>
           )}
         </div>
-        {live && mode === "dictation" && button("save-local", "Save audio only", icon("local"),
+        {live && mode === "dictation" && !partialDictation && button("save-local", "Save audio only", icon("local"),
           "Save audio only · No transcription or insertion")}
         {live && meeting ? (
           button("mark", "Mark timestamp", <>

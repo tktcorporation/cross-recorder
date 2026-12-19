@@ -203,6 +203,7 @@ export type CrossRecorderRPC = {
         progress?: number;
       };
       nativeMicLevel: { sessionId: string; level: number };
+      nativeMicReceiveState: { sessionId: string; status: "gap" | "receiving" };
       nativeMicError: { sessionId: string; reason: string };
       nativeSystemAudioLevel: {
         sessionId: string;

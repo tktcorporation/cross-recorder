@@ -23,7 +23,7 @@ type Notice = { audioIssue?: AudioIssue } & (
 function snapshot(notice?: Notice, revision = 0): FloatingState {
   const {
     sessionState: session, micEnabled, systemAudioEnabled, elapsedMs, platform, nativeSystemAudioAvailable,
-    nativeSystemReceiveState, recordingLimitTracks,
+    nativeMicReceiveState, nativeMicInterrupted, nativeSystemReceiveState, recordingLimitTracks,
   } = useRecordingStore.getState();
   const { meeting, armed } = useMeetingStore.getState();
   const { phase: dictation, result } = useDictationStore.getState();
@@ -39,7 +39,9 @@ function snapshot(notice?: Notice, revision = 0): FloatingState {
   const issue: AudioIssue = recordingLimitTracks.length > 1 ? "both-limit"
     : limited ? `${limited}-limit`
     : session.type === "degraded" && session.lostTracks[0] ? `${session.lostTracks[0]}-stopped`
+    : nativeMicReceiveState === "gap" && tracks?.includes("mic") ? "mic-gap"
     : nativeSystemReceiveState === "gap" && tracks?.includes("system") ? "system-gap"
+    : nativeMicInterrupted && tracks?.includes("mic") ? "mic-resumed"
     : undefined;
   return {
     phase, revision,
@@ -96,7 +98,8 @@ export function useFloatingRecorder(options: Options) {
       const next = snapshot(notice, revision);
       const recorder = useRecordingStore.getState();
       if (next.phase === "recording") {
-        lastIssue = next.audioIssue;
+        lastIssue = next.audioIssue === "mic-gap" || next.audioIssue === "mic-resumed"
+          ? "interrupted" : next.audioIssue;
         const { micAnalyser, systemAnalyser, nativeMicLevel, nativeSystemLevel } = recorder;
         next.level = Math.max(
           next.mic ? (micAnalyser ? meter(micAnalyser) : nativeMicLevel) : 0,
@@ -167,6 +170,7 @@ export function useFloatingRecorder(options: Options) {
       } else if (next.platform !== prev.platform || next.micEnabled !== prev.micEnabled ||
                  next.systemAudioEnabled !== prev.systemAudioEnabled ||
                  next.nativeSystemAudioAvailable !== prev.nativeSystemAudioAvailable ||
+                 next.nativeMicReceiveState !== prev.nativeMicReceiveState ||
                  next.nativeSystemReceiveState !== prev.nativeSystemReceiveState ||
                  next.recordingLimitTracks !== prev.recordingLimitTracks) publish();
     });

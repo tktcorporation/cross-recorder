@@ -134,3 +134,20 @@ it("combines local calendar dates and relative days with words across midnight",
   expect([...groupEntries(entries, "All", "議題 yesterday", today).keys()]).toEqual(["Yesterday"]);
   expect([...groupEntries(entries, "All", "2026-02-28 議題", today).keys()]).toEqual(["Yesterday"]);
 });
+
+it.each(["mic", "system"] as const)("offers local dictionary corrections only for microphone transcripts (%s)", (source) => {
+  const item = {
+    ...recording,
+    tracks: [{ trackKind: source, channels: 1, filePath: "/sample.wav", fileSizeBytes: 42, fileName: "sample.wav" }],
+    transcripts: { [source]: "ぎっとはぶで共有" },
+  };
+  for (const formatted of source === "mic" ? [undefined, "GitHubで共有"] : [undefined]) {
+    const entry = libraryEntry(item, formatted);
+    const html = renderToStaticMarkup(createElement(RecordingCard, {
+      entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+    }));
+    expect(html).toContain("ぎっとはぶで共有");
+    expect(html.includes("Select a phrase")).toBe(source === "mic");
+    expect(html.includes("<textarea")).toBe(source === "mic");
+  }
+});

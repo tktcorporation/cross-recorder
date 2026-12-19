@@ -39,6 +39,7 @@ export function useTrackPlayback(recording: RecordingMetadata) {
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [rate, setRate] = useState(1);
   const [duration, setDuration] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -104,6 +105,10 @@ export function useTrackPlayback(recording: RecordingMetadata) {
       setIsLoading(true);
       setLoadError(null);
       disposePlayback();
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setDuration(0);
+      setRate(1);
 
       const ctx = new AudioContext();
       audioContextRef.current = ctx;
@@ -170,7 +175,7 @@ export function useTrackPlayback(recording: RecordingMetadata) {
 
   const playPause = useCallback(() => {
     const ctrl = controllerRef.current;
-    if (!ctrl) return;
+    if (!ctrl?.duration) return;
 
     if (isPlaying) {
       ctrl.pause();
@@ -189,21 +194,26 @@ export function useTrackPlayback(recording: RecordingMetadata) {
     }
   }, [isPlaying, startTimeUpdates, stopTimeUpdates]);
 
-  const seek = useCallback(
-    (progress: number) => {
-      const ctrl = controllerRef.current;
-      if (!ctrl) return;
+  const seek = useCallback((progress: number) => {
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    ctrl.seek(progress * ctrl.duration);
+    setCurrentTime(ctrl.currentTime);
+  }, []);
 
-      const time = progress * ctrl.duration;
-      ctrl.seek(time);
-      setCurrentTime(time);
+  const skip = useCallback((seconds: number) => {
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    ctrl.skip(seconds);
+    setCurrentTime(ctrl.currentTime);
+  }, []);
 
-      if (isPlaying) {
-        startTimeUpdates();
-      }
-    },
-    [isPlaying, startTimeUpdates],
-  );
+  const changeRate = useCallback((value: number) => {
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    ctrl.setRate(value);
+    setRate(ctrl.rate);
+  }, []);
 
   const progress = duration > 0 ? currentTime / duration : 0;
 
@@ -220,6 +230,9 @@ export function useTrackPlayback(recording: RecordingMetadata) {
     waveforms,
     playPause,
     seek,
+    skip,
+    rate,
+    changeRate,
     dispose: disposePlayback,
   };
 }

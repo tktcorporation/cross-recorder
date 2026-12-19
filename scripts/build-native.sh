@@ -61,6 +61,18 @@ case "$(uname -s)" in
       "$PROJECT_ROOT/src/native/macos/dictation-target.swift"
     chmod +x "$OUTPUT"
     echo "Built: $OUTPUT"
+
+    # Settings checks for this selector before launching a native helper.
+    for helper in capture-system-audio transcribe-audio dictation-target; do
+      if ! LC_ALL=C grep -aFq -- '--permission-status' "$OUTPUT_DIR/$helper"; then
+        echo "Missing permission status selector in $helper" >&2
+        exit 1
+      fi
+    done
+    if ! LC_ALL=C grep -aFq -- '--request-accessibility' "$OUTPUT_DIR/dictation-target"; then
+      echo "Missing Accessibility request selector in dictation-target" >&2
+      exit 1
+    fi
     ;;
 
   MINGW*|MSYS*|CYGWIN*)

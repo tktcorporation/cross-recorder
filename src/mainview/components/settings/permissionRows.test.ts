@@ -13,9 +13,34 @@ describe("permission rows", () => {
     const rows = permissionRows({ ...settings, permissions: {
       microphone: "granted", accessibility: "not-granted", speech: "denied", screen: "granted",
     } });
-    expect(rows.map((row) => row.status)).toEqual(["Registered", "Allowed", "Not allowed", "Blocked", "Allowed"]);
+    expect(rows.map((row) => row.status)).toEqual(["Registered", "Allowed", "Not active", "Blocked", "Allowed"]);
     expect(rows.flatMap((row) => row.settings ?? [])).toEqual(["accessibility", "speech"]);
     expect(rows[2]?.hint).toContain("manual copy");
+  });
+
+  it.each(["not-granted", "unknown"] as const)("can verify inconclusive system audio access (%s)", (screen) => {
+    const options = { ...settings, permissions: { screen } };
+    const audio = permissionRows(options).at(-1);
+    expect(audio).toMatchObject({ status: "Not verified", settings: "screen", action: "verify" });
+    expect(audio?.hint).toContain("Screen & System Audio Recording");
+    expect(audio?.tone).toBeUndefined();
+    expect(permissionRows({ ...options, verification: "failed" }).at(-1)).toMatchObject({
+      status: "Check incomplete", settings: "screen", action: "verify",
+    });
+    const verified = permissionRows({ ...options, verification: "passed" }).at(-1);
+    expect(verified).toMatchObject({ status: "Check passed", tone: "ready" });
+    expect(verified?.settings).toBeUndefined();
+    expect(verified?.action).toBeUndefined();
+  });
+
+  it("keeps definitive OS responses and offers requests only for inactive insertion", () => {
+    const rows = permissionRows({ ...settings, verification: "passed", permissions: {
+      accessibility: "not-granted", screen: "restricted",
+    } });
+    expect(rows[2]?.action).toBe("request");
+    expect(rows.at(-1)?.status).toBe("Restricted");
+    expect(permissionRows({ ...settings, permissions: { accessibility: "granted" } })[2]?.action).toBeUndefined();
+    expect(permissionRows({ ...settings }).every(row => !row.action)).toBe(true);
   });
 
   it("distinguishes a conflict from a disabled shortcut", () => {

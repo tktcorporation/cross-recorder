@@ -63,6 +63,22 @@ func focusedTarget() -> Target? {
 }
 
 let trusted = AXIsProcessTrusted()
+// Checking access must not inspect the focused field or wait for text.
+if CommandLine.arguments.dropFirst().elementsEqual(["--permission-status"]) {
+    let permissions = ["accessibility": trusted ? "granted" : "not-granted"]
+    if let data = try? JSONSerialization.data(withJSONObject: permissions) {
+        FileHandle.standardOutput.write(data)
+    }
+    exit(0)
+}
+// User-initiated only. The macOS prompt is asynchronous, so the response
+// confirms the call, not a grant. Ask again using the passive probe on return.
+if CommandLine.arguments.dropFirst().elementsEqual(["--request-accessibility"]) {
+    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+    _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    print("requested")
+    exit(0)
+}
 guard trusted else { print("permission"); exit(0) }
 guard let target = focusedTarget(), let caret = emptyCaret(target.element) else { print("unsupported"); exit(0) }
 // FileHandle writes directly to the pipe without buffered stdio.

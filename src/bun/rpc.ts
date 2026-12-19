@@ -1,6 +1,7 @@
 import type { FloatingState } from "../shared/floating.js";
 import type { PermissionKind } from "../shared/permissions.js";
-import { getPermissionStatus } from "./services/PermissionStatus.js";
+import { revealRunningApp } from "./services/RunningApp.js";
+import { getPermissionStatus, requestAccessibilityAccess } from "./services/PermissionStatus.js";
 import { permissionSettingsUrl } from "./services/PermissionSettings.js";
 import { BrowserView, Utils } from "electrobun/main";
 import { Effect } from "effect";
@@ -167,6 +168,13 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {
       getPermissionStatus: () => getPermissionStatus(),
+      revealRunningApp: async () => ({ success: await revealRunningApp() }),
+      requestAccessibilityAccess: async () => {
+        if (process.platform !== "darwin" || pending || opening.size || FileService.hasActiveRecording()) {
+          return { success: false };
+        }
+        return { success: await requestAccessibilityAccess() };
+      },
       openPermissionSettings: async ({ kind }: { kind: PermissionKind }) => {
         const url = permissionSettingsUrl(process.platform, kind);
         return { success: url !== null && Utils.openExternal(url) };

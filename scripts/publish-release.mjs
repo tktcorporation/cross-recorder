@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -69,7 +70,7 @@ function checkAssets(actual, expected, complete) {
   return seen;
 }
 
-export async function publishRelease({ repo, sha, version, root, run }) {
+export async function publishRelease({ repo, sha, version, root, run, wait = delay }) {
   if (!versionPattern.test(version) || !/^[0-9a-f]{40}$/.test(sha) ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
     throw new Error("Expected a stable version, a commit SHA, and owner/repo");
@@ -109,7 +110,15 @@ export async function publishRelease({ repo, sha, version, root, run }) {
     gh("release", "create", tag, "--repo", repository, "--draft", "--verify-tag", "--generate-notes",
       "--title", `Cross Recorder ${tag}`);
     ({ release, newer } = findRelease());
+    // An accepted draft create can take time to appear in the release list.
+    // Retry only the read, and stop immediately if a conflicting release appears.
+    for (const ms of [1000, 2000, 4000, 8000]) {
+      if (release || newer) break;
+      await wait(ms);
+      ({ release, newer } = findRelease());
+    }
     if (!release?.draft || newer) throw new Error(`Could not confirm the draft release for ${tag}`);
+    verifyTag();
   }
 
   const previous = checkAssets(listAssets(release.id), assets, false);

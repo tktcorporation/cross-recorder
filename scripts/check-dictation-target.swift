@@ -610,7 +610,7 @@ for reply: FocusRead in [(.apiDisabled, nil), (.cannotComplete, field), (.succes
 
 func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, clipboard: Int? = 42,
                    changeOwner: Bool = false, switchApp: Bool = false, loseFocus: Bool = false,
-                   expected: String) {
+                   key: CGKeyCode? = 9, switchLayout: Bool = false, expected: String) {
     var current = app
     var prepares = 0
     var events: [CGEvent] = []
@@ -621,14 +621,15 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
             if switchApp { current = other }
             return clipboard
         }, owns: { text, generation in text == "a🌊" && generation == 42 && !changeOwner },
+        resolveKey: { switchLayout && prepares > 0 ? 47 : key },
         post: { event, pid in
             expect(pid == front.pid, "Address only the original process")
             events.append(event)
         })
     expect(result == expected && prepares <= 1, "Report dispatch separately from confirmed insertion")
-    if !allowed || app != front { expect(prepares == 0, "Reject before clipboard access") }
+    if !allowed || app != front || key == nil { expect(prepares == 0, "Reject before clipboard access") }
     if expected == "paste-sent" {
-        expect(events.map { $0.getIntegerValueField(.keyboardEventKeycode) } == [55, 9, 9, 55],
+        expect(events.map { $0.getIntegerValueField(.keyboardEventKeycode) } == [55, Int64(key!), Int64(key!), 55],
                "Post one Command-V chord without Return")
         expect(events[1].type == .keyDown && events[2].type == .keyUp &&
                events[1].flags == .maskCommand && events[2].flags == .maskCommand && events[3].flags.isEmpty,
@@ -637,7 +638,14 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
         expect(events.isEmpty, "Never send a partial shortcut")
     }
 }
+expect(pasteKey { _ in 0x76 } == 9, "Prefer the standard V key when it translates to v")
+let dvorak = pasteKey { $0 == 47 ? 0x56 : 0x6B }
+expect(dvorak == 47, "Find V on Dvorak when Command plus key 9 would type K")
+expect(pasteKey { $0 == 36 ? 0x76 : nil } == nil, "Never dispatch Return even on a custom layout")
 checkShortcut(expected: "paste-sent")
+checkShortcut(key: dvorak, expected: "paste-sent")
+checkShortcut(key: nil, expected: "unsupported-write")
+checkShortcut(switchLayout: true, expected: "unsupported-write")
 checkShortcut(app: own, expected: "focus-changed")
 checkShortcut(app: ForegroundApplication(pid: 0, bundleIdentifier: "invalid"), expected: "focus-changed")
 checkShortcut(allowed: false, expected: "permission")

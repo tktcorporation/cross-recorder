@@ -262,5 +262,6 @@ Slack、Notion、Codex をそれぞれ開いた直後と2回目で、短い音�
 
 - 直接入力できる欄はそのまま使う。取得できない場合は、文字起こし完了時の前面アプリに一度だけ ⌘V を送れるようにする。音声入力の開始時点のアプリは送信先に使わない。
 - [Apple SDK の CGEvent.h](https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX11.3.sdk/System/Library/Frameworks/CoreGraphics.framework/Versions/A/Headers/CGEvent.h#L356-L373) にあるプロセス指定の送信を使う。[VoiceInk の実装](https://github.com/Beingpax/VoiceInk/blob/7d458f065bad343a1713500d9242e8583d4f8e14/VoiceInk/Infrastructure/SystemIntegration/Paste/CursorPaster.swift#L411-L443) も参照した。宛先アプリがコマンドをどこで処理したかは送信結果から判断できない。
+- キーボード配列によっては物理キーの位置が異なる。[Apple SDK の入力ソースの説明](https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX11.3.sdk/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/Headers/TextInputSources.h#L803-L819) に従い、日本語入力中もその入力方式が使う配列を参照する。Command と組み合わせて V になるキーを確認できなければ送信を中止する。
 - 送信時は「Paste sent」と表示してクリップボードに文章を残す。入力欄の情報がないため、通常の貼り付けと同様に選択部分が置換されたり、文字入力以外の操作になったり、無視されたりする可能性がある。既に書き込みを試みた場合は再送しない。
 - 実機では Slack、Notion、Codex、VS Code とブラウザで、通常の欄、リッチテキスト、入力欄のない画面を区別し、短文が一度だけ入るかを確認する。別アプリへの切り替え、権限不足、検出できた選択範囲と保護欄、練習欄では意図しないキー送信がないことを確認する。

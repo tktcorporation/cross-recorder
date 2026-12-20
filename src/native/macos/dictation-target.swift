@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ApplicationServices
 import Foundation
 
@@ -694,21 +695,56 @@ func ownsPlainText(_ text: String, _ count: Int) -> Bool {
         && board.changeCount == count
 }
 
+// Check the Command layer, including layouts such as Dvorak-QWERTY ⌘.
+// Search only printable key positions. Never use Return (36).
+func pasteKey(translated: (CGKeyCode) -> UniChar?) -> CGKeyCode? {
+    func isV(_ code: CGKeyCode) -> Bool {
+        guard let character = translated(code) else { return false }
+        return character == 0x76 || character == 0x56
+    }
+    if isV(9) { return 9 }
+    return (CGKeyCode(0)...47).first { $0 != 36 && $0 != 9 && isV($0) }
+}
+
+func currentPasteKey() -> CGKeyCode? {
+    // Request the underlying keyboard layout even when an IME is active.
+    guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+          let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+    else { return nil }
+    let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
+    guard CFDataGetLength(data) >= MemoryLayout<UCKeyboardLayout>.size,
+          let bytes = CFDataGetBytePtr(data) else { return nil }
+    let keyboard = UInt32(LMGetKbdType())
+    return withExtendedLifetime(data) {
+        let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+        return pasteKey { code in
+            var state: UInt32 = 0
+            var length: UniCharCount = 0
+            var character: UniChar = 0
+            let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8),
+                                        keyboard, UInt32(kUCKeyTranslateNoDeadKeysMask),
+                                        &state, 1, &length, &character)
+            return status == noErr && length == 1 && state == 0 ? character : nil
+        }
+    }
+}
+
 // Build the entire chord before touching the clipboard. Once dispatch starts
 // always release both keys on the same PID. Posting offers no receipt.
 func shortcutPaste(_ text: String, in app: ForegroundApplication,
                    validate: () -> Bool, foreground: () -> ForegroundApplication? = foregroundApplication,
                    authorized: () -> Bool = canPostPaste, prepare: (String) -> Int? = putPlainText,
                    owns: (String, Int) -> Bool = ownsPlainText,
+                   resolveKey: () -> CGKeyCode? = currentPasteKey,
                    post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) -> String {
     guard app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app", foreground() == app else {
         return "focus-changed"
     }
     guard authorized() else { return "permission" }
-    guard let source = CGEventSource(stateID: .privateState),
+    guard let key = resolveKey(), let source = CGEventSource(stateID: .privateState),
           let command = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true),
-          let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
-          let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false),
+          let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+          let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false),
           let release = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: false)
     else { return "unsupported-write" }
     command.flags = .maskCommand
@@ -719,6 +755,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
     guard let count = prepare(text) else { return "unsupported-write" }
     guard validate() else { return "focus-changed" }
     guard authorized() else { return "permission" }
+    guard resolveKey() == key else { return "unsupported-write" }
     guard owns(text, count), foreground() == app else { return "focus-changed" }
     for event in [command, down, up, release] { post(event, app.pid) }
     return "paste-sent"

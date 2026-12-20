@@ -108,3 +108,49 @@ describe("library transcription", () => {
     expect(state().recordings[0]?.transcripts).toEqual({ mic: "" });
   });
 });
+
+it("runs both sources sequentially, surfaces an individual failure, and retries only the missing source", async (context) => {
+  context.onTestFinished(() => state().reset());
+  const id = "meeting";
+  state().addRecording({
+    ...recording, id,
+    tracks: [...recording.tracks, {
+      trackKind: "system", fileName: "system.wav", filePath: "/clip/system.wav",
+      channels: 2, fileSizeBytes: 192044,
+    }],
+  });
+  const request = vi.fn(async () => ({ status: "transcribing" as const }));
+  await state().transcribe(id, "all", request);
+  await state().transcribe(id, "all", request);
+  expect(request.mock.calls).toHaveLength(1);
+  expect(request).toHaveBeenNthCalledWith(1, { recordingId: id, trackKind: "mic" });
+  state().finishTranscription(id, { status: "error", trackKind: "mic", error: "No speech" });
+  expect(request).toHaveBeenNthCalledWith(2, { recordingId: id, trackKind: "system" });
+  state().finishTranscription(id, { status: "done", trackKind: "system", text: "Remote speaker" });
+  expect(state().recordings[0]?.transcriptionErrors?.mic).toBe("No speech");
+  expect(state().recordings[0]?.transcripts).toEqual({ system: "Remote speaker" });
+
+  await state().transcribe(id, "all", request);
+  expect(request).toHaveBeenNthCalledWith(3, { recordingId: id, trackKind: "mic" });
+  state().finishTranscription(id, done);
+  expect(state().recordings[0]?.transcriptionErrors?.mic).toBeUndefined();
+  expect(state().recordings[0]?.transcripts).toEqual({ mic: "Hello", system: "Remote speaker" });
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("does not queue the system track when a meeting is deleted during microphone recognition", async (context) => {
+  context.onTestFinished(() => state().reset());
+  const id = "deleted-meeting";
+  state().addRecording({
+    ...recording, id,
+    tracks: [...recording.tracks, {
+      trackKind: "system", fileName: "system.wav", filePath: "/clip/system.wav",
+      channels: 2, fileSizeBytes: 192044,
+    }],
+  });
+  const request = vi.fn(async () => pending);
+  await state().transcribe(id, "all", request);
+  state().removeRecording(id);
+  state().finishTranscription(id, done);
+  expect(request).toHaveBeenCalledOnce();
+});

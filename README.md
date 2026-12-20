@@ -34,7 +34,7 @@ Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 - The app opens in **Library**. Choose **Recorder** to open the recording controls above your history. Select **Voice** or **Meeting**, then press **Space** with the recorder focused to start or stop. Open a saved recording in the library to listen back.
 - Recording opens a floating bar with a timer, live audio level and stop button. Drag the timer to move it. Choose **Floating recorder** beside the settings gear to hide the main window and keep the bar between recordings. Use **Open recorder** to return. If system audio needs a sharing prompt, press Record again in the main window to choose what to share.
 - In **Settings** (top right), enable **Global shortcut** to start or stop from another app. The default is **Cmd+Shift+R** on macOS or **Ctrl+Shift+R** on Windows and Linux. This shortcut is off by default. When enabled, it can override another app’s shortcut.
-- Expand a saved recording, select the audio source and choose **Transcribe**. You can close the card while recognition runs. Switch sources to read or copy each transcript. API transcription sends the selected track to the configured service.
+- Expand a saved recording and choose **Transcribe**. For a meeting with both microphone and system audio, choose **Transcribe both sources**. The app processes one track at a time and shows the two transcripts separately. If one succeeds, choose **Transcribe missing source** or select a source for an individual retry. You can close the card while recognition runs. When API transcription is selected, the app sends each requested track to the configured service.
 
 The Vite browser preview keeps recordings in memory until reload. Window pinning, global shortcuts and transcription require the desktop app.
 
@@ -104,7 +104,7 @@ During dictation, click **Switch to meeting** or the people icon in the floating
 - The same microphone recording continues from the original start time. Switching cancels text insertion for this recording, including the part before the switch.
 - To include system audio, choose **Meeting** and select your sources before starting. Switching during a regular recording also keeps its original sources.
 - Press **Enter** or **Add note** to save a note. Its timestamp marks when you started typing, even if you add a bookmark before finishing. Clear the draft to reset the timestamp. Stopping saves the current draft and restores the usual shortcut behavior for the next recording.
-- Choose **Open minutes** after stopping or expand the meeting in **Library**. Click a timestamp to listen, or use **Copy minutes** to copy notes and available transcripts. Use **Transcribe** for each source you want included. This covers the entire recording, including audio before the switch. Switching and stopping do not automatically upload meeting audio.
+- Choose **Open minutes** after stopping or expand the meeting in **Library**. Click a timestamp to listen, or use **Copy minutes** to copy notes and available transcripts. Use **Transcribe both sources** when both tracks are present, or choose a single source. This covers the entire recording, including audio before the switch. Switching and stopping do not automatically upload meeting audio.
 - If saving fails, use **Copy notes** before closing the app. Unsaved notes, bookmarks and drafts stay in memory until dismissed or the app closes. This cannot restore missing audio.
 
 ## 🖥️ Supported Platforms

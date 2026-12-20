@@ -27,9 +27,9 @@ const latest = () => fixture.render.mock.lastCall?.[0];
 const live = { type: "recording", sessionId: "clip", activeTracks: ["mic"], startTime: 1 } as const;
 const options = {
   startRecording: vi.fn(),
-  saveDictationThenPrepareNewMeeting: vi.fn(),
+  saveDictationAndSwitchToNewMeeting: vi.fn(),
   stopRecording: vi.fn(),
-  onOpenMinutes: vi.fn(),
+  onOpenRecording: vi.fn(),
   desktop: {
     compact: true, pending: false, error: null, shortcutEnabled: false,
     shortcutAvailable: true, accelerator: "",
@@ -118,7 +118,7 @@ describe("floating recorder", () => {
     window.dispatchEvent(new CustomEvent("floating-action", {
       detail: { action: "meeting", revision: latest()?.revision },
     }));
-    expect(options.saveDictationThenPrepareNewMeeting).toHaveBeenCalledExactlyOnceWith(expect.any(Function));
+    expect(options.saveDictationAndSwitchToNewMeeting).toHaveBeenCalledExactlyOnceWith(expect.any(Function));
     expect(meeting().meeting).toBeNull();
   });
 
@@ -284,7 +284,7 @@ describe("floating recorder", () => {
     meeting().clearMeetingAndRestoreVoice();
     expect(latest()).toMatchObject({ phase: "saved", audioIssue: "mic-limit" });
     onAction("minutes");
-    expect(options.onOpenMinutes).toHaveBeenCalledWith("clip");
+    expect(options.onOpenRecording).toHaveBeenCalledWith("clip");
   });
 
   it("keeps the current controls valid over meter ticks but rejects commands in transit from older captures", () => {
@@ -384,11 +384,11 @@ describe("floating recorder", () => {
     window.addEventListener("show-recorder", show);
     onAction("minutes");
     expect(show).toHaveBeenCalledOnce();
-    expect(options.onOpenMinutes).toHaveBeenCalledExactlyOnceWith("clip");
+    expect(options.onOpenRecording).toHaveBeenCalledExactlyOnceWith("clip");
     expect(options.desktop.setCompactMode).toHaveBeenCalledExactlyOnceWith(false);
     expect(latest()?.phase).toBe("idle");
     onAction("minutes");
-    expect(options.onOpenMinutes).toHaveBeenCalledOnce();
+    expect(options.onOpenRecording).toHaveBeenCalledOnce();
   });
 
   it("cancels pending insertion and exposes neither target nor text while showing copy feedback", () => {

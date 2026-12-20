@@ -10,8 +10,8 @@ type Options = {
   desktop: DesktopControls;
   startRecording: (origin: "floating") => void;
   stopRecording: () => void;
-  saveDictationThenPrepareNewMeeting: (revealRecorder: () => void) => void;
-  onOpenMinutes: (id: string) => void;
+  saveDictationAndSwitchToNewMeeting: (revealRecorder: () => void) => void;
+  onOpenRecording: (id: string) => void;
 };
 
 type AudioIssue = FloatingState["audioIssue"];
@@ -214,7 +214,7 @@ export function useFloatingRecorder(options: Options) {
     }
 
     dispatch.current = (requested) => {
-      const { startRecording, stopRecording, saveDictationThenPrepareNewMeeting, onOpenMinutes } = current.current;
+      const { startRecording, stopRecording, saveDictationAndSwitchToNewMeeting, onOpenRecording } = current.current;
       const { phase, mode, canStart, needsPicker } = snapshot(notice);
       // getDisplayMedia needs a direct click in the owning WebView. A click
       // relayed from a different window cannot transfer user activation.
@@ -230,7 +230,10 @@ export function useFloatingRecorder(options: Options) {
         case "meeting":
           if (phase === "idle") meeting.selectNextRecordingMode(meeting.armed ? "voice" : "meeting");
           else if (phase === "recording" && mode === "dictation") {
-            saveDictationThenPrepareNewMeeting(revealRecorder);
+            // Dictation captures only the mic. The bar starts a separate recording
+            // with the saved Meeting sources after a clean save, or opens Recorder
+            // for a Start click if system audio needs a share picker.
+            saveDictationAndSwitchToNewMeeting(revealRecorder);
           } else if (phase === "recording") meeting.continueRecordingAsMeeting();
           break;
         case "mark":
@@ -250,7 +253,7 @@ export function useFloatingRecorder(options: Options) {
           const id = notice?.phase === "saved" ? notice.id : null;
           if (action === "minutes" && !id) return;
           if (!revealRecorder()) return;
-          if (action === "minutes" && id) onOpenMinutes(id);
+          if (action === "minutes" && id) onOpenRecording(id);
           if (notice) show();
           break;
         }

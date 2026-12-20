@@ -601,7 +601,7 @@ export function useRecording() {
     session.dispatch({ type: "STOP" });
   }, []);
 
-  const saveDictationThenPrepareNewMeeting = useCallback((revealRecorder: () => void) => {
+  const saveDictationAndSwitchToNewMeeting = useCallback((revealRecorder: () => void) => {
     const session = sessionRef.current;
     if (session?.getState().type !== "recording" || useDictationStore.getState().phase !== "recording") return;
     stopIntent.current = { type: "save-then-prepare-meeting", revealRecorder };
@@ -660,6 +660,6 @@ export function useRecording() {
 
   return {
     recordingState, sessionState, startRecording, stopRecording,
-    saveDictationAudioOnly, saveDictationThenPrepareNewMeeting,
+    saveDictationAudioOnly, saveDictationAndSwitchToNewMeeting,
   };
 }

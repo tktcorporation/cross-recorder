@@ -9,10 +9,10 @@ const at = (ms: number) => recorder().updateStatus(ms, 0);
 describe("meeting note timestamps", () => {
   beforeEach(() => {
     recorder().setSessionState({ type: "recording", sessionId: "clip", activeTracks: ["mic"], startTime: 0 });
-    meeting().promoteToMeeting();
+    meeting().continueRecordingAsMeeting();
   });
   afterEach(() => {
-    meeting().reset();
+    meeting().clearMeetingAndRestoreVoice();
     recorder().reset();
   });
 
@@ -72,4 +72,15 @@ describe("meeting note timestamps", () => {
       { atMs: 0, text: "last" },
     ]);
   });
+});
+
+it("dismisses only the selected recovery snapshot when two meetings have identical notes", () => {
+  const first = { startedAtMs: 0, notes: [{ atMs: 200, text: "Bookmark" }] };
+  const second = structuredClone(first);
+  meeting().keepUnsavedMeeting(first);
+  meeting().keepUnsavedMeeting(second);
+  meeting().dismissUnsavedMeeting(first);
+  expect(meeting().unsavedMeetings).toHaveLength(1);
+  expect(meeting().unsavedMeetings[0]).toBe(second);
+  meeting().dismissUnsavedMeeting(second);
 });

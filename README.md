@@ -44,7 +44,7 @@ The Vite browser preview keeps recordings in memory until reload. Window pinning
 
 - In **Recorder**, pick **Voice** or **Meeting**, then select the microphone name. Choose **System default** to follow the OS or choose a specific input. Use **Refresh microphones** after connecting a device. If you see **Allow access to list microphones**, choose it to reveal available inputs.
 - When **Dictation** is on, the Voice shortcut uses only the selected microphone. If the microphone is off, enable it in Voice before dictating. The recorder button still uses both switches.
-- Select Meeting **before** starting to use its saved sources. Switching a live recording to Meeting keeps the current sources. Stopping a meeting returns to Voice.
+- Select **Meeting** before starting to use its saved sources. During dictation, the floating bar can also start a separate meeting with those sources. Stopping a meeting returns to Voice.
 
 Closing the desktop window keeps Cross Recorder running. Enable **Global shortcut** to start and stop while the window is closed. On macOS, shortcut and floating bar recording use a native microphone helper, so the main window can stay hidden. The OS may ask for microphone permission on first use. On macOS, each listed microphone has a stable identifier. A short code distinguishes identical names. If a saved device is disconnected, reconnect it or choose a different input. If system audio needs a screen picker, start from the recorder and select a source there.
 
@@ -99,12 +99,20 @@ Use **Copy formatted** on a dictation row to reuse the text, even after dismissi
 
 ## Switch from dictation to meeting notes
 
-During dictation, click **Switch to meeting** or the people icon in the floating bar. Use the bookmark icon to mark the current time without interrupting a draft. To stay in another app, enable **Meeting shortcut** in Settings and press your chosen keys. The default is **Cmd+Option+Shift+M** on macOS or **Ctrl+Alt+Shift+M** on Windows and Linux. This optional shortcut is reserved while enabled and acts only during dictation.
+Both options cancel automatic text insertion for the entire dictation.
 
-- The same microphone recording continues from the original start time. Switching cancels text insertion for this recording, including the part before the switch.
-- To include system audio, choose **Meeting** and select your sources before starting. Switching during a regular recording also keeps its original sources.
+| Goal | Action | Recording |
+| --- | --- | --- |
+| Keep the conversation in one recording | Choose **Switch to meeting** in Recorder or press the meeting shortcut | The same microphone and clock continue. Notes start at the switch. |
+| Use your saved Meeting sources, such as system audio | Click the people icon in the floating bar during dictation | Voice audio is saved separately. A new meeting starts at zero once saving succeeds. |
+
+If the app needs a click to share system audio, choose **Start meeting** in Recorder. If the voice recording is incomplete or saving fails, check Recorder before starting another recording. During a regular recording, switching to Meeting keeps the current sources.
+
+Enable **Meeting shortcut** in Settings to switch without leaving your app. The default is **Cmd+Option+Shift+M** on macOS or **Ctrl+Alt+Shift+M** on Windows and Linux. The shortcut only acts during dictation.
+
+- Use the bookmark icon to mark the current time without interrupting a draft.
 - Press **Enter** or **Add note** to save a note. Its timestamp marks when you started typing, even if you add a bookmark before finishing. Clear the draft to reset the timestamp. Stopping saves the current draft and restores the usual shortcut behavior for the next recording.
-- Choose **Open minutes** after stopping or expand the meeting in **Library**. Click a timestamp to listen, or use **Copy minutes** to copy notes and available transcripts. Use **Transcribe both sources** when both tracks are present, or choose a single source. This covers the entire recording, including audio before the switch. Switching and stopping do not automatically upload meeting audio.
+- Choose **Open minutes** after stopping or expand the meeting in **Library**. Click a timestamp to listen, or use **Copy minutes** to copy notes and available transcripts. Use **Transcribe both sources** when both tracks are present, or choose a single source. When you kept one recording, this includes audio from before the switch. Switching and stopping do not automatically upload meeting audio.
 - If saving fails, use **Copy notes** before closing the app. Unsaved notes, bookmarks and drafts stay in memory until dismissed or the app closes. This cannot restore missing audio.
 
 ## 🖥️ Supported Platforms

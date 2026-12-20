@@ -7,9 +7,9 @@ type MeetingState = (
   | { armed: boolean; meeting: null; draft: ""; draftAtMs: null }
   | { armed: false; meeting: MeetingNotes; draft: string; draftAtMs: number | null }
 ) & {
-  setArmed: (enabled: boolean) => void;
+  selectNextRecordingMode: (mode: "voice" | "meeting") => void;
   beginIfArmed: () => void;
-  promoteToMeeting: () => void;
+  continueRecordingAsMeeting: () => void;
   setDraft: (text: string) => void;
   addNote: (text: string) => void;
   mark: () => void;
@@ -17,7 +17,7 @@ type MeetingState = (
   unsavedMeetings: MeetingNotes[];
   keepUnsavedMeeting: (meeting: MeetingNotes) => void;
   dismissUnsavedMeeting: (meeting: MeetingNotes) => void;
-  reset: () => void;
+  clearMeetingAndRestoreVoice: () => void;
 };
 
 const idle = { armed: false, meeting: null, draft: "", draftAtMs: null } as const;
@@ -45,17 +45,17 @@ function insertNote(meeting: MeetingNotes, input: string, anchor: number | null)
 
 export const useMeetingStore = create<MeetingState>((set, get) => ({
   ...idle,
-  setArmed(armed) {
+  selectNextRecordingMode(mode) {
     const { sessionState, setAudioMode } = useRecordingStore.getState();
     if (sessionState.type !== "idle" && sessionState.type !== "error") return;
     if (useDictationStore.getState().phase !== "idle") return;
-    setAudioMode(armed ? "meeting" : "voice", "select");
-    set({ ...idle, armed });
+    setAudioMode(mode, "select");
+    set({ ...idle, armed: mode === "meeting" });
   },
   beginIfArmed() {
     if (get().armed) set({ ...idle, meeting: { startedAtMs: 0, notes: [] } });
   },
-  promoteToMeeting() {
+  continueRecordingAsMeeting() {
     if (!recording() || get().meeting) return;
     // Revoke insertion synchronously. The same capture pipeline continues
     // with its original streams and elapsed clock, including pre-meeting audio.
@@ -65,6 +65,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   setDraft(draft) {
     const { meeting, draftAtMs } = get();
     if (!meeting || !recording()) return;
+    // Anchor the note to the first nonblank input until it is cleared or committed.
     const anchor = draft.trim() ? draftAtMs ?? Math.max(meeting.startedAtMs, elapsed()) : null;
     set({ armed: false, meeting, draft, draftAtMs: anchor });
   },
@@ -91,11 +92,12 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
     set((state) => ({ unsavedMeetings: [...state.unsavedMeetings, meeting] }));
   },
   dismissUnsavedMeeting(meeting) {
+    // Dismiss by snapshot identity. Different recordings can have identical notes.
     set((state) => ({
       unsavedMeetings: state.unsavedMeetings.filter((entry) => entry !== meeting),
     }));
   },
-  reset() {
+  clearMeetingAndRestoreVoice() {
     useRecordingStore.getState().setAudioMode("voice", "cleanup");
     set(idle);
   },

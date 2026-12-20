@@ -1,13 +1,20 @@
 // src/mainview/audio/RecordingSession.ts
 
+import type { TrackKind } from "@shared/types.js";
 import type { SessionState, SessionEvent, SessionEventMap } from "./types.js";
 
-type Listener<T extends keyof SessionEventMap> = SessionEventMap[T];
+type ActiveSession = Extract<SessionState, { type: "recording" | "degraded" }>;
 
 export class RecordingSession {
   private state: SessionState = { type: "idle" };
-  private listeners: Map<string, Set<Function>> = new Map();
+  private readonly listeners: {
+    [K in keyof SessionEventMap]: Set<SessionEventMap[K]>;
+  } = {
+    stateChange: new Set(),
+    trackLimitReached: new Set(),
+  };
 
+  /** Returns the current state by reference. Callers must not mutate it or its arrays. */
   getState(): SessionState {
     return this.state;
   }
@@ -16,55 +23,32 @@ export class RecordingSession {
     const nextState = this.transition(this.state, event);
     if (nextState === null) return;
     this.state = nextState;
+
+    // Limit listeners see the committed state and may dispatch again synchronously.
+    // Keep this transition's snapshot for its own stateChange notification.
     if (event.type === "TRACK_LIMIT_REACHED") {
-      this.emit("trackLimitReached", {
-        sessionId: event.sessionId,
-        trackKind: event.trackKind,
-        reason: event.reason,
-      });
+      const { sessionId, trackKind, reason } = event;
+      const notification = { sessionId, trackKind, reason };
+      for (const listener of this.listeners.trackLimitReached) listener(notification);
     }
-    this.emit("stateChange", nextState);
+    for (const listener of this.listeners.stateChange) listener(nextState);
   }
 
   on<T extends keyof SessionEventMap>(
     event: T,
-    listener: Listener<T>,
+    listener: SessionEventMap[T],
   ): () => void {
-    if (!this.listeners.has(event)) {
-      this.listeners.set(event, new Set());
-    }
-    this.listeners.get(event)!.add(listener);
+    const listeners = this.listeners[event];
+    listeners.add(listener);
     return () => {
-      this.listeners.get(event)?.delete(listener);
+      listeners.delete(listener);
     };
-  }
-
-  private emit<T extends keyof SessionEventMap>(
-    event: T,
-    ...args: Parameters<SessionEventMap[T]>
-  ): void {
-    const listeners = this.listeners.get(event);
-    if (listeners) {
-      for (const listener of listeners) {
-        (listener as Function)(...args);
-      }
-    }
   }
 
   private transition(
     current: SessionState,
     event: SessionEvent,
   ): SessionState | null {
-    if (event.type === "TRACK_LIMIT_REACHED") {
-      if (
-        (current.type !== "recording" && current.type !== "degraded") ||
-        current.sessionId !== event.sessionId ||
-        !current.activeTracks.includes(event.trackKind)
-      ) {
-        return null;
-      }
-      return this.transition(current, { type: "TRACK_LOST", track: event.trackKind });
-    }
     switch (current.type) {
       case "idle":
         return this.fromIdle(event);
@@ -75,15 +59,12 @@ export class RecordingSession {
         if (event.type === "ERROR") return { type: "error", message: event.reason };
         return null;
       case "recording":
-        return this.fromRecording(current, event);
       case "degraded":
-        return this.fromDegraded(current, event);
+        return this.fromActiveSession(current, event);
       case "stopping":
         return this.fromStopping(current, event);
       case "error":
         return this.fromError(event);
-      default:
-        return null;
     }
   }
 
@@ -114,54 +95,49 @@ export class RecordingSession {
     return null;
   }
 
-  private fromRecording(
-    current: Extract<SessionState, { type: "recording" }>,
+  private fromActiveSession(
+    current: ActiveSession,
     event: SessionEvent,
   ): SessionState | null {
-    if (event.type === "TRACK_LOST") {
-      const remaining = current.activeTracks.filter((t) => t !== event.track);
-      if (remaining.length === 0) {
+    switch (event.type) {
+      case "TRACK_LIMIT_REACHED":
+        // Limit notifications may arrive late or more than once.
+        if (
+          event.sessionId !== current.sessionId ||
+          !current.activeTracks.includes(event.trackKind)
+        ) {
+          return null;
+        }
+        return this.loseTrack(current, event.trackKind);
+      case "TRACK_LOST":
+        // Trust each local capture report, including repeated losses.
+        return this.loseTrack(current, event.track);
+      case "ALL_TRACKS_LOST":
+        return current.type === "degraded"
+          ? { type: "stopping", sessionId: current.sessionId }
+          : null;
+      case "ERROR":
+      case "STOP":
+        // Even after a capture error, finalize audio already recorded.
         return { type: "stopping", sessionId: current.sessionId };
-      }
-      return {
-        type: "degraded",
-        sessionId: current.sessionId,
-        activeTracks: remaining,
-        lostTracks: [event.track],
-        startTime: current.startTime,
-      };
+      default:
+        return null;
     }
-    if (event.type === "STOP") {
-      return { type: "stopping", sessionId: current.sessionId };
-    }
-    if (event.type === "ERROR") {
-      return { type: "stopping", sessionId: current.sessionId };
-    }
-    return null;
   }
 
-  private fromDegraded(
-    current: Extract<SessionState, { type: "degraded" }>,
-    event: SessionEvent,
-  ): SessionState | null {
-    if (event.type === "TRACK_LOST") {
-      const remaining = current.activeTracks.filter((t) => t !== event.track);
-      if (remaining.length === 0) {
-        return { type: "stopping", sessionId: current.sessionId };
-      }
-      return {
-        ...current,
-        activeTracks: remaining,
-        lostTracks: [...current.lostTracks, event.track],
-      };
-    }
-    if (event.type === "STOP" || event.type === "ALL_TRACKS_LOST") {
+  private loseTrack(current: ActiveSession, track: TrackKind): SessionState {
+    const activeTracks = current.activeTracks.filter((kind) => kind !== track);
+    if (activeTracks.length === 0) {
       return { type: "stopping", sessionId: current.sessionId };
     }
-    if (event.type === "ERROR") {
-      return { type: "stopping", sessionId: current.sessionId };
-    }
-    return null;
+    const previousLosses = current.type === "degraded" ? current.lostTracks : [];
+    return {
+      type: "degraded",
+      sessionId: current.sessionId,
+      activeTracks,
+      lostTracks: [...previousLosses, track],
+      startTime: current.startTime,
+    };
   }
 
   private fromStopping(

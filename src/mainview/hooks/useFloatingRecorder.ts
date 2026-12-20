@@ -10,8 +10,8 @@ type Options = {
   desktop: DesktopControls;
   startRecording: (origin: "floating") => void;
   stopRecording: () => void;
-  startMeetingFromDictation: (revealRecorder: () => void) => void;
-  onOpenMinutes: (id: string) => void;
+  saveDictationAndSwitchToNewMeeting: (revealRecorder: () => void) => void;
+  onOpenRecording: (id: string) => void;
 };
 
 type AudioIssue = FloatingState["audioIssue"];
@@ -29,6 +29,7 @@ function snapshot(notice?: Notice, revision = 0): FloatingState {
   const { phase: dictation, result } = useDictationStore.getState();
   const active = session.type === "recording" || session.type === "degraded";
   const tracks = active ? session.activeTracks : session.type === "acquiring" ? session.requestedTracks : null;
+  // The bar uses "saving" to disable controls during both flush and acquisition cancellation.
   const phase = active ? "recording"
     : session.type === "acquiring" ? "starting"
     : session.type === "stopping" || session.type === "cancelling" ? "saving"
@@ -111,7 +112,8 @@ export function useFloatingRecorder(options: Options) {
         const nativeMic = next.mic && !micAnalyser;
         tick = setTimeout(() => publish(true), nativeMic && !systemAnalyser ? 80 : 40);
       }
-      // Desktop meters render in their own WebView, not in the hidden recorder.
+      // React state carries notices and the browser preview. Desktop meter ticks
+      // go straight to the separate floating WebView over RPC.
       if (!meterOnly || recorder.platform === "browser-preview") setState(next);
       if (recorder.platform !== "browser-preview") rpc.send.floatingState(next);
     }
@@ -212,7 +214,7 @@ export function useFloatingRecorder(options: Options) {
     }
 
     dispatch.current = (requested) => {
-      const { startRecording, stopRecording, startMeetingFromDictation, onOpenMinutes } = current.current;
+      const { startRecording, stopRecording, saveDictationAndSwitchToNewMeeting, onOpenRecording } = current.current;
       const { phase, mode, canStart, needsPicker } = snapshot(notice);
       // getDisplayMedia needs a direct click in the owning WebView. A click
       // relayed from a different window cannot transfer user activation.
@@ -226,10 +228,13 @@ export function useFloatingRecorder(options: Options) {
           if (phase === "recording" || phase === "starting") stopRecording();
           break;
         case "meeting":
-          if (phase === "idle") meeting.setArmed(!meeting.armed);
+          if (phase === "idle") meeting.selectNextRecordingMode(meeting.armed ? "voice" : "meeting");
           else if (phase === "recording" && mode === "dictation") {
-            startMeetingFromDictation(revealRecorder);
-          } else if (phase === "recording") meeting.promoteToMeeting();
+            // Dictation captures only the mic. The bar starts a separate recording
+            // with the saved Meeting sources after a clean save, or opens Recorder
+            // for a Start click if system audio needs a share picker.
+            saveDictationAndSwitchToNewMeeting(revealRecorder);
+          } else if (phase === "recording") meeting.continueRecordingAsMeeting();
           break;
         case "mark":
           meeting.mark();
@@ -248,7 +253,7 @@ export function useFloatingRecorder(options: Options) {
           const id = notice?.phase === "saved" ? notice.id : null;
           if (action === "minutes" && !id) return;
           if (!revealRecorder()) return;
-          if (action === "minutes" && id) onOpenMinutes(id);
+          if (action === "minutes" && id) onOpenRecording(id);
           if (notice) show();
           break;
         }

@@ -35,7 +35,7 @@ type RecordingViewProps = {
   setup: ReturnType<typeof useRecorderSetup>;
   onSettings: () => void;
   onSetup: () => void;
-  onOpenMinutes: (id: string) => void;
+  onOpenRecording: (id: string) => void;
   desktop: DesktopControls;
 };
 
@@ -58,7 +58,7 @@ export function RecordingView({
   onSettings,
   onSetup,
   desktop,
-  onOpenMinutes,
+  onOpenRecording,
 }: RecordingViewProps) {
   const armed = useMeetingStore((s) => s.armed);
   const hasMeeting = useMeetingStore((s) => s.meeting !== null);
@@ -74,14 +74,16 @@ export function RecordingView({
     desktop.accelerator || DEFAULT_RECORDING,
     mac,
   );
-  const { recordingState, sessionState, startRecording, stopRecording, saveLocally, startMeetingFromDictation } =
-    useRecording();
+  const {
+    recordingState, sessionState, startRecording, stopRecording,
+    saveDictationAudioOnly, saveDictationAndSwitchToNewMeeting,
+  } = useRecording();
   const { state, onAction } = useFloatingRecorder({
     desktop,
     startRecording,
     stopRecording,
-    startMeetingFromDictation,
-    onOpenMinutes,
+    saveDictationAndSwitchToNewMeeting,
+    onOpenRecording,
   });
 
   const clock = useRecordingStore((s) => formatClock(s.elapsedMs));
@@ -316,7 +318,7 @@ export function RecordingView({
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => onOpenMinutes(lastRecording.id)}
+            onClick={() => onOpenRecording(lastRecording.id)}
           >
             Open minutes
           </Button>
@@ -334,14 +336,14 @@ export function RecordingView({
             onSettings={onSettings}
             onOpenRecording={
               lastRecording
-                ? () => onOpenMinutes(lastRecording.id)
+                ? () => onOpenRecording(lastRecording.id)
                 : undefined
             }
           />
         </div>
       ) : lastRecording && !meetingReady ? (
         <div className="flex items-center justify-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => onOpenMinutes(lastRecording.id)}>
+          <Button variant="secondary" size="sm" onClick={() => onOpenRecording(lastRecording.id)}>
             Open recording
           </Button>
           <Button variant="ghost" size="sm" onClick={() => setCompletedId(null)}>Done</Button>
@@ -404,7 +406,7 @@ export function RecordingView({
                   type="button"
                   className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-foreground/20 px-3 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   title="Save to the library without transcribing or inserting text"
-                  onClick={saveLocally}
+                  onClick={saveDictationAudioOnly}
                 >
                   <svg
                     width="15"

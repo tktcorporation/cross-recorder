@@ -98,7 +98,7 @@ export default function App() {
           <div id="recorder" hidden={page !== "record" && !previewBar}
             className={previewBar ? "grid h-full place-items-center" : undefined}>
             <RecordingView onSetup={() => navigate("setup")} onSettings={() => navigate("settings")}
-              setup={setup} onOpenMinutes={openRecording} visible={page === "record"} desktop={desktop} />
+              setup={setup} onOpenRecording={openRecording} visible={page === "record"} desktop={desktop} />
           </div>
           <div hidden={previewBar}>
             <LibrarySidebar desktop={desktop} openRequest={openRequest} page={page}

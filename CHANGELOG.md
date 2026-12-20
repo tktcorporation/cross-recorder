@@ -1,5 +1,15 @@
 # cross-recorder
 
+## 0.17.1
+
+### Patch Changes
+
+- [#101](https://github.com/tktcorporation/cross-recorder/pull/101) [`5d9bbcb`](https://github.com/tktcorporation/cross-recorder/commit/5d9bbcbf0441cc6482c3b98377c1d5630bed7ee7) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Sign and notarize macOS releases with Developer ID, and verify the installer and automatic update payload before publishing. The first update from an ad hoc build may require granting macOS permissions again.
+
+- [#103](https://github.com/tktcorporation/cross-recorder/pull/103) [`3f21f66`](https://github.com/tktcorporation/cross-recorder/commit/3f21f667c91ea9fb3f8bbdbba2845bccb33c0e56) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Fix macOS system audio recordings that sounded high-pitched or doubled because the left and right channels were written in the wrong order.
+
+- [#104](https://github.com/tktcorporation/cross-recorder/pull/104) [`b4bdd85`](https://github.com/tktcorporation/cross-recorder/commit/b4bdd8515a5e6821ce57a5730d95dc93c2288012) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Show where macOS dictation insertion stopped so permission, input field, cursor, and write failures can be told apart.
+
 ## 0.17.0
 
 ### Minor Changes

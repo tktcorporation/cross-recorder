@@ -80,6 +80,7 @@ export function addRecording(metadata: RecordingMetadata) {
 export function updateRecording(
   recordingId: string,
   update: Partial<RecordingMetadata>,
+  durable = false,
 ) {
   return Effect.gen(function* () {
     const recordings = yield* Effect.try({
@@ -95,7 +96,7 @@ export function updateRecording(
     }
     recordings[index] = { ...recordings[index]!, ...update };
     yield* Effect.try({
-      try: () => writeMetadataFile(recordings),
+      try: () => writeMetadataFile(recordings, durable),
       catch: (error) =>
         new FileWriteError({ path: metadataPath, reason: String(error) }),
     });

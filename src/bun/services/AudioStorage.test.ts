@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecordingMetadata, TrackKind } from "../../shared/types.js";
 import { createAudioStorage } from "./AudioStorage.js";
 import { decodeCompactAudio, encodeCompactAudio } from "./MacAudioCodec.js";
+import { transcribeWav } from "./SpeechChunks.js";
 import { inspectPcmWave, pcmWaveHeader, readExactly } from "./PcmWave.js";
 
 function tone(file: string, channels: number, seconds = 2) {
@@ -50,11 +51,12 @@ function fixture(sources: TrackKind[] = ["mic", "system"]) {
   const publish = vi.fn();
   const save = vi.fn((next: RecordingMetadata[]) => { rows = next; });
   const busy = vi.fn(() => false);
+  const inUse = vi.fn(() => false);
   const failure = vi.fn();
-  function storage() {
-    return createAudioStorage({ directory: root, read: () => rows.slice(), save, encode, busy, publish, onFailure: failure });
+  function storage(now?: () => number) {
+    return createAudioStorage({ directory: root, read: () => rows.slice(), save, encode, busy, inUse, publish, onFailure: failure, now });
   }
-  return { row, encode, publish, save, busy, failure, storage, list: () => rows, wavs: tracks.map(({ filePath }) => filePath) };
+  return { row, encode, publish, save, busy, inUse, failure, storage, list: () => rows, wavs: tracks.map(({ filePath }) => filePath) };
 }
 
 describe("audio storage replacement", () => {
@@ -163,6 +165,105 @@ describe("audio storage replacement", () => {
   });
 });
 
+describe("30-day audio retention", () => {
+  const cutoff = Date.parse("2026-01-31T00:00:00Z");
+  function always(day: number) { return () => day; }
+  function complete(row: RecordingMetadata) {
+    row.transcripts = { mic: "Microphone transcript", system: "System transcript" };
+    row.formattedDictation = "Formatted local text";
+    row.lastTranscriptAt = "2026-01-01T01:00:00Z";
+  }
+
+  it("deletes audio at the 30-day boundary without deleting clips, notes or any saved text", async () => {
+    const f = fixture();
+    complete(f.row);
+    const text = join(f.row.filePath, "system-transcription.txt");
+    fs.writeFileSync(text, "System transcript");
+    await f.storage(always(cutoff - 1)).schedule();
+    const compressed = f.list()[0]!;
+    expect(compressed.audioStorage).toBe("compact");
+    await f.storage(always(cutoff - 1)).schedule();
+    expect(compressed.tracks.every((track) => fs.existsSync(track.filePath))).toBe(true);
+    await f.storage(always(cutoff)).schedule();
+    expect(compressed.tracks.some((track) => fs.existsSync(track.filePath))).toBe(false);
+    expect(fs.readFileSync(text, "utf8")).toBe("System transcript");
+    expect(f.list()[0]).toMatchObject({
+      audioStorage: "expired", fileSizeBytes: 0, createdAt: f.row.createdAt,
+      durationMs: f.row.durationMs, formattedDictation: f.row.formattedDictation,
+      meeting: f.row.meeting, transcripts: f.row.transcripts,
+    });
+  });
+
+  it("keeps older audio with a missing, active, failed or newly completed transcription", async () => {
+    const f = fixture();
+    complete(f.row);
+    await f.storage(always(cutoff - 1)).schedule();
+    const clip = f.list()[0]!;
+    delete clip.transcripts?.system;
+    await f.storage(always(cutoff)).schedule();
+    expect(clip.tracks.every((track) => fs.existsSync(track.filePath))).toBe(true);
+    complete(clip);
+    clip.pendingTranscripts = { system: true };
+    await f.storage(always(cutoff)).schedule();
+    expect(clip.tracks.every((track) => fs.existsSync(track.filePath))).toBe(true);
+    clip.pendingTranscripts = {};
+    f.busy.mockReturnValueOnce(true);
+    await f.storage(always(cutoff)).schedule();
+    expect(clip.tracks.every((track) => fs.existsSync(track.filePath))).toBe(true);
+    clip.lastTranscriptAt = new Date(cutoff - 60_000).toISOString();
+    await f.storage(always(cutoff)).schedule();
+    expect(clip.tracks.every((track) => fs.existsSync(track.filePath))).toBe(true);
+  });
+
+  it("protects open playback/export and an unsaved formatted dictation result", async () => {
+    const f = fixture(["mic"]);
+    complete(f.row);
+    f.row.formattedDictationPending = true;
+    await f.storage(always(cutoff - 1)).schedule();
+    const clip = f.list()[0]!;
+    await f.storage(always(cutoff)).schedule();
+    expect(clip.tracks.every((track) => fs.existsSync(track.filePath))).toBe(true);
+    delete clip.formattedDictationPending;
+    f.inUse.mockReturnValueOnce(true);
+    await f.storage(always(cutoff)).schedule();
+    expect(clip.tracks.every((track) => fs.existsSync(track.filePath))).toBe(true);
+    await f.storage(always(cutoff)).schedule();
+    expect(f.list()[0]?.audioStorage).toBe("expired");
+  });
+
+  it("resumes persisted cleanup after interruption and never deletes a replacement file", async () => {
+    const f = fixture();
+    complete(f.row);
+    await f.storage(always(cutoff - 1)).schedule();
+    f.publish.mockImplementationOnce(() => { throw new Error("stopped after metadata commit"); });
+    await f.storage(always(cutoff)).schedule();
+    const clip = f.list()[0]!;
+    expect(clip.audioStorage).toBe("expiring");
+    const first = clip.tracks[0]!;
+    const second = clip.tracks[1]!;
+    fs.unlinkSync(first.filePath); // simulate partial cleanup before restart
+    fs.renameSync(second.filePath, second.filePath + ".saved");
+    fs.writeFileSync(second.filePath, Buffer.alloc(second.fileSizeBytes));
+    await f.storage(always(cutoff)).schedule();
+    expect(fs.existsSync(second.filePath)).toBe(true);
+    // An interrupted unlink of a missing path is idempotent.
+    fs.unlinkSync(second.filePath);
+    await f.storage(always(cutoff)).schedule();
+    expect(f.list()[0]?.audioStorage).toBe("expired");
+    expect(fs.existsSync(second.filePath + ".saved")).toBe(true);
+  });
+
+  it("leaves compact files when the write-ahead removal state cannot be saved", async () => {
+    const f = fixture(["mic"]);
+    complete(f.row);
+    await f.storage(always(cutoff - 1)).schedule();
+    f.save.mockImplementationOnce(() => { throw new Error("disk full"); });
+    await f.storage(always(cutoff)).schedule();
+    expect(f.list()[0]?.audioStorage).toBe("compact");
+    expect(f.list()[0]?.tracks.every((track) => fs.existsSync(track.filePath))).toBe(true);
+  });
+});
+
 it.runIf(process.platform === "darwin")("round-trips a stereo sample through Apple AAC and keeps the two distinct pitches", async () => {
   const wav = join(root, "synthetic.wav");
   const compact = join(root, "synthetic.m4a");
@@ -187,4 +288,27 @@ it.runIf(process.platform === "darwin")("round-trips a stereo sample through App
       await reader.close();
     }
   });
+});
+
+
+it.runIf(process.platform === "darwin")("uses real compressed audio with the long-speech chunking path", async () => {
+  const original = join(root, "long.wav");
+  const compact = join(root, "long.m4a");
+  const seconds = 65;
+  tone(original, 1, seconds);
+  await encodeCompactAudio(original, compact, 1);
+  const frames: number[] = [];
+  let temporaryWave: string | undefined;
+  await expect(decodeCompactAudio(compact, (wave) => {
+    temporaryWave = wave;
+    return transcribeWav(wave, "en-US", async (chunk) => {
+      const pcm = await inspectPcmWave(chunk);
+      expect(pcm.channels).toBe(1);
+      frames.push(pcm.frames);
+      return "recognizer stub";
+    });
+  })).resolves.toBe("recognizer stub recognizer stub");
+  expect(frames).toHaveLength(2);
+  expect(frames.reduce((sum, count) => sum + count, 0)).toBe(48_000 * seconds);
+  expect(temporaryWave && fs.existsSync(temporaryWave)).toBe(false);
 });

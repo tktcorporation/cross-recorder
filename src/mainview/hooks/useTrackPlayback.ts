@@ -36,6 +36,7 @@ async function fetchTrackBuffer(
  */
 export function useTrackPlayback(recording: RecordingMetadata) {
   const { request } = useRpc();
+  const audioExpired = recording.audioStorage === "expiring" || recording.audioStorage === "expired";
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -97,6 +98,18 @@ export function useTrackPlayback(recording: RecordingMetadata) {
     }
   }, [stopTimeUpdates]);
 
+  // An open player may still be playing or exporting from decoded buffers.
+  // Keep the file available until the card is closed (or an abandoned lease expires).
+  useEffect(() => {
+    if (audioExpired || !recording.audioStorage) return;
+    const renew = () => {
+      void Promise.resolve().then(() => request.keepRecordingAudioAvailable(recording.id)).catch(() => {});
+    };
+    renew();
+    const timer = setInterval(renew, 30_000);
+    return () => clearInterval(timer);
+  }, [recording.id, recording.audioStorage, request, audioExpired]);
+
   // 音声データの読み込み（マウント時・recording 切り替え時に自動実行）
   useEffect(() => {
     let cancelled = false;
@@ -109,6 +122,12 @@ export function useTrackPlayback(recording: RecordingMetadata) {
       setCurrentTime(0);
       setDuration(0);
       setRate(1);
+      setTracks([]);
+      setAudioBuffers([]);
+      if (audioExpired) {
+        setIsLoading(false);
+        return;
+      }
 
       const ctx = new AudioContext();
       audioContextRef.current = ctx;
@@ -164,7 +183,7 @@ export function useTrackPlayback(recording: RecordingMetadata) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recording.id]);
+  }, [recording.id, audioExpired]);
 
   // アンマウント時のクリーンアップ
   useEffect(() => {

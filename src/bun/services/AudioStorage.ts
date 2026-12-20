@@ -6,6 +6,8 @@ import type { AudioFileIdentity, RecordingMetadata, TrackInfo } from "../../shar
 import { COMPACT_AUDIO_EXT, encodeCompactAudio, type AudioCodec } from "./MacAudioCodec.js";
 import { readMetadataFile, writeMetadataFile } from "./RecordingManager.js";
 
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const RECENT_TRANSCRIPTION_MS = 60 * 60 * 1000;
 const root = join(homedir(), APP_DATA_DIR, RECORDINGS_DIR);
 
 function regularFile(file: string) {
@@ -58,11 +60,15 @@ function hasExpectedTracks(recording: RecordingMetadata, extension: string) {
 function cleanOriginals(recording: RecordingMetadata) {
   if (!hasExpectedTracks(recording, COMPACT_AUDIO_EXT) ||
       !recording.tracks.every((track) => sameFile(track.filePath, recording.audioCompaction?.[track.trackKind]?.compact))) return;
+  let removed = false;
   for (const track of recording.tracks) {
     const wav = join(recording.filePath, track.trackKind + ".wav");
-    if (sameFile(wav, recording.audioCompaction?.[track.trackKind]?.source)) fs.unlinkSync(wav);
+    if (sameFile(wav, recording.audioCompaction?.[track.trackKind]?.source)) {
+      fs.unlinkSync(wav);
+      removed = true;
+    }
   }
-  syncPath(recording.filePath);
+  if (removed) syncPath(recording.filePath);
 }
 
 type StorageDependencies = {
@@ -71,8 +77,10 @@ type StorageDependencies = {
   save: (rows: RecordingMetadata[]) => void;
   encode: AudioCodec;
   busy: (id: string) => boolean;
+  inUse?: (id: string) => boolean;
   publish: (row: RecordingMetadata) => void;
   onFailure: () => void;
+  now?: () => number;
 };
 
 /** One worker. A failed or interrupted conversion never discards the source. */
@@ -84,9 +92,15 @@ export function createAudioStorage(deps: StorageDependencies) {
   async function processRow(recording: RecordingMetadata) {
     if (recording.incompleteAudio || !recording.audioStorage || deps.busy(recording.id) ||
         !eligibleDirectory(recording, deps.directory)) return;
+    if (recording.audioStorage === "expired") return;
+    if (recording.audioStorage === "expiring") {
+      finishExpiry(recording);
+      return;
+    }
     if (recording.audioStorage === "compact") {
       // The previous run may have stopped after the metadata commit before unlinking WAVs.
       cleanOriginals(recording);
+      startExpiry(recording);
       return;
     }
     if (attempted.has(recording.id) || !hasExpectedTracks(recording, ".wav") ||
@@ -180,6 +194,47 @@ export function createAudioStorage(deps: StorageDependencies) {
     }
   }
 
+  function update(row: RecordingMetadata) {
+    const rows = deps.read();
+    const index = rows.findIndex((item) => item.id === row.id);
+    if (index < 0) return false;
+    rows[index] = row;
+    deps.save(rows);
+    deps.publish(row);
+    return true;
+  }
+
+  function startExpiry(recording: RecordingMetadata) {
+    const now = deps.now?.() ?? Date.now();
+    const createdAt = Date.parse(recording.createdAt);
+    const lastTranscript = Date.parse(recording.lastTranscriptAt ?? "");
+    if (recording.formattedDictationPending || deps.inUse?.(recording.id) ||
+        !Number.isFinite(createdAt) || now - createdAt < RETENTION_MS ||
+        !Number.isFinite(lastTranscript) || now - lastTranscript < RECENT_TRANSCRIPTION_MS ||
+        !hasExpectedTracks(recording, COMPACT_AUDIO_EXT) ||
+        !recording.tracks.every((track) => {
+          const source = track.trackKind;
+          return recording.transcripts?.[source]?.trim() && !recording.pendingTranscripts?.[source] &&
+            sameFile(track.filePath, recording.audioCompaction?.[source]?.compact) &&
+            !fs.lstatSync(join(recording.filePath, source + ".wav"), { throwIfNoEntry: false });
+        })) return;
+    const expiring: RecordingMetadata = { ...recording, audioStorage: "expiring" };
+    if (update(expiring)) finishExpiry(expiring);
+  }
+
+  function finishExpiry(recording: RecordingMetadata) {
+    if (!hasExpectedTracks(recording, COMPACT_AUDIO_EXT)) return;
+    for (const track of recording.tracks) {
+      const current = fs.lstatSync(track.filePath, { throwIfNoEntry: false });
+      if (current && !sameFile(track.filePath, recording.audioCompaction?.[track.trackKind]?.compact)) return;
+    }
+    for (const track of recording.tracks) {
+      if (regularFile(track.filePath)) fs.unlinkSync(track.filePath);
+    }
+    syncPath(recording.filePath);
+    update({ ...recording, audioStorage: "expired", fileSizeBytes: 0 });
+  }
+
   function schedule() {
     // One pending macOS encoder at a time; the normal capture operation is never blocked.
     requested = true;
@@ -197,13 +252,18 @@ export function createAudioStorage(deps: StorageDependencies) {
   return { schedule };
 }
 
-export function createMacAudioStorage(busy: StorageDependencies["busy"], publish: StorageDependencies["publish"]) {
+export function createMacAudioStorage(
+  busy: StorageDependencies["busy"],
+  publish: StorageDependencies["publish"],
+  inUse: StorageDependencies["inUse"],
+) {
   return createAudioStorage({
     directory: root,
     read: readMetadataFile,
     save: (rows) => writeMetadataFile(rows, true),
     encode: encodeCompactAudio,
     busy,
+    inUse,
     publish,
     // No capture paths, user data or child-process output in maintenance logs.
     onFailure: () => console.warn("[AudioStorage] Automatic compression could not complete; kept the original audio."),

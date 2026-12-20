@@ -49,6 +49,8 @@ export function useRpc() {
         rpc.request.deleteRecording(params),
       openFileLocation: (params: Parameters<typeof rpc.request.openFileLocation>[0]) =>
         rpc.request.openFileLocation(params),
+      keepRecordingAudioAvailable: (recordingId: string) =>
+        rpc.send.keepRecordingAudioAvailable({ recordingId }),
       getPlaybackData: (params: Parameters<typeof rpc.request.getPlaybackData>[0]) =>
         rpc.request.getPlaybackData(params),
       exportRecording: (params: Parameters<typeof rpc.request.exportRecording>[0]) =>

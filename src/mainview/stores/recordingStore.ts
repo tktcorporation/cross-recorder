@@ -21,9 +21,7 @@ const sourceErrors = [NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, MIC_UNAVAILABLE_E
 
 type AudioMode = "voice" | "meeting";
 
-// Session-only. Different raw and formatted strings alone do not indicate a retry.
 export type LibraryRecording = RecordingMetadata & {
-  micRetranscribed?: true;
   transcriptionErrors?: Partial<Record<TrackKind, string>>;
 };
 
@@ -242,7 +240,8 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   },
   transcribe: async (id, selection, request) => {
     const recording = get().recordings.find((r) => r.id === id);
-    if (!recording || recording.transcription?.status === "transcribing" || queued.has(id)) return;
+    if (!recording || recording.audioStorage === "expiring" || recording.audioStorage === "expired" ||
+        recording.transcription?.status === "transcribing" || queued.has(id)) return;
 
     const tracks = (recording.tracks ?? []).map(({ trackKind }) => trackKind);
     if (selection !== "all") {

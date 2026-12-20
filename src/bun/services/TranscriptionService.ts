@@ -158,6 +158,14 @@ export function transcribe(
   options: { allowNativeFallback?: boolean } = {},
 ) {
   return Effect.gen(function* () {
+    if (recording.audioStorage === "expired" || recording.audioStorage === "expiring") {
+      return yield* Effect.fail(new TranscriptionError({ reason: "Audio retention ended. The saved transcripts are still available." }));
+    }
+    const protectedAudio = Boolean(recording.audioStorage);
+    const pendingTranscripts: RecordingMetadata["pendingTranscripts"] = { ...recording.pendingTranscripts, [trackKind]: true };
+    if (protectedAudio) {
+      yield* RecordingManager.updateRecording(recording.id, { pendingTranscripts }, true);
+    }
     const config = yield* loadConfig();
 
     const track = recording.tracks.find((t) => t.trackKind === trackKind);
@@ -242,10 +250,16 @@ export function transcribe(
     };
 
     // メタデータを更新
+    delete pendingTranscripts[trackKind];
     yield* RecordingManager.updateRecording(recording.id, {
       transcription: result,
       transcripts: { ...transcriptTexts(recording), [trackKind]: text },
-    });
+      ...(protectedAudio ? {
+        pendingTranscripts,
+        lastTranscriptAt: new Date().toISOString(),
+        ...(trackKind === "mic" && recording.formattedDictation ? { micRetranscribed: true as const } : {}),
+      } : {}),
+    }, protectedAudio);
 
     return result;
   });

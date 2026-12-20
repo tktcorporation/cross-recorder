@@ -152,6 +152,14 @@ roleSwitch.current = front
 roleSwitch.system = [(.noValue, nil)]
 expect(roleSwitch.resolve() == nil && roleSwitch.failure == .changed && roleSwitch.enables == 0,
        "Recheck the foreground after reading the role before app focus")
+for status: AXError in [.noValue, .attributeUnsupported, .cannotComplete] {
+    let movedDuringRole = FocusProbe()
+    movedDuringRole.system = [(status, nil)]
+    movedDuringRole.afterRole = { movedDuringRole.window = AXUIElementCreateApplication(6789) }
+    expect(movedDuringRole.resolve() == nil && movedDuringRole.failure == .changed &&
+           movedDuringRole.roleReads == [front.pid] && movedDuringRole.waits == 0,
+           "Reject a same-app window switch during the role read before looking up app focus")
+}
 prep.current = front
 prep.active = true
 expect(prep.prepare() == nil && prep.enables == 0, "Skip already active accessibility")
@@ -282,8 +290,9 @@ let unknownWindow = FocusProbe()
 unknownWindow.system = [(.noValue, nil)]
 unknownWindow.local = [(.cannotComplete, nil)]
 unknownWindow.window = nil
-expect(unknownWindow.resolve() == nil && unknownWindow.failure == .unavailable && unknownWindow.waits == 0,
-       "A transient app error needs a known window before retrying")
+expect(unknownWindow.resolve() == nil && unknownWindow.failure == .unavailable && unknownWindow.waits == 0 &&
+       unknownWindow.roleReads.isEmpty && unknownWindow.local.count == 1,
+       "Absent system focus needs a known window before preparing the app")
 let transientBeforeEnable = FocusProbe()
 transientBeforeEnable.system = [(.cannotComplete, nil), (.noValue, nil), (.success, field)]
 transientBeforeEnable.local = [(.cannotComplete, nil), (.noValue, nil)]

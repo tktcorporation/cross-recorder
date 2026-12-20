@@ -322,8 +322,13 @@ func resolveFocusedTarget(
             }
             guard !recorder else { return .failure(.missing) }
             if system == nil, binding, !roleRead {
+                // The role read can block while another window of the same app takes focus.
+                if let failure = pinWindow(ifMissing: .unavailable) { return .failure(failure) }
+                guard let originalWindow else { return .failure(.unavailable) }
                 roleRead = true
                 readRole(app.pid)
+                guard foreground() == app else { return .failure(.changed) }
+                try window.check(originalWindow, pid: app.pid)
             }
             guard foreground() == app else { return .failure(.changed) }
             let appRead = appFocus(app.pid)

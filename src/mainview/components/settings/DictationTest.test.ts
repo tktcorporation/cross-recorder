@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { useMeetingStore } from "../../stores/meetingStore.js";
 import { useRecordingStore } from "../../stores/recordingStore.js";
-import { DictationTest, addAtCaret, enableVoiceMicForPractice, isPracticeTarget } from "./DictationTest.js";
+import { DictationTest, addAtCaret, enableVoiceMicForPractice, isPracticeTarget, watchPracticeField } from "./DictationTest.js";
 
 describe("practice field", () => {
   it("describes the shortcut and retention on desktop without prompting preview users", () => {
@@ -65,4 +65,66 @@ describe("practice field", () => {
     expect(addAtCaret(field, "原稿")).toBe(true);
     expect(field.setRangeText).toHaveBeenCalledExactlyOnceWith("原稿", 5, 5, "end");
   });
+});
+
+function practiceFixture() {
+  const page = Object.assign(new EventTarget(), {
+    visibilityState: "visible", hasFocus: (): boolean => true, defaultView: new EventTarget(),
+  });
+  const field = Object.assign(new EventTarget(), {
+    ownerDocument: page, isConnected: true, checkVisibility: (): boolean => true,
+    value: "ab", selectionStart: 1, selectionEnd: 1, setRangeText: vi.fn(),
+  });
+  Object.assign(page, { activeElement: field });
+  return { page, field, ...watchPracticeField(field as unknown as HTMLTextAreaElement) };
+}
+
+describe("practice insertion during transcription", () => {
+  it("uses the unchanged single caret, never a selection or active composition", () => {
+    const { field, capture, dispose } = practiceFixture();
+    field.selectionEnd = 2;
+    expect(capture()).toBeUndefined();
+    field.selectionEnd = 1;
+    field.dispatchEvent(new Event("compositionstart"));
+    expect(capture()).toBeUndefined();
+    field.dispatchEvent(new Event("compositionend"));
+    expect(capture()?.("原稿")).toBe(true);
+    expect(field.setRangeText).toHaveBeenCalledExactlyOnceWith("原稿", 1, 1, "end");
+    dispose();
+  });
+
+  it.each(["blur", "input", "compositionstart", "selectionchange", "visibilitychange", "window blur"])(
+    "revokes after %s even if the field appears unchanged at delivery", (name) => {
+      const { field, page, capture, dispose } = practiceFixture();
+      const insert = capture();
+      if (name === "window blur") page.defaultView.dispatchEvent(new Event("blur"));
+      else if (name === "visibilitychange") page.dispatchEvent(new Event(name));
+      else {
+        if (name === "selectionchange") field.selectionStart = 0;
+        field.dispatchEvent(new Event(name));
+        field.selectionStart = 1;
+        if (name === "compositionstart") field.dispatchEvent(new Event("compositionend"));
+      }
+      expect(insert?.("text")).toBe(false);
+      expect(field.setRangeText).not.toHaveBeenCalled();
+      dispose();
+    },
+  );
+
+  it.each(["value", "caret", "selection", "unfocused", "hidden", "disconnected", "disposed"])(
+    "rechecks the field on delivery (%s)", (change) => {
+      const { field, page, capture, dispose } = practiceFixture();
+      const insert = capture();
+      if (change === "value") field.value = "cd";
+      if (change === "caret") field.selectionStart = field.selectionEnd = 0;
+      if (change === "selection") field.selectionEnd = 2;
+      if (change === "unfocused") page.hasFocus = () => false;
+      if (change === "hidden") field.checkVisibility = () => false;
+      if (change === "disconnected") field.isConnected = false;
+      if (change === "disposed") dispose();
+      expect(insert?.("text")).toBe(false);
+      expect(field.setRangeText).not.toHaveBeenCalled();
+      dispose();
+    },
+  );
 });

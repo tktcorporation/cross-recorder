@@ -6,6 +6,10 @@ import Foundation
 struct Target {
     let element: AXUIElement
     let pid: pid_t
+
+    func matches(_ other: Target) -> Bool {
+        pid == other.pid && CFEqual(element, other.element)
+    }
 }
 
 func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -66,14 +70,25 @@ func foregroundApplication() -> ForegroundApplication? {
 func readFocus(_ root: AXUIElement) -> (AXError, Target?) {
     var value: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &value)
-    guard status == .success, let value,
-          CFGetTypeID(value) == AXUIElementGetTypeID() else { return (status, nil) }
+    return focusResult(status, value: value) { element in
+        var pid: pid_t = 0
+        let ownerStatus = AXUIElementGetPid(element, &pid)
+        return (ownerStatus, pid)
+    }
+}
+
+// Only an empty, busy attribute read may fall back to the app. Once AX
+// supplies a value we must be able to identify it and its owner.
+func focusResult(_ status: AXError, value: CFTypeRef?,
+                 owner: (AXUIElement) -> (AXError, pid_t)) -> (AXError, Target?) {
+    guard let value else { return (status, nil) }
+    guard status == .success, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+        return (status == .apiDisabled ? .apiDisabled : .failure, nil)
+    }
     let element = value as! AXUIElement
-    var pid: pid_t = 0
-    let ownerStatus = AXUIElementGetPid(element, &pid)
+    let (ownerStatus, pid) = owner(element)
     guard ownerStatus == .success, pid > 0 else {
-        // A missing owner is a malformed response, never an absent focus attribute.
-        return (ownerStatus == .apiDisabled || ownerStatus == .cannotComplete ? ownerStatus : .failure, nil)
+        return (ownerStatus == .apiDisabled ? .apiDisabled : .failure, nil)
     }
     return (status, Target(element: element, pid: pid))
 }
@@ -95,12 +110,21 @@ func enableManualAccessibility(_ app: ForegroundApplication) -> AXError {
                                  "AXManualAccessibility" as CFString, kCFBooleanTrue)
 }
 
+// Chromium and Electron can activate basic accessibility on an application role read.
+func readApplicationRole(_ pid: pid_t) {
+    _ = attribute(AXUIElementCreateApplication(pid), kAXRoleAttribute)
+}
+
 func prepareAccessibility(trusted: Bool, foreground: () -> ForegroundApplication?,
+                          readRole: (pid_t) -> Void = readApplicationRole,
                           electron: (ForegroundApplication) -> Bool,
                           active: (ForegroundApplication) -> Bool,
                           enable: (ForegroundApplication) -> AXError) -> pid_t? {
-    guard trusted, let app = foreground(), app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app",
-          electron(app), !active(app), foreground() == app,
+    guard trusted, let app = foreground(), app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app" else {
+        return nil
+    }
+    readRole(app.pid)
+    guard foreground() == app, electron(app), !active(app), foreground() == app,
           enable(app) == .success, foreground() == app else { return nil }
     return app.pid
 }
@@ -127,6 +151,8 @@ enum FocusFailure: String, Error {
     case missing = "unsupported-focus"
     case changed = "focus-changed"
     case busy = "focus-busy"
+    case windowBusy = "focus-window-busy"
+    case appBusy = "focus-app-busy"
     case unavailable = "focus-unavailable"
     case access = "focus-access"
     case permission
@@ -140,23 +166,24 @@ enum FocusFailure: String, Error {
     }
 }
 
-func checkedFocus(_ read: (AXError, Target?)) throws -> Target? {
+func checkedFocus(_ read: (AXError, Target?), busy: FocusFailure = .busy) throws -> Target? {
     let (status, target) = read
     if status == .success, let target, target.pid > 0 { return target }
     guard target == nil else { throw FocusFailure.unavailable }
     if status == .noValue || status == .attributeUnsupported { return nil }
-    throw FocusFailure(status)
+    throw status == .cannotComplete ? busy : FocusFailure(status)
 }
 
-func windowAttribute(_ element: AXUIElement, _ key: String) throws -> CFTypeRef? {
+func checkedAttribute(_ element: AXUIElement, _ key: String, allowNoValue: Bool = false) throws -> CFTypeRef? {
     var value: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(element, key as CFString, &value)
+    if status != .success, value != nil { throw FocusFailure.unavailable }
     switch status {
     case .success:
         guard let value else { throw FocusFailure.unavailable }
         return value
     case .attributeUnsupported: return nil
-    case .noValue where key == kAXFocusedWindowAttribute || key == kAXFocusedUIElementAttribute:
+    case .noValue where allowNoValue || key == kAXFocusedWindowAttribute || key == kAXFocusedUIElementAttribute:
         return nil
     default: throw FocusFailure(status)
     }
@@ -164,7 +191,7 @@ func windowAttribute(_ element: AXUIElement, _ key: String) throws -> CFTypeRef?
 
 // Only follow explicit AXFocusedUIElement links. Never enumerate the window's contents.
 struct WindowFocus {
-    var read: (AXUIElement, String) throws -> CFTypeRef? = windowAttribute
+    var read: (AXUIElement, String) throws -> CFTypeRef? = { try checkedAttribute($0, $1) }
     var owned: (AXUIElement, pid_t) -> Bool = belongsTo
 
     func element(_ root: AXUIElement, _ key: String, pid: pid_t) throws -> AXUIElement? {
@@ -179,9 +206,9 @@ struct WindowFocus {
         try element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute, pid: pid)
     }
 
-    func check(_ window: AXUIElement, pid: pid_t, field: Target? = nil) throws {
+    func check(_ window: AXUIElement, pid: pid_t, field: Target? = nil, appConfirmation: Target? = nil) throws {
         if let field {
-            guard field.pid == pid,
+            guard field.pid > 0, field.pid == pid || appConfirmation?.matches(field) == true,
                   let parent = try element(field.element, kAXWindowAttribute, pid: pid),
                   CFEqual(parent, window) else { throw FocusFailure.changed }
         }
@@ -201,12 +228,16 @@ struct WindowFocus {
             }
         }
         guard let field else { return nil }
+        try checkField(field)
+        return Target(element: field, pid: pid)
+    }
+
+    func checkField(_ field: AXUIElement) throws {
         guard let role = try read(field, kAXRoleAttribute) as? String else { throw FocusFailure.unavailable }
         guard role == kAXTextFieldRole || role == kAXTextAreaRole else { throw FocusFailure.missing }
         guard let flag = try read(field, kAXFocusedAttribute),
               CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw FocusFailure.unavailable }
         guard flag as? Bool == true else { throw FocusFailure.changed }
-        return Target(element: field, pid: pid)
     }
 }
 
@@ -215,6 +246,7 @@ func resolveFocusedTarget(
     binding: Bool,
     preparedPID: pid_t? = nil,
     foreground: () -> ForegroundApplication?,
+    readRole: (pid_t) -> Void = readApplicationRole,
     systemFocus: () -> (AXError, Target?),
     appFocus: (pid_t) -> (AXError, Target?),
     window: WindowFocus,
@@ -227,8 +259,30 @@ func resolveFocusedTarget(
     guard app.pid > 0 else { return .failure(.unavailable) }
     let recorder = app.bundleIdentifier == "dev.crossrecorder.app"
     var originalWindow: AXUIElement?
-    func accept(_ field: Target) throws -> Result<Target, FocusFailure> {
-        if let originalWindow { try window.check(originalWindow, pid: app.pid, field: field) }
+    // A failed first window read must never be retried against a new window.
+    func pinWindow(ifMissing failure: FocusFailure) -> FocusFailure? {
+        if originalWindow != nil { return nil }
+        do {
+            originalWindow = try window.current(app.pid)
+            guard foreground() == app else { return .changed }
+            return originalWindow == nil ? failure : nil
+        } catch FocusFailure.busy {
+            return .windowBusy
+        } catch {
+            return error as? FocusFailure ?? .unavailable
+        }
+    }
+
+    // Once a field is known, retrying a busy validation could bind a different field.
+    func accept(_ field: Target, appConfirmation: Target? = nil) -> Result<Target, FocusFailure> {
+        if let originalWindow {
+            do {
+                try window.check(originalWindow, pid: app.pid, field: field, appConfirmation: appConfirmation)
+            } catch {
+                guard foreground() == app else { return .failure(.changed) }
+                return .failure(error as? FocusFailure ?? .unavailable)
+            }
+        }
         guard foreground() == app else { return .failure(.changed) }
         return .success(field)
     }
@@ -238,44 +292,96 @@ func resolveFocusedTarget(
     let deadline = ProcessInfo.processInfo.systemUptime + 2.4
     var delay = 0.025
     var busyRetries = 0
+    var lastAppBusyAttempt: Int?
     var activePolls = 0
     var requested = preparedPID == app.pid
+    var roleRead = requested
     let retries = 21
     for attempt in 0...retries {
         guard foreground() == app else { return .failure(.changed) }
+        var timeout: FocusFailure = .busy
         do {
             if let originalWindow { try window.check(originalWindow, pid: app.pid) }
-            let system = try checkedFocus(systemFocus())
+            let read = systemFocus()
             guard foreground() == app else { return .failure(.changed) }
+            let systemBusy = read.0 == .cannotComplete && read.1 == nil
+            let system = systemBusy ? nil : (try checkedFocus(read))
+            if systemBusy {
+                // Practice may retry the system query but never use app focus.
+                if recorder { throw FocusFailure.busy }
+                if let failure = pinWindow(ifMissing: .unavailable) { return .failure(failure) }
+            }
             if let system {
                 if system.pid != app.pid {
                     // A browser renderer must be confirmed by both scopes.
-                    guard let local = try checkedFocus(appFocus(app.pid)), local.pid == system.pid,
-                          CFEqual(local.element, system.element) else { return .failure(.changed) }
-                    return try accept(system)
+                    guard let local = try checkedFocus(appFocus(app.pid), busy: .appBusy),
+                          local.matches(system) else { return .failure(.changed) }
+                    return accept(system, appConfirmation: local)
                 }
                 // Never search past a control, including a disabled or secure field.
-                guard !recorder, webContainer(system), electron(app) else { return try accept(system) }
+                guard !recorder, webContainer(system), electron(app) else { return accept(system) }
             }
             guard !recorder else { return .failure(.missing) }
+            if system == nil, binding, !roleRead {
+                // The role read can block while another window of the same app takes focus.
+                if let failure = pinWindow(ifMissing: .unavailable) { return .failure(failure) }
+                guard let originalWindow else { return .failure(.unavailable) }
+                roleRead = true
+                readRole(app.pid)
+                guard foreground() == app else { return .failure(.changed) }
+                try window.check(originalWindow, pid: app.pid)
+            }
             guard foreground() == app else { return .failure(.changed) }
-            let local = try checkedFocus(appFocus(app.pid))
+            let appRead = appFocus(app.pid)
+            let appBusy = appRead.0 == .cannotComplete && appRead.1 == nil
+            if appBusy {
+                // Give a transient failure one retry before requesting Electron accessibility.
+                let repeated = lastAppBusyAttempt == attempt - 1
+                lastAppBusyAttempt = attempt
+                guard repeated, binding, !requested else { throw FocusFailure.appBusy }
+                timeout = .appBusy
+            }
+            let local = appBusy ? nil : (try checkedFocus(appRead))
             guard foreground() == app else { return .failure(.changed) }
             if let local {
                 guard local.pid == app.pid else { return .failure(.changed) }
-                guard webContainer(local), electron(app) else { return try accept(local) }
+                guard webContainer(local), electron(app) else {
+                    // A busy system query requires an explicit app field.
+                    // Window focus may veto it but never substitute another.
+                    guard systemBusy else { return accept(local) }
+                    guard let originalWindow else { return .failure(.unavailable) }
+                    do {
+                        if let direct = try window.element(originalWindow, kAXFocusedUIElementAttribute, pid: app.pid),
+                           !CFEqual(direct, local.element) { return .failure(.changed) }
+                        try window.checkField(local.element)
+                        return accept(local)
+                    } catch {
+                        // Retrying now could replace this field with another one.
+                        return .failure(error as? FocusFailure ?? .unavailable)
+                    }
+                }
                 if let system, !CFEqual(local.element, system.element) { return .failure(.changed) }
             }
-            guard electron(app) else { return .failure(.missing) }
+            if !electron(app) {
+                if appBusy { throw FocusFailure.appBusy }
+                if systemBusy { throw FocusFailure.busy }
+                return .failure(.missing)
+            }
             guard foreground() == app else { return .failure(.changed) }
-            if originalWindow == nil { originalWindow = try window.current(app.pid) }
+            if let failure = pinWindow(ifMissing: .missing) { return .failure(failure) }
             guard let originalWindow else { return .failure(.missing) }
             let container = local ?? system
+            if systemBusy && !appBusy {
+                try window.check(originalWindow, pid: app.pid, field: container)
+                guard foreground() == app else { return .failure(.changed) }
+            }
             let canWait = binding && attempt < retries && ProcessInfo.processInfo.systemUptime + delay < deadline
             if !canWait || activePolls > 0 || active(app) {
+                if appBusy { throw FocusFailure.appBusy }
+                if systemBusy { throw FocusFailure.busy }
                 guard foreground() == app else { return .failure(.changed) }
                 if let field = try window.target(in: originalWindow, pid: app.pid, container: container) {
-                    return try accept(field)
+                    return accept(field)
                 }
                 // The web accessibility tree can follow the mode change by a few frames.
                 guard foreground() == app else { return .failure(.changed) }
@@ -283,6 +389,7 @@ func resolveFocusedTarget(
                 activePolls += 1
                 delay = 0.025
             } else if !requested {
+                if appBusy { try window.check(originalWindow, pid: app.pid, field: container) }
                 // Repeating a request restarts Electron's two-second debounce.
                 guard foreground() == app else { return .failure(.changed) }
                 let status = enable(app)
@@ -295,21 +402,16 @@ func resolveFocusedTarget(
         } catch {
             guard foreground() == app else { return .failure(.changed) }
             let reason = error as? FocusFailure ?? .unavailable
-            guard reason == .busy, binding, busyRetries < 3, attempt < retries,
+            timeout = reason
+            guard reason == .busy || reason == .appBusy, binding, attempt < retries,
+                  recorder ? busyRetries < 3 : (busyRetries < 6 || electron(app)),
                   ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(reason) }
             // A busy first read can precede Electron setup. Never wait without
             // a known window, even when the foreground PID has stayed the same.
-            if originalWindow == nil {
-                do {
-                    originalWindow = try window.current(app.pid)
-                } catch {
-                    return .failure(error as? FocusFailure ?? .unavailable)
-                }
-                guard foreground() == app else { return .failure(.changed) }
-                guard originalWindow != nil else { return .failure(.unavailable) }
-            }
+            if let failure = pinWindow(ifMissing: .unavailable) { return .failure(failure) }
             busyRetries += 1
         }
+        guard ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(timeout) }
         wait(delay)
         delay = min(0.12, delay * 2)
     }
@@ -351,19 +453,27 @@ func writeMethod(status: AXError, writable: Bool, explicitlyEnabled: Bool,
 
 // Optional attributes may be absent. Transport errors and malformed replies
 // must not be interpreted as evidence that a field is safe.
-func permitsPaste(_ element: AXUIElement) -> Bool {
-    for key in [kAXSubroleAttribute, "AXProtectedContent", "AXEditable"] {
-        var value: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(element, key as CFString, &value) {
-        case .attributeUnsupported: continue
-        case .success:
-            if key == kAXSubroleAttribute {
-                guard let subrole = value as? String, subrole != "AXSecureTextField" else { return false }
-            } else if value as? Bool != (key == "AXEditable") { return false }
-        default: return false
+func unprotectedField(read: (String) throws -> CFTypeRef?) -> Bool {
+    do {
+        if let value = try read(kAXSubroleAttribute) {
+            guard let subrole = value as? String, subrole != "AXSecureTextField" else { return false }
         }
+        if let value = try read("AXProtectedContent") {
+            guard CFGetTypeID(value) == CFBooleanGetTypeID(), value as? Bool == false else { return false }
+        }
+        return true
+    } catch {
+        return false
     }
-    return true
+}
+
+func permitsPaste(_ element: AXUIElement) -> Bool {
+    do {
+        guard let editable = try checkedAttribute(element, "AXEditable") else { return true }
+        return CFGetTypeID(editable) == CFBooleanGetTypeID() && editable as? Bool == true
+    } catch {
+        return false
+    }
 }
 
 func eligibility(_ target: Target, in app: ForegroundApplication) -> Result<WriteMethod, TargetFailure> {
@@ -376,8 +486,6 @@ func eligibility(_ target: Target, in app: ForegroundApplication) -> Result<Writ
         return .failure(.enabled)
     }
     guard attribute(element, kAXFocusedAttribute) as? Bool == true else { return .failure(.focused) }
-    guard attribute(element, kAXSubroleAttribute) as? String != "AXSecureTextField",
-          attribute(element, "AXProtectedContent") as? Bool != true else { return .failure(.protectedField) }
     var writable = DarwinBoolean(false)
     let status = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &writable)
     guard let method = writeMethod(status: status, writable: writable.boolValue,
@@ -385,6 +493,10 @@ func eligibility(_ target: Target, in app: ForegroundApplication) -> Result<Writ
                                    sameProcess: target.pid == app.pid, electron: isElectron(app)) else {
         return .failure(.writeAccess)
     }
+    guard unprotectedField(read: { key in
+        // AppKit may omit an ordinary text area's optional subrole.
+        try checkedAttribute(element, key, allowNoValue: method == .selectedText && key == kAXSubroleAttribute)
+    }) else { return .failure(.protectedField) }
     if method == .paste && !permitsPaste(element) { return .failure(.writeAccess) }
     return .success(method)
 }
@@ -460,7 +572,7 @@ func pasteOnce(_ text: String, at caret: Int, prepare: () -> Int?, owns: (Int) -
 func paste(_ text: String, at caret: Int, target: Target, in app: ForegroundApplication) -> String {
     func position() -> Int? {
         guard AXIsProcessTrusted(), case .success(let current) = focusedTarget(in: app, binding: false),
-              current.pid == target.pid, CFEqual(current.element, target.element),
+              current.matches(target),
               case .success(.paste) = eligibility(current, in: app),
               let location = emptyCaret(current.element), foregroundApplication() == app else { return nil }
         return location
@@ -541,8 +653,8 @@ guard AXIsProcessTrusted() else { print("permission"); exit(0) }
 guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
 else { print("failed"); exit(0) }
-guard case .success(let current) = focusedTarget(in: originalApp, binding: false), current.pid == target.pid,
-      CFEqual(current.element, target.element) else { print("focus-changed"); exit(0) }
+guard case .success(let current) = focusedTarget(in: originalApp, binding: false),
+      current.matches(target) else { print("focus-changed"); exit(0) }
 switch eligibility(current, in: originalApp) {
 case .success(let choice) where choice == method: break
 case .success: print("unsupported-write-access"); exit(0)
@@ -560,10 +672,10 @@ if method == .paste {
 }
 
 // AXSelectedText replaces the selection directly, with no synthetic keystrokes.
+// Even a permission error after an attempted write must not trigger local insertion.
 switch AXUIElementSetAttributeValue(target.element, kAXSelectedTextAttribute as CFString,
                                    text as CFString) {
 case .success: print("inserted")
-case .apiDisabled: print("permission")
 case .attributeUnsupported, .notImplemented: print("unsupported-write")
 default: print("failed")
 }

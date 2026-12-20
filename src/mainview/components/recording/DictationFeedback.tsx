@@ -7,6 +7,8 @@ import { Button } from "../ui/button.js";
 const reasons: Record<string, string> = {
   "focus-changed": "The field or cursor changed.",
   "focus-busy": "The active app didn’t respond in time.",
+  "focus-window-busy": "Timed out identifying the active window.",
+  "focus-app-busy": "The app didn’t report the active field in time.",
   "focus-unavailable": "macOS couldn’t identify the active app or field.",
   "focus-access": "Couldn’t enable accessibility in the active app.",
   "bind-timeout": "Timed out checking the active text field.",

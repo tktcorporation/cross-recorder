@@ -104,6 +104,72 @@ describe("session dictation history", () => {
     expect(state()).toMatchObject({ phase: "idle", result: null });
   });
 
+  it.each([
+    "focus-busy", "focus-app-busy", "focus-window-busy", "focus-unavailable", "focus-access",
+    "unsupported-focus", "unsupported-role", "unsupported-enabled", "unsupported-focused",
+    "unsupported-write-access", "unsupported-caret", "permission", "bind-timeout",
+  ])("recovers %s once for the matching Mac practice job", async (reason) => {
+    library().setPlatform("darwin");
+    const result = { ...await start("practice"), status: "copy" as const, reason, copiedToClipboard: false };
+    const insert = vi.fn(() => true);
+    state().bindPracticeField(insert);
+    state().receive({ ...result, token: "stale" });
+    state().receive({ ...result, recordingId: "other" });
+    expect(insert).not.toHaveBeenCalled();
+    state().receive(result);
+    state().receive(result);
+    expect(insert).toHaveBeenCalledExactlyOnceWith(result.text);
+    expect(state().result).toEqual({ ...result, status: "inserted" });
+    expect(history().get("practice")).toBe(result.text);
+  });
+
+  it.each([
+    "failed", "timeout", "unsupported-write", "unsupported-protected", "unsafe-text",
+    "focus-changed", "expired", "cancelled", "unsupported", "bind-failed", "unknown", undefined,
+  ])("keeps manual recovery for %s", async (reason) => {
+    library().setPlatform("darwin");
+    const result = { ...await start("practice"), status: "copy" as const, reason };
+    const insert = vi.fn(() => true);
+    state().bindPracticeField(insert);
+    state().receive(result);
+    expect(insert).not.toHaveBeenCalled();
+    expect(state().result).toBe(result);
+  });
+
+  it("ignores cancelled, deleted, already inserted and non-Mac jobs", async () => {
+    const insert = vi.fn(() => true);
+    for (const id of ["cancelled", "deleted", "inserted", "windows"]) {
+      library().setPlatform(id === "windows" ? "win32" : "darwin");
+      const result = await start(id);
+      state().bindPracticeField(insert);
+      if (id === "cancelled") state().cancel();
+      if (id === "deleted") library().removeRecording(id);
+      state().receive(id === "inserted" ? result : { ...result, status: "copy", reason: "focus-busy" });
+    }
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("retains the original copy result when the practice field changed", async () => {
+    library().setPlatform("darwin");
+    const result = { ...await start("practice"), status: "copy" as const, reason: "focus-busy" };
+    state().bindPracticeField(() => false);
+    state().receive(result);
+    expect(state().result).toBe(result);
+  });
+
+  it("keeps uncertain insertion manual when the local edit throws", async () => {
+    library().setPlatform("darwin");
+    const result = { ...await start("practice"), status: "copy" as const, reason: "focus-busy" };
+    state().bindPracticeField(() => { throw new DOMException("Invalid state"); });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      state().receive(result);
+      expect(state()).toMatchObject({ phase: "idle", result: { ...result, reason: "failed" } });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("evicts the oldest result after 50 successful dictations", async () => {
     for (let index = 0; index <= 50; index++) state().receive(await start(String(index)));
     expect(history().size).toBe(50);

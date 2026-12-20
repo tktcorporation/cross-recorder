@@ -447,7 +447,8 @@ it.each(["discard", "timeout", "expired"])("macOS ignores a late focus acknowled
 });
 
 it.each([
-  "focus-busy", "focus-unavailable", "focus-access", "focus-changed", "permission", "unsupported-focus", "failed",
+  "focus-busy", "focus-window-busy", "focus-app-busy",
+  "focus-unavailable", "focus-access", "focus-changed", "permission", "unsupported-focus", "failed",
 ])("macOS copies formatted text once without inserting on %s during lookup", async (status) => {
   const mac = macFixture("B");
   const raw = "えっと、  明日の予定を確認。";

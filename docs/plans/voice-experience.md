@@ -229,3 +229,29 @@ macOS では4周目の「開始時のカーソル位置に固定する」とい�
 - 権限は状態と必要な対処を並べ、歯車の読み上げ名とツールチップで開く先を区別する。辞書の初期サンプルでは、未登録の置換例が変換されるように見えない文章を使う。
 - 録音を開いたときは短縮したタイトルと全文の重複を省く。会議への切り替え時刻は途中から会議にした場合だけ表示する。文字起こしボタンは一つにし、片方だけ未処理ならその音源名を表示する。
 - 初見レビューを受け、初期設定のスイッチに動詞を付け、整形文のコピーを対象の横に移した。Chromium の模擬環境で 900×700 と 360×640 の表示、長文、権限不足を確認した。Mac では VoiceOver での操作名と各歯車が開く設定先を確認する。
+
+### 19周目　入力欄の応答が遅いときの自動挿入
+
+- 「The active app didn’t respond in time.」は書き込み前のフォーカス確認で発生する。従来は macOS 全体への問い合わせが一時的に失敗すると前面アプリに問い合わせず、最初の3回の待機は計175ミリ秒だった。実際に応答しなかった箇所はメッセージだけでは特定できない。
+- システムが応答できず、対象も返さなかった場合は、前面アプリが明示する入力欄を同じウィンドウ内で確認する。応答待ちの間にアプリやウィンドウが変わった場合、入力先の情報が矛盾する場合は自動コピーに切り替える。書き込み直前に同じ欄とカーソルを再確認し、送信済みの操作は繰り返さない。
+- 起動時の準備が終わらなかった場合や、発話中に別アプリへ移った場合は、アプリから入力欄の応答が連続して得られなくても、対象の Electron アプリに一度だけ公開を依頼できる。ウィンドウの特定とアプリへの入力欄の問い合わせは失敗理由を分け、アプリ名や入力内容を診断に含めない。
+
+#### Mac での確認手順
+
+Slack、Notion、Codex をそれぞれ開いた直後と2回目で、短い音声入力を試す。話している途中で別のアプリに移った場合は認識完了時の欄に一度だけ入力されること、完了後の応答待ちに別ウィンドウへ移った場合は貼り付けずコピーされることを確認する。失敗時はアプリ名、初回かどうか、表示された理由だけを記録する。
+
+### 20周目　外部アプリと練習欄の失敗を切り分ける
+
+配布版 v0.17.4 の時点で、Slack、Notion、Codex、VS Code、ブラウザ、アプリ内の練習欄のいずれでも挿入が一度も成功していないとの報告があった。一つのエラー表示から、すべてのアプリで同じ呼び出しが失敗したとは判断できない。以下はコード上で確認できた問題と各実装の根拠。
+
+| 調べた挙動 | Cross Recorder での対応 |
+| --- | --- |
+| [Apple の SDK ヘッダー](https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX11.3.sdk/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/Headers/AXUIElement.h#L35-L41) は、通信失敗や相手の応答待ちを含む cannotComplete と、API 無効を区別している。[操作実行後にも応答エラーが返り得る](https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX11.3.sdk/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/Headers/AXUIElement.h#L315-L322)。 | 入力欄を探す処理だけを再試行する。初回ウィンドウ取得とアプリへの入力欄照会を区別する。書き込みを試みた後は、練習欄でも再送しない。 |
+| [Chromium](https://github.com/chromium/chromium/blob/0370e877dbadd96b98f94c5e27d2cedd66693efa/chrome/browser/chrome_browser_application_mac.mm#L390-L407) と [Electron](https://github.com/electron/electron/blob/c2fa0af34a85753dab65e84f7300b9f16b728211/shell/browser/mac/electron_application.mm#L272-L288) は、アプリの AXRole の読み取りを支援機能向けの情報公開のきっかけに使っている。[Electron の公式ガイド](https://www.electronjs.org/docs/latest/tutorial/accessibility#within-third-party-software) は AXManualAccessibility も説明している。 | 録音開始時に許可があれば前面の外部アプリのロールを読む。入力欄の内容や選択範囲は取得しない。準備が間に合わずアプリが応答できない場合も、同じウィンドウを確認した上で Electron に公開を一度だけ依頼する。 |
+| ブラウザの入力欄が描画用の別プロセスに属する場合、再試行後だけウィンドウ検証で常に拒否していた。 | システムとアプリの両方が同じプロセスの同じ欄を報告し、欄の親が最初に確認した前面アプリのウィンドウと一致すれば続行する。片方だけの報告では許可しない。 |
+| [VoiceInk](https://github.com/Beingpax/VoiceInk/blob/7d458f065bad343a1713500d9242e8583d4f8e14/VoiceInk/Infrastructure/SystemIntegration/Paste/CursorPaster.swift#L75-L130) は送信前に権限やフォーカスを確認し、[Handy](https://github.com/cjpais/Handy/blob/da0efb5e43273ce8bd5901362079726b9843d62d/src-tauri/src/clipboard.rs#L74-L150) はクリップボードの書き込み、キー送信、復元の間隔を設けている。 | 入力先不明時にグローバルな ⌘V を送ると、別アプリへの誤入力や選択範囲の上書きが起こり得る。確認できなければ自動コピーまでに留める。 |
+| 自アプリの練習欄でも OS の応答に依存していた。[HTMLTextAreaElement.setRangeText](https://developer.mozilla.org/en-US/docs/Web/API/HTMLTextAreaElement/setRangeText) は範囲と挿入後の位置を指定できる。 | macOS の練習欄で書き込み前の失敗が確定した場合、同じ録音の結果をその欄に直接反映する。認識中のフォーカス移動、編集、選択、変換中、キャンセル、結果の重複時には挿入しない。練習の成功だけでは他アプリへの挿入を保証できない。 |
+
+#### 実機での切り分け
+
+練習欄、テキストエディット、ブラウザの通常のテキスト欄、Electron のエディタを別々に確認する。各欄で空欄と文中のカーソルを試し、表示された結果と挿入回数を照合する。外部アプリの試験では、貼り付け操作なしで文字が一度だけ現れた場合にだけ成功とする。選択中、別ウィンドウへの移動、保護された欄では意図しない書き込みがないことも確認する。

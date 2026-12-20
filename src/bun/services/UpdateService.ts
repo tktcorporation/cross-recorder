@@ -72,7 +72,7 @@ export function init(send: SendUpdateStatus) {
             console.error("[UpdateService] auto-check failed:", e),
           ),
         ),
-        Effect.catchAll(() => Effect.void),
+        Effect.catch(() => Effect.void),
       ),
     );
   }, 5000);

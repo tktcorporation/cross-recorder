@@ -4,9 +4,9 @@
   "description": "Cross-platform desktop audio recorder built with Electrobun",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.30.3",
+  "packageManager": "pnpm@10.34.10",
   "engines": {
-    "node": "^22.13.0 || >=24.0.0"
+    "node": "^22.13.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
     "sdk:sync": "electrobun sync",
@@ -17,7 +17,7 @@
     "build:native": "bash scripts/build-native.sh",
     "build": "bash scripts/ci-free-disk.sh && pnpm sdk:sync && pnpm build:native && vite build && electrobun build --env=stable",
     "build:vite": "vite build",
-    "typecheck": "bash -c 'tsc --noEmit --skipLibCheck 2>&1 | grep -v node_modules | grep error && exit 1 || exit 0'",
+    "typecheck": "tsc --noEmit --skipLibCheck",
     "lint": "oxlint -c oxlint.config.mjs",
     "test": "bun run --bun vitest run",
     "test:watch": "bun run --bun vitest",
@@ -32,34 +32,34 @@
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
-    "@radix-ui/react-scroll-area": "^1.4.0",
-    "@radix-ui/react-slot": "^1.5.0",
-    "@radix-ui/react-switch": "^1.4.1",
+    "@radix-ui/react-scroll-area": "^1.4.5",
+    "@radix-ui/react-slot": "^1.5.4",
+    "@radix-ui/react-switch": "^1.4.6",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "effect": "^3.22.3",
-    "framer-motion": "^12.43.0",
-    "nanoid": "^5.1.16",
+    "effect": "^4.2.1",
+    "framer-motion": "^15.0.3",
+    "nanoid": "^6.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwind-merge": "^3.7.0",
+    "tailwind-merge": "^3.7.3",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@changesets/changelog-github": "^0.7.0",
-    "@changesets/cli": "^2.31.1",
+    "@changesets/changelog-github": "^2.0.1",
+    "@changesets/cli": "^3.2.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/bun": "latest",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
-    "concurrently": "^10.0.7",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
     "electrobun": "2.0.8",
-    "oxlint": "^1.94.0",
-    "postcss": "^8.5.33",
+    "oxlint": "^1.98.0",
+    "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
-    "typescript": "^6.0.3",
-    "vite": "^8.3.8",
-    "vitest": "^4.1.12"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   }
 }

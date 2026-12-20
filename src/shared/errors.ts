@@ -52,8 +52,7 @@ export class TranscriptionError extends Data.TaggedError("TranscriptionError")<{
   readonly reason: string;
 }> {
   /**
-   * FiberFailure でラップされても reason が表示されるよう、
-   * Error.message を reason で上書きする。
+   * Error.message を表示する呼び出し元にも文字起こしの失敗理由を伝える。
    */
   override get message(): string {
     return this.reason;

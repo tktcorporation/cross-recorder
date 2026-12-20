@@ -177,7 +177,7 @@ function startNativeTracks(params: StartRequest, signal: AbortSignal) {
     catch: (err) => err as Error,
   }).pipe(
     Effect.tapError(() => Effect.promise(() => stopNativeTracks(sessionId)).pipe(
-      Effect.ensuring(FileService.cancelSession(sessionId).pipe(Effect.catchAll(() => Effect.void))),
+      Effect.ensuring(FileService.cancelSession(sessionId).pipe(Effect.catch(() => Effect.void))),
     )),
   );
 }
@@ -199,6 +199,16 @@ function notifyTrackLimit(
     }
   }
   return { success: result.success, chunkSizeBytes: result.chunkSizeBytes };
+}
+
+// Electrobun forwards only Error.message. Effect 4 rejects with the tagged
+// error itself, which can have an empty message and private fields such as paths.
+function runRequest<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<A> {
+  return Effect.runPromise(effect.pipe(
+    Effect.mapError((error) => error instanceof Error && error.message
+      ? error
+      : new Error("An error has occurred", { cause: error })),
+  ));
 }
 
 export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
@@ -320,7 +330,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         const controller = new AbortController();
         opening.set(sessionId, controller);
         incompleteAudio.delete(sessionId);
-        return Effect.runPromise(FileService.startSession(sessionId, config, tracks).pipe(
+        return runRequest(FileService.startSession(sessionId, config, tracks).pipe(
           Effect.tap(() => params.nativeMic || params.nativeSystemAudio
             ? startNativeTracks(params, controller.signal)
             : Effect.void),
@@ -336,7 +346,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         pcmData: string;
       }) => {
         const buffer = Buffer.from(params.pcmData, "base64");
-        const written = await Effect.runPromise(
+        const written = await runRequest(
           FileService.writeChunk(params.sessionId, params.trackKind, buffer),
         );
         return notifyTrackLimit(params.sessionId, params.trackKind, written);
@@ -362,7 +372,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           pending = undefined;
         }
 
-        const finished = await Effect.runPromise(
+        const finished = await runRequest(
           FileService.finalizeRecording(
             params.sessionId,
             params.config,
@@ -376,7 +386,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           metadata.audioStorage = "wav";
           if (pending?.sessionId === metadata.id) metadata.formattedDictationPending = true;
         }
-        await Effect.runPromise(RecordingManager.addRecording(metadata));
+        await runRequest(RecordingManager.addRecording(metadata));
         if (pending && pending.sessionId === metadata.id) pending.saved = true;
         void audioStorage?.schedule();
         return metadata;
@@ -386,26 +396,26 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         opening.get(params.sessionId)?.abort();
         await stopNativeTracks(params.sessionId);
         incompleteAudio.delete(params.sessionId);
-        return Effect.runPromise(FileService.cancelSession(params.sessionId));
+        return runRequest(FileService.cancelSession(params.sessionId));
       },
 
       getRecordings: async () => {
         void audioStorage?.schedule();
-        return Effect.runPromise(RecordingManager.getRecordings());
+        return runRequest(RecordingManager.getRecordings());
       },
 
       deleteRecording: async (params: { recordingId: string }) => {
-        return Effect.runPromise(
+        return runRequest(
           RecordingManager.deleteRecording(params.recordingId),
         );
       },
 
       openFileLocation: async (params: { filePath: string }) => {
-        return Effect.runPromise(FileService.openFileLocation(params.filePath));
+        return runRequest(FileService.openFileLocation(params.filePath));
       },
 
       getPlaybackData: async (params: { filePath: string }) => {
-        return Effect.runPromise(FileService.getPlaybackData(audioStorage ? resolvePlaybackPath(params.filePath) : params.filePath));
+        return runRequest(FileService.getPlaybackData(audioStorage ? resolvePlaybackPath(params.filePath) : params.filePath));
       },
 
       exportRecording: async (params: {
@@ -414,25 +424,25 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         data: string;
       }) => {
         const buffer = Buffer.from(params.data, "base64");
-        return Effect.runPromise(
+        return runRequest(
           FileService.saveExport(params.fileName, params.format, buffer),
         );
       },
 
       checkForUpdate: async () => {
-        return Effect.runPromise(UpdateService.checkForUpdate());
+        return runRequest(UpdateService.checkForUpdate());
       },
 
       downloadUpdate: async () => {
-        return Effect.runPromise(UpdateService.downloadUpdate());
+        return runRequest(UpdateService.downloadUpdate());
       },
 
       applyUpdate: async () => {
-        return Effect.runPromise(UpdateService.applyUpdate());
+        return runRequest(UpdateService.applyUpdate());
       },
 
       getAppVersion: async () => {
-        return Effect.runPromise(UpdateService.getAppVersion());
+        return runRequest(UpdateService.getAppVersion());
       },
 
       transcribeRecording: async (params: {
@@ -453,7 +463,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       getTranscriptionConfig: async () => {
-        const config = await Effect.runPromise(
+        const config = await runRequest(
           TranscriptionService.loadConfig(),
         );
         // macOS であればネイティブ文字起こしオプションを表示する。
@@ -465,7 +475,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       setTranscriptionConfig: async (params: TranscriptionConfig) => {
-        await Effect.runPromise(TranscriptionService.saveConfig(params));
+        await runRequest(TranscriptionService.saveConfig(params));
         return { success: true };
       },
     },

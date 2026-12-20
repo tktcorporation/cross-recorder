@@ -131,7 +131,7 @@ export function startTranscription(
         publish(exit.value);
         return;
       }
-      const failure = Cause.failureOption(exit.cause);
+      const failure = Cause.findErrorOption(exit.cause);
       const error = Option.isSome(failure)
         ? "reason" in failure.value ? failure.value.reason : "Recording not found"
         : Cause.pretty(exit.cause);

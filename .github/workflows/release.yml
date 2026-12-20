@@ -30,14 +30,16 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Create Release Pull Request or Tag
+      - name: Create release PR or detect a version to build
         id: changesets
-        uses: changesets/action@v1
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
         with:
           title: "chore: release"
           commit: "chore: release"
           version: pnpm version-packages
+          # Detect a new version locally; only the final job may publish its tag and Release.
           publish: pnpm changeset tag
+          createGithubReleases: 'false'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -184,7 +186,7 @@ jobs:
   create-release:
     name: Publish verified GitHub Release
     needs: [changesets, build, build-macos]
-    if: needs.changesets.outputs.published == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changesets.outputs.published == 'true'
     concurrency:
       group: release-create
       cancel-in-progress: false

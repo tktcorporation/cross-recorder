@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -34,6 +34,14 @@ async function setup(t) {
     assert.equal(program, "gh");
     if (args[0] === "api" && args.includes("--paginate")) {
       return JSON.stringify([args.at(-1).includes("/assets?") ? state.assets : state.releases]);
+    }
+    if (args[0] === "api" && args.includes("POST")) {
+      assert.equal(state.tagResponse, "");
+      assert.ok(args.includes("repos/example/cross-recorder/git/refs"));
+      assert.ok(args.includes(`ref=${ref}`) && args.includes(`sha=${sha}`));
+      state.tagResponse = `${sha}\t${ref}\n`;
+      state.changes.push("tag");
+      return JSON.stringify({ ref, object: { sha } });
     }
     if (args[0] === "release" && args[1] === "create") {
       assert.ok(args.includes("--draft") && args.includes("--verify-tag"));
@@ -123,4 +131,36 @@ test("refuses to make an older build latest if a newer version appeared while st
   state.afterUpload = () => { state.releases.push({ tag_name: "v0.100.0", draft: false }); };
   await assert.rejects(go(), /latest version changed/);
   assert.deepEqual(state.changes, ["draft", "upload"]);
+});
+
+test("a new version creates its tag only after both platform bundles are present", async (t) => {
+  const { go, root, state } = await setup(t);
+  state.tagResponse = "";
+  const asset = join(root, "cross-recorder-macos", "macos-arm64-CrossRecorder.dmg");
+  await rm(asset);
+  await assert.rejects(go(), /Missing macos asset/);
+  assert.deepEqual(state.changes, []);
+  assert.equal(state.tagResponse, "");
+  await writeFile(asset, "macos-arm64-CrossRecorder.dmg");
+  await go();
+  assert.deepEqual(state.changes, ["tag", "draft", "upload", "publish"]);
+  assert.equal(await go(), "already published");
+  assert.equal(state.changes.filter((change) => change === "tag").length, 1);
+});
+
+test("refuses to overwrite an existing version tag at a different commit", async (t) => {
+  const { go, state } = await setup(t);
+  state.tagResponse = `${"f".repeat(40)}\t${ref}\n`;
+  await assert.rejects(go(), /does not point/);
+  assert.deepEqual(state.changes, []);
+});
+
+test("the main push detects a version without publishing it before both builds", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  const changesets = workflow.split("\n  changesets:\n")[1].split("\n  build:\n")[0];
+  assert.match(changesets, /publish: pnpm changeset tag\s+createGithubReleases: 'false'/);
+  const publisher = workflow.split("\n  create-release:\n")[1];
+  assert.match(publisher, /needs: \[changesets, build, build-macos\]/);
+  assert.match(publisher, /if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
+  assert.match(publisher, /run: node scripts\/publish-release\.mjs artifacts "\$VERSION"/);
 });

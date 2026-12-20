@@ -81,7 +81,8 @@ export async function publishRelease({ repo, sha, version, root, run }) {
   const gh = (...args) => run("gh", args);
   const api = (...args) => JSON.parse(gh("api", "--hostname", "github.com", ...args));
   const list = (path) => api("--paginate", "--slurp", `${path}?per_page=100`).flat();
-  const verifyTag = () => requireCurrentTag(run("git", ["ls-remote", "--exit-code", "origin", ref, `${ref}^{}`]), tag, sha);
+  const readTag = () => run("git", ["ls-remote", "origin", ref, `${ref}^{}`]);
+  const verifyTag = () => requireCurrentTag(readTag(), tag, sha);
   const findRelease = () => {
     const releases = list(endpoint);
     const matches = releases.filter((release) => release.tag_name === tag);
@@ -90,16 +91,21 @@ export async function publishRelease({ repo, sha, version, root, run }) {
     return { release: matches[0], newer };
   };
 
-  verifyTag();
   const assets = await collectAssets(root, version);
   let { release, newer } = findRelease();
   const listAssets = (id) => list(`${endpoint}/${id}/assets`);
+  const remoteTag = readTag();
+  if (release || remoteTag.trim()) requireCurrentTag(remoteTag, tag, sha);
   if (release && !release.draft) {
     checkAssets(listAssets(release.id), assets, true);
     return "already published";
   }
   if (newer) throw new Error(`A newer release already exists: ${newer.tag_name}`);
   if (!release) {
+    if (!remoteTag.trim()) {
+      api("--method", "POST", `repos/${repo}/git/refs`, "-f", `ref=${ref}`, "-f", `sha=${sha}`);
+      verifyTag();
+    }
     gh("release", "create", tag, "--repo", repository, "--draft", "--verify-tag", "--generate-notes",
       "--title", `Cross Recorder ${tag}`);
     ({ release, newer } = findRelease());

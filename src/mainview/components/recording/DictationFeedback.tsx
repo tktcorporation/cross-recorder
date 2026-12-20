@@ -114,6 +114,8 @@ export function DictationFeedback({
       {status === "copy" && (
         <p className={`mt-1 text-xs leading-relaxed ${warn ? "text-amber-300" : "text-muted-foreground"}`}>
           {reasons[reason ?? ""] ?? "Paste the text manually."}
+          {result.copiedToClipboard === true && " Copied to your clipboard."}
+          {result.copiedToClipboard === false && " Automatic copy failed. Use the copy button."}
         </p>
       )}
       {status === "error" && (

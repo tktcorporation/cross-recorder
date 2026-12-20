@@ -67,7 +67,7 @@ case "$(uname -s)" in
       cat "$SWIFT_SRC" "$SCRIPT_DIR/check-dictation-target.swift" | swift -D DICTATION_TARGET_TEST -
     fi
 
-    swiftc -O -o "$OUTPUT" -framework Foundation -framework ApplicationServices \
+    swiftc -O -o "$OUTPUT" -framework Foundation -framework ApplicationServices -framework AppKit \
       -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
       -Xlinker "$PROJECT_ROOT/src/native/macos/dictation-info.plist" \
       "$SWIFT_SRC"

@@ -172,6 +172,7 @@ export class DictationService {
     notify: (update: DictationResult) => void,
     notifyLibrary?: (update: TranscriptionResult) => void,
     preferences?: DictationPreferences,
+    copyToClipboard?: (text: string) => boolean,
   ): boolean {
     const session = this.current;
     if (!session || session.token !== token || session.phase !== "recording") return false;
@@ -180,7 +181,13 @@ export class DictationService {
     const complete = (result: Omit<DictationResult, "token" | "recordingId">) => {
       if (this.current !== session) return;
       this.dispose();
-      const delivery = Effect.runSyncExit(Effect.sync(() => notify({ token, recordingId, ...result })));
+      // Only a completed result from this session is eligible; an insertion,
+      // cancellation or failed transcription must not replace the clipboard.
+      const copied = result.status === "copy" && result.text.trim().length > 0 && copyToClipboard
+        ? Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text))) : null;
+      const feedback: DictationResult = { token, recordingId, ...result };
+      if (copied) feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
+      const delivery = Effect.runSyncExit(Effect.sync(() => notify(feedback)));
       if (delivery._tag === "Failure") console.error("[Dictation] Result delivery failed", delivery.cause);
     };
     // Expiring the target never cancels the user's saved transcription.

@@ -5,6 +5,8 @@ import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 const mocks = vi.hoisted(() => ({
   send: {
     toggleRecording: vi.fn(),
+    dictationResult: vi.fn(),
+    transcriptionStatus: vi.fn(),
     recordingTrackLimitReached: vi.fn(),
     nativeMicLevel: vi.fn(),
     nativeMicError: vi.fn(),
@@ -57,7 +59,7 @@ vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn
 vi.mock("./services/UpdateService.js", () => ({}));
 
 import { rpc, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
-import { dictation } from "./services/DictationService.js";
+import { dictation, DictationService } from "./services/DictationService.js";
 import { startTranscription } from "./services/TranscriptionService.js";
 import { withPlatform } from "./services/testHelpers/platformMock.js";
 
@@ -223,6 +225,42 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.send.nativeSystemAudioLevel).toHaveBeenCalledExactlyOnceWith({ sessionId: "background", level: 0.1 });
     expect(mocks.stopCapture).toHaveBeenCalledExactlyOnceWith("background");
     expect(mocks.stopCapture.mock.contexts[0]).toBe(mocks.startCapture.mock.contexts[0]);
+  });
+
+  it("copies a finished shortcut dictation when macOS does not expose an active text field", async ({ onTestFinished }) => {
+    const snapshot = desktopControls.getState();
+    const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
+    const target = { ready: Promise.resolve("unsupported-focus"), insert: vi.fn(), cancel: vi.fn() };
+    const text = "明日の予定";
+    const isolated = new DictationService(() => target, (_id, _kind, notify) => {
+      notify({ status: "done", text, trackKind: "mic" });
+      return { status: "transcribing" };
+    });
+    const begin = vi.spyOn(dictation, "begin").mockImplementation(() => isolated.begin());
+    const finish = vi.spyOn(dictation, "finish").mockImplementation((...args) => isolated.finish(...args));
+    onTestFinished(() => {
+      state.mockRestore();
+      begin.mockRestore();
+      finish.mockRestore();
+      isolated.dispose();
+      disposeDictation();
+    });
+    mocks.clipboardReadText.mockReturnValueOnce(text);
+    onRecordingShortcut();
+    const { token } = await requests.beginDictation({});
+    const config = { ...mixed.config, systemAudioEnabled: false };
+    await requests.startRecordingSession({
+      ...mixed, config, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+    });
+    mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: mixed.sessionId }));
+    await requests.finalizeRecording({ sessionId: mixed.sessionId, config, totalChunks: { mic: 0, system: 0 } });
+    expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    expect(await requests.finishDictation({ token, recordingId: mixed.sessionId })).toEqual({ success: true });
+    expect(target.insert).not.toHaveBeenCalled();
+    expect(mocks.clipboardWriteText).toHaveBeenCalledExactlyOnceWith(text);
+    expect(mocks.send.dictationResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      token, recordingId: mixed.sessionId, status: "copy", reason: "unsupported-focus", copiedToClipboard: true,
+    }));
   });
 
   it("stores first native microphone PCM while the original target is still binding", async ({ onTestFinished }) => {

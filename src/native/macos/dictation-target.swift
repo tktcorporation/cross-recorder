@@ -632,12 +632,11 @@ struct TemporaryPaste {
     let owns: () -> Bool
     let finish: (Bool) -> Void
 
-    static func prepare(_ text: String) -> TemporaryPaste? {
-        prepare(text, on: .general, wait: { RunLoop.current.run(until: Date(timeIntervalSinceNow: $0)) })
-    }
-
-    static func prepare(_ text: String, on board: NSPasteboard,
-                        wait: @escaping (TimeInterval) -> Void) -> TemporaryPaste? {
+    static func prepare(_ text: String, on board: NSPasteboard = .general,
+                        validate: () throws -> Void,
+                        wait: @escaping (TimeInterval) -> Void = {
+                            RunLoop.current.run(until: Date(timeIntervalSinceNow: $0))
+                        }) rethrows -> TemporaryPaste? {
         let original = board.changeCount
         guard let items = board.pasteboardItems, items.count <= 256 else { return nil }
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
@@ -664,6 +663,16 @@ struct TemporaryPaste {
         guard temporary.setDataProvider(provider, forTypes: [.string]),
               temporary.setData(token, forType: transient),
               board.changeCount == original else { return nil }
+        // AX calls can stall until the host kills the helper. Keep the original
+        // clipboard intact throughout those calls, even after snapshotting.
+        do {
+            try validate()
+        } catch {
+            // A newer copy also vetoes the host's automatic copy fallback.
+            guard board.changeCount == original else { return nil }
+            throw error
+        }
+        guard board.changeCount == original else { return nil }
         let cleared = board.clearContents()
         func restore(_ generation: Int) {
             guard board.changeCount == generation else { return }
@@ -745,12 +754,21 @@ func currentPasteKey() -> CGKeyCode? {
 // The helper handles one request. Keep signal handling free of AppKit calls.
 private var pasteCancelled: sig_atomic_t = 0
 
+enum PasteRejection: String, Error {
+    case focus = "focus-changed"
+    case permission
+    case layout = "unsupported-write"
+    case cancelled = "pasteboard-changed"
+}
+
 // Build the entire chord before touching the clipboard. Once dispatch starts
 // always release both keys on the same PID. Posting offers no receipt.
 func shortcutPaste(_ text: String, in app: ForegroundApplication,
                    validate: () -> Bool, foreground: () -> ForegroundApplication? = foregroundApplication,
                    authorized: () -> Bool = canPostPaste,
-                   prepare: (String) -> TemporaryPaste? = { TemporaryPaste.prepare($0) },
+                   prepare: (String, () throws -> Void) throws -> TemporaryPaste? = {
+                       try TemporaryPaste.prepare($0, validate: $1)
+                   },
                    resolveKey: () -> CGKeyCode? = currentPasteKey,
                    post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) -> String {
     guard app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app", foreground() == app else {
@@ -772,17 +790,25 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
     pasteCancelled = 0
     let previous = signal(SIGTERM) { _ in pasteCancelled = 1 }
     defer { signal(SIGTERM, previous) }
-    guard let paste = prepare(text) else { return "pasteboard-unavailable" }
+    let paste: TemporaryPaste
+    do {
+        guard let prepared = try prepare(text, {
+            guard validate(), foreground() == app else { throw PasteRejection.focus }
+            guard authorized() else { throw PasteRejection.permission }
+            guard resolveKey() == key else { throw PasteRejection.layout }
+            guard pasteCancelled == 0 else { throw PasteRejection.cancelled }
+        }) else { return "pasteboard-unavailable" }
+        paste = prepared
+    } catch let rejection as PasteRejection {
+        return rejection.rawValue
+    } catch {
+        return "pasteboard-unavailable"
+    }
     var sent = false
     defer { paste.finish(sent) }
-    func cancelled(_ reason: String) -> String {
-        pasteCancelled == 0 && paste.owns() ? reason : "pasteboard-changed"
-    }
-    guard validate() else { return cancelled("focus-changed") }
-    guard authorized() else { return cancelled("permission") }
-    guard resolveKey() == key else { return cancelled("unsupported-write") }
+    let stillFront = foreground() == app
     guard paste.owns() else { return "pasteboard-changed" }
-    guard foreground() == app else { return cancelled("focus-changed") }
+    guard stillFront else { return "focus-changed" }
     // Once committed, finish the chord and cleanup even if the host cancels.
     signal(SIGTERM, SIG_IGN)
     guard pasteCancelled == 0 else { return "pasteboard-changed" }

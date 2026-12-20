@@ -615,15 +615,19 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
     var prepares = 0
     var events: [CGEvent] = []
     var finishes: [Bool] = []
+    var activated = false
     let result = shortcutPaste("a🌊", in: app, validate: {
+            expect(!activated, "Never query AX while holding the clipboard")
             if cancel && prepares > 0 { raise(SIGTERM) }
             return !loseFocus || prepares == 0
         },
-        foreground: { current }, authorized: { allowed }, prepare: { text in
+        foreground: { current }, authorized: { allowed }, prepare: { text, validate in
             expect(text == "a🌊", "Keep clipboard text unchanged")
             prepares += 1
-            if switchApp { current = other }
             guard clipboard else { return nil }
+            try validate()
+            activated = true
+            if switchApp { current = other }
             return TemporaryPaste(owns: { !changeOwner }, finish: { sent in
                 expect(events.count == (sent ? 4 : 0), "Release both keys before restoring the clipboard")
                 finishes.append(sent)
@@ -645,7 +649,7 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
                "Hold Command for V down and up, then release")
     } else {
         expect(events.isEmpty, "Never send a partial shortcut")
-        expect(finishes == (prepares == 1 && clipboard ? [false] : []), "Clean up every prepared paste")
+        expect(finishes == (activated ? [false] : []), "Clean up every prepared paste")
     }
 }
 expect(pasteKey { _ in 0x76 } == 9, "Prefer the standard V key when it translates to v")
@@ -664,7 +668,7 @@ checkShortcut(clipboard: false, expected: "pasteboard-unavailable")
 checkShortcut(changeOwner: true, expected: "pasteboard-changed")
 checkShortcut(switchApp: true, expected: "focus-changed")
 checkShortcut(loseFocus: true, expected: "focus-changed")
-checkShortcut(changeOwner: true, loseFocus: true, expected: "pasteboard-changed")
+checkShortcut(changeOwner: true, switchApp: true, expected: "pasteboard-changed")
 expect(writeMethod(in: front, status: .success, writable: false, explicitlyEnabled: true,
                    sameProcess: true, electron: false, editable: true) == .shortcut,
        "Allow a non-settable control that explicitly supports editing")
@@ -704,7 +708,7 @@ func checkTemporaryPaste() {
     defer { board.releaseGlobally() }
     board.clearContents()
     let text = "a🌊"
-    let empty = TemporaryPaste.prepare(text, on: board, wait: { _ in })
+    let empty = TemporaryPaste.prepare(text, on: board, validate: {}, wait: { _ in })
     expect(empty?.owns() == true, "Prepare on an empty pasteboard")
     empty?.finish(false)
     expect(board.pasteboardItems?.isEmpty == true, "Restore an empty pasteboard")
@@ -715,9 +719,19 @@ func checkTemporaryPaste() {
     let url = "file:///tmp/example"
     expect(rich.setString("original", forType: .string) && rich.setData(rtf, forType: .rtf) &&
            file.setString(url, forType: .fileURL) && board.writeObjects([rich, file]), "Seed multiple items")
+    let original = board.changeCount
+    do {
+        _ = try TemporaryPaste.prepare(text, on: board, validate: {
+            expect(board.changeCount == original, "Validate while the original clipboard is still live")
+            throw PasteRejection.focus
+        })
+        fatalError("Propagate a failed focus check")
+    } catch PasteRejection.focus {
+        expect(board.changeCount == original, "Rejected focus must not replace the original clipboard")
+    } catch { fatalError("Unexpected paste rejection") }
     var elapsed: TimeInterval = 0
     var read: String?
-    let paste = TemporaryPaste.prepare(text, on: board) { delay in
+    let paste = TemporaryPaste.prepare(text, on: board, validate: {}) { delay in
         elapsed += delay
         if elapsed >= 0.7 && read == nil { read = board.string(forType: .string) }
     }
@@ -730,7 +744,7 @@ func checkTemporaryPaste() {
            "Restore all representations in item order after a delayed read")
 
     elapsed = 0
-    let slow = TemporaryPaste.prepare(text, on: board) { elapsed += $0 }
+    let slow = TemporaryPaste.prepare(text, on: board, validate: {}) { elapsed += $0 }
     slow?.finish(true)
     expect(abs(elapsed - 1.5) < 0.001 && board.string(forType: .string) == text,
            "Leave the transcript available if no reader arrives before timeout")
@@ -738,7 +752,7 @@ func checkTemporaryPaste() {
     expect(board.setString("prior", forType: .string), "Seed text before a competing copy")
     for replacement in ["new copy", text] {
         var generation = -1
-        let interrupted = TemporaryPaste.prepare(text, on: board) { _ in
+        let interrupted = TemporaryPaste.prepare(text, on: board, validate: {}) { _ in
             board.clearContents()
             expect(board.setString(replacement, forType: .string), "Simulate user copy")
             generation = board.changeCount
@@ -748,11 +762,19 @@ func checkTemporaryPaste() {
                interrupted?.owns() == false, "Preserve a new copy even when its text matches")
     }
 
+    do {
+        let raced = try TemporaryPaste.prepare(text, on: board, validate: {
+            board.clearContents()
+            expect(board.setString("new", forType: .string), "Copy while validating focus")
+            throw PasteRejection.focus
+        })
+        expect(raced == nil && board.string(forType: .string) == "new", "Preserve copies made during validation")
+    } catch { fatalError("A newer copy must veto the host's automatic copy fallback") }
     board.clearContents()
     let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     expect(board.setData(Data(), forType: concealed), "Seed concealed content")
     let generation = board.changeCount
-    expect(TemporaryPaste.prepare(text, on: board, wait: { _ in }) == nil && board.changeCount == generation,
+    expect(TemporaryPaste.prepare(text, on: board, validate: {}, wait: { _ in }) == nil && board.changeCount == generation,
            "Leave concealed content untouched")
 }
 checkTemporaryPaste()

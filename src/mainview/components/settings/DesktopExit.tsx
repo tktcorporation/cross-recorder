@@ -32,15 +32,13 @@ export function DesktopExit({ saving }: { saving: boolean }) {
   }
 
   return (
-    <section className="mt-4 flex flex-wrap items-center gap-4 border-t border-border py-5">
+    <section className="flex flex-wrap items-center gap-3 border-t border-border py-4">
       <div className="min-w-0 flex-[1_1_16rem]">
-        <h3 className="text-sm font-medium">Background activity</h3>
         <p
           id="quit-help"
-          className="mt-1 text-[13px] leading-5 text-muted-foreground"
+          className="text-[13px] leading-5 text-muted-foreground"
         >
-          Closing the window keeps Cross Recorder running. Enabled shortcuts
-          still work.
+          The app and enabled shortcuts stay active when you close the window.
           {busy && " Finish recording, saving or transcribing before quitting."}
         </p>
         {state === "failed" && (

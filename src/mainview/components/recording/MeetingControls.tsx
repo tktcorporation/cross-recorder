@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { useMeetingStore } from "../../stores/meetingStore.js";
 import { CopyText } from "../library/CopyText.js";
 import { Button } from "../ui/button.js";
+import { ArrowRightIcon } from "../ui/icons.js";
 import { formatClock } from "@/lib/format.js";
 
 function ModeIcon({ meeting }: { meeting: boolean }) {
@@ -59,10 +60,11 @@ export function MeetingMode({
           className="text-center text-xs text-muted-foreground"
         >
           {!tracks.includes("system")
-            ? "Mic only · System audio stays off"
+            ? "Keeps mic only"
             : !tracks.includes("mic")
-            ? "System audio only · Mic stays off"
-            : "Mic and system audio stay on"}
+            ? "Keeps system audio only"
+            : "Keeps mic and system audio"}
+          <span className="sr-only">. No text will be inserted.</span>
         </p>
       </div>
     );
@@ -125,7 +127,7 @@ export function MeetingNotesEditor() {
     <section aria-label="Meeting notes" className="w-full max-w-lg">
       <div className="mb-2 flex items-center gap-2">
         <label htmlFor="meeting-note" className="text-sm font-medium">
-          Meeting notes
+          Notes
         </label>
         {draftAtMs !== null && (
           <span id="meeting-note-time" className="text-xs tabular-nums text-muted-foreground">
@@ -190,7 +192,7 @@ export function MeetingNotesEditor() {
           aria-label="Meeting note"
           aria-describedby={draftAtMs === null ? undefined : "meeting-note-time"}
           className="h-9 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-sm placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          placeholder="Add a timestamped note…"
+          placeholder="Press Enter to save"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -205,12 +207,14 @@ export function MeetingNotesEditor() {
           }}
         />
         <Button
-          size="sm"
+          size="icon"
           variant="secondary"
+          aria-label="Add note"
+          title="Add note (Enter)"
           disabled={!draft.trim()}
           onClick={submit}
         >
-          Add note
+          <ArrowRightIcon className="size-4" />
         </Button>
       </div>
     </section>

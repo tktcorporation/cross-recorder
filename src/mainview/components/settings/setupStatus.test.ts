@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   defaults,
+  serviceHost,
   setupStatus,
   speechAction,
   speechConfig,
@@ -52,6 +53,20 @@ describe("dictation setup", () => {
     expect(
       setupStatus(null, { ...desktop, accelerator: "" }, true, null).step,
     ).toBe(1);
+  });
+
+  it("keeps the shortcut blocker visible when the microphone also needs access", () => {
+    const conflicting = { ...desktop, shortcutAvailable: false };
+    expect(setupStatus(null, conflicting, false, "denied")).toMatchObject({
+      action: "Allow microphone access",
+      shortcut: "Resolve shortcut conflict",
+    });
+  });
+
+  it("shows only the destination host and port for a custom speech API", () => {
+    expect(serviceHost("https://user:pass@voice.example:8443/v1?token=test")).toBe(
+      "voice.example:8443",
+    );
   });
 
   it("uses the first missing step and checks permission independently", () => {

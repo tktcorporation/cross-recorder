@@ -65,6 +65,7 @@ export function setupStatus(
   return {
     step,
     action,
+    shortcut,
     blocked,
     completed: [!speech, !shortcut, step === 3 && !blocked],
   };

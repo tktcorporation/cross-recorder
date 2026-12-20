@@ -44,7 +44,7 @@ export function DictionaryEditor() {
 
   return (
     <details className="group border-t border-border">
-      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         Personal dictionary
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" />
       </summary>

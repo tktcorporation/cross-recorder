@@ -62,14 +62,16 @@ function SkipButton({ forward = false, disabled, skip }: {
 }
 
 type Props = {
-  dictation: boolean;
+  formatted: string | undefined;
+  retry: string | undefined;
   recording: LibraryRecording;
   search: SearchDetails;
   initialJump: boolean;
   onJumpHandled: () => void;
 };
 
-export function ExpandedPlayer({ recording, dictation, search, initialJump, onJumpHandled }: Props) {
+export function ExpandedPlayer({ recording, formatted, retry, search, initialJump, onJumpHandled }: Props) {
+  const dictation = Boolean(formatted);
   const { request } = useRpc();
   const preview = useRecordingStore((s) => s.platform === "browser-preview");
   const removeRecording = useRecordingStore((s) => s.removeRecording);
@@ -215,6 +217,16 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
 
   return (
     <div ref={containerRef} className="flex flex-col gap-3">
+      {formatted && !retry && formatted !== text && (
+        <div>
+          <p className="mb-1 text-xs font-medium text-muted-foreground">
+            Formatted text{recording.formattedDictation ? "" : " · This session only"}
+          </p>
+          <p tabIndex={0} className="max-h-40 select-text overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
+            {formatted}
+          </p>
+        </div>
+      )}
       {/* 波形表示 */}
       {audioExpired ? (
         <p className="text-xs text-muted-foreground" role="status">
@@ -458,7 +470,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
         return (
           <div key={trackKind} className="space-y-2">
             {transcript !== undefined && (
-              <Transcript source={trackKind} text={transcript} dictation={dictation} />
+              <Transcript source={trackKind} text={transcript} dictationText={retry ?? formatted} />
             )}
             {error && (
               <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
@@ -474,14 +486,19 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
   );
 }
 
-function Transcript({ source, text, dictation }: { source: TrackKind; text: string; dictation: boolean }) {
+function Transcript({ source, text, dictationText }: {
+  source: TrackKind;
+  text: string;
+  dictationText: string | undefined;
+}) {
+  const dictation = Boolean(dictationText);
   return (
     <div className="rounded-lg border border-border bg-card/50 p-3">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
         <h4 role="status" className="text-xs font-semibold text-muted-foreground">
           {dictation ? "Latest transcript" : <>Transcript · {trackKindLabel(source)}</>}
         </h4>
-        {text && <CopyText label={dictation ? "Copy latest transcript" : "Copy"} dictation={dictation} text={text} />}
+        {text && text !== dictationText && <CopyText label={dictation ? "Copy latest transcript" : "Copy"} dictation={dictation} text={text} />}
       </div>
       {source === "mic" && text ? (
         <SelectableText key={text} text={text} label={dictation ? "Latest transcript" : "Microphone transcript"} library />

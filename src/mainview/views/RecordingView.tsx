@@ -395,9 +395,9 @@ export function RecordingView({
                     ? (dictating && !micInterrupted ? "Stop & transcribe" : "Stop")
                     : meetingReady
                     ? "Start meeting"
-                    : preview
-                    ? "Record"
-                    : "Record locally"}
+                    : dictationEnabled && !preview
+                    ? "Record locally"
+                    : "Record"}
                   <Keycaps shortcut={shortcut} />
                 </p>
               )}
@@ -429,7 +429,7 @@ export function RecordingView({
                 (!setup.action ? (
                   <p className="capture-shortcut">
                     <span title={dictationHint}>
-                      {micEnabled ? "Dictate" : "Enable mic to dictate"}
+                      {micEnabled ? "Dictate in other apps" : "Enable mic to dictate"}
                       <span className="sr-only">
                         {mac ? `. ${dictationHint}` : " in a focused text field"}
                       </span>

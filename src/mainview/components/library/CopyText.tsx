@@ -10,6 +10,7 @@ export function CopyText({ label, text, compact, dictation }: Props) {
     status: "copied" | "failed";
   } | null>(null);
   const copyStatus = feedback?.source === text ? feedback.status : "idle";
+  const action = compact && copyStatus === "failed" ? `Retry · ${label}` : label;
   const read = () => (typeof text === "string" ? text : text());
 
   useEffect(() => {
@@ -40,10 +41,9 @@ export function CopyText({ label, text, compact, dictation }: Props) {
       <Button
         variant="ghost"
         size={compact ? "icon" : "sm"}
-        title={label}
-        className={compact
-          ? "ml-2 hover:text-foreground sm:w-[8.5rem] sm:justify-start sm:px-2 sm:text-xs"
-          : "h-7 px-2 text-playback"}
+        title={action}
+        aria-label={compact ? action : undefined}
+        className={compact ? "justify-self-end" : "h-7 px-2 text-playback"}
         onClick={copy}
       >
         {compact && (
@@ -66,13 +66,12 @@ export function CopyText({ label, text, compact, dictation }: Props) {
             )}
           </svg>
         )}
-        <span className={compact ? "sr-only sm:not-sr-only" : undefined} aria-live="polite">
-          {copyStatus === "copied" ? "Copied" : label}
-        </span>
+        {!compact && <span aria-live="polite">{copyStatus === "copied" ? "Copied" : label}</span>}
       </Button>
+      {compact && <span className="sr-only" role="status">{copyStatus === "copied" ? "Copied" : ""}</span>}
       {copyStatus === "failed" && (
         <label className="col-span-2 w-full pb-3 text-xs text-muted-foreground">
-          <span role="alert">Clipboard unavailable. Select and copy the text below.</span>
+          <span role="alert">Clipboard unavailable. {compact ? "Try again or select" : "Select"} and copy the text below.</span>
           <textarea
             readOnly
             value={read()}

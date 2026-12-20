@@ -33,6 +33,27 @@ const meeting = {
   ],
 };
 
+it.each([
+  ["Meeting", "Copy minutes", libraryEntry({ ...recording, meeting })],
+  ["Dictation", "Copy formatted", libraryEntry(recording, "Delivered")],
+  ["Recording", "Copy transcript", libraryEntry({ ...recording, transcripts: { mic: "Speech" } })],
+  [
+    "Dictation", "Copy latest transcript",
+    libraryEntry({ ...recording, micRetranscribed: true, transcripts: { mic: "Retry" } }, "Delivered"),
+  ],
+] as const)("labels the collapsed %s row and its single %s icon", (kind, label, entry) => {
+  const html = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: false, onToggleExpand: vi.fn(),
+  }));
+  expect(html).toContain(`title="${kind}"`);
+  expect(html).toContain(`class="sr-only">${kind}</span>`);
+  expect(html).toContain(`aria-label="${label}"`);
+  expect(html).toContain(`title="${label}"`);
+  expect(html).not.toContain(`>${label}<`);
+  expect(html).toContain('role="status"');
+  expect(html.match(/<button /g)).toHaveLength(2);
+});
+
 it("uses typed notes before transcripts and keeps bookmarks in minutes", () => {
   const row = libraryEntry({ ...recording, meeting, transcripts: { mic: "Hello" } });
   expect(row.title).toBe("Launch schedule");
@@ -126,6 +147,44 @@ it.each(["Updated speech", ""])("separates delivered text from a new transcript 
   expect(card.includes("Copy latest transcript")).toBe(Boolean(text));
 });
 
+it.each([
+  { transcripts: { mic: "Delivered" } },
+  { transcription: { status: "done" as const, text: "Delivered" } },
+])("offers one copy action when the displayed transcript matches the dictation", (source) => {
+  const entry = libraryEntry({ ...recording, ...source }, "Delivered");
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(card).toContain('title="Copy formatted"');
+  expect(card).toContain("Latest transcript");
+  expect(card).not.toContain("Copy latest transcript");
+  expect(card).not.toContain("Formatted text");
+});
+
+it.each([true, false])("labels distinct formatted text according to persistence (%s)", (saved) => {
+  const entry = libraryEntry({
+    ...recording, transcripts: { mic: "Delivered " },
+    formattedDictation: saved ? "Delivered" : undefined,
+  }, saved ? undefined : "Delivered");
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(card).toContain("Formatted text");
+  expect(card.includes("This session only")).toBe(!saved);
+  expect(card).toContain('title="Copy formatted"');
+  expect(card).toContain('title="Copy latest transcript"');
+});
+
+it("keeps the formatted text and copy action without a playable transcript", () => {
+  const entry = libraryEntry({ ...recording, audioStorage: "expired" }, "Delivered");
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(card).toContain("Formatted text · This session only");
+  expect(card).toContain('title="Copy formatted"');
+  expect(card).not.toContain("Copy latest transcript");
+});
+
 it("puts the latest microphone retry first and retains the original formatted result", () => {
   const mic = "東京駅から図書館へ。最後は青い空です。";
   const formatted = "最後は青い空でした。";
@@ -144,6 +203,7 @@ it("puts the latest microphone retry first and retains the original formatted re
   expect(card.indexOf("Latest transcript")).toBeLessThan(card.indexOf(formatted));
   expect(card).toContain("Copy formatted");
   expect(card).toContain("<details");
+  expect(card.match(/title="Copy latest transcript"/g)).toHaveLength(1);
 });
 
 it("combines local calendar dates and relative days with words across midnight", () => {

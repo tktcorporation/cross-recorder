@@ -180,51 +180,55 @@ export function LibrarySidebar({
   const empty = recordings.length === 0 && loadState === "ready";
   const attention = micWarning ?? (recovery ? "Recover unsaved notes" : error ? "Check recording" : null);
   const setupAction = !armed && !activity && !attention ? setup : null;
-  const showEmpty = empty && page === "library";
+  if (empty && page === "record" && !preview) return null;
+  const libraryAction = page === "library" && !empty && (
+    <div className="self-center">
+      {activity || attention || armed ? (
+        <Button size="sm" variant="ghost" onClick={onRecorder}
+          className={attention ? "text-amber-300" : "text-foreground"}>
+          {attention ?? (activity ? "Show controls" : "Meeting ready")}
+          <ArrowRightIcon className="size-4" />
+        </Button>
+      ) : setupAction && (setupAction.action ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="max-sm:px-2"
+          title={setupAction.action}
+          aria-label={setupAction.blocked ? setupAction.action : `Set up dictation — ${setupAction.action}`}
+          onClick={onSetup}
+        >
+          {setupAction.blocked ? setupAction.action : "Set up dictation"}
+          <ArrowRightIcon className="hidden size-4 sm:block" />
+        </Button>
+      ) : mic ? (
+        <span className="text-xs text-muted-foreground">
+          Dictate <kbd className="ml-1 rounded border border-border px-1.5 py-1 font-sans">{formatShortcut(desktop.accelerator, platform === "darwin")}</kbd>
+        </span>
+      ) : (
+        <Button size="sm" variant="ghost" onClick={onRecorder}>
+          Enable mic to dictate<ArrowRightIcon className="size-4" />
+        </Button>
+      ))}
+    </div>
+  );
   const firstId = groups.values().next().value?.[0]?.recording.id;
   return (
     <section
       className="mx-auto flex w-full max-w-3xl flex-col px-5 py-6 sm:px-8 sm:py-8"
       aria-labelledby="library-title"
     >
-      <header className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 id="library-title" className="text-2xl font-semibold tracking-tight">
-          Library
-        </h2>
-        {recordings.length > 0 && (
-          <span role="status" className="text-sm tabular-nums text-muted-foreground">
-            {filtered && `${matches} of `}{recordings.length} {recordings.length === 1 ? "item" : "items"}
-          </span>
-        )}
-        {page === "library" && !showEmpty && (
-          <div className="ml-auto">
-            {activity || attention || armed ? (
-              <Button size="sm" variant="ghost" onClick={onRecorder}
-                className={attention ? "text-amber-300" : "text-foreground"}>
-                {attention ?? (activity ? "Show controls" : "Meeting ready")}
-                <ArrowRightIcon className="size-4" />
-              </Button>
-            ) : setupAction && (setupAction.action ? (
-              <Button size="sm" variant="ghost" onClick={onSetup}>
-                {setupAction.action}<ArrowRightIcon className="size-4" />
-              </Button>
-            ) : mic ? (
-              <span className="text-xs text-muted-foreground">
-                Dictate <kbd className="ml-1 rounded border border-border px-1.5 py-1 font-sans">{formatShortcut(desktop.accelerator, platform === "darwin")}</kbd>
-              </span>
-            ) : (
-              <Button size="sm" variant="ghost" onClick={onRecorder}>
-                Enable mic to dictate<ArrowRightIcon className="size-4" />
-              </Button>
-            ))}
-          </div>
-        )}
-        {preview && (
-          <p className="w-full text-xs text-muted-foreground">
-            Browser recordings disappear on reload.
-          </p>
-        )}
-      </header>
+      <h2
+        id="library-title"
+        className={page === "record" && recordings.length > 0 ? "mb-3 text-base font-semibold" : "sr-only"}
+      >
+        Library
+      </h2>
+      {preview && (
+        <p className="mb-3 text-xs text-muted-foreground">
+          Browser recordings disappear on reload.
+        </p>
+      )}
       {loadState === "failed" && (
         <div
           role="alert"
@@ -241,13 +245,9 @@ export function LibrarySidebar({
           Loading recordings…
         </p>
       )}
-      {empty && !showEmpty && (
-        <p className="text-sm text-muted-foreground">
-          {activity ? "Your recording will appear here when saved." : "No recordings yet"}
-        </p>
-      )}
-      {showEmpty && (
-        <div className="flex min-h-[52vh] flex-col items-center justify-center text-center">
+      {recordings.length === 0 && libraryAction}
+      {empty && page === "library" && (
+        <div className="flex min-h-[68vh] flex-col items-center justify-center text-center">
           <svg aria-hidden viewBox="0 0 192 56" className="mb-5 w-48" strokeWidth="3" strokeLinecap="round">
             {[1, 2, 1, 3, 5, 2, 4, 8, 12, 6, 4, 9, 15, 24, 10, 16, 6, 12, 19, 9, 5, 7, 12, 4, 6, 3, 1, 4, 2, 1, 2, 1].map((h, i) => (
               <line key={i} x1={3 + i * 6} x2={3 + i * 6} y1={28 - h} y2={28 + h}
@@ -257,11 +257,9 @@ export function LibrarySidebar({
           <p className="text-lg font-medium tracking-tight">
             {attention ?? activity ?? "No recordings yet"}
           </p>
-          {!activity && !attention && (
+          {setupAction && !setupAction.action && mic && (
             <p className="mt-1 text-sm text-muted-foreground">
-              {setupAction && !setupAction.action && mic
-                ? <>Dictate in another app with <kbd className="font-sans text-foreground">{formatShortcut(desktop.accelerator, platform === "darwin")}</kbd>.</>
-                : "Record voice notes or capture a meeting."}
+              Dictate in another app with <kbd className="font-sans text-foreground">{formatShortcut(desktop.accelerator, platform === "darwin")}</kbd>.
             </p>
           )}
           <Button className="mt-5 rounded-full px-5" onClick={onRecorder}>
@@ -277,7 +275,7 @@ export function LibrarySidebar({
       )}
       {recordings.length > 0 && (
         <>
-          <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2">
             <label className="flex min-w-0 flex-[1_1_14rem] items-center gap-2 rounded-lg border border-border bg-surface px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
               <svg
                 aria-hidden
@@ -331,7 +329,11 @@ export function LibrarySidebar({
                 ))}
               </div>
             )}
+            {libraryAction}
           </div>
+          <span role="status" className="sr-only">
+            {filtered && `${matches} of `}{recordings.length} {recordings.length === 1 ? "item" : "items"}
+          </span>
           {/* The last result may be outside the user's current search. */}
           {page === "library" && !activity && !superseded && (
             <DictationFeedback library onSettings={onSettings} onOpenRecording={onOpenRecording} />
@@ -340,10 +342,6 @@ export function LibrarySidebar({
             <div className="flex flex-1 flex-col items-center justify-center gap-2 pb-16 text-center">
               <p role="status" className="text-sm">
                 No matching recordings
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {activeFilter === "Dictations" ? "Formatted dictations are available for this session only." :
-                  activeFilter === "All" ? "Try a shorter phrase or a different date." : "Try another phrase or search all recordings."}
               </p>
               <Button variant="link" onClick={() => { clearFilters(); search.current?.focus(); }}>
                 Clear filters

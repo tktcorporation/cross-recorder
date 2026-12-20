@@ -57,26 +57,24 @@ function SettingRow({
   children?: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2 py-4 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-      <div>
-        <label htmlFor={id} className="block text-sm font-medium">
-          {label}
-        </label>
-        <p
-          id={id + "-help"}
-          className="mt-1 wrap-anywhere text-[13px] leading-5 text-muted-foreground"
-        >
-          {hint}
-        </p>
-      </div>
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-y-1 py-3 @lg:py-4">
+      <label htmlFor={id} className="wrap-anywhere text-sm font-medium">
+        {label}
+      </label>
+      <p
+        id={id + "-help"}
+        className="col-span-3 row-start-2 wrap-anywhere text-[13px] leading-5 text-muted-foreground @lg:col-span-1"
+      >
+        {hint}
+      </p>
       {children && (
-        <div className="col-span-2 row-start-2 sm:col-span-1 sm:col-start-2 sm:row-start-1">
+        <div className="col-span-3 row-start-3 @2xs:col-span-1 @2xs:col-start-2 @2xs:row-start-1 @2xs:ml-2 @lg:row-span-2 @lg:ml-5">
           {children}
         </div>
       )}
       <Switch
         id={id}
-        className="col-start-2 row-start-1 sm:col-start-3"
+        className="col-start-3 row-start-1 ml-3 @lg:row-span-2 @lg:ml-5"
         checked={checked}
         disabled={disabled}
         onCheckedChange={onChange}
@@ -89,7 +87,7 @@ function SettingRow({
 const steps = ["Speech", "Shortcut", "Dictation", "Test"];
 const titles = [
   "Choose speech recognition",
-  "Choose a global shortcut",
+  "Turn on the global shortcut",
   "Turn on dictation",
   "Try your first dictation",
 ];
@@ -188,8 +186,8 @@ export function SettingsPanel({
       ? "Check speech settings below."
       : speech
       ? speech + " in Speech recognition."
-      : !status.completed[1]
-      ? "Enable an available global shortcut first."
+      : status.shortcut
+      ? status.shortcut + "."
       : null;
   const loading = !platform || (!preview && !saved && !error);
   const firstStep = preview || (saved && dirty) ? 0 : status.step;
@@ -262,9 +260,9 @@ export function SettingsPanel({
       hint={
         enabled && !preview
           ? mac
-            ? "Press once to dictate, again to stop."
-            : "Press once to dictate, again to insert."
-          : "Start and stop recording from any app."
+            ? "Press to dictate, then again to stop."
+            : "Press to dictate, then again to insert."
+          : "Start or stop recording in any app."
       }
       checked={desktop.shortcutEnabled}
       disabled={disabled || preview}
@@ -287,19 +285,22 @@ export function SettingsPanel({
       onChange={setEnabled}
       hint={
         <>
-          {mac && !preview
-            ? "Dictated text goes into the field that’s active when transcription finishes."
-            : "Insert microphone speech into the focused text field."}
+          {!preview && setupHint && (
+            <span className="font-medium text-foreground">{setupHint} </span>
+          )}
+          {(preview || enabled || !setupHint) &&
+            (mac && !preview
+              ? "Inserts text in the active field after transcription."
+              : "Inserts speech in the focused field.")}
           {!preview && saved && (native || apiReady(saved)) && (
             <>
               {" "}
               {native
                 ? "Uses Apple speech recognition."
                 : `Audio goes to ${serviceHost(saved.apiBaseUrl)}.`}{" "}
-              Recordings stay in Library until deleted.
+              {mac ? "Transcripts" : "Recordings"} stay in Library until deleted.
             </>
           )}
-          {!preview && setupHint && <span className="block">{setupHint}</span>}
         </>
       }
     />
@@ -479,19 +480,19 @@ export function SettingsPanel({
         ? "Turn off Apple speech recognition to connect a speech API."
         : "Connect an OpenAI-compatible speech API and choose the language you’ll speak.",
       conflict
-        ? "This shortcut is unavailable. Choose Change, press a different combination, then enable it."
+        ? "Shortcut unavailable. Select the keys and press a different combination."
         : !desktop.accelerator
         ? "Desktop controls are unavailable. Restart Cross Recorder to reconnect."
-        : "Pick a combination that other apps don’t use, then turn it on.",
-      "The shortcut will use your microphone. The record button keeps your usual audio sources.",
+        : "Select the keys to change the shortcut.",
+      "The shortcut uses your mic. The record button keeps your usual sources.",
       preview
         ? "Try typing in the practice field. Voice input requires the desktop app."
         : (microphone === "prompt"
             ? "Allow microphone access when prompted. "
             : "") +
           (mac
-            ? "Press the shortcut, speak, then press it again. Keep the practice field active until transcription finishes."
-            : "Keep the field focused. Press the shortcut, say a short sentence, then press it again to insert the text."),
+            ? "Press the shortcut, speak, then press it again. Keep this field active until the text appears."
+            : "With this field focused, press the shortcut, speak, then press it again."),
     ];
     async function advance() {
       if (step === 3) {
@@ -504,7 +505,7 @@ export function SettingsPanel({
     }
     return (
       <section
-        className="mx-auto w-full max-w-[41rem] px-5 py-8 sm:px-8"
+        className="@container mx-auto w-full max-w-[41rem] px-5 py-8 sm:px-8"
         aria-labelledby="settings-title"
       >
         <h2
@@ -621,10 +622,10 @@ export function SettingsPanel({
 
   return (
     <section
-      className="mx-auto w-full max-w-[41rem] px-5 pt-8 pb-4 sm:px-8"
+      className="@container mx-auto w-full max-w-[41rem] px-5 pt-5 pb-4 sm:px-8 sm:pt-8"
       aria-labelledby="settings-title"
     >
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2
           id="settings-title"
           className="text-2xl font-semibold tracking-tight"
@@ -634,21 +635,23 @@ export function SettingsPanel({
         <Button
           variant="link"
           size="sm"
+          className="h-auto min-h-8 whitespace-normal"
           disabled={saving || busy || !canStart}
           onClick={() => window.dispatchEvent(new Event("show-setup"))}
         >
-          {preview
-            ? "Set up dictation"
-            : dirty && saved
+          {!preview && dirty && saved
             ? "Review speech changes"
-            : status.action || "Test dictation"}
+            : blocked
+            ? status.action
+            : preview || status.action
+            ? "Set up dictation"
+            : "Test dictation"}
           <span aria-hidden>→</span>
         </Button>
       </div>
       {preview && (
         <p className="mb-2 text-[13px] leading-5 text-muted-foreground">
-          Try key combinations here. Global shortcuts and dictation require the
-          desktop app.
+          Preview only. Shortcuts and dictation require the desktop app.
         </p>
       )}
       <div className="divide-y divide-border">
@@ -659,8 +662,10 @@ export function SettingsPanel({
           label="Meeting shortcut"
           hint={
             preview || (enabled && desktop.shortcutEnabled)
-              ? "Switch from dictation to a meeting without inserting text."
-              : "Enable dictation to switch to a meeting mid-recording."
+              ? "Switch to a meeting without inserting text."
+              : enabled
+              ? "Requires the global shortcut."
+              : "Requires dictation."
           }
           checked={Boolean(desktop.meetingShortcutEnabled)}
           disabled={
@@ -683,7 +688,7 @@ export function SettingsPanel({
       {!preview && !saved && speechLoading}
       {saved && (
         <details className="group border-t border-border">
-          <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
             <span className="shrink-0">Speech recognition</span>
             <span className="ml-auto truncate text-xs font-normal text-muted-foreground">
               {dirty

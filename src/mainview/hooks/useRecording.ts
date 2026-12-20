@@ -36,6 +36,7 @@ export function useRecording() {
   const acquisitionRef = useRef<AbortController | null>(null);
   const finalization = useRef<{ meeting?: MeetingNotes }>({});
   const dictationStop = useRef<"automatic" | "insert" | "local">("automatic");
+  const meetingAfterVoiceSave = useRef<(() => void) | null>(null);
   const captureStopped = useRef(false);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -315,6 +316,8 @@ export function useRecording() {
     const meeting = useMeetingStore.getState().snapshot();
     const payload = finalization.current;
     const destination = dictationStop.current;
+    const revealMeetingRecorder = meetingAfterVoiceSave.current;
+    meetingAfterVoiceSave.current = null;
     let localRecordingId: string | undefined;
     let notesSaved = false;
     try {
@@ -352,7 +355,26 @@ export function useRecording() {
       if (meeting && !notesSaved) useMeetingStore.getState().keepUnsavedMeeting(meeting);
     }
     if (localRecordingId && sessionRef.current === session && session.getState().type === "idle") {
-      window.dispatchEvent(new CustomEvent("dictation-audio-saved", { detail: { recordingId: localRecordingId } }));
+      if (!revealMeetingRecorder) {
+        window.dispatchEvent(new CustomEvent("dictation-audio-saved", { detail: { recordingId: localRecordingId } }));
+        return;
+      }
+      // Some processors report an incomplete tail via onError but still
+      // return usable metadata. Preserve the warning and leave capture idle.
+      if (useRecordingStore.getState().recordingError) return;
+      // FINALIZED releases the voice session and restores its profile. Arm
+      // the meeting profile only now, so it owns the next capture from t=0.
+      const meeting = useMeetingStore.getState();
+      meeting.setArmed(true);
+      if (!useMeetingStore.getState().armed) return;
+      const { systemAudioEnabled, nativeSystemAudioAvailable, platform } = useRecordingStore.getState();
+      if (systemAudioEnabled && !nativeSystemAudioAvailable && platform !== "browser-preview") {
+        // A delayed click from another WebView cannot open a share picker.
+        // Reveal the armed recorder for an explicit Start meeting click.
+        revealMeetingRecorder();
+      } else {
+        startWithSources(true);
+      }
     }
   }
 
@@ -558,6 +580,16 @@ export function useRecording() {
     session.dispatch({ type: "STOP" });
   }, []);
 
+  const startMeetingFromDictation = useCallback((revealRecorder: () => void) => {
+    const session = sessionRef.current;
+    if (session?.getState().type !== "recording" || useDictationStore.getState().phase !== "recording") return;
+    // Preserve the dictation audio, not its automatic insertion destination.
+    // handleStopping consumes this handoff once; no new start on save failure.
+    meetingAfterVoiceSave.current = revealRecorder;
+    dictationStop.current = "local";
+    session.dispatch({ type: "STOP" });
+  }, []);
+
   // Global shortcut callbacks have no key-up or repeat flag. Measure from
   // every notification so a held key cannot keep starting new recordings.
   const lastShortcut = useRef(-Infinity);
@@ -608,5 +640,5 @@ export function useRecording() {
 
   const recordingState = selectRecordingState(sessionState);
 
-  return { recordingState, sessionState, startRecording, stopRecording, saveLocally };
+  return { recordingState, sessionState, startRecording, stopRecording, saveLocally, startMeetingFromDictation };
 }

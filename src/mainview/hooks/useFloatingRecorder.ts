@@ -10,6 +10,7 @@ type Options = {
   desktop: DesktopControls;
   startRecording: (origin: "floating") => void;
   stopRecording: () => void;
+  startMeetingFromDictation: (revealRecorder: () => void) => void;
   onOpenMinutes: (id: string) => void;
 };
 
@@ -196,9 +197,17 @@ export function useFloatingRecorder(options: Options) {
       }
     });
 
+    function revealRecorder() {
+      const { desktop } = current.current;
+      if (desktop.pending) return false;
+      desktop.setCompactMode(false);
+      window.dispatchEvent(new Event("show-recorder"));
+      return true;
+    }
+
     dispatch.current = (requested) => {
-      const { desktop, startRecording, stopRecording, onOpenMinutes } = current.current;
-      const { phase, canStart, needsPicker } = snapshot(notice);
+      const { startRecording, stopRecording, startMeetingFromDictation, onOpenMinutes } = current.current;
+      const { phase, mode, canStart, needsPicker } = snapshot(notice);
       // getDisplayMedia needs a direct click in the owning WebView. A click
       // relayed from a different window cannot transfer user activation.
       const action = requested === "start" && canStart && needsPicker ? "expand" : requested;
@@ -212,7 +221,9 @@ export function useFloatingRecorder(options: Options) {
           break;
         case "meeting":
           if (phase === "idle") meeting.setArmed(!meeting.armed);
-          else if (phase === "recording") meeting.promoteToMeeting();
+          else if (phase === "recording" && mode === "dictation") {
+            startMeetingFromDictation(revealRecorder);
+          } else if (phase === "recording") meeting.promoteToMeeting();
           break;
         case "mark":
           meeting.mark();
@@ -228,11 +239,9 @@ export function useFloatingRecorder(options: Options) {
           break;
         case "expand":
         case "minutes": {
-          if (desktop.pending) return;
           const id = notice?.phase === "saved" ? notice.id : null;
           if (action === "minutes" && !id) return;
-          desktop.setCompactMode(false);
-          window.dispatchEvent(new Event("show-recorder"));
+          if (!revealRecorder()) return;
           if (action === "minutes" && id) onOpenMinutes(id);
           if (notice) show();
           break;

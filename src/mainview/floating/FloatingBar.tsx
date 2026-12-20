@@ -80,6 +80,7 @@ export function FloatingBar({ state, onAction }: Props) {
   const idle = phase === "idle";
   const live = phase === "recording";
   const meeting = mode === "meeting";
+  const startMeetingLabel = live && mode === "dictation" ? "Save voice recording and start meeting" : "Meeting mode";
   const finished = phase === "local-saved" || phase === "retry" || phase === "inserted" || phase === "saved" || phase === "error" || phase === "copy";
   const startLabel = state.needsPicker ? "Open recorder to share system audio" : "Start recording";
   const clock = formatClock(elapsedMs);
@@ -174,8 +175,10 @@ export function FloatingBar({ state, onAction }: Props) {
               <span className="fb-sr">{noteCount} meeting notes</span>
             </span>
           </>, `Mark timestamp · ${noteCount} marked`)
-        ) : (idle || live) && button("meeting", "Meeting mode", icon("meeting"),
-          live ? (singleSource ? `Switch to meeting mode · ${singleSource}` : "Switch to meeting mode") : meeting ? "Turn off meeting mode" : "Turn on meeting mode")}
+        ) : (idle || live) && button("meeting", startMeetingLabel, icon("meeting"),
+          live && mode === "dictation" ? startMeetingLabel
+            : live ? (singleSource ? `Switch to meeting mode · ${singleSource}` : "Switch to meeting mode")
+            : meeting ? "Turn off meeting mode" : "Turn on meeting mode")}
         {phase === "saved" && meeting && button("minutes", "Open minutes", icon("minutes"))}
         {phase === "transcribing" && button("cancel", "Cancel insertion", icon("close"))}
         {finished && button("dismiss", "Dismiss", icon("close"))}

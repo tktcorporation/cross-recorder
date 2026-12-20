@@ -1,5 +1,13 @@
 # cross-recorder
 
+## 0.17.2
+
+### Patch Changes
+
+- [#107](https://github.com/tktcorporation/cross-recorder/pull/107) [`74d3483`](https://github.com/tktcorporation/cross-recorder/commit/74d34832f7d9883d8bcade3788416f2ada7a57ed) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Fix macOS dictation into editable native text areas that do not expose an enabled state, while still rejecting disabled, protected, read-only, or unfocused fields.
+
+- [#100](https://github.com/tktcorporation/cross-recorder/pull/100) [`cb69db7`](https://github.com/tktcorporation/cross-recorder/commit/cb69db77a65aa0244108fc17a00c6fce7dd3618c) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS で自動入力とシステム音声の権限を各機能の実行元から確認し、設定から起動中のアプリを Finder で表示できるようにしました。
+
 ## 0.17.1
 
 ### Patch Changes

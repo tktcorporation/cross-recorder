@@ -193,6 +193,7 @@ export type CrossRecorderRPC = {
     };
     messages: {
       quitApp: Record<string, never>;
+      keepRecordingAudioAvailable: { recordingId: string };
       floatingState: FloatingState;
       logFromRenderer: { level: string; message: string };
     };
@@ -232,6 +233,7 @@ export type CrossRecorderRPC = {
       };
       recordingTrackLimitReached: RecordingTrackLimit;
       /** 文字起こしの進捗・完了をフロントエンドに通知する */
+      recordingStorageUpdated: Pick<RecordingMetadata, "id" | "audioStorage" | "tracks" | "fileSizeBytes">;
       transcriptionStatus: {
         recordingId: string;
         result: TranscriptionResult;

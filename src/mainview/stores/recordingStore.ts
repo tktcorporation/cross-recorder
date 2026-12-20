@@ -21,11 +21,19 @@ const sourceErrors = [NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, MIC_UNAVAILABLE_E
 
 type AudioMode = "voice" | "meeting";
 
-// Session-only. Different raw and formatted strings alone do not indicate a retry.
 export type LibraryRecording = RecordingMetadata & {
-  micRetranscribed?: true;
   transcriptionErrors?: Partial<Record<TrackKind, string>>;
 };
+
+type StorageUpdate = Pick<RecordingMetadata, "id" | "audioStorage" | "tracks" | "fileSizeBytes">;
+const pendingStorage = new Map<string, StorageUpdate>();
+
+function applyPendingStorage<T extends RecordingMetadata>(recording: T): T {
+  const pending = pendingStorage.get(recording.id);
+  if (!pending) return recording;
+  pendingStorage.delete(recording.id);
+  return { ...recording, ...pending };
+}
 
 type TranscribeRequest = (params: {
   recordingId: string; trackKind: TrackKind;
@@ -67,6 +75,7 @@ type RecordingStore = AudioPreferences & {
   setDevices: (devices: AudioDevice[]) => void;
   setRecordings: (recordings: RecordingMetadata[]) => void;
   addRecording: (recording: RecordingMetadata) => void;
+  updateRecordingStorage: (update: StorageUpdate) => void;
   transcribe: (
     id: string,
     selection: TrackKind | "all",
@@ -214,12 +223,25 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
       devices.some((d) => d.deviceId === mic.selectedMicId);
     return { devices, ...mic, inactiveAudio, recordingError: recovered ? null : state.recordingError };
   }),
-  setRecordings: (recordings) => set({ recordings }),
+  setRecordings: (recordings) => set({ recordings: recordings.map(applyPendingStorage) }),
   addRecording: (recording) =>
-    set((s) => ({ recordings: [recording, ...s.recordings] })),
+    set((s) => ({ recordings: [applyPendingStorage(recording), ...s.recordings] })),
+  updateRecordingStorage: (update) => {
+    if (get().recordings.some(({ id }) => id === update.id)) {
+      set((s) => ({ recordings: s.recordings.map((item) => item.id === update.id ? { ...item, ...update } : item) }));
+    } else {
+      // Storage completion can arrive before finalize or the initial library load.
+      pendingStorage.set(update.id, update);
+      if (pendingStorage.size > 100) {
+        const oldest = pendingStorage.keys().next().value;
+        if (oldest) pendingStorage.delete(oldest);
+      }
+    }
+  },
   transcribe: async (id, selection, request) => {
     const recording = get().recordings.find((r) => r.id === id);
-    if (!recording || recording.transcription?.status === "transcribing" || queued.has(id)) return;
+    if (!recording || recording.audioStorage === "expiring" || recording.audioStorage === "expired" ||
+        recording.transcription?.status === "transcribing" || queued.has(id)) return;
 
     const tracks = (recording.tracks ?? []).map(({ trackKind }) => trackKind);
     if (selection !== "all") {
@@ -288,6 +310,7 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   setNativeSystemReceiveState: (status) => set({ nativeSystemReceiveState: status }),
   setPlatform: (platform) => set({ platform }),
   reset: () => {
+    pendingStorage.clear();
     queued.clear();
     set(initialState);
   },

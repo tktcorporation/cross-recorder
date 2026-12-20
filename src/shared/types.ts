@@ -55,6 +55,15 @@ export type RecordingTrackLimit = {
  */
 export type ExportFormat = "wav" | "mp3";
 
+/** Local file identity stored to resume only the verified transaction after a crash. */
+export type AudioFileIdentity = {
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+};
+
 export type TrackInfo = {
   trackKind: TrackKind;
   fileName: string;
@@ -70,8 +79,19 @@ export type MeetingNotes = {
 };
 
 export type RecordingMetadata = {
-  /** Finalize reply only. Never auto-insert speech from a partial recording. */
+  /** Never auto-insert speech or discard WAV files from a partial recording. */
   incompleteAudio?: true;
+  /** Absent on earlier recordings; those are not enrolled in storage maintenance. */
+  audioStorage?: "wav" | "compact" | "expiring" | "expired";
+  /** Persisted before starting recognition; failed or interrupted attempts protect the audio. */
+  pendingTranscripts?: Partial<Record<TrackKind, true>>;
+  lastTranscriptAt?: string;
+  /** Exact formatted output shown after dictation, not regenerated from the current dictionary. */
+  formattedDictation?: string;
+  /** Kept until the original dictation result is saved or explicitly ends without formatted text. */
+  formattedDictationPending?: true;
+  micRetranscribed?: true;
+  audioCompaction?: Partial<Record<TrackKind, { source: AudioFileIdentity; compact: AudioFileIdentity }>>;
   meeting?: MeetingNotes;
   id: string;
   fileName: string;

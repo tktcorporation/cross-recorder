@@ -139,7 +139,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
           {retry && formatted && formatted !== retry && (
             <details className="mt-3 text-sm" open={Boolean(search.formatted)}>
               <summary className="cursor-pointer text-xs text-muted-foreground">
-                Earlier formatted text · This session only
+                Earlier formatted text{recording.formattedDictation ? "" : " · This session only"}
               </summary>
               <p tabIndex={0} className="mt-2 max-h-40 select-text overflow-y-auto whitespace-pre-wrap wrap-anywhere">
                 {formatted}
@@ -151,7 +151,8 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
             className="mt-3 truncate select-text text-xs text-muted-foreground"
             title={recording.fileName}
           >
-            {recording.fileName} · {formatFileSize(recording.fileSizeBytes)}
+            {recording.fileName} · {recording.audioStorage === "expired" || recording.audioStorage === "expiring"
+              ? "Audio expired" : formatFileSize(recording.fileSizeBytes)}
           </p>
         </div>
       )}

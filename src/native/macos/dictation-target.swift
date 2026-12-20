@@ -142,6 +142,8 @@ enum FocusFailure: String, Error {
     case missing = "unsupported-focus"
     case changed = "focus-changed"
     case busy = "focus-busy"
+    case windowBusy = "focus-window-busy"
+    case appBusy = "focus-app-busy"
     case unavailable = "focus-unavailable"
     case access = "focus-access"
     case permission
@@ -155,12 +157,12 @@ enum FocusFailure: String, Error {
     }
 }
 
-func checkedFocus(_ read: (AXError, Target?)) throws -> Target? {
+func checkedFocus(_ read: (AXError, Target?), busy: FocusFailure = .busy) throws -> Target? {
     let (status, target) = read
     if status == .success, let target, target.pid > 0 { return target }
     guard target == nil else { throw FocusFailure.unavailable }
     if status == .noValue || status == .attributeUnsupported { return nil }
-    throw FocusFailure(status)
+    throw status == .cannotComplete ? busy : FocusFailure(status)
 }
 
 func checkedAttribute(_ element: AXUIElement, _ key: String, allowNoValue: Bool = false) throws -> CFTypeRef? {
@@ -254,6 +256,8 @@ func resolveFocusedTarget(
             originalWindow = try window.current(app.pid)
             guard foreground() == app else { return .changed }
             return originalWindow == nil ? failure : nil
+        } catch FocusFailure.busy {
+            return .windowBusy
         } catch {
             return error as? FocusFailure ?? .unavailable
         }
@@ -270,11 +274,13 @@ func resolveFocusedTarget(
     let deadline = ProcessInfo.processInfo.systemUptime + 2.4
     var delay = 0.025
     var busyRetries = 0
+    var lastAppBusyAttempt: Int?
     var activePolls = 0
     var requested = preparedPID == app.pid
     let retries = 21
     for attempt in 0...retries {
         guard foreground() == app else { return .failure(.changed) }
+        var timeout: FocusFailure = .busy
         do {
             if let originalWindow { try window.check(originalWindow, pid: app.pid) }
             let read = systemFocus()
@@ -289,7 +295,7 @@ func resolveFocusedTarget(
             if let system {
                 if system.pid != app.pid {
                     // A browser renderer must be confirmed by both scopes.
-                    guard let local = try checkedFocus(appFocus(app.pid)),
+                    guard let local = try checkedFocus(appFocus(app.pid), busy: .appBusy),
                           local.matches(system) else { return .failure(.changed) }
                     return try accept(system)
                 }
@@ -298,7 +304,16 @@ func resolveFocusedTarget(
             }
             guard !recorder else { return .failure(.missing) }
             guard foreground() == app else { return .failure(.changed) }
-            let local = try checkedFocus(appFocus(app.pid))
+            let appRead = appFocus(app.pid)
+            let appBusy = appRead.0 == .cannotComplete && appRead.1 == nil
+            if appBusy {
+                // Give a transient failure one retry before requesting Electron accessibility.
+                let repeated = lastAppBusyAttempt == attempt - 1
+                lastAppBusyAttempt = attempt
+                guard repeated, binding, !requested else { throw FocusFailure.appBusy }
+                timeout = .appBusy
+            }
+            let local = appBusy ? nil : (try checkedFocus(appRead))
             guard foreground() == app else { return .failure(.changed) }
             if let local {
                 guard local.pid == app.pid else { return .failure(.changed) }
@@ -320,6 +335,7 @@ func resolveFocusedTarget(
                 if let system, !CFEqual(local.element, system.element) { return .failure(.changed) }
             }
             if !electron(app) {
+                if appBusy { throw FocusFailure.appBusy }
                 if systemBusy { throw FocusFailure.busy }
                 return .failure(.missing)
             }
@@ -327,12 +343,13 @@ func resolveFocusedTarget(
             if let failure = pinWindow(ifMissing: .missing) { return .failure(failure) }
             guard let originalWindow else { return .failure(.missing) }
             let container = local ?? system
-            if systemBusy {
+            if systemBusy && !appBusy {
                 try window.check(originalWindow, pid: app.pid, field: container)
                 guard foreground() == app else { return .failure(.changed) }
             }
             let canWait = binding && attempt < retries && ProcessInfo.processInfo.systemUptime + delay < deadline
             if !canWait || activePolls > 0 || active(app) {
+                if appBusy { throw FocusFailure.appBusy }
                 if systemBusy { throw FocusFailure.busy }
                 guard foreground() == app else { return .failure(.changed) }
                 if let field = try window.target(in: originalWindow, pid: app.pid, container: container) {
@@ -344,6 +361,7 @@ func resolveFocusedTarget(
                 activePolls += 1
                 delay = 0.025
             } else if !requested {
+                if appBusy { try window.check(originalWindow, pid: app.pid, field: container) }
                 // Repeating a request restarts Electron's two-second debounce.
                 guard foreground() == app else { return .failure(.changed) }
                 let status = enable(app)
@@ -356,7 +374,8 @@ func resolveFocusedTarget(
         } catch {
             guard foreground() == app else { return .failure(.changed) }
             let reason = error as? FocusFailure ?? .unavailable
-            guard reason == .busy, binding, attempt < retries,
+            timeout = reason
+            guard reason == .busy || reason == .appBusy, binding, attempt < retries,
                   recorder ? busyRetries < 3 : (busyRetries < 6 || electron(app)),
                   ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(reason) }
             // A busy first read can precede Electron setup. Never wait without
@@ -364,7 +383,7 @@ func resolveFocusedTarget(
             if let failure = pinWindow(ifMissing: .unavailable) { return .failure(failure) }
             busyRetries += 1
         }
-        guard ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(.busy) }
+        guard ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(timeout) }
         wait(delay)
         delay = min(0.12, delay * 2)
     }

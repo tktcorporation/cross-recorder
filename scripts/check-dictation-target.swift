@@ -63,6 +63,7 @@ final class FocusProbe {
     var nested: CFTypeRef?
     var focused: CFTypeRef? = kCFBooleanTrue
     var role = kAXTextAreaRole
+    var currentWindowError: FocusFailure?
     var windowError: FocusFailure?
     var afterWindow: () -> Void = {}
 
@@ -91,7 +92,9 @@ final class FocusProbe {
             },
             window: WindowFocus(read: { node, key in
                 switch key {
-                case kAXFocusedWindowAttribute: return self.window
+                case kAXFocusedWindowAttribute:
+                    if let error = self.currentWindowError { throw error }
+                    return self.window
                 case kAXWindowAttribute: return self.parent
                 case kAXFocusedUIElementAttribute:
                     if let error = self.windowError { throw error }
@@ -294,7 +297,65 @@ expect(recoveredPractice.resolve(own)?.matches(field) == true && recoveredPracti
        "Recorder practice can recover transient system focus")
 expect(recoveredPractice.resolve(own, binding: false) == nil && recoveredPractice.failure == .busy &&
        recoveredPractice.waits == 1, "Never retry recorder practice focus at insertion")
+let firstWindowBusy = busyProbe((.cannotComplete, nil))
+firstWindowBusy.currentWindowError = .busy
+expect(firstWindowBusy.resolve() == nil && firstWindowBusy.failure == .windowBusy &&
+       firstWindowBusy.waits == 0 && firstWindowBusy.local.count == 1,
+       "Stop immediately when the initial window cannot be pinned")
+for system: FocusRead in [(.cannotComplete, nil), (.noValue, nil), (.success, webArea)] {
+    let warmup = busyProbe((.cannotComplete, nil), count: 2)
+    warmup.system = Array(repeating: system, count: 2)
+    warmup.preparedPID = other.pid
+    warmup.afterWait = {
+        if warmup.enables == 1 {
+            warmup.system.append(system)
+            warmup.local.append((.success, field))
+        }
+    }
+    expect(warmup.resolve()?.matches(field) == true && warmup.waits == 2 && warmup.enables == 1,
+           "Request accessibility once after consecutive busy app replies in an unprepared Electron app")
+
+    let insertion = busyProbe((.cannotComplete, nil))
+    insertion.system = [system]
+    insertion.direct = field.element
+    expect(insertion.resolve(binding: false) == nil && insertion.failure == .appBusy &&
+           insertion.waits == 0 && insertion.enables == 0,
+           "Never use a window-only field or wait for busy app focus during insertion")
+}
+let persistent = busyProbe((.cannotComplete, nil), count: 22)
+persistent.direct = field.element
+expect(persistent.resolve() == nil && persistent.failure == .appBusy &&
+       persistent.waits == 21 && persistent.enables == 1,
+       "Report persistent app focus failure without repeating setup or using window focus")
+let lastBusy = busyProbe((.cannotComplete, nil), count: 21)
+lastBusy.system.append((.cannotComplete, nil))
+lastBusy.local.append((.noValue, nil))
+expect(lastBusy.resolve() == nil && lastBusy.failure == .busy,
+       "Report the final busy scope even after earlier app focus failures")
+let activeBusy = busyProbe((.cannotComplete, nil), count: 2)
+activeBusy.active = true
+activeBusy.system = [(.noValue, nil), (.noValue, nil), (.success, field)]
+activeBusy.direct = field.element
+expect(activeBusy.resolve()?.matches(field) == true && activeBusy.waits == 2 && activeBusy.enables == 0,
+       "Wait for explicit focus in an active app without restarting accessibility")
+for status: AXError in [.apiDisabled, .failure] {
+    let deniedBusy = busyProbe((.cannotComplete, nil), count: 2)
+    deniedBusy.enableStatus = status
+    expect(deniedBusy.resolve() == nil && deniedBusy.failure == (status == .apiDisabled ? .permission : .access) &&
+           deniedBusy.waits == 1 && deniedBusy.enables == 1, "Preserve setup failures after busy focus")
+}
+let movedWhileBusy = busyProbe((.cannotComplete, nil), count: 2)
+movedWhileBusy.afterLocal = {
+    if movedWhileBusy.waits == 1 { movedWhileBusy.window = AXUIElementCreateApplication(6789) }
+}
+expect(movedWhileBusy.resolve() == nil && movedWhileBusy.failure == .changed && movedWhileBusy.enables == 0,
+       "Recheck the pinned window before setup after a busy app read")
+let switchedWhileBusy = busyProbe((.cannotComplete, nil), count: 2)
+switchedWhileBusy.afterLocal = { if switchedWhileBusy.waits == 1 { switchedWhileBusy.current = other } }
+expect(switchedWhileBusy.resolve() == nil && switchedWhileBusy.failure == .changed && switchedWhileBusy.enables == 0,
+       "Stop on a foreground switch before setup after a busy app read")
 let delayed = busyProbe((.cannotComplete, nil), count: 19)
+delayed.preparedPID = front.pid
 delayed.system.append((.cannotComplete, nil))
 delayed.local.append((.success, field))
 expect(delayed.resolve()?.pid == front.pid && delayed.elapsed > 2 && delayed.enables == 0,
@@ -304,7 +365,7 @@ expect(busy.resolve() == nil && busy.failure == .busy && busy.waits == 21 && bus
        busy.elapsed < 2.4, "Keep persistent busy replies within the Electron startup budget")
 let nativeBusy = busyProbe((.cannotComplete, nil), count: 7)
 nativeBusy.electron = false
-expect(nativeBusy.resolve() == nil && nativeBusy.failure == .busy && nativeBusy.waits == 6 &&
+expect(nativeBusy.resolve() == nil && nativeBusy.failure == .appBusy && nativeBusy.enables == 0 && nativeBusy.waits == 6 &&
        nativeBusy.elapsed < 0.6, "Keep the shorter retry budget for native apps")
 let preparedBusy = busyProbe((.success, webArea), count: 4)
 preparedBusy.preparedPID = front.pid

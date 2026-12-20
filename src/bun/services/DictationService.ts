@@ -85,6 +85,8 @@ function openHostTarget(requestedPid?: number): Target | null {
 const publicTargetFailures = new Set([
   "focus-changed",
   "focus-busy",
+  "focus-window-busy",
+  "focus-app-busy",
   "focus-unavailable",
   "focus-access",
   "permission",

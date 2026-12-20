@@ -60,11 +60,17 @@ case "$(uname -s)" in
     chmod +x "$OUTPUT"
     echo "Built: $OUTPUT"
 
+    SWIFT_SRC="$PROJECT_ROOT/src/native/macos/dictation-target.swift"
     OUTPUT="$OUTPUT_DIR/dictation-target"
+
+    if [[ "${CI:-}" == "true" ]]; then
+      cat "$SWIFT_SRC" "$SCRIPT_DIR/check-dictation-target.swift" | swift -D DICTATION_TARGET_TEST -
+    fi
+
     swiftc -O -o "$OUTPUT" -framework Foundation -framework ApplicationServices \
       -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
       -Xlinker "$PROJECT_ROOT/src/native/macos/dictation-info.plist" \
-      "$PROJECT_ROOT/src/native/macos/dictation-target.swift"
+      "$SWIFT_SRC"
     chmod +x "$OUTPUT"
     echo "Built: $OUTPUT"
 

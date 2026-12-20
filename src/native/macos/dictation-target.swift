@@ -61,11 +61,22 @@ func focusedTarget() -> Target? {
     return Target(element: element, pid: pid)
 }
 
+func reportsEnabledField(role: String, status: AXError, enabled: Bool?) -> Bool {
+    if status == .success { return enabled == true }
+    // Standard AppKit NSTextView reports AXTextArea but can omit AXEnabled.
+    // An explicit disabled state, missing value for a supported attribute, or
+    // an AX transport error must still stop. The remaining check for writable
+    // AXSelectedText distinguishes editable and read-only text areas.
+    return role == kAXTextAreaRole && status == .attributeUnsupported && enabled == nil
+}
+
 func eligibilityFailure(_ target: Target) -> TargetFailure? {
     let element = target.element
     guard let role = attribute(element, kAXRoleAttribute) as? String,
           role == kAXTextFieldRole || role == kAXTextAreaRole else { return .role }
-    guard attribute(element, kAXEnabledAttribute) as? Bool == true else { return .enabled }
+    var enabled: CFTypeRef?
+    let enabledStatus = AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &enabled)
+    guard reportsEnabledField(role: role, status: enabledStatus, enabled: enabled as? Bool) else { return .enabled }
     guard attribute(element, kAXFocusedAttribute) as? Bool == true else { return .focused }
     guard attribute(element, kAXSubroleAttribute) as? String != "AXSecureTextField",
           attribute(element, "AXProtectedContent") as? Bool != true else { return .protectedField }
@@ -75,6 +86,7 @@ func eligibilityFailure(_ target: Target) -> TargetFailure? {
     return nil
 }
 
+#if !DICTATION_TARGET_TEST
 let trusted = AXIsProcessTrusted()
 // Checking access must not inspect the focused field or wait for text.
 if CommandLine.arguments.dropFirst().elementsEqual(["--permission-status"]) {
@@ -119,3 +131,4 @@ case .apiDisabled: print("permission")
 case .attributeUnsupported, .notImplemented: print("unsupported-write")
 default: print("failed")
 }
+#endif

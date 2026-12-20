@@ -70,3 +70,8 @@ jobs:
             assert.ok(stat.isFile() && stat.size > 0, "Invalid artifact: " + name);
           }
           NODE
+
+      - name: Verify unsigned macOS bundle layout and privacy usage text
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: bash scripts/verify-macos-release.sh --layout-only

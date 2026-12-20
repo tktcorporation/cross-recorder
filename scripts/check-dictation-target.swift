@@ -254,6 +254,12 @@ for reply: FocusRead in [(.success, Target(element: field.element, pid: renderer
     unconfirmed.local[1] = reply
     expect(unconfirmed.resolve() == nil && unconfirmed.waits == 1, "Require exact renderer confirmation on retry")
 }
+let unreadableLocal = FocusProbe()
+unreadableLocal.system = [(.noValue, nil)]
+unreadableLocal.local = [(.success, field)]
+unreadableLocal.parentError = .busy
+expect(unreadableLocal.resolve() == nil && unreadableLocal.failure == .busy && unreadableLocal.waits == 0,
+       "Never retry after an app field is known but its AXWindow is busy")
 let unreadableRenderer = browserRetry()
 unreadableRenderer.parentError = .busy
 expect(unreadableRenderer.resolve() == nil && unreadableRenderer.failure == .busy && unreadableRenderer.waits == 1,

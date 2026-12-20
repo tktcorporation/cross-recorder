@@ -273,9 +273,15 @@ func resolveFocusedTarget(
         }
     }
 
-    func accept(_ field: Target, appConfirmation: Target? = nil) throws -> Result<Target, FocusFailure> {
+    // Once a field is known, retrying a busy validation could bind a different field.
+    func accept(_ field: Target, appConfirmation: Target? = nil) -> Result<Target, FocusFailure> {
         if let originalWindow {
-            try window.check(originalWindow, pid: app.pid, field: field, appConfirmation: appConfirmation)
+            do {
+                try window.check(originalWindow, pid: app.pid, field: field, appConfirmation: appConfirmation)
+            } catch {
+                guard foreground() == app else { return .failure(.changed) }
+                return .failure(error as? FocusFailure ?? .unavailable)
+            }
         }
         guard foreground() == app else { return .failure(.changed) }
         return .success(field)
@@ -310,15 +316,10 @@ func resolveFocusedTarget(
                     // A browser renderer must be confirmed by both scopes.
                     guard let local = try checkedFocus(appFocus(app.pid), busy: .appBusy),
                           local.matches(system) else { return .failure(.changed) }
-                    do {
-                        return try accept(system, appConfirmation: local)
-                    } catch {
-                        // Once both reads identify a renderer, never retry against another field.
-                        return .failure(error as? FocusFailure ?? .unavailable)
-                    }
+                    return accept(system, appConfirmation: local)
                 }
                 // Never search past a control, including a disabled or secure field.
-                guard !recorder, webContainer(system), electron(app) else { return try accept(system) }
+                guard !recorder, webContainer(system), electron(app) else { return accept(system) }
             }
             guard !recorder else { return .failure(.missing) }
             if system == nil, binding, !roleRead {
@@ -347,13 +348,13 @@ func resolveFocusedTarget(
                 guard webContainer(local), electron(app) else {
                     // A busy system query requires an explicit app field.
                     // Window focus may veto it but never substitute another.
-                    guard systemBusy else { return try accept(local) }
+                    guard systemBusy else { return accept(local) }
                     guard let originalWindow else { return .failure(.unavailable) }
                     do {
                         if let direct = try window.element(originalWindow, kAXFocusedUIElementAttribute, pid: app.pid),
                            !CFEqual(direct, local.element) { return .failure(.changed) }
                         try window.checkField(local.element)
-                        return try accept(local)
+                        return accept(local)
                     } catch {
                         // Retrying now could replace this field with another one.
                         return .failure(error as? FocusFailure ?? .unavailable)
@@ -380,7 +381,7 @@ func resolveFocusedTarget(
                 if systemBusy { throw FocusFailure.busy }
                 guard foreground() == app else { return .failure(.changed) }
                 if let field = try window.target(in: originalWindow, pid: app.pid, container: container) {
-                    return try accept(field)
+                    return accept(field)
                 }
                 // The web accessibility tree can follow the mode change by a few frames.
                 guard foreground() == app else { return .failure(.changed) }

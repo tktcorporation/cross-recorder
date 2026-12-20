@@ -133,8 +133,8 @@ Download the latest release for your platform:
 ### Prerequisites
 
 - [Bun](https://bun.sh) (latest)
-- [pnpm](https://pnpm.io) v10+
-- Node.js 22.13+ or 24+
+- [pnpm](https://pnpm.io) v10 (see `packageManager` in `package.json`)
+- Node.js 22 (22.13 or later), 24, or 26+
 - Xcode Command Line Tools (macOS, for native build)
 
 ### Setup
@@ -187,7 +187,7 @@ src/
 | State | Zustand 5 |
 | Audio | Web Audio API · AudioWorklet · ScreenCaptureKit (macOS) |
 | Error handling | [Effect.ts](https://effect.website) |
-| Build | Vite 6 · pnpm · GitHub Actions |
+| Build | Vite 8 · pnpm · GitHub Actions |
 
 ### How Recording Works
 

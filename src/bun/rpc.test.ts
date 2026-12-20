@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Effect } from "effect";
+import { FileWriteError } from "../shared/errors.js";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 
 const mocks = vi.hoisted(() => ({
@@ -412,6 +413,14 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.stopCapture.mock.calls).toEqual([["background", false], ["background", false]]);
     release();
     await expect(request).rejects.toThrow();
+  });
+
+  it("keeps a nonempty RPC message without exposing file details on write failure", async () => {
+    const failure = new FileWriteError({ path: "/private/audio.wav", reason: "disk full" });
+    mocks.writeChunk.mockReturnValueOnce(Effect.fail(failure));
+    await expect(requests.saveRecordingChunk({
+      sessionId: "browser-session", trackKind: "mic", chunkIndex: 0, pcmData: "AAAAAA==",
+    })).rejects.toMatchObject({ message: "An error has occurred", cause: failure });
   });
 
   it("notifies the renderer for browser chunks with the affected session and track", async () => {

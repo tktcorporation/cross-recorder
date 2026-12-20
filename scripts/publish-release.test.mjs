@@ -215,7 +215,9 @@ test("refuses to overwrite an existing version tag at a different commit", async
 test("the main push detects a version without publishing it before both builds", async () => {
   const workflow = await readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
   const changesets = workflow.split("\n  changesets:\n")[1].split("\n  build:\n")[0];
-  assert.match(changesets, /publish: pnpm changeset tag\s+createGithubReleases: 'false'/);
+  assert.match(changesets, /publish-script: pnpm changeset git-tag$/m);
+  assert.match(changesets, /create-github-releases: 'false'/);
+  assert.match(changesets, /push-git-tags: 'false'/);
   const publisher = workflow.split("\n  create-release:\n")[1];
   assert.match(publisher, /needs: \[changesets, build, build-macos\]/);
   assert.match(publisher, /if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);

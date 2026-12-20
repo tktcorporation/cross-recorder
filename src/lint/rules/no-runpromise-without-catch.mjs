@@ -3,9 +3,9 @@
  *
  * 「エラーハンドリング済み」と判定する条件:
  * 1. 外側に try/catch がある（従来の判定）
- * 2. runPromise の引数の Effect パイプライン内に catchAll / catchTag / match がある
+ * 2. runPromise の引数の Effect パイプライン内に catch / catchTag / match がある
  *
- * パイプライン内でエラーが処理されていれば runPromise は reject しないため安全。
+ * 型付きエラーを対象にした簡易チェック。欠陥や中断で reject する可能性は残る。
  *
  * @type {import('eslint').Rule.RuleModule}
  */
@@ -18,7 +18,7 @@ export default {
     },
     messages: {
       noRunPromiseWithoutCatch:
-        "Effect.runPromise() can throw. Handle errors in the Effect pipeline (catchAll/match) or use runPromiseExit.",
+        "Effect.runPromise() can throw. Handle errors in the Effect pipeline (catch/match) or use runPromiseExit.",
     },
     schema: [],
   },
@@ -57,12 +57,12 @@ function isEffectRunPromise(node) {
  * runPromise の引数 Effect パイプライン内に、エラーを網羅的に処理するメソッドがあるか。
  *
  * 検出パターン:
- * - effect.pipe(Effect.catchAll(...))
+ * - effect.pipe(Effect.catch(...))
  * - effect.pipe(Effect.match(...))
  * - Effect.match(effect, ...)
- * - Effect.catchAll(effect, ...)
+ * - Effect.catch(effect, ...)
  *
- * AST を再帰的に探索し、Effect.catchAll / Effect.catchTag / Effect.match /
+ * AST を再帰的に探索し、Effect.catch / Effect.catchTag / Effect.match /
  * Effect.matchEffect の呼び出しを探す。
  */
 function hasEffectPipelineErrorHandling(node) {
@@ -73,7 +73,7 @@ function hasEffectPipelineErrorHandling(node) {
 
 /** Effect のエラーハンドリングメソッド名 */
 const EFFECT_ERROR_HANDLERS = new Set([
-  "catchAll",
+  "catch",
   "catchTag",
   "match",
   "matchEffect",
@@ -86,7 +86,7 @@ const EFFECT_ERROR_HANDLERS = new Set([
 function containsEffectErrorHandler(node) {
   if (!node || typeof node !== "object") return false;
 
-  // Effect.catchAll(...) / Effect.match(...) 等の直接呼び出し
+  // Effect.catch(...) / Effect.match(...) 等の直接呼び出し
   if (
     node.type === "CallExpression" &&
     node.callee.type === "MemberExpression" &&

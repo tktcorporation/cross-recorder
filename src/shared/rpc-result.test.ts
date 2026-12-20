@@ -7,6 +7,11 @@ class TestError extends Data.TaggedError("TestError")<{
 }> {}
 
 describe("runRpcEffect", () => {
+  it("propagates defects without converting them to typed RPC failures", async () => {
+    const defect = new Error("unexpected");
+    await expect(runRpcEffect(Effect.die(defect))).rejects.toBe(defect);
+  });
+
   it("returns success result on success", async () => {
     const effect = Effect.succeed({ value: 42 });
     const result = await runRpcEffect(effect);
@@ -19,7 +24,7 @@ describe("runRpcEffect", () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error._tag).toBe("TestError");
-      expect(result.error.message).toContain("boom");
+      expect(JSON.parse(result.error.message)).toEqual({ _tag: "TestError", reason: "boom" });
     }
   });
 });

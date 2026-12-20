@@ -74,12 +74,13 @@ export function RecordingView({
     desktop.accelerator || DEFAULT_RECORDING,
     mac,
   );
-  const { recordingState, sessionState, startRecording, stopRecording, saveLocally } =
+  const { recordingState, sessionState, startRecording, stopRecording, saveLocally, startMeetingFromDictation } =
     useRecording();
   const { state, onAction } = useFloatingRecorder({
     desktop,
     startRecording,
     stopRecording,
+    startMeetingFromDictation,
     onOpenMinutes,
   });
 

@@ -257,6 +257,114 @@ describe("useRecording lifecycle", () => {
       return actions;
     }
 
+    function configureMeetingProfile() {
+      const meeting = useMeetingStore.getState();
+      meeting.setArmed(true);
+      useRecordingStore.getState().setMicEnabled(false);
+      useRecordingStore.getState().setSystemAudioEnabled(true);
+      meeting.setArmed(false);
+    }
+
+    it("saves voice audio without insertion, then starts a separate meeting with its system-audio profile", async () => {
+      configureMeetingProfile();
+      const actions = dictate();
+      const state = useRecordingStore.getState;
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
+      expect(fixtures.manager.start).toHaveBeenNthCalledWith(1, expect.objectContaining({
+        micEnabled: true, systemAudioEnabled: false,
+      }));
+      let complete!: () => void;
+      fixtures.manager.stop.mockImplementationOnce(({ finalizeRecording }) =>
+        new Promise((resolve) => {
+          complete = () => resolve(finalizeRecording({ sessionId: "s1" }));
+        }));
+      fixtures.manager.start.mockResolvedValueOnce("s2");
+      const revealRecorder = vi.fn();
+      actions.startMeetingFromDictation(revealRecorder);
+      expect(state().sessionState.type).toBe("stopping");
+      expect(useDictationStore.getState().phase).toBe("idle");
+      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "target" }));
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      actions.startMeetingFromDictation(revealRecorder);
+      complete();
+      await vi.waitFor(() => expect(state().sessionState).toMatchObject({
+        type: "recording", sessionId: "s2", activeTracks: ["system"],
+      }));
+      expect(state().recordings[0]?.id).toBe("saved-s1");
+      expect(state().recordings[0]?.meeting).toBeUndefined();
+      expect(fixtures.manager.stop).toHaveBeenCalledOnce();
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(fixtures.manager.start).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        micEnabled: false, systemAudioEnabled: true, nativeSystemAudio: true,
+      }));
+      expect(useMeetingStore.getState().meeting).toEqual({ startedAtMs: 0, notes: [] });
+      expect(revealRecorder).not.toHaveBeenCalled();
+      actions.stopRecording();
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("idle"));
+      expect(state()).toMatchObject({ audioMode: "voice", micEnabled: true, systemAudioEnabled: false });
+    });
+
+    it("does not start the next recording if voice audio fails to save", async () => {
+      configureMeetingProfile();
+      const actions = dictate();
+      const state = useRecordingStore.getState;
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
+      fixtures.manager.stop.mockRejectedValueOnce(new Error("Disk full"));
+      actions.startMeetingFromDictation(vi.fn());
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("error"));
+      expect(state().recordingError).toBe("Disk full");
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(useMeetingStore.getState()).toMatchObject({ armed: false, meeting: null });
+    });
+
+    it("preserves partial voice audio but does not silently start a meeting", async () => {
+      configureMeetingProfile();
+      const actions = dictate();
+      const state = useRecordingStore.getState;
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
+      fixtures.request.finalizeRecording.mockResolvedValueOnce({ id: "s1", incompleteAudio: true });
+      actions.startMeetingFromDictation(vi.fn());
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("idle"));
+      expect(state().recordings[0]?.id).toBe("s1");
+      expect(state().recordingError).toContain("partial recording");
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(useMeetingStore.getState()).toMatchObject({ armed: false, meeting: null });
+    });
+
+    it("keeps a finalization warning and the saved voice audio without starting the meeting", async () => {
+      configureMeetingProfile();
+      const actions = dictate();
+      const state = useRecordingStore.getState;
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
+      fixtures.manager.stop.mockImplementationOnce(async ({ finalizeRecording }) => {
+        fixtures.manager.onError.mock.lastCall?.[0]("The end of the recording may be missing.");
+        return finalizeRecording({ sessionId: "s1" });
+      });
+      actions.startMeetingFromDictation(vi.fn());
+      await vi.waitFor(() => expect(state().recordings[0]?.id).toBe("saved-s1"));
+      expect(state().sessionState.type).toBe("idle");
+      expect(state().recordingError).toBe("The end of the recording may be missing.");
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+    });
+
+    it("opens the armed Recorder if the meeting system audio needs a share click", async () => {
+      fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "linux", nativeSystemAudioAvailable: false });
+      configureMeetingProfile();
+      const actions = dictate();
+      const state = useRecordingStore.getState;
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
+      const revealRecorder = vi.fn();
+      actions.startMeetingFromDictation(revealRecorder);
+      await vi.waitFor(() => expect(revealRecorder).toHaveBeenCalledOnce());
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      expect(state().recordings[0]?.id).toBe("saved-s1");
+      expect(state()).toMatchObject({ audioMode: "meeting", micEnabled: false, systemAudioEnabled: true });
+      expect(useMeetingStore.getState()).toMatchObject({ armed: true, meeting: null });
+    });
+
     it("ignores stale microphone events and blocks insertion after a recovered gap", async () => {
       fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
       const actions = dictate();

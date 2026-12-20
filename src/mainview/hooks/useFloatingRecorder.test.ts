@@ -27,6 +27,7 @@ const latest = () => fixture.render.mock.lastCall?.[0];
 const live = { type: "recording", sessionId: "clip", activeTracks: ["mic"], startTime: 1 } as const;
 const options = {
   startRecording: vi.fn(),
+  startMeetingFromDictation: vi.fn(),
   stopRecording: vi.fn(),
   onOpenMinutes: vi.fn(),
   desktop: {
@@ -108,6 +109,17 @@ describe("floating recorder", () => {
     recorder().setNativeMicLevel(0.52);
     recorder().setSessionState({ ...live, activeTracks: ["mic"] });
     expect(latest()?.level).toBe(0.52);
+  });
+
+  it("starts a fresh meeting when the floating meeting button is pressed during dictation", () => {
+    useFloatingRecorder(options);
+    useDictationStore.setState({ phase: "recording" });
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    window.dispatchEvent(new CustomEvent("floating-action", {
+      detail: { action: "meeting", revision: latest()?.revision },
+    }));
+    expect(options.startMeetingFromDictation).toHaveBeenCalledExactlyOnceWith(expect.any(Function));
+    expect(meeting().meeting).toBeNull();
   });
 
   it("gates delayed window actions on the current session and unsubscribes on unmount", () => {

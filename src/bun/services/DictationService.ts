@@ -13,7 +13,7 @@ type Target = {
   cancel: () => void;
 };
 
-function openHostTarget(): Target | null {
+function hostHelperPath(): string | null {
   const file = process.platform === "darwin" ? "dictation-target"
     : process.platform === "win32" ? "dictation-target.exe"
     : process.platform === "linux" ? "dictation-target.py" : null;
@@ -25,8 +25,27 @@ function openHostTarget(): Target | null {
   const helper = path.basename(dir) === "services"
     ? path.resolve(dir, "../../../build/native", file)
     : path.resolve(dir, "../native", file);
-  if (!existsSync(helper)) return null;
+  return existsSync(helper) ? helper : null;
+}
+
+async function prepareAccessibility(signal: AbortSignal): Promise<string | undefined> {
+  if (process.platform !== "darwin") return;
+  const helper = hostHelperPath();
+  if (!helper) return;
+  const child = Bun.spawn([helper, "--prepare-accessibility"], {
+    stdin: "ignore", stdout: "pipe", stderr: "ignore", signal, timeout: 1_000, killSignal: "SIGKILL",
+  });
+  const [code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+  return code === 0 ? output : undefined;
+}
+
+function openHostTarget(requestedPid?: number): Target | null {
+  const helper = hostHelperPath();
+  if (!helper) return null;
   const command = process.platform === "linux" ? ["/usr/bin/python3", helper] : [helper];
+  if (process.platform === "darwin" && requestedPid !== undefined) {
+    command.push(`--accessibility-requested=${requestedPid}`);
+  }
   const child = Bun.spawn(command, {
     stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
   });
@@ -65,6 +84,9 @@ function openHostTarget(): Target | null {
 // Fixed helper statuses only; never display raw process output or target data.
 const publicTargetFailures = new Set([
   "focus-changed",
+  "focus-busy",
+  "focus-unavailable",
+  "focus-access",
   "permission",
   "unsupported",
   "unsupported-focus", // No focused target could be located.
@@ -95,6 +117,8 @@ type Complete = (result:
 type Session = {
   token: string;
   target: Target | null;
+  preparation?: AbortController;
+  requestedPid?: number;
   expiry: ReturnType<typeof setTimeout>;
   timer?: ReturnType<typeof setTimeout>;
   unavailable?: string;
@@ -102,10 +126,10 @@ type Session = {
   writeStartDeadline: number;
 };
 
-// Windows and Linux capture the shortcut's target. macOS launches the
-// helper only when text is ready, with a bounded cold-start allowance.
+// Windows and Linux capture the shortcut's target. macOS binds after
+// transcription and allows for Electron's two-second accessibility delay.
 const BIND_TIMEOUT_MS = 200;
-const MAC_BIND_TIMEOUT_MS = 1_000;
+const MAC_BIND_TIMEOUT_MS = 3_000;
 // The shortcut starts the window for starting a write. Once started, a
 // write gets its own full timeout, even if the window closes meanwhile.
 const WRITE_START_WINDOW_MS = 300_000;
@@ -121,10 +145,11 @@ export class DictationService {
     private readonly transcribe = startTranscription,
     // Controls focus timing and failure reporting. The default helper always runs on the host OS.
     private readonly platform: NodeJS.Platform = process.platform,
+    private readonly prepare = open === openHostTarget ? prepareAccessibility : undefined,
   ) {}
 
-  private openTarget(): Target | null {
-    const opened = Effect.runSyncExit(Effect.sync(this.open));
+  private openTarget(requestedPid?: number): Target | null {
+    const opened = Effect.runSyncExit(Effect.sync(() => this.open(requestedPid)));
     return opened._tag === "Success" ? opened.value : null;
   }
 
@@ -152,6 +177,22 @@ export class DictationService {
       }, remaining),
     };
     this.current = session;
+    // Repeating an accessibility request can restart Electron's delay.
+    // The PID only suppresses a repeat request. It never selects a target.
+    if (this.platform === "darwin" && this.prepare && remaining > 0) {
+      const controller = new AbortController();
+      session.preparation = controller;
+      const prepare = this.prepare;
+      void Promise.resolve()
+        .then(() => controller.signal.aborted ? undefined : prepare(controller.signal))
+        // A failed preparation leaves the normal lookup responsible for requesting access.
+        .catch(() => undefined)
+        .then((output) => {
+          if (controller.signal.aborted || !output || !/^[1-9]\d{0,9}\n$/.test(output)) return;
+          const pid = Number(output);
+          if (pid <= 2_147_483_647) session.requestedPid = pid;
+        });
+    }
     const startupSettled = target?.bindingStatus
       ? this.bind(session, target.bindingStatus, deadline)
       : Promise.resolve();
@@ -175,6 +216,7 @@ export class DictationService {
   }
 
   private closeTarget(session: Session) {
+    session.preparation?.abort();
     const target = session.target;
     session.target = null;
     if (target) {
@@ -280,7 +322,8 @@ export class DictationService {
     const write = () => this.writeToTarget(session, text, raw, complete, requireManualInsertion);
     if (this.platform === "darwin") {
       const deadline = performance.now() + Math.min(MAC_BIND_TIMEOUT_MS, session.writeStartDeadline - Date.now());
-      session.target = this.openTarget();
+      session.preparation?.abort();
+      session.target = this.openTarget(session.requestedPid);
       if (session.target?.bindingStatus) {
         void this.bind(session, session.target.bindingStatus, deadline).then(write);
         return;

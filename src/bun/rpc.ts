@@ -23,6 +23,17 @@ import { DesktopControlsService } from "./services/DesktopControls.js";
 import { createMacAudioStorage, resolvePlaybackPath } from "./services/AudioStorage.js";
 import { dictation } from "./services/DictationService.js";
 
+const playbackLeases = new Map<string, number>();
+const LIBRARY_LEASE_MS = 3 * 60_000;
+
+function holdsPlaybackLease(id: string) {
+  const until = playbackLeases.get(id);
+  if (until === undefined) return false;
+  if (until > performance.now()) return true;
+  playbackLeases.delete(id);
+  return false;
+}
+
 const audioStorage = process.platform === "darwin" ? createMacAudioStorage(
   (id) => TranscriptionService.isTranscribing(id),
   (recording) => rpc.send.recordingStorageUpdated({
@@ -31,7 +42,10 @@ const audioStorage = process.platform === "darwin" ? createMacAudioStorage(
     tracks: recording.tracks,
     fileSizeBytes: recording.fileSizeBytes,
   }),
+  holdsPlaybackLease,
 ) : undefined;
+
+const retentionCheck = audioStorage ? setInterval(() => { void audioStorage.schedule(); }, 60 * 60 * 1000).unref() : undefined;
 
 function copyDictationText(text: string): boolean {
   if (typeof text !== "string" || !text.trim() || text.includes("\0")) return false;
@@ -84,6 +98,7 @@ async function stopNativeTracks(sessionId?: string, flush = false) {
 }
 
 export function disposeNativeTracks() {
+  clearInterval(retentionCheck);
   for (const controller of opening.values()) controller.abort();
   incompleteAudio.clear();
   void stopNativeTracks().catch((error) => console.error("[RPC] Native shutdown failed:", error));
@@ -231,7 +246,20 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         pending = undefined;
         const success = dictation.finish(
           token, recordingId,
-          (result) => rpc.send.dictationResult(result),
+          (result) => {
+            if (!audioStorage) {
+              rpc.send.dictationResult(result);
+              return;
+            }
+            // Save before notifying; a notification failure must not lose the local history.
+            // If the durable write fails, the original pending marker prevents audio expiry.
+            void Effect.runPromise(RecordingManager.updateRecording(recordingId, {
+              formattedDictationPending: undefined,
+              ...(result.status !== "error" && result.text.trim() ? { formattedDictation: result.text } : {}),
+            }, true)).catch(() => console.warn("[AudioStorage] Could not save formatted dictation history."))
+              .then(() => rpc.send.dictationResult(result))
+              .catch(() => console.warn("[Dictation] Could not send result to the Library."));
+          },
           (result) => {
             rpc.send.transcriptionStatus({ recordingId, result });
             if (result.status === "done" || result.status === "error") void audioStorage?.schedule();
@@ -344,7 +372,10 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         const metadata = { ...finished };
         if (params.meeting) metadata.meeting = params.meeting;
         if (partial) metadata.incompleteAudio = true;
-        else if (audioStorage) metadata.audioStorage = "wav";
+        else if (audioStorage) {
+          metadata.audioStorage = "wav";
+          if (pending?.sessionId === metadata.id) metadata.formattedDictationPending = true;
+        }
         await Effect.runPromise(RecordingManager.addRecording(metadata));
         if (pending && pending.sessionId === metadata.id) pending.saved = true;
         void audioStorage?.schedule();
@@ -442,6 +473,15 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
     messages: {
       // Shutdown can close the owner WebView before a request could be answered.
       quitApp: () => { Utils.quit(); },
+      keepRecordingAudioAvailable: ({ recordingId }) => {
+        if (!audioStorage || typeof recordingId !== "string" || !recordingId || recordingId.length > 128) return;
+        const now = performance.now();
+        for (const [id, until] of playbackLeases) {
+          if (until <= now) playbackLeases.delete(id);
+        }
+        if (playbackLeases.size >= 100 && !playbackLeases.has(recordingId)) return;
+        playbackLeases.set(recordingId, now + LIBRARY_LEASE_MS);
+      },
       floatingState: (state: FloatingState) => publishFloatingState?.(state),
       logFromRenderer: (payload: { level: string; message: string }) => {
         console.log(`[renderer:${payload.level}]`, payload.message);

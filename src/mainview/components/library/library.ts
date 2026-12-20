@@ -32,9 +32,9 @@ export function libraryEntry(recording: LibraryRecording, sessionText?: string) 
     : "";
   const time = valid ? timeFormat.format(date) : "—";
   const { meeting } = recording;
-  // Use only the text actually delivered this session. Reformatting the raw
-  // transcript here would silently apply later changes to the dictionary.
-  const formatted = !meeting && sessionText?.trim() ? sessionText : undefined;
+  // Persist the wording actually delivered; do not regenerate from the current dictionary.
+  const delivered = sessionText ?? recording.formattedDictation;
+  const formatted = !meeting && delivered?.trim() ? delivered : undefined;
   const kind: Category = meeting ? "Meetings" : formatted ? "Dictations" : "Recordings";
   const notes = meeting?.notes.map((note) => note.text) ?? [];
   const { mic, system } = transcriptTexts(recording);

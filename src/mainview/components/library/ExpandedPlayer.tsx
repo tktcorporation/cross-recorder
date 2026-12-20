@@ -147,9 +147,10 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
     return () => clearConfirmTimeout();
   }, [clearConfirmTimeout]);
 
+  const audioExpired = recording.audioStorage === "expiring" || recording.audioStorage === "expired";
   const handleExport = useCallback(
     async (format: ExportFormat) => {
-      if (audioBuffers.length === 0 || exportingFormat !== null) return;
+      if (audioExpired || audioBuffers.length === 0 || exportingFormat !== null) return;
 
       setExportingFormat(format);
       setExportResult(null);
@@ -167,7 +168,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
         setExportingFormat(null);
       }
     },
-    [audioBuffers, exportingFormat, recording.fileName, request],
+    [audioBuffers, audioExpired, exportingFormat, recording.fileName, request],
   );
 
   const handleOpenFolder = async () => {
@@ -179,7 +180,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
     setConfirmingDelete(false);
   };
 
-  const playbackDisabled = isLoading || Boolean(loadError) || !duration;
+  const playbackDisabled = audioExpired || isLoading || Boolean(loadError) || !duration;
   const jump = (seconds: number) => {
     resetDeleteConfirm();
     skip(seconds);
@@ -215,7 +216,11 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
   return (
     <div ref={containerRef} className="flex flex-col gap-3">
       {/* 波形表示 */}
-      {isLoading ? (
+      {audioExpired ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          Audio retention ended. Transcripts and notes are still available.
+        </p>
+      ) : isLoading ? (
         <div className="flex items-center justify-center py-6">
           <span className="text-xs text-muted-foreground">Loading...</span>
         </div>
@@ -249,7 +254,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
 
       {/* コントロール */}
       <div className="flex flex-col gap-2">
-        <div role="group" aria-label="Playback" className="flex flex-wrap items-center gap-x-1 gap-y-2 sm:gap-x-2">
+        <div role="group" hidden={audioExpired} aria-label="Playback" className={audioExpired ? undefined : "flex flex-wrap items-center gap-x-1 gap-y-2 sm:gap-x-2"}>
           <SkipButton disabled={playbackDisabled || currentTime <= 0} skip={jump} />
           <Button
             type="button"
@@ -291,7 +296,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
             initialJump={initialJump}
             onJumpHandled={onJumpHandled}
             recording={recording}
-            duration={isLoading || loadError ? 0 : duration}
+            duration={audioExpired || isLoading || loadError ? 0 : duration}
             seek={(position) => {
               resetDeleteConfirm();
               seek(position);
@@ -309,7 +314,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
                   type="button"
                   variant="default"
                   size="sm"
-                  disabled={isTranscribing}
+                  disabled={audioExpired || isTranscribing}
                   onClick={() => {
                     resetDeleteConfirm();
                     void transcribe(recording.id, "all", request.transcribeRecording);
@@ -332,7 +337,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
                       aria-label="Transcription source"
                       className="h-8 rounded-md border border-border bg-card px-2 text-xs"
                       value={source}
-                      disabled={isTranscribing}
+                      disabled={audioExpired || isTranscribing}
                       onChange={(event) => {
                         resetDeleteConfirm();
                         const selected = sources.find((t) => t.trackKind === event.target.value);
@@ -353,7 +358,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={isTranscribing}
+                    disabled={audioExpired || isTranscribing}
                     onClick={() => {
                       resetDeleteConfirm();
                       void transcribe(recording.id, source, request.transcribeRecording);
@@ -376,7 +381,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
                   handleExport("wav");
                 }}
                 disabled={
-                  isLoading || audioBuffers.length === 0 || exportingFormat !== null
+                  audioExpired || isLoading || audioBuffers.length === 0 || exportingFormat !== null
                 }
                 className="px-2 text-xs"
               >
@@ -391,7 +396,7 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
                   handleExport("mp3");
                 }}
                 disabled={
-                  isLoading || audioBuffers.length === 0 || exportingFormat !== null
+                  audioExpired || isLoading || audioBuffers.length === 0 || exportingFormat !== null
                 }
                 className="px-2 text-xs"
               >

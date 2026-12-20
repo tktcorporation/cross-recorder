@@ -193,6 +193,7 @@ export type CrossRecorderRPC = {
     };
     messages: {
       quitApp: Record<string, never>;
+      keepRecordingAudioAvailable: { recordingId: string };
       floatingState: FloatingState;
       logFromRenderer: { level: string; message: string };
     };

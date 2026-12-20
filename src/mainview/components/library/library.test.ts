@@ -172,3 +172,25 @@ it.each(["mic", "system"] as const)("offers local dictionary corrections only fo
     expect(html.includes("<textarea")).toBe(source === "mic");
   }
 });
+
+
+it("keeps expired meetings and formatted dictation searchable and copyable", () => {
+  const row: RecordingMetadata = { ...recording,
+    audioStorage: "expired", fileSizeBytes: 0,
+    meeting: { startedAtMs: Date.parse("2026-12-20T05:00:00Z"), notes: [{ atMs: 42, text: "Synthetic kept note" }] },
+    transcripts: { mic: "Synthetic transcript remains" },
+  };
+  const entry = libraryEntry(row);
+  expect(entry.kind).toBe("Meetings");
+  expect(entry.search).toContain("synthetic transcript remains");
+  expect(entry.search).toContain("synthetic kept note");
+  expect(entry.copy?.()).toContain("Synthetic transcript remains");
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(card).toContain("Audio expired");
+  expect(card).toContain("Audio retention ended. Transcripts and notes are still available.");
+  const dictation = libraryEntry({ ...recording, audioStorage: "expired", formattedDictation: "Exact formatted text." });
+  expect(dictation.formatted).toBe("Exact formatted text.");
+  expect(dictation.copy?.()).toContain("Exact formatted text.");
+});

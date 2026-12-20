@@ -71,7 +71,10 @@ func readFocus(_ root: AXUIElement) -> (AXError, Target?) {
     let element = value as! AXUIElement
     var pid: pid_t = 0
     let ownerStatus = AXUIElementGetPid(element, &pid)
-    guard ownerStatus == .success, pid > 0 else { return (ownerStatus, nil) }
+    guard ownerStatus == .success, pid > 0 else {
+        // A missing owner is a malformed response, never an absent focus attribute.
+        return (ownerStatus == .apiDisabled || ownerStatus == .cannotComplete ? ownerStatus : .failure, nil)
+    }
     return (status, Target(element: element, pid: pid))
 }
 
@@ -140,7 +143,8 @@ enum FocusFailure: String, Error {
 func checkedFocus(_ read: (AXError, Target?)) throws -> Target? {
     let (status, target) = read
     if status == .success, let target, target.pid > 0 { return target }
-    if target == nil && (status == .noValue || status == .attributeUnsupported) { return nil }
+    guard target == nil else { throw FocusFailure.unavailable }
+    if status == .noValue || status == .attributeUnsupported { return nil }
     throw FocusFailure(status)
 }
 
@@ -269,6 +273,7 @@ func resolveFocusedTarget(
             let container = local ?? system
             let canWait = binding && attempt < retries && ProcessInfo.processInfo.systemUptime + delay < deadline
             if !canWait || activePolls > 0 || active(app) {
+                guard foreground() == app else { return .failure(.changed) }
                 if let field = try window.target(in: originalWindow, pid: app.pid, container: container) {
                     return try accept(field)
                 }
@@ -285,6 +290,7 @@ func resolveFocusedTarget(
                 guard status == .success else { return .failure(status == .apiDisabled ? .permission : .access) }
             }
             try window.check(originalWindow, pid: app.pid, field: container)
+            guard foreground() == app else { return .failure(.changed) }
         } catch {
             guard foreground() == app else { return .failure(.changed) }
             let reason = error as? FocusFailure ?? .unavailable

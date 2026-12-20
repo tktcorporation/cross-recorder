@@ -42,7 +42,7 @@ final class FocusProbe {
     var preparedPID: pid_t?
     var failure: FocusFailure?
     var window: AXUIElement? = AXUIElementCreateApplication(5678)
-    var parent: AXUIElement? = AXUIElementCreateApplication(5678)
+    lazy var parent: AXUIElement? = self.window
     var direct: CFTypeRef?
     var nested: CFTypeRef?
     var focused: CFTypeRef? = kCFBooleanTrue
@@ -160,6 +160,10 @@ for status: AXError in [.success, .apiDisabled, .invalidUIElement, .failure] {
     local.local = [(status, nil)]
     expect(local.resolve() == nil && local.enables == 0, "Stop on malformed or failed app lookup")
 }
+let contradictory = FocusProbe()
+contradictory.system = [(.cannotComplete, field)]
+expect(contradictory.resolve() == nil && contradictory.failure == .unavailable && contradictory.waits == 0,
+       "Do not retry a malformed reply containing both a field and an error")
 let existing = FocusProbe()
 existing.system = [(.success, field), (.success, field)]
 expect(existing.resolve()?.pid == front.pid && existing.resolve(binding: false)?.pid == front.pid &&

@@ -43,8 +43,7 @@ func emptyCaret(_ element: AXUIElement) -> Int? {
     return position
 }
 
-enum TargetFailure: String, Error {
-    case focus = "unsupported-focus"
+enum TargetFailure: String {
     case role = "unsupported-role"
     case enabled = "unsupported-enabled"
     case focused = "unsupported-focused"
@@ -52,32 +51,34 @@ enum TargetFailure: String, Error {
     case writeAccess = "unsupported-write-access"
 }
 
-func focusedTarget() -> Result<Target, TargetFailure> {
+func focusedTarget() -> Target? {
     let system = AXUIElementCreateSystemWide()
     guard let value = attribute(system, kAXFocusedUIElementAttribute),
-          CFGetTypeID(value) == AXUIElementGetTypeID() else { return .failure(.focus) }
+          CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
     let element = value as! AXUIElement
     var pid: pid_t = 0
-    guard AXUIElementGetPid(element, &pid) == .success, pid > 0 else { return .failure(.focus) }
+    guard AXUIElementGetPid(element, &pid) == .success, pid > 0 else { return nil }
+    return Target(element: element, pid: pid)
+}
+
+func eligibilityFailure(_ target: Target) -> TargetFailure? {
+    let element = target.element
     guard let role = attribute(element, kAXRoleAttribute) as? String,
-          role == kAXTextFieldRole || role == kAXTextAreaRole else { return .failure(.role) }
-    guard attribute(element, kAXEnabledAttribute) as? Bool == true else { return .failure(.enabled) }
-    guard attribute(element, kAXFocusedAttribute) as? Bool == true else { return .failure(.focused) }
+          role == kAXTextFieldRole || role == kAXTextAreaRole else { return .role }
+    guard attribute(element, kAXEnabledAttribute) as? Bool == true else { return .enabled }
+    guard attribute(element, kAXFocusedAttribute) as? Bool == true else { return .focused }
     guard attribute(element, kAXSubroleAttribute) as? String != "AXSecureTextField",
-          attribute(element, "AXProtectedContent") as? Bool != true else { return .failure(.protectedField) }
+          attribute(element, "AXProtectedContent") as? Bool != true else { return .protectedField }
     var writable = DarwinBoolean(false)
     guard AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString,
-                                         &writable) == .success, writable.boolValue else { return .failure(.writeAccess) }
-    return .success(Target(element: element, pid: pid))
+                                         &writable) == .success, writable.boolValue else { return .writeAccess }
+    return nil
 }
 
 let trusted = AXIsProcessTrusted()
 guard trusted else { print("permission"); exit(0) }
-let target: Target
-switch focusedTarget() {
-case .success(let focused): target = focused
-case .failure(let reason): print(reason.rawValue); exit(0)
-}
+guard let target = focusedTarget() else { print("unsupported-focus"); exit(0) }
+if let reason = eligibilityFailure(target) { print(reason.rawValue); exit(0) }
 guard let caret = emptyCaret(target.element) else { print("unsupported-caret"); exit(0) }
 // FileHandle writes directly to the pipe without buffered stdio.
 FileHandle.standardOutput.write(Data("ready\n".utf8))
@@ -87,8 +88,9 @@ guard AXIsProcessTrusted() else { print("permission"); exit(0) }
 guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
 else { print("failed"); exit(0) }
-guard case .success(let current) = focusedTarget(), current.pid == target.pid,
+guard let current = focusedTarget(), current.pid == target.pid,
       CFEqual(current.element, target.element) else { print("focus-changed"); exit(0) }
+if let reason = eligibilityFailure(current) { print(reason.rawValue); exit(0) }
 
 guard let position = emptyCaret(target.element) else { print("unsupported-caret"); exit(0) }
 guard position == caret else { print("focus-changed"); exit(0) }

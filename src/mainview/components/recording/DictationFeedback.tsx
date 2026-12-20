@@ -15,7 +15,7 @@ const reasons: Record<string, string> = {
   "unsupported-focused": "macOS didn’t confirm focus inside the active field.",
   "unsupported-protected": "Text is not inserted into protected fields.",
   "unsupported-write-access": "The focused field doesn’t allow direct text insertion.",
-  "unsupported-caret": "Couldn’t verify a single text cursor. Click once without selecting text.",
+  "unsupported-caret": "Couldn’t verify a single text cursor. Copy and paste the text manually.",
   "unsupported-write": "The focused field rejected the insertion request.",
   failed: "Text may already be there. Check before pasting.",
   timeout: "Text may already be there. Check before pasting.",

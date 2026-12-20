@@ -59,7 +59,11 @@ it.each(["tab\there", "submit\n", "escape\u001b", "separator\u2028"])("rejects c
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "unsafe-text" }));
 });
 
-it.each(["focus-changed", "permission", "unsupported", "unsupported-caret", "unsupported-write", "failed"])("offers manual copying on %s", async (reason) => {
+it.each([
+  "focus-changed", "permission", "unsupported", "unsupported-role", "unsupported-enabled",
+  "unsupported-focused", "unsupported-protected", "unsupported-write-access", "unsupported-caret",
+  "unsupported-write", "failed",
+])("offers manual copying on %s", async (reason) => {
   const { done, notify } = setup(reason);
   done("hello");
   await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(

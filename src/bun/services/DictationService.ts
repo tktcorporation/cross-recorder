@@ -10,7 +10,7 @@ type Target = {
   // Injected, already-bound targets need no handshake.
   bindingStatus?: Promise<string>;
   insert: (text: string) => Promise<string>;
-  cancel: () => void;
+  cancel: (signal: "SIGKILL" | "SIGTERM") => void;
 };
 
 function hostHelperPath(): string | null {
@@ -75,8 +75,16 @@ function openHostTarget(requestedPid?: number): Target | null {
       const [code, status] = await Promise.all([child.exited, readStatus()]);
       return code === 0 ? status : "failed";
     },
-    cancel() {
-      if (child.exitCode === null) child.kill("SIGKILL");
+    cancel(signal) {
+      if (child.exitCode !== null) return;
+      child.kill(signal);
+      if (signal === "SIGTERM") {
+        // Allow the Mac helper to restore the pasteboard, but bound a stalled cleanup.
+        const timer = setTimeout(() => {
+          if (child.exitCode === null) child.kill("SIGKILL");
+        }, 3_000);
+        void child.exited.then(() => clearTimeout(timer));
+      }
     },
   };
 }
@@ -111,8 +119,7 @@ function bindingFailure(status: string, platform: NodeJS.Platform): string {
 }
 
 type Complete = (result:
-  | { status: "inserted"; text: string; raw: string }
-  | { status: "paste-sent"; text: string; raw: string; copiedToClipboard: true }
+  | { status: "inserted" | "paste-sent"; text: string; raw: string }
   | { status: "copy"; text: string; raw: string; reason: string }
   | { status: "error"; text: ""; reason: string }
 ) => void;
@@ -223,7 +230,8 @@ export class DictationService {
     const target = session.target;
     session.target = null;
     if (target) {
-      const closed = Effect.runSyncExit(Effect.sync(target.cancel));
+      const signal = this.platform === "darwin" && session.phase === "inserting" ? "SIGTERM" : "SIGKILL";
+      const closed = Effect.runSyncExit(Effect.sync(() => target.cancel(signal)));
       if (closed._tag === "Failure") console.error("[Dictation] Target cleanup failed", closed.cause);
     }
   }
@@ -261,7 +269,10 @@ export class DictationService {
       // RPC status "copy" requests manual insertion. Omit copiedToClipboard
       // unless an automatic clipboard write was actually attempted.
       const feedback: DictationResult = { token, recordingId, ...result };
-      if (result.status === "copy" && result.text.trim() && copyToClipboard) {
+      // A Mac helper may have restored the clipboard or found a newer copy.
+      // After handing off text, only known field rejections permit an automatic copy.
+      if (result.status === "copy" && result.text.trim() && copyToClipboard &&
+          (this.platform !== "darwin" || session.phase !== "inserting" || publicTargetFailures.has(result.reason))) {
         const copied = Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text)));
         feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
       }
@@ -354,7 +365,9 @@ export class DictationService {
     void target.insert(text).then((status) => {
       if (status === "inserted") complete({ status: "inserted", text, raw });
       else if (this.platform === "darwin" && status === "paste-sent") {
-        complete({ status, text, raw, copiedToClipboard: true });
+        complete({ status, text, raw });
+      } else if (this.platform === "darwin" && (status === "pasteboard-changed" || status === "pasteboard-unavailable")) {
+        requireManualInsertion(status);
       } else requireManualInsertion(publicTargetFailures.has(status) ? status : "failed");
     }, () => requireManualInsertion("failed"));
   }

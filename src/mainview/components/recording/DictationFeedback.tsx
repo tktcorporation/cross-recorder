@@ -5,6 +5,8 @@ import { useDictationStore } from "../../stores/dictationStore.js";
 import { Button } from "../ui/button.js";
 
 const reasons: Record<string, string> = {
+  "pasteboard-changed": "The clipboard changed before pasting.",
+  "pasteboard-unavailable": "Couldn’t use the clipboard safely.",
   "focus-changed": "The field or cursor changed.",
   "focus-busy": "The active app didn’t respond in time.",
   "focus-window-busy": "Timed out identifying the active window.",

@@ -38,10 +38,18 @@ describe("Library dictation recovery", () => {
   });
 
   it("reports a sent paste without claiming insertion or requesting a second paste", () => {
-    const output = render("paste-sent", undefined, false, true);
+    const output = render("paste-sent", undefined, false);
     expect(output).toContain('role="status">Paste sent</span>');
     expect(output).not.toMatch(/inserted|check field|paste again|role="alert"/i);
-    expect(render("paste-sent", undefined, true, true)).toBe("");
+    expect(render("paste-sent")).toBe("");
+  });
+
+  it.each(["pasteboard-changed", "pasteboard-unavailable"])("offers an explicit copy on %s", (reason) => {
+    const output = render("copy", reason);
+    expect(output).toContain("Not inserted");
+    expect(output).toContain("clipboard");
+    expect(output).toContain("Copy all");
+    expect(output).not.toMatch(/Copied|Copy failed|Paste sent/);
   });
 
   it.each(["timeout", "failed"])("warns about possible duplication after %s", (reason) => {

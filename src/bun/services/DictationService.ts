@@ -60,6 +60,19 @@ function openTarget(): Target | null {
   };
 }
 
+// Fixed helper statuses only; never display raw process output or target data.
+const unsupportedTarget = new Set([
+  "unsupported",
+  "unsupported-focus",
+  "unsupported-role",
+  "unsupported-enabled",
+  "unsupported-focused",
+  "unsupported-protected",
+  "unsupported-write-access",
+  "unsupported-caret",
+  "unsupported-write",
+]);
+
 type Session = {
   token: string;
   target: Target | null;
@@ -124,7 +137,7 @@ export class DictationService {
     clearTimeout(timer);
     if (this.current !== session) return;
     if (status !== "ready" || performance.now() >= deadline) {
-      session.unavailable = status === "permission" || status === "unsupported" ? status
+      session.unavailable = status === "permission" || unsupportedTarget.has(status) ? status
         : status === "failed" ? "failed" : "timeout";
       this.closeTarget(session);
     }
@@ -203,7 +216,7 @@ export class DictationService {
       session.timer = setTimeout(() => copy("timeout"), INSERT_TIMEOUT_MS);
       void target.insert(text).then((status) => {
         if (status === "inserted") complete({ status: "inserted", text, raw });
-        else if (status === "focus-changed" || status === "permission" || status === "unsupported") copy(status);
+        else if (status === "focus-changed" || status === "permission" || unsupportedTarget.has(status)) copy(status);
         else copy("failed");
       }, () => copy("failed"));
     };

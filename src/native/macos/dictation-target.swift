@@ -43,28 +43,42 @@ func emptyCaret(_ element: AXUIElement) -> Int? {
     return position
 }
 
-func focusedTarget() -> Target? {
+enum TargetFailure: String, Error {
+    case focus = "unsupported-focus"
+    case role = "unsupported-role"
+    case enabled = "unsupported-enabled"
+    case focused = "unsupported-focused"
+    case protectedField = "unsupported-protected"
+    case writeAccess = "unsupported-write-access"
+}
+
+func focusedTarget() -> Result<Target, TargetFailure> {
     let system = AXUIElementCreateSystemWide()
     guard let value = attribute(system, kAXFocusedUIElementAttribute),
-          CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+          CFGetTypeID(value) == AXUIElementGetTypeID() else { return .failure(.focus) }
     let element = value as! AXUIElement
     var pid: pid_t = 0
-    guard AXUIElementGetPid(element, &pid) == .success, pid > 0,
-          let role = attribute(element, kAXRoleAttribute) as? String,
-          role == kAXTextFieldRole || role == kAXTextAreaRole,
-          attribute(element, kAXEnabledAttribute) as? Bool == true,
-          attribute(element, kAXFocusedAttribute) as? Bool == true,
-          attribute(element, kAXSubroleAttribute) as? String != "AXSecureTextField",
-          attribute(element, "AXProtectedContent") as? Bool != true else { return nil }
+    guard AXUIElementGetPid(element, &pid) == .success, pid > 0 else { return .failure(.focus) }
+    guard let role = attribute(element, kAXRoleAttribute) as? String,
+          role == kAXTextFieldRole || role == kAXTextAreaRole else { return .failure(.role) }
+    guard attribute(element, kAXEnabledAttribute) as? Bool == true else { return .failure(.enabled) }
+    guard attribute(element, kAXFocusedAttribute) as? Bool == true else { return .failure(.focused) }
+    guard attribute(element, kAXSubroleAttribute) as? String != "AXSecureTextField",
+          attribute(element, "AXProtectedContent") as? Bool != true else { return .failure(.protectedField) }
     var writable = DarwinBoolean(false)
     guard AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString,
-                                         &writable) == .success, writable.boolValue else { return nil }
-    return Target(element: element, pid: pid)
+                                         &writable) == .success, writable.boolValue else { return .failure(.writeAccess) }
+    return .success(Target(element: element, pid: pid))
 }
 
 let trusted = AXIsProcessTrusted()
 guard trusted else { print("permission"); exit(0) }
-guard let target = focusedTarget(), let caret = emptyCaret(target.element) else { print("unsupported"); exit(0) }
+let target: Target
+switch focusedTarget() {
+case .success(let focused): target = focused
+case .failure(let reason): print(reason.rawValue); exit(0)
+}
+guard let caret = emptyCaret(target.element) else { print("unsupported-caret"); exit(0) }
 // FileHandle writes directly to the pipe without buffered stdio.
 FileHandle.standardOutput.write(Data("ready\n".utf8))
 let input = FileHandle.standardInput.readDataToEndOfFile()
@@ -73,10 +87,10 @@ guard AXIsProcessTrusted() else { print("permission"); exit(0) }
 guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
 else { print("failed"); exit(0) }
-guard let current = focusedTarget(), current.pid == target.pid,
+guard case .success(let current) = focusedTarget(), current.pid == target.pid,
       CFEqual(current.element, target.element) else { print("focus-changed"); exit(0) }
 
-guard let position = emptyCaret(target.element) else { print("unsupported"); exit(0) }
+guard let position = emptyCaret(target.element) else { print("unsupported-caret"); exit(0) }
 guard position == caret else { print("focus-changed"); exit(0) }
 
 // AXSelectedText replaces the selection directly, with no synthetic keystrokes.
@@ -84,6 +98,6 @@ switch AXUIElementSetAttributeValue(target.element, kAXSelectedTextAttribute as 
                                    text as CFString) {
 case .success: print("inserted")
 case .apiDisabled: print("permission")
-case .attributeUnsupported, .notImplemented: print("unsupported")
+case .attributeUnsupported, .notImplemented: print("unsupported-write")
 default: print("failed")
 }

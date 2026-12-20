@@ -2,19 +2,30 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { DictationResult } from "@shared/types.js";
+import { useDictationStore } from "../../stores/dictationStore.js";
 import { DictationFeedback } from "./DictationFeedback.js";
 
-const state = vi.hoisted(() => ({ result: null as DictationResult | null, dismiss: vi.fn() }));
-vi.mock("../../stores/dictationStore.js", () => ({
-  useDictationStore: (select: (value: typeof state) => unknown) => select(state),
-}));
+// Server rendering reads Zustand’s initial snapshot. Select the live store as the client does.
+vi.mock("../../stores/dictationStore.js", async (original) => {
+  const { useDictationStore: store } = await original<typeof import("../../stores/dictationStore.js")>();
+  return {
+    useDictationStore: Object.assign(
+      (select: (state: ReturnType<typeof store.getState>) => unknown) => select(store.getState()),
+      store,
+    ),
+  };
+});
 vi.mock("../../rpc.js", () => ({ rpc: { request: {} } }));
 
 function render(status: DictationResult["status"], reason?: string, library = true, copiedToClipboard?: boolean) {
-  state.result = {
+  useDictationStore.setState({ manualCopy: null, result: {
     recordingId: "clip", token: "private-target", status, reason, copiedToClipboard,
     text: status === "error" ? "" : "明日の予定を確認。", raw: "あしたの予定を確認",
-  };
+  } });
+  return renderCurrent(library);
+}
+
+function renderCurrent(library: boolean) {
   return renderToStaticMarkup(createElement(DictationFeedback, {
     library, onOpenRecording: vi.fn(), onSettings: vi.fn(),
   }));
@@ -79,6 +90,39 @@ describe("Library dictation recovery", () => {
     const output = render("copy", reason, true, true);
     expect(output).toContain("Copied");
     expect(output).toContain(warning);
+  });
+
+  it("shares the latest manual copy outcome between Library and Recorder", async () => {
+    expect(render("copy", "timeout", true, false)).toContain("Copy failed");
+    const { result, copyResult } = useDictationStore.getState();
+    const request = { copyDictationText: vi.fn(async () => ({ success: true })) };
+    await copyResult(result!, request);
+    expect(useDictationStore.getState().result).toBe(result);
+    for (const library of [false, true]) {
+      const output = renderCurrent(library);
+      expect(output).toContain("Copied");
+      expect(output).not.toContain("Copy failed");
+      expect(output).toContain("Check before pasting.");
+    }
+    request.copyDictationText.mockRejectedValueOnce(new Error("Refused"));
+    await copyResult(result!, request);
+    expect(renderCurrent(true)).toContain("Copy failed");
+    expect(renderCurrent(false)).not.toContain("Copied");
+  });
+
+  it("ignores a late success after the result is dismissed and replaced", async () => {
+    render("copy", "timeout", true, false);
+    const { result, copyResult, dismiss } = useDictationStore.getState();
+    const request = { copyDictationText: vi.fn(async () => ({ success: true })) };
+    const pending = copyResult(result!, request);
+    void copyResult(result!, request);
+    expect(request.copyDictationText).toHaveBeenCalledOnce();
+    expect(renderCurrent(false)).toContain("Copying…");
+    dismiss();
+    useDictationStore.setState({ result: { ...result!, text: "New result" } });
+    await pending;
+    expect(renderCurrent(false)).toContain("Copy failed");
+    expect(renderCurrent(true)).not.toContain("Copied");
   });
 
   it("keeps the text available when automatic copy also fails", () => {

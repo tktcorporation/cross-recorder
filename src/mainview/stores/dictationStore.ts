@@ -1,11 +1,14 @@
 import { create } from "zustand";
 import type { DictationResult } from "@shared/types.js";
+import type { rpc } from "../rpc.js";
 import type { useRpc } from "../hooks/useRpc.js";
 import { readPreferences } from "../lib/dictationPreferences.js";
 import { useRecordingStore } from "./recordingStore.js";
 
 type Transport = Pick<ReturnType<typeof useRpc>["request"],
   "beginDictation" | "finishDictation" | "discardDictation">;
+
+type ClipboardRequest = Pick<typeof rpc.request, "copyDictationText">;
 
 type Job = {
   request: Transport;
@@ -17,6 +20,8 @@ type DictationState = {
   enabled: boolean;
   phase: "idle" | "recording" | "transcribing";
   result: DictationResult | null;
+  manualCopy: "pending" | "copied" | "failed" | null;
+  copyResult: (result: DictationResult, request: ClipboardRequest) => Promise<void>;
   formattedById: ReadonlyMap<string, string>;
   setEnabled: (enabled: boolean) => void;
   begin: (request: Transport) => void;
@@ -71,6 +76,7 @@ export const useDictationStore = create<DictationState>((set, get) => {
     enabled: loadPreference(),
     phase: "idle",
     result: null,
+    manualCopy: null,
     formattedById: new Map(),
     setEnabled(enabled) {
       if (!enabled) get().cancel();
@@ -96,7 +102,7 @@ export const useDictationStore = create<DictationState>((set, get) => {
         return null;
       });
       job = { request, target };
-      set({ phase: "recording", result: null });
+      set({ phase: "recording", result: null, manualCopy: null });
     },
     async waitForTarget() {
       const owner = job;
@@ -165,6 +171,18 @@ export const useDictationStore = create<DictationState>((set, get) => {
       discard(owner);
       set({ phase: "idle", result: null });
     },
-    dismiss() { set({ result: null }); },
+    async copyResult(result, request) {
+      if (get().result !== result || !result.text || get().manualCopy === "pending") return;
+      // Preserve result identity so retries cannot trigger another insertion notice.
+      set({ manualCopy: "pending" });
+      let success = false;
+      try {
+        success = (await request.copyDictationText({ text: result.text })).success;
+      } catch {
+        // A rejected request leaves the same manual recovery path as a refused copy.
+      }
+      if (get().result === result) set({ manualCopy: success ? "copied" : "failed" });
+    },
+    dismiss() { set({ result: null, manualCopy: null }); },
   };
 });

@@ -129,18 +129,12 @@ export function useFloatingRecorder(options: Options) {
       publish();
     }
 
-    async function copyText() {
+    function copyText() {
       const result = useDictationStore.getState().result;
       if (notice?.phase !== "copy" || result?.status !== "copy" || !result.text ||
           notice.copyStatus === "pending" || notice.copyStatus === "copied") return;
-      const pending = { phase: "copy", mode: "dictation", copyStatus: "pending" } as const;
-      show(pending);
-      // Only the recording owner can resolve the text. The overlay never
-      // receives a transcript and cannot supply arbitrary clipboard content.
-      const success = await rpc.request.copyDictationText({ text: result.text })
-        .then((response) => response.success, () => false);
-      if (notice !== pending || useDictationStore.getState().result !== result) return;
-      show({ ...pending, copyStatus: success ? "copied" : "failed" });
+      // The overlay only requests a retry. The recording owner resolves the text.
+      void useDictationStore.getState().copyResult(result, rpc.request);
     }
 
     const unsubscribeRecording = useRecordingStore.subscribe((next, prev) => {
@@ -197,6 +191,9 @@ export function useFloatingRecorder(options: Options) {
                 copyStatus: copiedToClipboard === undefined ? undefined : copiedToClipboard ? "copied" : "failed" }
             : { phase: status, mode: "dictation" });
         }
+      } else if (notice?.phase === "copy" && next.manualCopy && next.manualCopy !== prev.manualCopy) {
+        // Keep active notices in sync without reopening an expired or dismissed one.
+        show({ ...notice, copyStatus: next.manualCopy });
       } else if (next.phase !== prev.phase || next.result !== prev.result) {
         // The session publishes its error before revoking the dictation
         // target. Releasing the target must not dismiss that failure.

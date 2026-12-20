@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { DictationResult } from "@shared/types.js";
 import { SelectableText } from "../SelectableText.js";
 import { rpc } from "../../rpc.js";
@@ -31,11 +30,10 @@ const reasons: Record<string, string> = {
 function ResultHeader({ result, label }: { result: DictationResult; label: string }) {
   const dismiss = useDictationStore((s) => s.dismiss);
   const { status, text, reason, copiedToClipboard } = result;
-  const [copying, setCopying] = useState(false);
-  const [feedback, setFeedback] = useState<"ready" | "copied" | "failed">(
-    copiedToClipboard ? "copied" : "ready",
-  );
-  const compact = feedback === "copied";
+  const feedback = useDictationStore((s) => s.manualCopy);
+  const copyResult = useDictationStore((s) => s.copyResult);
+  const copying = feedback === "pending";
+  const compact = feedback === "copied" || (!feedback && copiedToClipboard === true);
   const uncertain = reason === "failed" || reason === "timeout";
   const copyStatus = copying ? "Copying…"
     : compact ? "Copied"
@@ -46,18 +44,6 @@ function ResultHeader({ result, label }: { result: DictationResult; label: strin
     : [status === "inserted" ? "Text inserted" : "Dictation failed", copyStatus]
         .filter(Boolean).join(" · ");
 
-  const copy = async () => {
-    if (copying) return;
-    setCopying(true);
-    try {
-      const { success } = await rpc.request.copyDictationText({ text });
-      setFeedback(success ? "copied" : "failed");
-    } catch {
-      setFeedback("failed");
-    } finally {
-      setCopying(false);
-    }
-  };
   return (
     <div className="flex flex-wrap items-center gap-1">
       <h3 className="mr-auto text-sm font-medium">
@@ -69,7 +55,7 @@ function ResultHeader({ result, label }: { result: DictationResult; label: strin
           size={compact ? "icon" : "sm"}
           title={label}
           aria-label={label}
-          onClick={copy}
+          onClick={() => void copyResult(result, rpc.request)}
           aria-disabled={copying}
           className={compact ? "size-8" : "h-8 px-2 text-xs text-playback"}
         >
@@ -86,7 +72,7 @@ function ResultHeader({ result, label }: { result: DictationResult; label: strin
           <path d="m6 6 12 12M18 6 6 18" />
         </svg>
       </Button>
-      {!copying && feedback === "failed" && (
+      {feedback === "failed" && (
         <span role="alert" className="w-full text-xs text-amber-300">
           Select the text below and copy it manually.
         </span>

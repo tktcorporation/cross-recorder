@@ -505,6 +505,22 @@ describe("floating recorder", () => {
     expect(latest()).toMatchObject({ phase: "copy", copyStatus: "copied" });
   });
 
+  it("reflects Library retries only while the copy notice is active", async () => {
+    useFloatingRecorder(options);
+    const result = { token: "private", recordingId: "clip", status: "copy", text: "secret", copiedToClipboard: false } as const;
+    useDictationStore.setState({ result });
+    const { copyResult } = useDictationStore.getState();
+    const request = { copyDictationText: fixture.copy };
+    fixture.copy.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ success: false });
+    await copyResult(result, request);
+    expect(latest()).toMatchObject({ phase: "copy", copyStatus: "copied" });
+    vi.advanceTimersByTime(1400);
+    await copyResult(result, request);
+    expect(latest()?.phase).toBe("idle");
+    expect(useDictationStore.getState().manualCopy).toBe("failed");
+    expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/secret|clip|private/);
+  });
+
   it("never restores stale copy feedback after a new session", async () => {
     const { onAction } = useFloatingRecorder(options);
     fixture.copy.mockResolvedValueOnce({ success: true });

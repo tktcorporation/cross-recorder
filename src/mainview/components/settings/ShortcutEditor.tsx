@@ -77,13 +77,14 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
   }, [listening, disabled, target, duplicateMessage]);
 
   return (
-    <div className="max-w-full sm:w-[14rem]">
-      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+    <div className="w-fit max-w-full @2xs:max-w-[9rem] @lg:max-w-[16rem]">
+      <div className="flex flex-wrap items-center justify-end gap-1">
         <button
           type="button"
           aria-label={`Change ${target} shortcut`}
           aria-pressed={listening}
-          aria-describedby={description}
+          aria-describedby={listening ? description : `${target}-current-key ${description}`}
+          title={`Change ${target} shortcut`}
           disabled={disabled}
           className={cn(
             "flex min-h-8 min-w-0 items-center justify-between gap-3 rounded-md border bg-surface px-2.5 py-1.5 text-xs outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
@@ -137,14 +138,12 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
           {listening ? (
             "Press a shortcut…"
           ) : (
-            <>
-              <kbd className="wrap-anywhere text-left font-sans font-medium">
-                {formatShortcut(current, mac)}
-              </kbd>
-              {current === defaultKey && (
-                <span className="text-muted-foreground">Change</span>
-              )}
-            </>
+            <kbd
+              id={`${target}-current-key`}
+              className="wrap-anywhere text-left font-sans font-medium"
+            >
+              {formatShortcut(current, mac)}
+            </kbd>
           )}
         </button>
         {current !== defaultKey && (
@@ -164,7 +163,7 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
       <p
         id={description}
         role="status"
-        className="mt-1 text-xs text-muted-foreground empty:hidden sm:text-right"
+        className="mt-1 text-right text-xs text-muted-foreground empty:hidden"
       >
         {message || (listening ? "Press Esc to cancel." : "")}
       </p>

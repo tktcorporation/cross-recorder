@@ -69,7 +69,7 @@ export default function App() {
               </button>
               <button type="button" aria-label="Recorder" aria-controls="recorder" aria-current={page === "record" ? "page" : undefined}
                 onClick={() => navigate("record")}>
-                <RecorderLink />
+                <RecorderLink current={page === "record"} />
               </button>
             </nav>
             <div className="app-actions">
@@ -114,13 +114,14 @@ export default function App() {
   );
 }
 
-function RecorderLink() {
+function RecorderLink({ current }: { current: boolean }) {
   const phase = useRecordingStore((s) => s.sessionState.type);
   const elapsed = useRecordingStore((s) => formatClock(s.elapsedMs));
   const transcribing = useDictationStore((s) => s.phase === "transcribing");
   const error = useRecordingStore((s) => s.recordingError);
   const active = phase === "recording" || phase === "degraded";
-  const label = active ? elapsed.replace(/^00:/, "")
+  const label = current ? "Recorder"
+    : active ? elapsed.replace(/^00:/, "")
     : phase === "acquiring" ? "Connecting…"
     : phase === "stopping" ? "Saving…"
     : transcribing ? "Transcribing…"

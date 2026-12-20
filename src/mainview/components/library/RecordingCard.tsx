@@ -21,25 +21,28 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
   const [jumpQuery, setJumpQuery] = useState<string | null>(null);
   const moment = search.note && formatDurationMs(search.note.atMs);
   const { meeting, transcription, tracks } = recording;
-  const matchesTranscript = Boolean(formatted && entry.transcripts.includes(formatted));
   const systemOnly = tracks?.length === 1 && tracks[0]?.trackKind === "system";
+
+  const typeLabel = meeting ? "Meeting" : formatted ? "Dictation" : systemOnly ? "System audio" : "Recording";
 
   return (
     <div
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)_2.75rem] sm:grid-cols-[minmax(0,1fr)_9rem] items-center rounded-xl px-2 transition-colors sm:px-3",
+        "grid grid-cols-[minmax(0,1fr)_2.75rem] items-center rounded-xl px-2 transition-colors sm:px-3",
         isExpanded ? "bg-surface ring-1 ring-border" : "hover:bg-surface",
       )}
     >
       <button
         type="button"
-        className="flex min-w-0 items-center gap-3 rounded-lg py-3.5 text-left focus-visible:outline-2 focus-visible:outline-ring sm:gap-4"
+        className="flex min-w-0 items-center gap-3 rounded-lg py-3 text-left focus-visible:outline-2 focus-visible:outline-ring sm:gap-4"
         onClick={() => {
           setJumpQuery(null);
           onToggleExpand();
         }}
         aria-expanded={isExpanded}
+        title={typeLabel}
       >
+        <span className="sr-only">{typeLabel}</span>
         {meeting ? (
           <svg
             aria-hidden
@@ -71,8 +74,6 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
             <span>{time}</span>
             <span>·</span>
             <span>{formatDurationMs(recording.durationMs)}</span>
-            {formatted && <span className="text-recording">Dictation</span>}
-            {meeting && <span className="text-playback">Meeting</span>}
             {transcription?.status === "transcribing" && <span>Transcribing…</span>}
             {transcription?.status === "error" && (
               <span className="text-destructive">Transcription failed</span>
@@ -87,7 +88,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
         />
       </button>
       {formatted && (
-        <CopyText compact dictation label={retry ? "Copy latest" : "Copy formatted"} text={retry ?? formatted} />
+        <CopyText compact dictation label={retry ? "Copy latest transcript" : "Copy formatted"} text={retry ?? formatted} />
       )}
       {!formatted && !isExpanded && copy && (
         <CopyText compact label={meeting ? "Copy minutes" : "Copy transcript"} text={copy} />
@@ -117,20 +118,9 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
       )}
       {isExpanded && (
         <div className="col-span-2 border-t border-border p-2 sm:p-4">
-          {formatted && !retry && (
-            <div className="mb-4">
-              <p className="mb-1 text-xs font-medium text-muted-foreground">
-                {matchesTranscript ? "Formatted text matches the latest transcript." : "Formatted text · This session only"}
-              </p>
-              {!matchesTranscript && (
-                <p tabIndex={0} className="max-h-40 select-text overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
-                  {formatted}
-                </p>
-              )}
-            </div>
-          )}
           <ExpandedPlayer
-            dictation={Boolean(formatted)}
+            formatted={formatted}
+            retry={retry}
             recording={recording}
             search={search}
             initialJump={jumpQuery === query}

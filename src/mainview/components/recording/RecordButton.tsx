@@ -49,7 +49,7 @@ export function RecordButton({
       {idle ? (
         <MicIcon className="size-8" />
       ) : busy ? (
-        <span className="size-6 animate-spin rounded-full border-2 border-current border-t-transparent" />
+        <span className="size-[46%] animate-spin rounded-full border-2 border-current border-t-transparent" />
       ) : phase === "acquiring" ? (
         <svg
           width="24"
@@ -63,7 +63,7 @@ export function RecordButton({
           <path d="M5 5l14 14M5 19 19 5" />
         </svg>
       ) : (
-        <span className="size-6 rounded-[5px] bg-current" />
+        <span className="size-[46%] rounded-[5px] bg-current" />
       )}
     </button>
   );

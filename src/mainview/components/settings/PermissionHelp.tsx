@@ -111,7 +111,7 @@ export function PermissionHelp({
   const unknown = reviewAudio || rows.some((row) => row.status === "Unknown");
   return (
     <details ref={panel} className="group border-t border-border">
-      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         Permissions &amp; shortcut help
         <span aria-live="polite" className="ml-auto shrink-0 text-xs font-normal text-muted-foreground">
           {warnings ? <span className="text-amber-400">{warnings} to review</span> : unknown ? "Check access" : null}

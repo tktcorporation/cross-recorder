@@ -10,6 +10,7 @@ const symbols = {
   expand: <path d="M14 4h6v6m0-6-6.5 6.5M10 20H4v-6m0 6 6.5-6.5" />,
   close: <path d="m6 6 12 12M6 18 18 6" />,
   minutes: <><rect x="7" y="6" width="13" height="15" rx="2.5" /><path d="M15 3H6a2.5 2.5 0 0 0-2.5 2.5V16m7.5-5h5m-5 4h4" /></>,
+  "paste-sent": <path d="M22 2 15 22 11 13 2 9zM11 13 22 2" />,
   saved: <path d="m4 12 5 5L20 6" />,
   copy: <path d="M9 5H6.5A1.5 1.5 0 0 0 5 6.5v13A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 17.5 5H15M9 3h6v4H9zm0 9h6m-6 4h4" />,
   error: <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5m0 4v-.1" /></>,
@@ -92,7 +93,9 @@ export function FloatingBar({ state, onAction }: Props) {
   const live = phase === "recording";
   const meeting = mode === "meeting";
   const startMeetingLabel = live && mode === "dictation" ? "Save voice recording and start meeting" : "Meeting mode";
-  const finished = phase === "local-saved" || phase === "retry" || phase === "inserted" || phase === "saved" || phase === "error" || phase === "copy";
+  const finished = phase === "local-saved" || phase === "retry" ||
+    phase === "inserted" || phase === "paste-sent" ||
+    phase === "saved" || phase === "error" || phase === "copy";
   const startLabel = state.needsPicker ? "Open recorder to share system audio" : "Start recording";
   const clock = formatClock(elapsedMs);
   const showMode = live && mode !== "recorder";
@@ -114,6 +117,7 @@ export function FloatingBar({ state, onAction }: Props) {
     transcribing: "Transcribing…",
     error: "Check recorder",
     inserted: "Inserted",
+    "paste-sent": "Paste sent",
     retry: "Press again",
     copy: copied ? state.checkField ? "Copied · check field" : <CopiedStatus />
       : state.copyStatus === "pending" ? "Copying…"

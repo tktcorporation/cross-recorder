@@ -18,7 +18,7 @@ type AudioIssue = FloatingState["audioIssue"];
 type Notice = { audioIssue?: AudioIssue } & (
   | { phase: "saved"; id: string; durationMs: number; count: number }
   | { phase: "copy"; mode: "dictation"; copyStatus?: FloatingState["copyStatus"] }
-  | { phase: "inserted" | "local-saved" | "retry" | "error"; mode: FloatingState["mode"] });
+  | { phase: "inserted" | "paste-sent" | "local-saved" | "retry" | "error"; mode: FloatingState["mode"] });
 
 function snapshot(notice?: Notice, revision = 0): FloatingState {
   const {
@@ -123,7 +123,9 @@ export function useFloatingRecorder(options: Options) {
       notice = next;
       revision++;
       if (notice) {
-        const brief = notice.phase === "inserted" || notice.phase === "local-saved" || notice.phase === "retry" || (notice.phase === "copy" && notice.copyStatus === "copied");
+        const brief = notice.phase === "inserted" || notice.phase === "paste-sent" ||
+          notice.phase === "local-saved" || notice.phase === "retry" ||
+          (notice.phase === "copy" && notice.copyStatus === "copied");
         expiry = setTimeout(() => show(), brief ? 1400 : 6000);
       }
       publish();
@@ -267,7 +269,7 @@ export function useFloatingRecorder(options: Options) {
     window.addEventListener("dictation-audio-saved", confirmLocalSave);
     const promptRetry = () => {
       const { phase, mode } = snapshot(notice);
-      if ((phase === "idle" || phase === "inserted") && !useRecordingStore.getState().recordingError) {
+      if ((phase === "idle" || phase === "inserted" || phase === "paste-sent") && !useRecordingStore.getState().recordingError) {
         show({ phase: "retry", mode });
       }
     };

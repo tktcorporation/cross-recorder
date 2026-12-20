@@ -237,8 +237,8 @@ it("treats unknown handshake output as a timeout and omits unattempted clipboard
   });
 });
 
-it("does not display unknown output from the insertion helper", async () => {
-  const { done, notify } = setup("unknown-helper-status");
+it.each(["unknown-helper-status", "paste-sent"])("rejects %s from the Linux insertion helper", async (status) => {
+  const { done, notify } = setup(status);
   done("hello");
   await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(
     expect.objectContaining({ status: "copy", reason: "failed" }),
@@ -462,6 +462,28 @@ it.each([
   expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     status: "copy", reason: status === "failed" ? "bind-failed" : status, text, raw, copiedToClipboard: true,
   }));
+});
+
+it("macOS accepts paste-sent only after a write and does not copy or insert again", async () => {
+  const mac = macFixture("B");
+  mac.insert.mockResolvedValueOnce("paste-sent");
+  mac.done("えっと、 こんにちは");
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(5_001);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("B", "こんにちは");
+  expect(mac.copy).not.toHaveBeenCalled();
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    status: "paste-sent", text: "こんにちは", raw: "えっと、 こんにちは", copiedToClipboard: true,
+  }));
+});
+
+it("rejects paste-sent during the Mac focus handshake", async () => {
+  const mac = macFixture("B");
+  mac.done();
+  mac.ready("paste-sent");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).not.toHaveBeenCalled();
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "bind-timeout" }));
 });
 
 it("macOS distinguishes an unconfirmed write from a lookup timeout", async () => {

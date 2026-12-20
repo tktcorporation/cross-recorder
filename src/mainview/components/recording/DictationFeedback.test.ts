@@ -37,6 +37,13 @@ describe("Library dictation recovery", () => {
     expect(render("inserted", undefined, false)).toContain("Text inserted");
   });
 
+  it("reports a sent paste without claiming insertion or requesting a second paste", () => {
+    const output = render("paste-sent", undefined, false, true);
+    expect(output).toContain('role="status">Paste sent</span>');
+    expect(output).not.toMatch(/inserted|check field|paste again|role="alert"/i);
+    expect(render("paste-sent", undefined, true, true)).toBe("");
+  });
+
   it.each(["timeout", "failed"])("warns about possible duplication after %s", (reason) => {
     const output = render("copy", reason);
     expect(output).toContain("Check field");

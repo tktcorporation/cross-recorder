@@ -168,7 +168,7 @@ export const useDictationStore = create<DictationState>((set, get) => {
         set({ phase: "idle", result: null });
         return;
       }
-      if ((result.status !== "inserted" && result.status !== "copy") || !result.text.trim()) {
+      if (result.status === "error" || !result.text.trim()) {
         set({ phase: "idle", result });
         return;
       }

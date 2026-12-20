@@ -112,6 +112,7 @@ function bindingFailure(status: string, platform: NodeJS.Platform): string {
 
 type Complete = (result:
   | { status: "inserted"; text: string; raw: string }
+  | { status: "paste-sent"; text: string; raw: string; copiedToClipboard: true }
   | { status: "copy"; text: string; raw: string; reason: string }
   | { status: "error"; text: ""; reason: string }
 ) => void;
@@ -352,7 +353,9 @@ export class DictationService {
     session.timer = setTimeout(() => requireManualInsertion("timeout"), INSERT_TIMEOUT_MS);
     void target.insert(text).then((status) => {
       if (status === "inserted") complete({ status: "inserted", text, raw });
-      else requireManualInsertion(publicTargetFailures.has(status) ? status : "failed");
+      else if (this.platform === "darwin" && status === "paste-sent") {
+        complete({ status, text, raw, copiedToClipboard: true });
+      } else requireManualInsertion(publicTargetFailures.has(status) ? status : "failed");
     }, () => requireManualInsertion("failed"));
   }
 }

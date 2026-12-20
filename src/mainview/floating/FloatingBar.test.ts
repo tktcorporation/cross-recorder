@@ -4,10 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { FloatingState } from "@shared/floating.js";
 import { FloatingBar } from "./FloatingBar.js";
 
-function render(copyStatus: FloatingState["copyStatus"], checkField = false) {
+function render(copyStatus: FloatingState["copyStatus"], checkField = false, phase: FloatingState["phase"] = "copy") {
   return renderToStaticMarkup(createElement(FloatingBar, {
     state: {
-      phase: "copy", mode: "dictation", copyStatus, checkField, revision: 1,
+      phase, mode: "dictation", copyStatus, checkField, revision: 1,
       elapsedMs: 0, level: 0, noteCount: 0, canStart: false, mic: true, system: false,
     },
     onAction: vi.fn(),
@@ -27,6 +27,12 @@ it.each([
   expect(html).toContain(`aria-hidden="true"> · Paste ${keys}`);
   expect(html).toContain(`Press ${modifier} and V to paste`);
   expect(html).not.toContain("Copy text");
+});
+
+it("shows a sent paste without prompting for another paste", () => {
+  const html = render(undefined, false, "paste-sent");
+  expect(html).toContain('role="status">Paste sent</span>');
+  expect(html).not.toMatch(/inserted|copy text|⌘V|check field|role="alert"/i);
 });
 
 it("warns about possible duplicate insertion without suggesting paste", () => {

@@ -149,6 +149,17 @@ describe("session dictation history", () => {
     expect(insert).not.toHaveBeenCalled();
   });
 
+  it("keeps the formatted text in Library without repeating a sent paste in Practice", async () => {
+    library().setPlatform("darwin");
+    const result = { ...await start("practice"), status: "paste-sent" as const, copiedToClipboard: true };
+    const insert = vi.fn(() => true);
+    state().bindPracticeField(insert);
+    state().receive(result);
+    expect(insert).not.toHaveBeenCalled();
+    expect(state().result).toBe(result);
+    expect(history().get("practice")).toBe(result.text);
+  });
+
   it("retains the original copy result when the practice field changed", async () => {
     library().setPlatform("darwin");
     const result = { ...await start("practice"), status: "copy" as const, reason: "focus-busy" };

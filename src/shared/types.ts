@@ -1,7 +1,7 @@
 export type DictationResult = {
   token: string;
   recordingId: string;
-  status: "inserted" | "copy" | "error";
+  status: "inserted" | "paste-sent" | "copy" | "error";
   text: string;
   raw?: string;
   reason?: string;

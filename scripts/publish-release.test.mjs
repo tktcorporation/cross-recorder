@@ -33,7 +33,7 @@ async function setup(t) {
     if (program === "git") return state.tagResponse;
     assert.equal(program, "gh");
     if (args[0] === "api" && args.includes("--paginate")) {
-      return JSON.stringify([args.at(-1).includes("/assets?") ? state.assets : state.releases]);
+      return JSON.stringify([args.at(-1).includes("/assets?") ? state.assets : state.listReleases?.() ?? state.releases]);
     }
     if (args[0] === "api" && args.includes("POST")) {
       assert.equal(state.tagResponse, "");
@@ -68,7 +68,9 @@ async function setup(t) {
     }
     throw new Error(`Unexpected command: ${args.join(" ")}`);
   };
-  return { root, draft, state, remote, go: () => publishRelease({ repo: "example/cross-recorder", sha, version, root, run }) };
+  return { root, draft, state, remote, go: () => publishRelease({
+    repo: "example/cross-recorder", sha, version, root, run, wait: async (ms) => state.wait?.(ms),
+  }) };
 }
 
 test("publishes only after uploading both platforms, manifests and optional delta", async (t) => {
@@ -146,6 +148,61 @@ test("a new version creates its tag only after both platform bundles are present
   assert.deepEqual(state.changes, ["tag", "draft", "upload", "publish"]);
   assert.equal(await go(), "already published");
   assert.equal(state.changes.filter((change) => change === "tag").length, 1);
+});
+
+test("waits for the accepted draft to appear without recreating it", async (t) => {
+  const { go, state } = await setup(t);
+  const waits = [];
+  state.wait = (ms) => { waits.push(ms); };
+  state.listReleases = () => waits.length < 2 ? [] : state.releases;
+  assert.equal(await go(), "https://example.com/release");
+  assert.deepEqual(waits, [1000, 2000]);
+  assert.deepEqual(state.changes, ["draft", "upload", "publish"]);
+});
+
+test("stops without upload or publication if the accepted draft stays invisible", async (t) => {
+  const { go, state } = await setup(t);
+  const waits = [];
+  state.wait = (ms) => { waits.push(ms); };
+  state.listReleases = () => [];
+  await assert.rejects(go(), /Could not confirm the draft release/);
+  assert.deepEqual(waits, [1000, 2000, 4000, 8000]);
+  assert.deepEqual(state.changes, ["draft"]);
+});
+
+test("stops waiting as soon as a newer public version appears", async (t) => {
+  const { go, state } = await setup(t);
+  const waits = [];
+  state.wait = (ms) => { waits.push(ms); };
+  state.listReleases = () => waits.length ? [{ tag_name: "v0.100.0", draft: false }] : [];
+  await assert.rejects(go(), /Could not confirm the draft release/);
+  assert.deepEqual(waits, [1000]);
+  assert.deepEqual(state.changes, ["draft"]);
+});
+
+test("does not retry a release-list API error or recreate the draft", async (t) => {
+  const { go, state } = await setup(t);
+  const waits = [];
+  state.wait = (ms) => { waits.push(ms); };
+  state.listReleases = () => {
+    if (state.changes.includes("draft")) throw new Error("Release API unavailable");
+    return [];
+  };
+  await assert.rejects(go(), /Release API unavailable/);
+  assert.deepEqual(waits, []);
+  assert.deepEqual(state.changes, ["draft"]);
+});
+
+test("does not upload to a draft if its tag moved while waiting", async (t) => {
+  const { go, state } = await setup(t);
+  let waiting = false;
+  state.listReleases = () => waiting ? state.releases : [];
+  state.wait = () => {
+    waiting = true;
+    state.tagResponse = `${"f".repeat(40)}\t${ref}\n`;
+  };
+  await assert.rejects(go(), /does not point/);
+  assert.deepEqual(state.changes, ["draft"]);
 });
 
 test("refuses to overwrite an existing version tag at a different commit", async (t) => {

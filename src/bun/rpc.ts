@@ -74,7 +74,7 @@ export function onRecordingShortcut() {
 export function disposeDictation() {
   pending = undefined;
   shortcutAt = -Infinity;
-  dictation.dispose();
+  dictation.discardCurrentSession();
 }
 
 let publishFloatingState: ((state: FloatingState) => void) | undefined;

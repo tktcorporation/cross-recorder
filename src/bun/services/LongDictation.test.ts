@@ -73,7 +73,7 @@ console.log(pcm.length > 60 * 32000 ? phrases.at(-1) : phrases.join(""));
 
   const insert = vi.fn(async () => "inserted");
   const service = new DictationService(() => ({ insert, cancel: vi.fn() }));
-  context.onTestFinished(() => service.dispose());
+  context.onTestFinished(() => service.discardCurrentSession());
   const job = service.begin();
   await job.startupSettled;
   const result = await new Promise<DictationResult>((resolve) => {

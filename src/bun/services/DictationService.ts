@@ -42,6 +42,7 @@ function openHostTarget(): Target | null {
       line += decoder.decode(value, { stream: true });
       if (line.includes("\n")) break;
     }
+    // Malformed lines fail here. Unknown well-formed tokens are handled by each phase.
     return /^([a-z-]+)\r?\n$/.exec(line)?.[1] ?? "failed";
   }
 
@@ -67,7 +68,7 @@ const publicTargetFailures = new Set([
   "unsupported",
   "unsupported-focus", // No focused target could be located.
   "unsupported-role",
-  "unsupported-enabled",
+  "unsupported-enabled", // The field is disabled or its enabled state could not be verified.
   "unsupported-focused", // The located field did not confirm focus.
   "unsupported-protected",
   "unsupported-write-access", // Field checks did not authorize a write.
@@ -108,7 +109,7 @@ const MAC_BIND_TIMEOUT_MS = 1_000;
 const WRITE_START_WINDOW_MS = 300_000;
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;
 const INSERT_TIMEOUT_MS = 5_000;
-const unsafeInput = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+const unsafeForAutomaticInsertion = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 export class DictationService {
   private current: Session | null = null;
@@ -125,10 +126,11 @@ export class DictationService {
     return opened._tag === "Success" ? opened.value : null;
   }
 
+  // shortcutAt is the keypress time in performance.now() milliseconds.
   // Startup settles even if focus capture fails or is deferred until after
   // transcription on Mac. Recording can proceed without an insertion target.
   begin(shortcutAt = performance.now()): { token: string; startupSettled: Promise<void> } {
-    this.dispose();
+    this.discardCurrentSession();
     const token = crypto.randomUUID();
     const deadline = shortcutAt + BIND_TIMEOUT_MS;
     const late = this.platform !== "darwin" && performance.now() >= deadline;
@@ -178,10 +180,10 @@ export class DictationService {
   }
 
   discard(token: string): void {
-    if (this.current?.token === token) this.dispose();
+    if (this.current?.token === token) this.discardCurrentSession();
   }
 
-  dispose(): void {
+  discardCurrentSession(): void {
     const session = this.current;
     if (!session) return;
     this.current = null;
@@ -205,7 +207,7 @@ export class DictationService {
 
     const complete: Complete = (result) => {
       if (this.current !== session) return;
-      this.dispose();
+      this.discardCurrentSession();
       // RPC status "copy" requests manual insertion. Omit copiedToClipboard
       // unless an automatic clipboard write was actually attempted.
       const feedback: DictationResult = { token, recordingId, ...result };
@@ -262,7 +264,9 @@ export class DictationService {
     // for manual review but is never automatically copied or inserted.
     const requireManualInsertion = (reason: string) =>
       complete({ status: "copy", text: text || raw, raw, reason });
-    if (!text.trim() || unsafeInput.test(raw) || unsafeInput.test(text)) return requireManualInsertion("unsafe-text");
+    if (!text.trim() || unsafeForAutomaticInsertion.test(raw) || unsafeForAutomaticInsertion.test(text)) {
+      return requireManualInsertion("unsafe-text");
+    }
     if (Date.now() >= session.writeStartDeadline) return requireManualInsertion("expired");
     clearTimeout(session.timer);
 
@@ -292,6 +296,7 @@ export class DictationService {
     if (!target) return requireManualInsertion(session.unavailable ?? "unsupported");
 
     session.phase = "inserting";
+    // The write may have landed before the timeout. The UI asks users to check before pasting.
     session.timer = setTimeout(() => requireManualInsertion("timeout"), INSERT_TIMEOUT_MS);
     void target.insert(text).then((status) => {
       if (status === "inserted") complete({ status: "inserted", text, raw });

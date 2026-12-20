@@ -41,18 +41,18 @@ it("sends cleaned text only once and keeps the raw transcript", async () => {
   });
 });
 
-it.each(["discard", "replace", "dispose"])("ignores late replies after %s", (action) => {
+it.each(["discard", "replace", "discardCurrentSession"])("ignores late replies after %s", (action) => {
   const { service, target, token, notify, done, library, copyToClipboard } = setup();
   if (action === "replace") service.begin();
   else if (action === "discard") service.discard(token);
-  else service.dispose();
+  else service.discardCurrentSession();
   done("stale");
   expect(library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "stale" });
   expect(target.cancel).toHaveBeenCalledOnce();
   expect(target.insert).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
   expect(copyToClipboard).not.toHaveBeenCalled();
-  service.dispose();
+  service.discardCurrentSession();
 });
 
 it.each(["tab\there", "submit\n", "escape\u001b", "separator\u2028"])("rejects controls before cleanup", (text) => {

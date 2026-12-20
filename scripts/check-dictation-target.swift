@@ -188,6 +188,26 @@ retryError.system = [(.noValue, nil), (.cannotComplete, nil), (.noValue, nil), (
 retryError.local = [(.noValue, nil), (.cannotComplete, nil)]
 expect(retryError.resolve()?.pid == front.pid && retryError.waits == 3 && retryError.enables == 1,
        "Restart both focus reads after a transient error")
+let transient = FocusProbe()
+transient.system = [(.cannotComplete, nil), (.success, field)]
+expect(transient.resolve()?.pid == front.pid && transient.waits == 1 && transient.enables == 0,
+       "Recover a transient system error in the same window")
+let moved = FocusProbe()
+moved.system = [(.cannotComplete, nil), (.success, field)]
+moved.afterWait = { moved.window = AXUIElementCreateApplication(6789) }
+expect(moved.resolve() == nil && moved.failure == .changed && moved.system.count == 1,
+       "Do not follow focus to another window after a busy first read")
+let unknownWindow = FocusProbe()
+unknownWindow.system = [(.noValue, nil)]
+unknownWindow.local = [(.cannotComplete, nil)]
+unknownWindow.window = nil
+expect(unknownWindow.resolve() == nil && unknownWindow.failure == .unavailable && unknownWindow.waits == 0,
+       "A transient app error needs a known window before retrying")
+let transientBeforeEnable = FocusProbe()
+transientBeforeEnable.system = [(.cannotComplete, nil), (.noValue, nil), (.success, field)]
+transientBeforeEnable.local = [(.noValue, nil)]
+expect(transientBeforeEnable.resolve()?.pid == front.pid && transientBeforeEnable.enables == 1,
+       "Pinning a window must not suppress the Electron request")
 let busy = FocusProbe()
 busy.system = Array(repeating: (.cannotComplete, nil), count: 5)
 expect(busy.resolve() == nil && busy.failure == .busy && busy.waits == 3 && busy.enables == 0,

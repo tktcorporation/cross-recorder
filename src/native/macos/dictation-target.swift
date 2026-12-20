@@ -239,6 +239,7 @@ func resolveFocusedTarget(
     var delay = 0.025
     var busyRetries = 0
     var activePolls = 0
+    var requested = preparedPID == app.pid
     let retries = 21
     for attempt in 0...retries {
         guard foreground() == app else { return .failure(.changed) }
@@ -267,8 +268,7 @@ func resolveFocusedTarget(
             }
             guard electron(app) else { return .failure(.missing) }
             guard foreground() == app else { return .failure(.changed) }
-            let first = originalWindow == nil
-            if first { originalWindow = try window.current(app.pid) }
+            if originalWindow == nil { originalWindow = try window.current(app.pid) }
             guard let originalWindow else { return .failure(.missing) }
             let container = local ?? system
             let canWait = binding && attempt < retries && ProcessInfo.processInfo.systemUptime + delay < deadline
@@ -282,12 +282,13 @@ func resolveFocusedTarget(
                 guard canWait, activePolls < 2 else { return .failure(.missing) }
                 activePolls += 1
                 delay = 0.025
-            } else if first && preparedPID != app.pid {
+            } else if !requested {
                 // Repeating a request restarts Electron's two-second debounce.
                 guard foreground() == app else { return .failure(.changed) }
                 let status = enable(app)
                 guard foreground() == app else { return .failure(.changed) }
                 guard status == .success else { return .failure(status == .apiDisabled ? .permission : .access) }
+                requested = true
             }
             try window.check(originalWindow, pid: app.pid, field: container)
             guard foreground() == app else { return .failure(.changed) }
@@ -296,6 +297,17 @@ func resolveFocusedTarget(
             let reason = error as? FocusFailure ?? .unavailable
             guard reason == .busy, binding, busyRetries < 3, attempt < retries,
                   ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(reason) }
+            // A busy first read can precede Electron setup. Never wait without
+            // a known window, even when the foreground PID has stayed the same.
+            if originalWindow == nil {
+                do {
+                    originalWindow = try window.current(app.pid)
+                } catch {
+                    return .failure(error as? FocusFailure ?? .unavailable)
+                }
+                guard foreground() == app else { return .failure(.changed) }
+                guard originalWindow != nil else { return .failure(.unavailable) }
+            }
             busyRetries += 1
         }
         wait(delay)

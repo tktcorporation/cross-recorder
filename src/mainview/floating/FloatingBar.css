@@ -110,6 +110,7 @@
 }
 
 @container (max-width: 235px) {
+  .fb-pill[data-phase=copy] .fb-indicator { display: none; }
   .fb-pill button { width: 28px; height: 30px; }
   .fb-pill [data-action=mark] { width: auto; padding-inline: 4px; }
   .fb-wave { display: none; }

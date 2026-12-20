@@ -9,6 +9,7 @@ const fixture = await vi.hoisted(async () => {
   const path = await vi.importActual<typeof import("node:path")>("node:path");
   return {
     home: fs.mkdtempSync(path.join(os.tmpdir(), "dictation-flow-")),
+    lookup: vi.fn(),
     insert: vi.fn(async (_text: string) => "inserted"),
     result: vi.fn(),
     library: vi.fn(),
@@ -25,7 +26,11 @@ vi.mock("electrobun/main", () => ({
 }));
 vi.mock("./services/DictationService.js", async (original) => {
   const { DictationService } = await original<typeof import("./services/DictationService.js")>();
-  return { dictation: new DictationService(() => ({ insert: fixture.insert, cancel: vi.fn() })) };
+  const dictation = new DictationService(() => {
+    fixture.lookup();
+    return { ready: Promise.resolve("ready"), insert: fixture.insert, cancel: vi.fn() };
+  }, undefined, "darwin");
+  return { dictation };
 });
 
 type Requests = CrossRecorderRPC["bun"]["requests"];
@@ -37,7 +42,7 @@ afterAll(() => {
   fs.rmSync(fixture.home, { force: true, recursive: true });
 });
 
-it("binds one global shortcut to one saved mic clip and inserts the cleaned transcription once", async (context) => {
+it("looks up Mac focus once after transcribing a saved shortcut clip", async (context) => {
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(req) {
@@ -68,6 +73,7 @@ it("binds one global shortcut to one saved mic clip and inserts the cleaned tran
   await expect(request.finishDictation(finish)).rejects.toThrow("current dictation");
   await request.finalizeRecording({ sessionId, config, totalChunks: { mic: 1, system: 0 } });
   await expect(request.finishDictation({ ...finish, recordingId: "other" })).rejects.toThrow("current dictation");
+  expect(fixture.lookup).not.toHaveBeenCalled();
   await request.finishDictation({
     ...finish, preferences: { cleanup: true, replacements: [{ from: "東京", to: "Tokyo" }] },
   });
@@ -76,6 +82,7 @@ it("binds one global shortcut to one saved mic clip and inserts the cleaned tran
   expect(fixture.library).toHaveBeenCalledExactlyOnceWith({
     recordingId: sessionId, result: { status: "done", trackKind: "mic", text: "えっと、明日 は 東京 に 行く 。" },
   });
+  expect(fixture.lookup).toHaveBeenCalledOnce();
   expect(fixture.insert).toHaveBeenCalledExactlyOnceWith("明日はTokyoに行く。");
   expect(fixture.result).toHaveBeenCalledWith({
     ...finish, status: "inserted", text: "明日はTokyoに行く。", raw: "えっと、明日 は 東京 に 行く 。",
@@ -92,6 +99,7 @@ it("keeps the original WAV and meeting notes but revokes insertion even without 
     micEnabled: true, systemAudioEnabled: false, micDeviceId: null,
   };
   const sessionId = "meeting";
+  fixture.lookup.mockClear();
   onRecordingShortcut();
   const { token } = await request.beginDictation({});
   expect(canPromoteMeeting()).toBe(false);
@@ -114,4 +122,5 @@ it("keeps the original WAV and meeting notes but revokes insertion even without 
   expect(data[44]).toBe(1);
   expect(data[44 + 96_000]).toBe(2);
   await expect(request.finishDictation({ token, recordingId: sessionId })).rejects.toThrow("current dictation");
+  expect(fixture.lookup).not.toHaveBeenCalled();
 });

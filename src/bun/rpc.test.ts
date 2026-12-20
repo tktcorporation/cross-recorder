@@ -247,7 +247,7 @@ describe("RPC WAV track limit notifications", () => {
     const isolated = new DictationService(() => target, (_id, _kind, notify) => {
       notify({ status: "done", text, trackKind: "mic" });
       return { status: "transcribing" };
-    });
+    }, "darwin");
     const begin = vi.spyOn(dictation, "begin").mockImplementation(() => isolated.begin());
     const finish = vi.spyOn(dictation, "finish").mockImplementation((...args) => isolated.finish(...args));
     onTestFinished(() => {
@@ -273,6 +273,9 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
     mocks.audioMaintenance.mockClear();
     expect(await requests.finishDictation({ token, recordingId: mixed.sessionId })).toEqual({ success: true });
+    await vi.waitFor(() => expect(mocks.send.dictationResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      token, recordingId: mixed.sessionId, status: "copy", reason: "unsupported-focus", copiedToClipboard: true,
+    })));
     if (process.platform === "darwin") {
       expect(mocks.audioMaintenance).toHaveBeenCalledOnce();
       expect(mocks.updateRecording).toHaveBeenLastCalledWith(mixed.sessionId, {
@@ -281,9 +284,6 @@ describe("RPC WAV track limit notifications", () => {
     }
     expect(target.insert).not.toHaveBeenCalled();
     expect(mocks.clipboardWriteText).toHaveBeenCalledExactlyOnceWith(text);
-    await vi.waitFor(() => expect(mocks.send.dictationResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      token, recordingId: mixed.sessionId, status: "copy", reason: "unsupported-focus", copiedToClipboard: true,
-    })));
     if (process.platform === "darwin") {
       expect(mocks.updateRecording.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.send.dictationResult.mock.invocationCallOrder[0]!);
     }

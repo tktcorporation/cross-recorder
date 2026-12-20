@@ -261,7 +261,9 @@ export function SettingsPanel({
       label="Global shortcut"
       hint={
         enabled && !preview
-          ? "Press once to dictate, again to insert."
+          ? mac
+            ? "Press once to dictate, again to stop."
+            : "Press once to dictate, again to insert."
           : "Start and stop recording from any app."
       }
       checked={desktop.shortcutEnabled}
@@ -285,7 +287,9 @@ export function SettingsPanel({
       onChange={setEnabled}
       hint={
         <>
-          Insert microphone speech into the focused text field.
+          {mac && !preview
+            ? "Dictated text goes into the field that’s active when transcription finishes."
+            : "Insert microphone speech into the focused text field."}
           {!preview && saved && (native || apiReady(saved)) && (
             <>
               {" "}
@@ -485,7 +489,9 @@ export function SettingsPanel({
         : (microphone === "prompt"
             ? "Allow microphone access when prompted. "
             : "") +
-          "Keep the field focused. Press the shortcut, say a short sentence, then press it again to insert the text.",
+          (mac
+            ? "Press the shortcut, speak, then press it again. Keep the practice field active until transcription finishes."
+            : "Keep the field focused. Press the shortcut, say a short sentence, then press it again to insert the text."),
     ];
     async function advance() {
       if (step === 3) {

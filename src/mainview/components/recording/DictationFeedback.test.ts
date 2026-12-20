@@ -38,6 +38,18 @@ describe("Library dictation recovery", () => {
     expect(output).not.toContain("autofocus");
   });
 
+  it.each([
+    ["bind-timeout", "Timed out checking the active text field."],
+    ["bind-failed", "Couldn’t verify the active text field."],
+  ])("reports %s before insertion without a duplicate warning", (reason, message) => {
+    const output = render("copy", reason);
+    expect(output).toContain("Not inserted");
+    expect(output).toContain(message);
+    expect(output).toContain("Copy all");
+    expect(output).not.toContain("Check field");
+    expect(output).not.toContain("before pasting");
+  });
+
   it("offers permission help only when needed", () => {
     expect(render("copy", "permission")).toContain("Permissions");
     const output = render("copy", "focus-changed");

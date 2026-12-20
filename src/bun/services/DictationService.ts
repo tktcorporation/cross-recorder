@@ -83,8 +83,10 @@ type Session = {
   expiresAt: number;
 };
 
-// Never type old speech into an application long after the shortcut was pressed.
+// Windows and Linux capture the shortcut's target. macOS launches the
+// helper only when text is ready, with a bounded cold-start allowance.
 const BIND_TIMEOUT_MS = 200;
+const MAC_BIND_TIMEOUT_MS = 1_000;
 // The destination expires from the shortcut, independently of how long
 // recognition takes after stop. A two-minute utterance must fit both.
 const TARGET_LIFETIME_MS = 300_000;
@@ -98,15 +100,20 @@ export class DictationService {
   constructor(
     private readonly open = openTarget,
     private readonly transcribe = startTranscription,
+    private readonly platform: NodeJS.Platform = process.platform,
   ) {}
+
+  private openTarget(): Target | null {
+    const opened = Effect.runSyncExit(Effect.sync(this.open));
+    return opened._tag === "Success" ? opened.value : null;
+  }
 
   begin(shortcutAt = performance.now()): { token: string; ready: Promise<void> } {
     this.dispose();
     const token = crypto.randomUUID();
     const deadline = shortcutAt + BIND_TIMEOUT_MS;
-    const late = performance.now() >= deadline;
-    const opened = late ? null : Effect.runSyncExit(Effect.sync(this.open));
-    const target = opened?._tag === "Success" ? opened.value : null;
+    const late = this.platform !== "darwin" && performance.now() >= deadline;
+    const target = this.platform === "darwin" || late ? null : this.openTarget();
     const remaining = Math.max(0, TARGET_LIFETIME_MS - Math.max(0, performance.now() - shortcutAt));
     const session: Session = {
       token,
@@ -127,7 +134,6 @@ export class DictationService {
   }
 
   private async bind(session: Session, ready: Promise<string>, deadline: number): Promise<void> {
-    // The budget includes renderer RPC delay, process startup and focus lookup.
     // Check the monotonic clock as well as the timer in case Bun was busy.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<string>((resolve) => {
@@ -137,11 +143,14 @@ export class DictationService {
     clearTimeout(timer);
     if (this.current !== session) return;
     if (status !== "ready" || performance.now() >= deadline) {
-      session.unavailable = status === "permission" || unsupportedTarget.has(status) ? status
-        : status === "failed" ? "failed" : "timeout";
+      // A Mac lookup failure is safe to retry manually. A timed-out write
+      // may already have reached the field and needs separate feedback.
+      const failure = status === "failed" ? "failed" : "timeout";
+      session.unavailable = status === "focus-changed" || status === "permission" || unsupportedTarget.has(status) ? status
+        : this.platform === "darwin" ? `bind-${failure}` : failure;
       this.closeTarget(session);
     }
-    session.phase = "recording";
+    if (session.phase === "binding") session.phase = "recording";
   }
 
   private closeTarget(session: Session) {
@@ -181,8 +190,8 @@ export class DictationService {
     const complete = (result: Omit<DictationResult, "token" | "recordingId">) => {
       if (this.current !== session) return;
       this.dispose();
-      // Only a completed result from this session is eligible; an insertion,
-      // cancellation or failed transcription must not replace the clipboard.
+      // Only copy a completed fallback from this session. A native Paste
+      // command already supplies its own clipboard text on success.
       const copied = result.status === "copy" && result.text.trim().length > 0 && copyToClipboard
         ? Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text))) : null;
       const feedback: DictationResult = { token, recordingId, ...result };
@@ -215,17 +224,30 @@ export class DictationService {
       const copy = (reason: string) => complete({ status: "copy", text: text || raw, raw, reason });
       if (!text.trim() || unsafeInput.test(raw) || unsafeInput.test(text)) return copy("unsafe-text");
       if (Date.now() >= session.expiresAt) return copy("expired");
-      const target = session.target;
-      if (!target) return copy(session.unavailable ?? "unsupported");
-
-      session.phase = "inserting";
       clearTimeout(session.timer);
-      session.timer = setTimeout(() => copy("timeout"), INSERT_TIMEOUT_MS);
-      void target.insert(text).then((status) => {
-        if (status === "inserted") complete({ status: "inserted", text, raw });
-        else if (status === "focus-changed" || status === "permission" || unsupportedTarget.has(status)) copy(status);
-        else copy("failed");
-      }, () => copy("failed"));
+      const insert = () => {
+        // A cancellation or replacement can arrive during the Mac handshake.
+        if (this.current !== session || session.phase !== "transcribing") return;
+        if (Date.now() >= session.expiresAt) return copy("expired");
+        const target = session.target;
+        if (!target) return copy(session.unavailable ?? "unsupported");
+        session.phase = "inserting";
+        session.timer = setTimeout(() => copy("timeout"), INSERT_TIMEOUT_MS);
+        void target.insert(text).then((status) => {
+          if (status === "inserted") complete({ status: "inserted", text, raw });
+          else if (status === "focus-changed" || status === "permission" || unsupportedTarget.has(status)) copy(status);
+          else copy("failed");
+        }, () => copy("failed"));
+      };
+      if (this.platform === "darwin") {
+        const deadline = performance.now() + Math.min(MAC_BIND_TIMEOUT_MS, session.expiresAt - Date.now());
+        session.target = this.openTarget();
+        if (session.target?.ready) {
+          void this.bind(session, session.target.ready, deadline).then(insert);
+          return;
+        }
+      }
+      insert();
     };
     const started = Effect.runSyncExit(Effect.sync(() =>
       this.transcribe(recordingId, "mic", onTranscription, { allowNativeFallback: false }),

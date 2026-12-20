@@ -33,6 +33,28 @@ describe("RecordingSession", () => {
       expect(limits).toEqual([{ sessionId: "s1", trackKind: "system", reason: "wav-size-limit" }]);
     });
 
+    it("publishes the limit before its state change even when a listener stops recording", () => {
+      acquire("s1");
+      const events: string[] = [];
+      session.on("stateChange", (state) => events.push(state.type));
+      session.on("trackLimitReached", () => {
+        events.push(`limit during ${session.getState().type}`);
+        session.dispatch({ type: "STOP" });
+      });
+
+      limit("s1", "system");
+
+      expect(events).toEqual(["limit during degraded", "stopping", "degraded"]);
+      expect(session.getState()).toEqual({ type: "stopping", sessionId: "s1" });
+    });
+
+    it("stops when the remaining degraded track reaches the limit", () => {
+      acquire("s1");
+      session.dispatch({ type: "TRACK_LOST", track: "system" });
+      limit("s1", "mic");
+      expect(session.getState()).toEqual({ type: "stopping", sessionId: "s1" });
+    });
+
     it("uses normal finalization when the last active track reaches the limit", () => {
       acquire("s1", ["system"]);
       limit("s1", "system");
@@ -130,6 +152,25 @@ describe("RecordingSession", () => {
     });
   });
 
+  it("ignores ALL_TRACKS_LOST until the session is degraded", () => {
+    session.dispatch({ type: "START", requestedTracks: ["mic"] });
+    session.dispatch({ type: "ACQUIRED", sessionId: "s1", tracks: ["mic"] });
+    session.dispatch({ type: "ALL_TRACKS_LOST" });
+    expect(stateChanges.map((state) => state.type)).toEqual(["acquiring", "recording"]);
+  });
+
+  it("records each TRACK_LOST report even for a track that was never active", () => {
+    session.dispatch({ type: "START", requestedTracks: ["mic"] });
+    session.dispatch({ type: "ACQUIRED", sessionId: "s1", tracks: ["mic"] });
+    session.dispatch({ type: "TRACK_LOST", track: "system" });
+    session.dispatch({ type: "TRACK_LOST", track: "system" });
+    expect(session.getState()).toMatchObject({
+      type: "degraded",
+      activeTracks: ["mic"],
+      lostTracks: ["system", "system"],
+    });
+  });
+
   describe("recording → degraded", () => {
     it("transitions to degraded when one track is lost", () => {
       session.dispatch({ type: "START", requestedTracks: ["mic", "system"] });
@@ -181,6 +222,16 @@ describe("RecordingSession", () => {
   });
 
   describe("degraded → stopping", () => {
+    it("allows recorded audio to be finalized after a capture error", () => {
+      session.dispatch({ type: "START", requestedTracks: ["mic", "system"] });
+      session.dispatch({ type: "ACQUIRED", sessionId: "s1", tracks: ["mic", "system"] });
+      session.dispatch({ type: "TRACK_LOST", track: "system" });
+      session.dispatch({ type: "ERROR", reason: "AudioContext closed" });
+      expect(session.getState()).toEqual({ type: "stopping", sessionId: "s1" });
+      session.dispatch({ type: "FINALIZED" });
+      expect(session.getState()).toEqual({ type: "idle" });
+    });
+
     it("transitions to stopping on STOP", () => {
       session.dispatch({ type: "START", requestedTracks: ["mic", "system"] });
       session.dispatch({

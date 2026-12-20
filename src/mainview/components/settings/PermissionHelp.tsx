@@ -6,7 +6,9 @@ import { useDictationStore } from "../../stores/dictationStore.js";
 import { useRpc } from "../../hooks/useRpc.js";
 import { Button } from "../ui/button.js";
 import { ChevronDownIcon } from "../ui/icons.js";
-import { permissionRows } from "./permissionRows.js";
+import { permissionRows, type Verification } from "./permissionRows.js";
+
+type Action = "verify" | "request" | "reveal";
 
 export function PermissionHelp({
   platform, desktop, conflict, microphone, appleSpeech,
@@ -20,6 +22,12 @@ export function PermissionHelp({
   const { request } = useRpc();
   const blocked = useRecordingStore((s) => /permission|denied|notallowed|not allowed/i.test(s.recordingError ?? ""));
   const insertionBlocked = useDictationStore((s) => s.result?.reason === "permission");
+  const recorderIdle = useRecordingStore((s) => s.sessionState.type === "idle" || s.sessionState.type === "error");
+  const dictationIdle = useDictationStore((s) => s.phase === "idle");
+  const [action, setAction] = useState<Action>();
+  const [requestHint, setRequestHint] = useState<string>();
+  const [finderFailed, setFinderFailed] = useState(false);
+  const [verification, setVerification] = useState<Verification>();
   const panel = useRef<HTMLDetailsElement>(null);
   const [failed, setFailed] = useState<PermissionKind | null>(null);
   const [opening, setOpening] = useState<PermissionKind | null>(null);
@@ -32,7 +40,14 @@ export function PermissionHelp({
     const check = () => {
       const id = ++generation;
       void request.getPermissionStatus().catch(() => ({})).then((report) => {
-        if (generation === id) setPermissions(report);
+        if (generation !== id) return;
+        setPermissions(report);
+        // A focus event from the system prompt can return after verification.
+        // Keep the explicit result when passive screen access is inconclusive.
+        if ("accessibility" in report && report.accessibility === "granted") setRequestHint(undefined);
+        if ("screen" in report && report.screen && report.screen !== "unknown" && report.screen !== "not-granted") {
+          setVerification(undefined);
+        }
       });
     };
     check();
@@ -62,10 +77,38 @@ export function PermissionHelp({
     }
   }
 
+  const busy = !recorderIdle || !dictationIdle || Boolean(action);
+  async function runAction(next: Action) {
+    if (busy) return;
+    setAction(next);
+    setRequestHint(undefined);
+    setFinderFailed(false);
+    setFailed(null);
+    try {
+      if (next === "verify") {
+        const result = await request.checkSystemAudioPermission({}).catch(() => ({ ok: false }));
+        setVerification(result.ok ? "passed" : "failed");
+      } else if (next === "request") {
+        const result = await request.requestAccessibilityAccess().catch(() => ({ success: false }));
+        setRequestHint(result.success
+          ? "Review Accessibility in System Settings, then check again."
+          : "Couldn’t request access. Open Accessibility settings manually.");
+        refresh((value) => value + 1);
+      } else {
+        const result = await request.revealRunningApp().catch(() => ({ success: false }));
+        setFinderFailed(!result.success);
+      }
+    } finally {
+      setAction(undefined);
+    }
+  }
+
   if (!platform) return null;
-  const rows = permissionRows({ platform, desktop, microphone, permissions, appleSpeech });
+  const rows = permissionRows({ platform, desktop, microphone, permissions, appleSpeech, verification });
+  const reviewInsertion = rows.some((row) => row.settings === "accessibility");
+  const reviewAudio = rows.some((row) => row.action === "verify");
   const warnings = rows.filter((row) => row.tone === "warning").length;
-  const unknown = rows.some((row) => row.status === "Unknown");
+  const unknown = reviewAudio || rows.some((row) => row.status === "Unknown");
   return (
     <details ref={panel} className="group border-t border-border">
       <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
@@ -76,14 +119,16 @@ export function PermissionHelp({
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" />
       </summary>
       <div className="space-y-4 pb-5 text-[13px] leading-5 text-muted-foreground">
-        {rows.map(({ label, status, hint, settings, tone }) => (
+        {rows.map(({ label, status, hint, settings, tone, action: rowAction }) => (
           <div key={label} className="flex flex-wrap items-center gap-x-5 gap-y-1">
             <div className="min-w-0 flex-[1_1_16rem]">
               <h3 className="flex flex-wrap items-baseline gap-x-3 font-medium text-foreground">
                 {label}
-                <span className={`text-xs ${tone === "ready" ? "text-playback" : tone === "warning" ? "text-amber-400" : "text-muted-foreground"}`}>{status}</span>
+                <span aria-live="polite" className={`text-xs ${tone === "ready" ? "text-playback" : tone === "warning" ? "text-amber-400" : "text-muted-foreground"}`}>{rowAction && action === rowAction ? "Checking…" : status}</span>
               </h3>
-              {hint && <p>{hint}</p>}
+              {rowAction === "request" && requestHint
+                ? <p role="status">{requestHint}</p>
+                : hint && <p>{hint}</p>}
               {settings && failed === settings && (
                 <p role="alert" className="text-destructive">
                   Couldn’t open settings. Follow the steps above.
@@ -91,23 +136,53 @@ export function PermissionHelp({
               )}
             </div>
             {settings && (
-              <Button
-                variant="link"
-                size="sm"
-                className="px-0"
-                disabled={opening !== null}
-                aria-label={`Open settings for ${label}`}
-                onClick={() => openSettings(settings)}
-              >
-                {opening === settings ? "Opening…" : "Open settings ↗"}
-              </Button>
+              <div className="flex flex-wrap items-center gap-x-4">
+                {rowAction && (
+                  <Button variant="link" size="sm" className="px-0" disabled={busy} onClick={() => runAction(rowAction)}>
+                    {rowAction === "request" ? "Request access" : "Verify system audio"}
+                  </Button>
+                )}
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="px-0"
+                  disabled={opening !== null}
+                  aria-label={`Open settings for ${label}`}
+                  onClick={() => openSettings(settings)}
+                >
+                  {opening === settings ? "Opening…" : "Open settings ↗"}
+                </Button>
+              </div>
             )}
           </div>
         ))}
+        {(reviewInsertion || reviewAudio) && (
+          <details>
+            <summary className="cursor-pointer rounded-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+              Already enabled?
+            </summary>
+            <p className="mt-1">
+              Check which copy is running, especially if you use Spotlight. Quit Cross Recorder completely, reopen it from Applications and check again.
+            </p>
+            {reviewInsertion && (
+              <p className="mt-1">
+                If insertion is still inactive, remove the old entry in Accessibility and add the copy you’re using.
+              </p>
+            )}
+            <Button variant="link" size="sm" className="px-0" disabled={busy} onClick={() => runAction("reveal")}>
+              Show in Finder
+            </Button>
+            {finderFailed && <p role="alert">Couldn’t locate the running app. Check its location from the Dock.</p>}
+          </details>
+        )}
         {platform === "darwin" && (
           <div className="flex flex-wrap items-center justify-between gap-x-4">
             <span>System Settings → Privacy &amp; Security</span>
-            <Button variant="link" size="sm" className="px-0" onClick={() => {
+            <Button variant="link" size="sm" className="px-0" disabled={Boolean(action)} onClick={() => {
+              setVerification(undefined);
+              setRequestHint(undefined);
+              setFinderFailed(false);
+              setFailed(null);
               setPermissions(undefined);
               refresh((value) => value + 1);
             }}>Check again</Button>

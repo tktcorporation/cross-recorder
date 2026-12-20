@@ -6,10 +6,14 @@ type Row = {
   status: string;
   hint?: string;
   settings?: PermissionKind;
+  action?: "request" | "verify";
   tone?: "warning" | "ready";
 };
 
+export type Verification = "passed" | "failed";
+
 type Inputs = {
+  verification?: Verification;
   platform: string;
   desktop: Pick<DesktopControls, "pending" | "shortcutEnabled" | "shortcutAvailable" | "accelerator" | "meetingShortcutAvailable" | "meetingShortcutEnabled">;
   microphone: PermissionState | null;
@@ -22,7 +26,7 @@ const statusNames: Record<Access, string> = {
   denied: "Blocked",
   restricted: "Restricted",
   prompt: "Not requested",
-  "not-granted": "Not allowed",
+  "not-granted": "Not verified",
   unknown: "Unknown",
 };
 
@@ -47,7 +51,7 @@ function accessRow(
 }
 
 export function permissionRows({
-  platform, desktop, microphone, permissions, appleSpeech,
+  platform, desktop, microphone, permissions, appleSpeech, verification,
 }: Inputs): Row[] {
   const rows: Row[] = [];
   const mac = platform === "darwin";
@@ -89,8 +93,14 @@ export function permissionRows({
     mac || win ? "microphone" : undefined));
 
   if (mac) {
-    rows.push(accessRow("Text insertion", current("accessibility"),
-      "Enable Accessibility for automatic insertion. Shortcuts and manual copy work without it.", "accessibility"));
+    const accessibility = current("accessibility");
+    const insertion = accessRow("Text insertion", accessibility,
+      "Enable Accessibility for this copy of Cross Recorder. Shortcuts and manual copy still work.", "accessibility");
+    if (accessibility === "not-granted") {
+      insertion.status = "Not active";
+      insertion.action = "request";
+    }
+    rows.push(insertion);
     if (appleSpeech === false) {
       rows.push({ label: "Apple speech recognition", status: "Not needed", hint: "You’re using API transcription." });
     } else {
@@ -99,8 +109,21 @@ export function permissionRows({
         speech === "prompt" ? "Allow Speech Recognition on your first Apple transcription."
           : "To transcribe with Apple, enable Cross Recorder under Speech Recognition.", "speech"));
     }
-    rows.push(accessRow("System audio", current("screen"),
-      "For computer sound, allow Screen & System Audio Recording. Reopen the app if prompted.", "screen"));
+    const screen = current("screen");
+    // Screen preflight alone can't establish whether audio capture works.
+    if (screen === "not-granted" || screen === "unknown") {
+      rows.push(verification === "passed" ? {
+        label: "System audio", status: "Check passed", tone: "ready",
+        hint: "Recording sources were accessible. No audio was recorded.",
+      } : {
+        label: "System audio", status: verification === "failed" ? "Check incomplete" : "Not verified",
+        settings: "screen", action: "verify",
+        hint: "Check Screen & System Audio Recording. Verification may ask for access and won’t record.",
+      });
+    } else {
+      rows.push(accessRow("System audio", screen,
+        "For computer sound, allow Screen & System Audio Recording.", "screen"));
+    }
   } else {
     if (win) rows.push({ label: "Text insertion", status: "Field dependent", hint: "Use an Edit or RichEdit field. Copy text for unsupported fields." });
     if (platform === "linux") {

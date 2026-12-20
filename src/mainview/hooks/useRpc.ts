@@ -14,6 +14,12 @@ export function useRpc() {
         return { success: true };
       },
       getPermissionStatus: () => rpc.request.getPermissionStatus({}),
+      revealRunningApp: () => rpc.request.revealRunningApp({}),
+      requestAccessibilityAccess: () => {
+        const { sessionState } = useRecordingStore.getState();
+        if (sessionState.type !== "idle" && sessionState.type !== "error") return Promise.resolve({ success: false });
+        return rpc.request.requestAccessibilityAccess({});
+      },
       openPermissionSettings: (kind: PermissionKind) => rpc.request.openPermissionSettings({ kind }),
       beginDictation: (params: Parameters<typeof rpc.request.beginDictation>[0]) => rpc.request.beginDictation(params),
       finishDictation: (params: Parameters<typeof rpc.request.finishDictation>[0]) => rpc.request.finishDictation(params),

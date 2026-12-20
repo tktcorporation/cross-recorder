@@ -56,6 +56,11 @@ In the desktop app, open **Settings**. Choose **Change** next to the recording o
 
 Open **Settings → Permissions & shortcut help** to check shortcut registration and access for each feature. On macOS the app checks microphone, Accessibility, speech recognition and screen recording permissions without starting a recording. Follow the instructions for any missing access, then return to the app or choose **Check again**. Unknown means the app could not verify the status. On macOS, binding a shortcut requires neither Input Monitoring nor Accessibility. Text insertion uses Accessibility. On Linux, global shortcuts use X11 and may be limited under Wayland.
 
+If macOS already shows access as enabled, open **Permissions & shortcut help**.
+
+- **Text insertion · Not active** means the insertion helper currently lacks Accessibility access. Expand **Already enabled?** and choose **Show in Finder** to locate the running copy. Finish recording, quit Cross Recorder completely and reopen the intended copy from Applications. Choose **Request access** and check **System Settings → Privacy & Security → Accessibility**. If access is still inactive after an update, remove only the stale Cross Recorder entry and add the current app again. Restart and try dictating in an empty note.
+- **System audio · Not verified** means the screen recording check was inconclusive. If system audio records successfully, leave its settings alone. **Verify system audio** checks access with ScreenCaptureKit and may prompt for permission. It does not record or test audio quality.
+
 Use different keys for the two actions. If the operating system rejects a replacement for an active shortcut, the previous one stays active. Some systems allow multiple apps to respond to the same keys, so avoid combinations you use elsewhere.
 
 ## Dictate into another app

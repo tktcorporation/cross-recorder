@@ -719,7 +719,7 @@ func currentPasteKey() -> CGKeyCode? {
         let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
         return pasteKey { code in
             var state: UInt32 = 0
-            var length: UniCharCount = 0
+            var length: Int = 0
             var character: UniChar = 0
             let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8),
                                         keyboard, UInt32(kUCKeyTranslateNoDeadKeysMask),

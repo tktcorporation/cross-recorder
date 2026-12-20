@@ -282,10 +282,18 @@ expect(busyValidation.resolve() == nil && busyValidation.failure == .busy && bus
 let busyStale = busyProbe((.success, field))
 busyStale.focused = kCFBooleanFalse
 expect(busyStale.resolve(binding: false) == nil, "Recheck AXFocused before insertion")
-let busyPractice = busyProbe((.success, field))
+let busyPractice = FocusProbe()
 busyPractice.current = own
-expect(busyPractice.resolve(own) == nil && busyPractice.local.count == 1 && busyPractice.waits == 0,
-       "Recorder practice still requires system focus")
+busyPractice.system = Array(repeating: (.cannotComplete, nil), count: 4)
+expect(busyPractice.resolve(own) == nil && busyPractice.failure == .busy && busyPractice.waits == 3,
+       "Recorder practice retries system focus only three times without querying app focus")
+let recoveredPractice = FocusProbe()
+recoveredPractice.current = own
+recoveredPractice.system = [(.cannotComplete, nil), (.success, field), (.cannotComplete, nil)]
+expect(recoveredPractice.resolve(own)?.matches(field) == true && recoveredPractice.waits == 1,
+       "Recorder practice can recover transient system focus")
+expect(recoveredPractice.resolve(own, binding: false) == nil && recoveredPractice.failure == .busy &&
+       recoveredPractice.waits == 1, "Never retry recorder practice focus at insertion")
 let delayed = busyProbe((.cannotComplete, nil), count: 19)
 delayed.system.append((.cannotComplete, nil))
 delayed.local.append((.success, field))

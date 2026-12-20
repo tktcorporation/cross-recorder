@@ -282,7 +282,8 @@ func resolveFocusedTarget(
             let systemBusy = read.0 == .cannotComplete && read.1 == nil
             let system = systemBusy ? nil : (try checkedFocus(read))
             if systemBusy {
-                guard !recorder else { return .failure(.busy) }
+                // Practice may retry the system query but never use app focus.
+                if recorder { throw FocusFailure.busy }
                 if let failure = pinWindow(ifMissing: .unavailable) { return .failure(failure) }
             }
             if let system {
@@ -355,7 +356,8 @@ func resolveFocusedTarget(
         } catch {
             guard foreground() == app else { return .failure(.changed) }
             let reason = error as? FocusFailure ?? .unavailable
-            guard reason == .busy, binding, attempt < retries, busyRetries < 6 || electron(app),
+            guard reason == .busy, binding, attempt < retries,
+                  recorder ? busyRetries < 3 : (busyRetries < 6 || electron(app)),
                   ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(reason) }
             // A busy first read can precede Electron setup. Never wait without
             // a known window, even when the foreground PID has stayed the same.

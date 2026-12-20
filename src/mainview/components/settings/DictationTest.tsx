@@ -20,6 +20,44 @@ export function addAtCaret(
   return true;
 }
 
+// The practice textarea is uncontrolled, so inspect the actual DOM at both
+// ends of transcription. Edits and focus loss revoke even if later undone.
+export function watchPracticeField(field: HTMLTextAreaElement) {
+  const page = field.ownerDocument;
+  const controller = new AbortController();
+  const { signal } = controller;
+  let composing = false;
+  let caret: number | undefined;
+  const revoke = () => { caret = undefined; };
+  field.addEventListener("compositionstart", () => { composing = true; revoke(); }, { signal });
+  field.addEventListener("compositionend", () => { composing = false; }, { signal });
+  field.addEventListener("input", revoke, { signal });
+  field.addEventListener("blur", revoke, { signal });
+  page.defaultView?.addEventListener("blur", revoke, { signal });
+  page.addEventListener("visibilitychange", revoke, { signal });
+  field.addEventListener("selectionchange", () => {
+    if (field.selectionStart !== caret || field.selectionEnd !== caret) revoke();
+  }, { signal });
+
+  const eligible = () => !signal.aborted && !composing && !field.disabled && !field.readOnly &&
+    field.isConnected && page.visibilityState === "visible" && isPracticeTarget(field, page) &&
+    (field.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) ??
+      (field.getClientRects().length > 0 && getComputedStyle(field).visibility === "visible"));
+
+  return {
+    capture() {
+      if (!eligible() || field.selectionStart !== field.selectionEnd) return;
+      caret = field.selectionStart;
+      const value = field.value;
+      return (text: string) => {
+        if (!eligible() || field.value !== value || field.selectionStart !== caret) return false;
+        return addAtCaret(field, text);
+      };
+    },
+    dispose() { controller.abort(); },
+  };
+}
+
 export function enableVoiceMicForPractice() {
   // A shortcut can change the active profile while the button is focused.
   const recorder = useRecordingStore.getState();
@@ -60,18 +98,25 @@ export function DictationTest({
     field.focus();
     const checkSelection = () => setSelected(field.selectionStart !== field.selectionEnd);
     field.addEventListener("selectionchange", checkSelection);
+    const practice = platform === "darwin" && !preview ? watchPracticeField(field) : undefined;
+    let startedHere = false;
     const unsubscribe = useDictationStore.subscribe((next, prev) => {
       if (next.phase === "recording" && prev.phase === "idle") {
-        setTesting(isPracticeTarget(field, document));
+        startedHere = isPracticeTarget(field, document);
+        setTesting(startedHere);
         checkSelection();
         setApplied(false);
+      } else if (startedHere && next.phase === "transcribing" && prev.phase === "recording") {
+        const insert = practice?.capture();
+        if (insert) next.bindPracticeField(insert);
       }
     });
     return () => {
       unsubscribe();
+      practice?.dispose();
       field.removeEventListener("selectionchange", checkSelection);
     };
-  }, []);
+  }, [platform, preview]);
 
   useEffect(() => {
     if (testing && result) onTested(result.status === "inserted");
@@ -95,6 +140,8 @@ export function DictationTest({
       ? "Check the field first. Add the transcript only if it’s missing."
       : fallback
       ? "Not inserted. Place the cursor in the field, then choose Add transcript."
+      : result?.status === "inserted" && result.reason
+      ? "Added to practice field."
       : result?.status === "inserted" || applied
       ? "Dictation complete."
       : null;

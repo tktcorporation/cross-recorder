@@ -110,12 +110,21 @@ func enableManualAccessibility(_ app: ForegroundApplication) -> AXError {
                                  "AXManualAccessibility" as CFString, kCFBooleanTrue)
 }
 
+// Chromium and Electron can activate basic accessibility on an application role read.
+func readApplicationRole(_ pid: pid_t) {
+    _ = attribute(AXUIElementCreateApplication(pid), kAXRoleAttribute)
+}
+
 func prepareAccessibility(trusted: Bool, foreground: () -> ForegroundApplication?,
+                          readRole: (pid_t) -> Void = readApplicationRole,
                           electron: (ForegroundApplication) -> Bool,
                           active: (ForegroundApplication) -> Bool,
                           enable: (ForegroundApplication) -> AXError) -> pid_t? {
-    guard trusted, let app = foreground(), app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app",
-          electron(app), !active(app), foreground() == app,
+    guard trusted, let app = foreground(), app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app" else {
+        return nil
+    }
+    readRole(app.pid)
+    guard foreground() == app, electron(app), !active(app), foreground() == app,
           enable(app) == .success, foreground() == app else { return nil }
     return app.pid
 }
@@ -197,9 +206,9 @@ struct WindowFocus {
         try element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute, pid: pid)
     }
 
-    func check(_ window: AXUIElement, pid: pid_t, field: Target? = nil) throws {
+    func check(_ window: AXUIElement, pid: pid_t, field: Target? = nil, appConfirmation: Target? = nil) throws {
         if let field {
-            guard field.pid == pid,
+            guard field.pid > 0, field.pid == pid || appConfirmation?.matches(field) == true,
                   let parent = try element(field.element, kAXWindowAttribute, pid: pid),
                   CFEqual(parent, window) else { throw FocusFailure.changed }
         }
@@ -237,6 +246,7 @@ func resolveFocusedTarget(
     binding: Bool,
     preparedPID: pid_t? = nil,
     foreground: () -> ForegroundApplication?,
+    readRole: (pid_t) -> Void = readApplicationRole,
     systemFocus: () -> (AXError, Target?),
     appFocus: (pid_t) -> (AXError, Target?),
     window: WindowFocus,
@@ -263,8 +273,10 @@ func resolveFocusedTarget(
         }
     }
 
-    func accept(_ field: Target) throws -> Result<Target, FocusFailure> {
-        if let originalWindow { try window.check(originalWindow, pid: app.pid, field: field) }
+    func accept(_ field: Target, appConfirmation: Target? = nil) throws -> Result<Target, FocusFailure> {
+        if let originalWindow {
+            try window.check(originalWindow, pid: app.pid, field: field, appConfirmation: appConfirmation)
+        }
         guard foreground() == app else { return .failure(.changed) }
         return .success(field)
     }
@@ -277,6 +289,7 @@ func resolveFocusedTarget(
     var lastAppBusyAttempt: Int?
     var activePolls = 0
     var requested = preparedPID == app.pid
+    var roleRead = requested
     let retries = 21
     for attempt in 0...retries {
         guard foreground() == app else { return .failure(.changed) }
@@ -297,12 +310,21 @@ func resolveFocusedTarget(
                     // A browser renderer must be confirmed by both scopes.
                     guard let local = try checkedFocus(appFocus(app.pid), busy: .appBusy),
                           local.matches(system) else { return .failure(.changed) }
-                    return try accept(system)
+                    do {
+                        return try accept(system, appConfirmation: local)
+                    } catch {
+                        // Once both reads identify a renderer, never retry against another field.
+                        return .failure(error as? FocusFailure ?? .unavailable)
+                    }
                 }
                 // Never search past a control, including a disabled or secure field.
                 guard !recorder, webContainer(system), electron(app) else { return try accept(system) }
             }
             guard !recorder else { return .failure(.missing) }
+            if system == nil, binding, !roleRead {
+                roleRead = true
+                readRole(app.pid)
+            }
             guard foreground() == app else { return .failure(.changed) }
             let appRead = appFocus(app.pid)
             let appBusy = appRead.0 == .cannotComplete && appRead.1 == nil
@@ -644,10 +666,10 @@ if method == .paste {
 }
 
 // AXSelectedText replaces the selection directly, with no synthetic keystrokes.
+// Even a permission error after an attempted write must not trigger local insertion.
 switch AXUIElementSetAttributeValue(target.element, kAXSelectedTextAttribute as CFString,
                                    text as CFString) {
 case .success: print("inserted")
-case .apiDisabled: print("permission")
 case .attributeUnsupported, .notImplemented: print("unsupported-write")
 default: print("failed")
 }

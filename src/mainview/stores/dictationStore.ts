@@ -10,7 +10,16 @@ type Transport = Pick<ReturnType<typeof useRpc>["request"],
 
 type ClipboardRequest = Pick<typeof rpc.request, "copyDictationText">;
 
+// Only macOS failures reported before a write can safely use the local field.
+// An attempted or uncertain write must stay on the manual recovery path.
+const practiceFailures = new Set([
+  "focus-busy", "focus-app-busy", "focus-window-busy", "focus-unavailable", "focus-access",
+  "unsupported-focus", "unsupported-role", "unsupported-enabled", "unsupported-focused",
+  "unsupported-write-access", "unsupported-caret", "permission", "bind-timeout",
+]);
+
 type Job = {
+  insertIntoPractice?: (text: string) => boolean;
   request: Transport;
   target: Promise<string | null>;
   pending?: { recordingId: string; token?: string };
@@ -27,6 +36,7 @@ type DictationState = {
   begin: (request: Transport) => void;
   waitForTarget: () => Promise<boolean>;
   finish: (recordingId: string) => void;
+  bindPracticeField: (insert: (text: string) => boolean) => void;
   receive: (result: DictationResult) => void;
   cancel: () => void;
   dismiss: () => void;
@@ -144,9 +154,15 @@ export const useDictationStore = create<DictationState>((set, get) => {
         }
       });
     },
+    bindPracticeField(insert) {
+      if (job?.pending && !job.insertIntoPractice && useRecordingStore.getState().platform === "darwin") {
+        job.insertIntoPractice = insert;
+      }
+    },
     receive(result) {
       if (!job?.pending || job.pending.token === undefined || job.pending.token !== result.token ||
           job.pending.recordingId !== result.recordingId) return;
+      const { insertIntoPractice } = job;
       job = undefined;
       if (!useRecordingStore.getState().recordings.some(({ id }) => id === result.recordingId)) {
         set({ phase: "idle", result: null });
@@ -155,6 +171,15 @@ export const useDictationStore = create<DictationState>((set, get) => {
       if ((result.status !== "inserted" && result.status !== "copy") || !result.text.trim()) {
         set({ phase: "idle", result });
         return;
+      }
+      if (insertIntoPractice && result.status === "copy" && result.reason && practiceFailures.has(result.reason)) {
+        try {
+          // Keep the native reason for permission help and the actual clipboard outcome.
+          if (insertIntoPractice(result.text)) result = { ...result, status: "inserted" };
+        } catch (cause) {
+          console.error("Could not insert into the practice field", cause);
+          result = { ...result, reason: "failed" };
+        }
       }
       // Keep only the delivered string in memory. Library metadata owns the raw transcript.
       const formattedById = new Map(get().formattedById);

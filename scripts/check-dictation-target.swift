@@ -59,6 +59,7 @@ final class FocusProbe {
     var failure: FocusFailure?
     var window: AXUIElement? = AXUIElementCreateApplication(5678)
     lazy var parent: AXUIElement? = self.window
+    var parentError: FocusFailure?
     var direct: CFTypeRef?
     var nested: CFTypeRef?
     var focused: CFTypeRef? = kCFBooleanTrue
@@ -66,9 +67,16 @@ final class FocusProbe {
     var currentWindowError: FocusFailure?
     var windowError: FocusFailure?
     var afterWindow: () -> Void = {}
+    var roleReads: [pid_t] = []
+    var afterRole: () -> Void = {}
+
+    func readRole(_ pid: pid_t) {
+        roleReads.append(pid)
+        afterRole()
+    }
 
     func prepare(trusted: Bool = true) -> pid_t? {
-        prepareAccessibility(trusted: trusted, foreground: { self.current },
+        prepareAccessibility(trusted: trusted, foreground: { self.current }, readRole: readRole,
                              electron: { _ in self.electron }, active: { _ in self.active },
                              enable: { _ in self.enables += 1; return self.enableStatus })
     }
@@ -79,6 +87,7 @@ final class FocusProbe {
     func resolve(_ app: ForegroundApplication = front, binding: Bool = true) -> Target? {
         let result = resolveFocusedTarget(
             in: app, binding: binding, preparedPID: preparedPID, foreground: { self.current },
+            readRole: readRole,
             systemFocus: {
                 defer { self.afterSystem() }
                 expect(!self.system.isEmpty, "Unexpected system focus lookup")
@@ -95,7 +104,9 @@ final class FocusProbe {
                 case kAXFocusedWindowAttribute:
                     if let error = self.currentWindowError { throw error }
                     return self.window
-                case kAXWindowAttribute: return self.parent
+                case kAXWindowAttribute:
+                    if let error = self.parentError { throw error }
+                    return self.parent
                 case kAXFocusedUIElementAttribute:
                     if let error = self.windowError { throw error }
                     defer { self.afterWindow() }
@@ -127,12 +138,20 @@ final class FocusProbe {
 }
 
 let prep = FocusProbe()
-expect(prep.prepare(trusted: false) == nil, "Require Accessibility permission before preparation")
+expect(prep.prepare(trusted: false) == nil && prep.roleReads.isEmpty, "Require permission before reading AXRole")
 prep.electron = false
-expect(prep.prepare() == nil, "Do not prepare a native app")
+expect(prep.prepare() == nil && prep.roleReads == [front.pid] && prep.enables == 0,
+       "Read only the application role for a non-Electron browser")
 prep.electron = true
 prep.current = own
-expect(prep.prepare() == nil, "Do not prepare the recorder")
+expect(prep.prepare() == nil && prep.roleReads == [front.pid], "Do not prepare the recorder")
+let roleSwitch = FocusProbe()
+roleSwitch.afterRole = { roleSwitch.current = other }
+expect(roleSwitch.prepare() == nil && roleSwitch.enables == 0, "Stop preparation if the role read changes focus")
+roleSwitch.current = front
+roleSwitch.system = [(.noValue, nil)]
+expect(roleSwitch.resolve() == nil && roleSwitch.failure == .changed && roleSwitch.enables == 0,
+       "Recheck the foreground after reading the role before app focus")
 prep.current = front
 prep.active = true
 expect(prep.prepare() == nil && prep.enables == 0, "Skip already active accessibility")
@@ -142,7 +161,8 @@ expect(prep.preparedPID == front.pid && prep.enables == 1, "Report only a succes
 prep.system = Array(repeating: (.noValue, nil), count: 19)
 prep.system.append((.success, field))
 prep.local = Array(repeating: (.noValue, nil), count: 19)
-expect(prep.resolve()?.pid == front.pid && prep.enables == 1 && prep.elapsed > 2,
+let preparedReads = prep.roleReads
+expect(prep.resolve()?.pid == front.pid && prep.enables == 1 && prep.elapsed > 2 && prep.roleReads == preparedReads,
        "Allow a prepared request to finish without resetting Electron's debounce")
 prep.enableStatus = .failure
 expect(prep.prepare() == nil, "Never report a failed request as prepared")
@@ -162,7 +182,8 @@ for missing: FocusRead in [(.noValue, nil), (.attributeUnsupported, nil), (.succ
     let insertion = FocusProbe()
     insertion.system = [missing]
     insertion.local = [missing]
-    expect(insertion.resolve(binding: false) == nil && insertion.enables == 0, "Never enable at insertion")
+    expect(insertion.resolve(binding: false) == nil && insertion.enables == 0 && insertion.roleReads.isEmpty,
+           "Never prepare at insertion")
 
     let native = FocusProbe()
     native.electron = false
@@ -188,17 +209,54 @@ expect(contradictory.resolve() == nil && contradictory.failure == .unavailable &
 let existing = FocusProbe()
 existing.system = [(.success, field), (.success, field)]
 expect(existing.resolve()?.pid == front.pid && existing.resolve(binding: false)?.pid == front.pid &&
-       existing.enables == 0, "Keep every known field, including secure fields, for eligibility checks")
+       existing.enables == 0 && existing.roleReads.isEmpty, "Check existing fields without preparing accessibility")
 let practice = FocusProbe()
 practice.current = own
 practice.system = [(.success, field), (.noValue, nil)]
-expect(practice.resolve(own)?.pid == own.pid && practice.resolve(own) == nil,
+expect(practice.resolve(own)?.pid == own.pid && practice.resolve(own) == nil && practice.roleReads.isEmpty,
        "Allow recorder practice only through system focus")
 let browser = FocusProbe()
 browser.system = [(.success, renderer), (.success, renderer), (.noValue, nil)]
 browser.local = [(.success, renderer), (.success, field), (.success, renderer)]
 expect(browser.resolve()?.pid == renderer.pid, "Allow a renderer confirmed in both scopes")
 expect(browser.resolve() == nil && browser.resolve() == nil, "Reject unconfirmed foreign fields")
+
+func browserRetry() -> FocusProbe {
+    let probe = FocusProbe()
+    probe.electron = false
+    probe.system = [(.cannotComplete, nil), (.success, renderer)]
+    probe.local = [(.cannotComplete, nil), (.success, renderer)]
+    return probe
+}
+let recoveredRenderer = browserRetry()
+recoveredRenderer.preparedPID = other.pid
+expect(recoveredRenderer.resolve()?.matches(renderer) == true && recoveredRenderer.waits == 1 &&
+       recoveredRenderer.roleReads == [front.pid] && recoveredRenderer.enables == 0,
+       "Recover the same renderer in both scopes in the original window after a busy read")
+for parent: AXUIElement? in [nil, renderer.element, AXUIElementCreateApplication(6789)] {
+    let invalidParent = browserRetry()
+    invalidParent.parent = parent
+    expect(invalidParent.resolve() == nil && invalidParent.failure == .changed,
+           "Require an app-owned AXWindow matching the pinned window")
+}
+for reply: FocusRead in [(.success, Target(element: field.element, pid: renderer.pid)),
+                         (.success, Target(element: renderer.element, pid: front.pid)),
+                         (.success, Target(element: renderer.element, pid: 0)), (.noValue, nil)] {
+    let unconfirmed = browserRetry()
+    unconfirmed.local[1] = reply
+    expect(unconfirmed.resolve() == nil && unconfirmed.waits == 1, "Require exact renderer confirmation on retry")
+}
+let unreadableRenderer = browserRetry()
+unreadableRenderer.parentError = .busy
+expect(unreadableRenderer.resolve() == nil && unreadableRenderer.failure == .busy && unreadableRenderer.waits == 1,
+       "Never replace a confirmed renderer when its window cannot be verified")
+let movedRenderer = browserRetry()
+movedRenderer.parent = movedRenderer.window
+movedRenderer.afterLocal = {
+    if movedRenderer.waits == 1 { movedRenderer.window = AXUIElementCreateApplication(6789) }
+}
+expect(movedRenderer.resolve() == nil && movedRenderer.failure == .changed,
+       "Recheck the active window after renderer confirmation")
 let recoveredLocal = FocusProbe()
 recoveredLocal.system = [(.noValue, nil), (.noValue, nil)]
 recoveredLocal.local = [(.success, webArea), (.success, field)]
@@ -366,7 +424,7 @@ expect(busy.resolve() == nil && busy.failure == .busy && busy.waits == 21 && bus
 let nativeBusy = busyProbe((.cannotComplete, nil), count: 7)
 nativeBusy.electron = false
 expect(nativeBusy.resolve() == nil && nativeBusy.failure == .appBusy && nativeBusy.enables == 0 && nativeBusy.waits == 6 &&
-       nativeBusy.elapsed < 0.6, "Keep the shorter retry budget for native apps")
+       nativeBusy.elapsed < 0.6 && nativeBusy.roleReads == [front.pid], "Read the app role just once across retries")
 let preparedBusy = busyProbe((.success, webArea), count: 4)
 preparedBusy.preparedPID = front.pid
 preparedBusy.system.append((.success, field))

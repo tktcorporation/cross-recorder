@@ -5,7 +5,7 @@ import { useRecordingStore } from "../../stores/recordingStore.js";
 import { useDictationStore } from "../../stores/dictationStore.js";
 import { useRpc } from "../../hooks/useRpc.js";
 import { Button } from "../ui/button.js";
-import { ChevronDownIcon } from "../ui/icons.js";
+import { ChevronDownIcon, SettingsIcon } from "../ui/icons.js";
 import { permissionRows, type Verification } from "./permissionRows.js";
 
 type Action = "verify" | "request" | "reveal";
@@ -91,7 +91,7 @@ export function PermissionHelp({
       } else if (next === "request") {
         const result = await request.requestAccessibilityAccess().catch(() => ({ success: false }));
         setRequestHint(result.success
-          ? "Review Accessibility in System Settings, then check again."
+          ? "Allow Cross Recorder under Accessibility, then check again."
           : "Couldn’t request access. Open Accessibility settings manually.");
         refresh((value) => value + 1);
       } else {
@@ -110,47 +110,48 @@ export function PermissionHelp({
   const warnings = rows.filter((row) => row.tone === "warning").length;
   const unknown = reviewAudio || rows.some((row) => row.status === "Unknown");
   return (
-    <details ref={panel} className="group border-t border-border">
+    <details ref={panel} className="group border-t border-border wrap-anywhere">
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         Permissions &amp; shortcut help
-        <span aria-live="polite" className="ml-auto shrink-0 text-xs font-normal text-muted-foreground">
+        <span aria-live="polite" className="ml-auto text-right text-xs font-normal text-muted-foreground">
           {warnings ? <span className="text-amber-400">{warnings} to review</span> : unknown ? "Check access" : null}
         </span>
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" />
       </summary>
       <div className="space-y-4 pb-5 text-[13px] leading-5 text-muted-foreground">
         {rows.map(({ label, status, hint, settings, tone, action: rowAction }) => (
-          <div key={label} className="flex flex-wrap items-center gap-x-5 gap-y-1">
-            <div className="min-w-0 flex-[1_1_16rem]">
+          <div key={label} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="min-w-0 flex-[1_1_12rem]">
               <h3 className="flex flex-wrap items-baseline gap-x-3 font-medium text-foreground">
                 {label}
-                <span aria-live="polite" className={`text-xs ${tone === "ready" ? "text-playback" : tone === "warning" ? "text-amber-400" : "text-muted-foreground"}`}>{rowAction && action === rowAction ? "Checking…" : status}</span>
+                <span aria-live="polite" className={`text-xs ${tone === "ready" ? "text-playback" : tone === "warning" ? "text-amber-400" : "text-muted-foreground"}`}>{settings && opening === settings ? "Opening…" : rowAction && action === rowAction ? "Checking…" : status}</span>
               </h3>
               {rowAction === "request" && requestHint
                 ? <p role="status">{requestHint}</p>
                 : hint && <p>{hint}</p>}
               {settings && failed === settings && (
                 <p role="alert" className="text-destructive">
-                  Couldn’t open settings. Follow the steps above.
+                  Couldn’t open settings. Check this permission manually.
                 </p>
               )}
             </div>
             {settings && (
-              <div className="flex flex-wrap items-center gap-x-4">
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2">
                 {rowAction && (
-                  <Button variant="link" size="sm" className="px-0" disabled={busy} onClick={() => runAction(rowAction)}>
+                  <Button variant="link" size="sm" className="h-auto min-h-8 px-0 whitespace-normal" disabled={busy} onClick={() => runAction(rowAction)}>
                     {rowAction === "request" ? "Request access" : "Verify system audio"}
                   </Button>
                 )}
                 <Button
-                  variant="link"
-                  size="sm"
-                  className="px-0"
+                  variant="ghost"
+                  size="icon"
                   disabled={opening !== null}
+                  aria-busy={opening === settings}
+                  title={`Open settings for ${label}`}
                   aria-label={`Open settings for ${label}`}
                   onClick={() => openSettings(settings)}
                 >
-                  {opening === settings ? "Opening…" : "Open settings ↗"}
+                  <SettingsIcon className="size-4" />
                 </Button>
               </div>
             )}
@@ -158,15 +159,15 @@ export function PermissionHelp({
         ))}
         {(reviewInsertion || reviewAudio) && (
           <details>
-            <summary className="cursor-pointer rounded-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+            <summary className="cursor-pointer rounded-sm py-1 text-foreground focus-visible:outline-2 focus-visible:outline-ring">
               Already enabled?
             </summary>
             <p className="mt-1">
-              Check which copy is running, especially if you use Spotlight. Quit Cross Recorder completely, reopen it from Applications and check again.
+              Check which copy is running. Quit Cross Recorder, reopen it from Applications and check again.
             </p>
             {reviewInsertion && (
               <p className="mt-1">
-                If insertion is still inactive, remove the old entry in Accessibility and add the copy you’re using.
+                If insertion still fails, replace the old Accessibility entry with this copy.
               </p>
             )}
             <Button variant="link" size="sm" className="px-0" disabled={busy} onClick={() => runAction("reveal")}>

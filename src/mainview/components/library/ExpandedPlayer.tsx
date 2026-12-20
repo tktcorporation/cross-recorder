@@ -16,7 +16,6 @@ import { Button } from "../ui/button.js";
 import {
   PlayIcon,
   PauseIcon,
-  SparkleIcon,
   DownloadIcon,
   FolderIcon,
   TrashIcon,
@@ -100,7 +99,9 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
   const isTranscribing = transcription?.status === "transcribing";
   const sources = recording.tracks ?? [];
   const transcripts = transcriptTexts(recording);
-  const [source, setSource] = useState<TrackKind | undefined>(() => {
+  const multipleMeetingSources = !dictation && sources.length > 1;
+  const [selection, setSelection] = useState<TrackKind | "all" | undefined>(() => {
+    if (multipleMeetingSources) return "all";
     if (search.transcript) {
       if (search.transcript === transcripts.mic) return "mic";
       if (search.transcript === transcripts.system) return "system";
@@ -108,12 +109,14 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
     if (dictation) return "mic";
     return transcription?.trackKind ?? sources.find((t) => t.trackKind === "mic")?.trackKind ?? sources[0]?.trackKind;
   });
-  const text = source ? transcripts[source] ??
+  const missing = sources.filter(({ trackKind }) => transcripts[trackKind] === undefined);
+  // The store's "all" action runs only missing tracks when any are unfinished.
+  const source = selection === "all" && missing.length === 1 ? missing[0]?.trackKind : selection;
+  const text = source && source !== "all" ? transcripts[source] ??
     (dictation && transcription?.status === "done" ? transcription.text : undefined) : undefined;
-  const hasTranscript = text !== undefined;
-  const multipleMeetingSources = !dictation && sources.length > 1;
-  const missingSources = sources.filter(({ trackKind }) => transcripts[trackKind] === undefined).length;
-  const visibleSources = multipleMeetingSources ? sources.map(({ trackKind }) => trackKind) : source ? [source] : [];
+  const hasTranscript = source === "all" ? missing.length === 0 : text !== undefined;
+  const visibleSources = multipleMeetingSources ? sources.map(({ trackKind }) => trackKind)
+    : source && source !== "all" ? [source] : [];
   function sourceError(trackKind: TrackKind) {
     return recording.transcriptionErrors?.[trackKind] ?? (
       transcription?.status === "error" && transcription.trackKind === trackKind
@@ -219,9 +222,12 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
     <div ref={containerRef} className="flex flex-col gap-3">
       {formatted && !retry && formatted !== text && (
         <div>
-          <p className="mb-1 text-xs font-medium text-muted-foreground">
-            Formatted text{recording.formattedDictation ? "" : " · This session only"}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <h4 className="text-xs font-medium text-muted-foreground">
+              Formatted text{recording.formattedDictation ? "" : " · This session only"}
+            </h4>
+            <CopyText compact dictation label="Copy formatted" text={formatted} />
+          </div>
           <p tabIndex={0} className="max-h-40 select-text overflow-y-auto whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
             {formatted}
           </p>
@@ -318,69 +324,46 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
         )}
 
         {/* アクションボタン — 折り返し可能にして幅が狭くても潰れないようにする */}
-        <div className="flex flex-wrap gap-1 border-t border-border/60 pt-2">
+        <div className="flex flex-wrap items-center gap-1 border-t border-border/60 pt-2">
           {!preview && (
             <>
-              {multipleMeetingSources && (
-                <Button
-                  type="button"
-                  variant="default"
-                  size="sm"
-                  disabled={audioExpired || isTranscribing}
-                  onClick={() => {
-                    resetDeleteConfirm();
-                    void transcribe(recording.id, "all", request.transcribeRecording);
-                  }}
-                  className="w-full"
-                >
-                  <SparkleIcon className="h-3.5 w-3.5" />
-                  <span aria-live="polite">
-                    {isTranscribing ? `Transcribing ${transcription?.trackKind ? trackKindLabel(transcription.trackKind) : "audio"}…`
-                      : missingSources === 0 ? "Re-transcribe both sources"
-                      : missingSources === 1 ? "Transcribe missing source"
-                      : "Transcribe both sources"}
-                  </span>
-                </Button>
-              )}
-              {source && sources.length > 0 && (
-                <div className="flex w-full flex-wrap items-center justify-between gap-1">
-                  {sources.length > 1 ? (
+              {source && sources.length > 0 && !audioExpired && (
+                <div className="mr-auto flex flex-wrap items-center gap-1">
+                  {sources.length > 1 && (
                     <select
                       aria-label="Transcription source"
-                      className="h-8 rounded-md border border-border bg-card px-2 text-xs"
+                      className="h-8 max-w-full rounded-md border border-border bg-card px-2 text-xs"
                       value={source}
-                      disabled={audioExpired || isTranscribing}
+                      disabled={isTranscribing}
                       onChange={(event) => {
                         resetDeleteConfirm();
-                        const selected = sources.find((t) => t.trackKind === event.target.value);
-                        if (selected) setSource(selected.trackKind);
+                        const value = event.target.value;
+                        if (value === "all" || value === "mic" || value === "system") setSelection(value);
                       }}
                     >
+                      {multipleMeetingSources && missing.length !== 1 && (
+                        <option value="all">Both sources</option>
+                      )}
                       {sources.map(({ trackKind }) => (
                         <option key={trackKind} value={trackKind}>
                           {trackKind === "mic" ? "Microphone" : "System audio"}
                         </option>
                       ))}
                     </select>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">
-                      {source === "mic" ? "Microphone" : "System audio"}
-                    </span>
                   )}
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={audioExpired || isTranscribing}
+                    disabled={isTranscribing}
                     onClick={() => {
                       resetDeleteConfirm();
                       void transcribe(recording.id, source, request.transcribeRecording);
                     }}
-                    className="px-2 text-xs"
                   >
-                    <SparkleIcon className="h-3.5 w-3.5" />
                     <span aria-live="polite">
-                      {isTranscribing ? "Transcribing…" :
-                        `${hasTranscript ? "Re-transcribe" : "Transcribe"}${multipleMeetingSources ? ` ${trackKindLabel(source)} only` : ""}`}
+                      {isTranscribing
+                        ? `Transcribing${transcription?.trackKind ? " " + trackKindLabel(transcription.trackKind) : ""}…`
+                        : hasTranscript ? "Re-transcribe" : "Transcribe"}
                     </span>
                   </Button>
                 </div>
@@ -395,7 +378,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
                 disabled={
                   audioExpired || isLoading || audioBuffers.length === 0 || exportingFormat !== null
                 }
-                className="px-2 text-xs"
+                className="px-1 text-xs sm:px-2"
               >
                 <DownloadIcon className="h-3.5 w-3.5" />
                 {exportingFormat === "wav" ? "Exporting..." : "WAV"}
@@ -410,7 +393,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
                 disabled={
                   audioExpired || isLoading || audioBuffers.length === 0 || exportingFormat !== null
                 }
-                className="px-2 text-xs"
+                className="px-1 text-xs sm:px-2"
               >
                 <DownloadIcon className="h-3.5 w-3.5" />
                 {exportingFormat === "mp3" ? "Exporting..." : "MP3"}
@@ -422,7 +405,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
                   resetDeleteConfirm();
                   handleOpenFolder();
                 }}
-                className="px-2 text-xs"
+                className="px-1 text-xs sm:px-2"
               >
                 <FolderIcon className="h-3.5 w-3.5" />
                 Folder
@@ -436,7 +419,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
             className={
               confirmingDelete
                 ? "bg-destructive/10 px-2 text-xs text-destructive"
-                : "px-2 text-xs hover:bg-destructive/10 hover:text-destructive"
+                : "px-1 text-xs sm:px-2 hover:bg-destructive/10 hover:text-destructive"
             }
           >
             <TrashIcon className="h-3.5 w-3.5" />
@@ -470,7 +453,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
         return (
           <div key={trackKind} className="space-y-2">
             {transcript !== undefined && (
-              <Transcript source={trackKind} text={transcript} dictationText={retry ?? formatted} />
+              <Transcript source={trackKind} text={transcript} formatted={formatted} retry={retry} />
             )}
             {error && (
               <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
@@ -486,19 +469,27 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
   );
 }
 
-function Transcript({ source, text, dictationText }: {
+function Transcript({ source, text, formatted, retry }: {
   source: TrackKind;
   text: string;
-  dictationText: string | undefined;
+  formatted: string | undefined;
+  retry: string | undefined;
 }) {
-  const dictation = Boolean(dictationText);
+  const dictation = Boolean(formatted);
   return (
     <div className="rounded-lg border border-border bg-card/50 p-3">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
         <h4 role="status" className="text-xs font-semibold text-muted-foreground">
           {dictation ? "Latest transcript" : <>Transcript · {trackKindLabel(source)}</>}
         </h4>
-        {text && text !== dictationText && <CopyText label={dictation ? "Copy latest transcript" : "Copy"} dictation={dictation} text={text} />}
+        {text && text !== retry && !(retry && text === formatted) && (
+          <CopyText
+            compact={text === formatted}
+            label={text === formatted ? "Copy formatted" : dictation ? "Copy latest transcript" : "Copy"}
+            dictation={dictation}
+            text={text}
+          />
+        )}
       </div>
       {source === "mic" && text ? (
         <SelectableText key={text} text={text} label={dictation ? "Latest transcript" : "Microphone transcript"} library />

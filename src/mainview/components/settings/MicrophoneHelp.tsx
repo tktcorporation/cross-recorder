@@ -19,19 +19,19 @@ export function MicrophoneHelp({ platform }: { platform: string }) {
   return (
     <section className="mx-auto w-full max-w-[41rem] px-5 py-8 sm:px-8">
       <h2 className="text-xl font-semibold tracking-tight">
-        Microphone access is blocked
+        Microphone access blocked
       </h2>
       <p className="mt-3 mb-5 text-sm leading-relaxed text-muted-foreground">
         {mac
           ? "In System Settings → Privacy & Security → Microphone, allow Cross Recorder."
           : platform === "win32"
           ? "In Privacy & security → Microphone, allow desktop apps to access your microphone."
-          : "Allow microphone access for Cross Recorder and check the input device in Sound settings."}{" "}
-        Return here to continue. Restart the app if your system asks.
+          : "Allow microphone access and check the input in Sound settings."}{" "}
+        Restart Cross Recorder if prompted.
       </p>
       {(mac || platform === "win32") && (
         <Button disabled={opening} onClick={open}>
-          Open microphone settings ↗
+          {opening ? "Opening…" : "Open microphone settings ↗"}
         </Button>
       )}
       {failed && (

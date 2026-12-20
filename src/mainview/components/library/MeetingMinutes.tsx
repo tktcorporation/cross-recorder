@@ -104,9 +104,11 @@ export function MeetingMinutes({
         <h4 className="text-xs font-semibold">Meeting notes</h4>
         <CopyText label="Copy minutes" text={minutes} />
       </div>
-      <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-        Meeting mode from {jump(meeting.startedAtMs)}
-      </div>
+      {meeting.startedAtMs > 0 && (
+        <div className="flex items-center gap-1 text-xs text-muted-foreground">
+          Meeting mode from {jump(meeting.startedAtMs)}
+        </div>
+      )}
       {moments.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-1 text-xs tabular-nums text-muted-foreground">
           <span role="status" className="mr-auto">

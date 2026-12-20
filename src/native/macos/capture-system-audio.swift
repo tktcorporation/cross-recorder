@@ -231,6 +231,70 @@ final class MicrophoneRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDe
 
 // MARK: - System Audio
 
+// ScreenCaptureKit supplies Float32 through an AudioBufferList. For planar
+// stereo, each buffer is one channel; the stdout/WAV contract is LRLR Int16LE.
+enum SystemAudioFormatError: Error {
+    case unexpectedFormat
+    case invalidBuffers
+}
+
+@available(macOS 13.0, *)
+func encodeSystemAudio(_ sampleBuffer: CMSampleBuffer, sampleRate: Int, channels: Int)
+    throws -> (pcm: Data, squareSum: Float, sampleCount: Int)
+{
+    let frames = CMSampleBufferGetNumSamples(sampleBuffer)
+    let bytesPerSample = MemoryLayout<Float32>.size
+    guard frames > 0, channels == 1 || channels == 2,
+          let description = CMSampleBufferGetFormatDescription(sampleBuffer),
+          let format = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+          format.mFormatID == kAudioFormatLinearPCM,
+          format.mSampleRate == Double(sampleRate),
+          format.mChannelsPerFrame == UInt32(channels),
+          format.mBitsPerChannel == 32,
+          format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+          format.mFormatFlags & kAudioFormatFlagIsBigEndian == 0 else {
+        throw SystemAudioFormatError.unexpectedFormat
+    }
+    let planar = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
+    let channelsPerBuffer = planar ? 1 : channels
+    let stride = bytesPerSample * channelsPerBuffer
+    guard format.mBytesPerFrame == UInt32(stride) else {
+        throw SystemAudioFormatError.unexpectedFormat
+    }
+
+    return try sampleBuffer.withAudioBufferList(flags: .audioBufferListAssure16ByteAlignment) { buffers, _ in
+        guard buffers.count == (planar ? channels : 1) else {
+            throw SystemAudioFormatError.invalidBuffers
+        }
+        let sources = try buffers.map { buffer -> UnsafePointer<Float32> in
+            guard buffer.mNumberChannels == UInt32(channelsPerBuffer),
+                  Int(buffer.mDataByteSize) / stride >= frames,
+                  let data = buffer.mData else {
+                throw SystemAudioFormatError.invalidBuffers
+            }
+            return UnsafePointer(data.assumingMemoryBound(to: Float32.self))
+        }
+
+        let sampleCount = frames * channels
+        var pcm = Data(count: sampleCount * MemoryLayout<Int16>.size)
+        var squareSum: Float = 0
+        pcm.withUnsafeMutableBytes { (rawBuffer: UnsafeMutableRawBufferPointer) in
+            for frame in 0..<frames {
+                for channel in 0..<channels {
+                    let index = frame * channels + channel
+                    let value = planar ? sources[channel][frame] : sources[0][index]
+                    let sample = value.isFinite ? max(-1, min(1, value)) : 0
+                    let encoded = UInt16(bitPattern: Int16(sample * 32767))
+                    rawBuffer[index * 2] = UInt8(truncatingIfNeeded: encoded)
+                    rawBuffer[index * 2 + 1] = UInt8(encoded >> 8)
+                    squareSum += sample * sample
+                }
+            }
+        }
+        return (pcm, squareSum, sampleCount)
+    }
+}
+
 @available(macOS 13.0, *)
 class SystemAudioRecorder: NSObject, SCStreamDelegate, SCStreamOutput {
     private var stream: SCStream?
@@ -312,43 +376,17 @@ class SystemAudioRecorder: NSObject, SCStreamDelegate, SCStreamOutput {
     ) {
         guard type == .audio, isRunning else { return }
 
-        guard let blockBuffer = sampleBuffer.dataBuffer else { return }
-        let length = CMBlockBufferGetDataLength(blockBuffer)
-        guard length > 0 else { return }
-
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        var lengthAtOffset: Int = 0
-        let status = CMBlockBufferGetDataPointer(
-            blockBuffer,
-            atOffset: 0,
-            lengthAtOffsetOut: &lengthAtOffset,
-            totalLengthOut: nil,
-            dataPointerOut: &dataPointer
-        )
-
-        guard status == kCMBlockBufferNoErr, let ptr = dataPointer else { return }
-
-        // ScreenCaptureKit outputs Float32 PCM — convert to Int16LE
-        let float32Count = length / MemoryLayout<Float32>.size
-        let floatPtr = UnsafeRawPointer(ptr).bindMemory(
-            to: Float32.self, capacity: float32Count
-        )
-
-        var int16Data = Data(count: float32Count * MemoryLayout<Int16>.size)
-        int16Data.withUnsafeMutableBytes { rawBuf in
-            let int16Ptr = rawBuf.bindMemory(to: Int16.self)
-            for i in 0..<float32Count {
-                let sample = max(-1.0, min(1.0, floatPtr[i]))
-                int16Ptr[i] = Int16(sample * 32767.0)
-
-                // Accumulate RMS for level reporting
-                levelAccumulator += sample * sample
-                levelSampleCount += 1
-            }
+        guard CMSampleBufferGetNumSamples(sampleBuffer) > 0 else { return }
+        do {
+            let encoded = try encodeSystemAudio(
+                sampleBuffer, sampleRate: config.sampleRate, channels: config.channels
+            )
+            stdoutHandle.write(encoded.pcm)
+            levelAccumulator += encoded.squareSum
+            levelSampleCount += encoded.sampleCount
+        } catch {
+            fail("Unexpected system audio format. Restart the recording.")
         }
-
-        // Write PCM data to stdout
-        stdoutHandle.write(int16Data)
 
         // Report audio level periodically
         if levelSampleCount >= levelReportInterval {
@@ -371,6 +409,7 @@ class SystemAudioRecorder: NSObject, SCStreamDelegate, SCStreamOutput {
 
 // MARK: - Main
 
+#if !SYSTEM_AUDIO_TEST
 if #available(macOS 13.0, *) {
     if CommandLine.arguments.dropFirst().elementsEqual(["--mic", "--check", "--list-mics"]) {
         listMicrophones()
@@ -439,3 +478,4 @@ if #available(macOS 13.0, *) {
     writeStatus(["error": "macOS 13.0 or later is required for system audio capture"])
     exit(1)
 }
+#endif

@@ -20,7 +20,18 @@ import * as TranscriptionService from "./services/TranscriptionService.js";
 import * as UpdateService from "./services/UpdateService.js";
 import { NativeSystemAudioCapture } from "./services/NativeSystemAudioCapture.js";
 import { DesktopControlsService } from "./services/DesktopControls.js";
+import { createMacAudioStorage, resolvePlaybackPath } from "./services/AudioStorage.js";
 import { dictation } from "./services/DictationService.js";
+
+const audioStorage = process.platform === "darwin" ? createMacAudioStorage(
+  (id) => TranscriptionService.isTranscribing(id),
+  (recording) => rpc.send.recordingStorageUpdated({
+    id: recording.id,
+    audioStorage: recording.audioStorage,
+    tracks: recording.tracks,
+    fileSizeBytes: recording.fileSizeBytes,
+  }),
+) : undefined;
 
 function copyDictationText(text: string): boolean {
   if (typeof text !== "string" || !text.trim() || text.includes("\0")) return false;
@@ -115,6 +126,7 @@ function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => b
         if (status === "gap") incompleteAudio.add(sessionId);
         rpc.send.nativeMicReceiveState({ sessionId, status });
       } else {
+        if (status === "gap") incompleteAudio.add(sessionId);
         rpc.send.nativeSystemAudioReceiveState({ sessionId, status });
       }
     },
@@ -220,7 +232,10 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         const success = dictation.finish(
           token, recordingId,
           (result) => rpc.send.dictationResult(result),
-          (result) => rpc.send.transcriptionStatus({ recordingId, result }),
+          (result) => {
+            rpc.send.transcriptionStatus({ recordingId, result });
+            if (result.status === "done" || result.status === "error") void audioStorage?.schedule();
+          },
           preferences,
           copyDictationText,
         );
@@ -319,17 +334,21 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           pending = undefined;
         }
 
-        const metadata = await Effect.runPromise(
+        const finished = await Effect.runPromise(
           FileService.finalizeRecording(
             params.sessionId,
             params.config,
             params.totalChunks,
           ),
         );
+        const metadata = { ...finished };
         if (params.meeting) metadata.meeting = params.meeting;
+        if (partial) metadata.incompleteAudio = true;
+        else if (audioStorage) metadata.audioStorage = "wav";
         await Effect.runPromise(RecordingManager.addRecording(metadata));
         if (pending && pending.sessionId === metadata.id) pending.saved = true;
-        return partial ? { ...metadata, incompleteAudio: true as const } : metadata;
+        void audioStorage?.schedule();
+        return metadata;
       },
 
       cancelRecording: async (params: { sessionId: string }) => {
@@ -340,6 +359,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       getRecordings: async () => {
+        void audioStorage?.schedule();
         return Effect.runPromise(RecordingManager.getRecordings());
       },
 
@@ -354,7 +374,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       getPlaybackData: async (params: { filePath: string }) => {
-        return Effect.runPromise(FileService.getPlaybackData(params.filePath));
+        return Effect.runPromise(FileService.getPlaybackData(audioStorage ? resolvePlaybackPath(params.filePath) : params.filePath));
       },
 
       exportRecording: async (params: {
@@ -393,7 +413,10 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         return TranscriptionService.startTranscription(
           params.recordingId,
           params.trackKind,
-          (result) => rpc.send.transcriptionStatus({ recordingId: params.recordingId, result }),
+          (result) => {
+            rpc.send.transcriptionStatus({ recordingId: params.recordingId, result });
+            if (result.status === "done" || result.status === "error") void audioStorage?.schedule();
+          },
           { allowNativeFallback: false },
         );
       },

@@ -395,7 +395,7 @@ export function getPlaybackData(filePath: string) {
     try: async () => {
       const fileBuffer = fs.readFileSync(filePath);
       const base64 = fileBuffer.toString("base64");
-      return { data: base64, mimeType: "audio/wav" };
+      return { data: base64, mimeType: path.extname(filePath) === ".m4a" ? "audio/mp4" : "audio/wav" };
     },
     catch: (error) =>
       new FileReadError({

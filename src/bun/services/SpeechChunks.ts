@@ -1,38 +1,11 @@
-import { mkdtemp, open, rm, unlink, writeFile, type FileHandle } from "node:fs/promises";
+import { mkdtemp, open, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WAV_HEADER_SIZE } from "../../shared/constants.js";
+import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 
 // Keep each Speech.framework request below a minute, including some room
 // to move a boundary to a pause. No overlap: repeated words are meaningful.
 const MAX_SECONDS = 45;
-
-async function readExactly(file: FileHandle, position: number, size: number) {
-  const data = Buffer.allocUnsafe(size);
-  let offset = 0;
-  while (offset < size) {
-    const { bytesRead } = await file.read(data, offset, size - offset, position + offset);
-    if (!bytesRead) throw new Error("Incomplete WAV recording");
-    offset += bytesRead;
-  }
-  return data;
-}
-
-// FileService writes a 44-byte RIFF header and interleaved signed PCM16.
-// Refuse to guess offsets or silently ignore bytes of a damaged recording.
-function parseHeader(header: Buffer, size: number) {
-  const rate = header.readUInt32LE(24);
-  const frame = header.readUInt16LE(32);
-  const bytes = header.readUInt32LE(40);
-  if (header.toString("ascii", 0, 4) !== "RIFF" || header.toString("ascii", 8, 16) !== "WAVEfmt " ||
-      header.readUInt32LE(16) !== 16 || header.readUInt16LE(20) !== 1 ||
-      header.readUInt16LE(34) !== 16 || header.toString("ascii", 36, 40) !== "data" ||
-      !rate || rate > 192_000 || (frame !== 2 && frame !== 4) || frame !== 2 * header.readUInt16LE(22) ||
-      !bytes || bytes % frame || bytes + WAV_HEADER_SIZE !== size || header.readUInt32LE(4) !== size - 8) {
-    throw new Error("Unsupported or incomplete WAV recording");
-  }
-  return { bytes, frame, rate };
-}
 
 // Older helpers do not include timings.
 export type SpeechResult = string | { text: string; firstWord: number; lastWordEnd: number };
@@ -106,8 +79,7 @@ export async function transcribeWav(
   const input = await open(file, "r");
   let dir: string | undefined;
   try {
-    const header = await readExactly(input, 0, WAV_HEADER_SIZE);
-    const { rate, frame, bytes } = parseHeader(header, (await input.stat()).size);
+    const { rate, frame, bytes, channels, offset: pcmOffset } = await readPcmWave(input);
     const limit = MAX_SECONDS * rate * frame;
     const results: string[] = [];
     async function processPart(pcm: Buffer, offset: number, retry: boolean): Promise<void> {
@@ -115,8 +87,7 @@ export async function transcribeWav(
       let part = file;
       if (pcm.length !== bytes) {
         dir ??= await mkdtemp(join(tmpdir(), "cross-recorder-speech-"));
-        header.writeUInt32LE(pcm.length + 36, 4);
-        header.writeUInt32LE(pcm.length, 40);
+        const header = pcmWaveHeader(channels, rate, pcm.length);
         part = join(dir, `${offset}.wav`);
         await writeFile(part, Buffer.concat([header, pcm]), { mode: 0o600 });
       }
@@ -139,7 +110,7 @@ export async function transcribeWav(
     let offset = 0;
     while (offset < bytes) {
       const remaining = bytes - offset;
-      const pcm = await readExactly(input, WAV_HEADER_SIZE + offset, Math.min(remaining, limit));
+      const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
       const target = Math.min(40 * rate * frame, remaining / Math.ceil(remaining / limit));
       const length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
       await processPart(pcm.subarray(0, length), offset, false);

@@ -12,7 +12,7 @@ import type { RecordingMetadata } from "../../shared/types.js";
 const recordingsDir = path.join(os.homedir(), APP_DATA_DIR, RECORDINGS_DIR);
 const metadataPath = path.join(recordingsDir, "recordings.json");
 
-function readMetadataFile(): RecordingMetadata[] {
+export function readMetadataFile(): RecordingMetadata[] {
   if (!fs.existsSync(metadataPath)) {
     return [];
   }
@@ -20,14 +20,26 @@ function readMetadataFile(): RecordingMetadata[] {
   return JSON.parse(raw) as RecordingMetadata[];
 }
 
-function writeMetadataFile(recordings: RecordingMetadata[]): void {
+function syncPath(file: string) {
+  const fd = fs.openSync(file, "r");
+  // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- synchronous descriptor cleanup
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function writeMetadataFile(recordings: RecordingMetadata[], durable = false): void {
   fs.mkdirSync(recordingsDir, { recursive: true });
   // Keep the old index readable until the entire replacement is on disk.
   const temporaryPath = `${metadataPath}.${crypto.randomUUID()}.tmp`;
   // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- synchronous cleanup only, callers map errors to FileWriteError
   try {
     fs.writeFileSync(temporaryPath, JSON.stringify(recordings, null, 2), { flag: "wx" });
+    if (durable) syncPath(temporaryPath);
     fs.renameSync(temporaryPath, metadataPath);
+    if (durable) syncPath(recordingsDir);
   } finally {
     fs.rmSync(temporaryPath, { force: true });
   }

@@ -1,4 +1,5 @@
 import Electrobun, { Electroview } from "electrobun/view";
+import { useRecordingStore } from "./stores/recordingStore.js";
 import type { CrossRecorderRPC } from "@shared/rpc-schema.js";
 
 const rpc = Electroview.defineRPC<CrossRecorderRPC>({
@@ -63,6 +64,9 @@ const rpc = Electroview.defineRPC<CrossRecorderRPC>({
         window.dispatchEvent(
           new CustomEvent("recording-track-limit-reached", { detail: data }),
         );
+      },
+      recordingStorageUpdated: (data) => {
+        useRecordingStore.getState().updateRecordingStorage(data);
       },
       transcriptionStatus: (data) => {
         window.dispatchEvent(

@@ -208,3 +208,7 @@ This project is currently private. See the repository for details.
 Built with ❤️ using [Electrobun](https://electrobun.dev)
 
 </div>
+
+### On-disk audio size (macOS)
+
+New completed recordings are compressed in the background to AAC-LC (.m4a), separately for microphone and system audio. Cross Recorder keeps the WAV while recording and until it has checked that the compact file preserves the track duration and channels. If conversion fails or the recording is incomplete, the original WAV is kept. Earlier recordings and recordings made on Windows or Linux are unchanged. Compact recordings can still be played, exported and transcribed again; the chosen transcription provider’s upload limit still applies. Apple Speech temporarily decodes the compact file on-device and removes the temporary WAV on completion or ordinary failure. If the process is killed, macOS’s temporary files may remain until system cleanup.

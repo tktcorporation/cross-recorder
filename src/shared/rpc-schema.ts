@@ -232,6 +232,7 @@ export type CrossRecorderRPC = {
       };
       recordingTrackLimitReached: RecordingTrackLimit;
       /** 文字起こしの進捗・完了をフロントエンドに通知する */
+      recordingStorageUpdated: Pick<RecordingMetadata, "id" | "audioStorage" | "tracks" | "fileSizeBytes">;
       transcriptionStatus: {
         recordingId: string;
         result: TranscriptionResult;

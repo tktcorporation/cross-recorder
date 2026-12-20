@@ -79,6 +79,10 @@ const active = new Map<string, {
   subscribers: Set<Subscriber>;
 }>();
 
+export function isTranscribing(recordingId: string) {
+  return active.has(recordingId);
+}
+
 export function startTranscription(
   recordingId: string,
   trackKind: TrackKind,
@@ -257,7 +261,7 @@ async function callWhisperApi(
   config: TranscriptionConfig,
   audioFilePath: string,
 ): Promise<string> {
-  const file = Bun.file(audioFilePath, { type: "audio/wav" });
+  const file = Bun.file(audioFilePath, { type: path.extname(audioFilePath) === ".m4a" ? "audio/mp4" : "audio/wav" });
   const formData = new FormData();
   formData.append("file", file, path.basename(audioFilePath));
   formData.append("model", config.model);

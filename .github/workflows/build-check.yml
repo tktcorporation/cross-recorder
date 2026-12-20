@@ -39,6 +39,10 @@ jobs:
       - name: Build application
         run: pnpm build
 
+      - name: Verify native AAC round-trip with synthetic audio
+        if: runner.os == 'macOS'
+        run: pnpm test src/bun/services/AudioStorage.test.ts
+
       - name: Verify stable installer and update metadata
         shell: bash
         env:

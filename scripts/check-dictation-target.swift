@@ -20,6 +20,17 @@ for role in [kAXTextAreaRole, kAXTextFieldRole] {
 expect(!reportsEnabledField(role: kAXTextAreaRole, status: .attributeUnsupported, enabled: false),
        "Reject a disabled value even if the attribute return is inconsistent")
 
+expect(unprotectedField(read: { _ in nil }), "Optional protection attributes may be unsupported")
+expect(unprotectedField(read: { key in
+    if key == kAXSubroleAttribute { return "AXSearchField" as CFString }
+    return kCFBooleanFalse
+}), "Allow explicitly unprotected fields")
+expect(!unprotectedField(read: { _ in "AXSecureTextField" as CFString }), "Reject secure fields")
+expect(!unprotectedField(read: { $0 == "AXProtectedContent" ? kCFBooleanTrue : nil }), "Reject protected fields")
+expect(!unprotectedField(read: { _ in throw FocusFailure.busy }), "Do not ignore protection read failures")
+expect(!unprotectedField(read: { $0 == "AXProtectedContent" ? "false" as CFString : nil }),
+       "Require a Boolean protection flag")
+
 // Drive the production resolver without inspecting any live UI or sleeping.
 let front = ForegroundApplication(pid: 1234, bundleIdentifier: "test.editor")
 let other = ForegroundApplication(pid: 4321, bundleIdentifier: "test.other")
@@ -27,6 +38,11 @@ let own = ForegroundApplication(pid: 1234, bundleIdentifier: "dev.crossrecorder.
 let field = Target(element: AXUIElementCreateApplication(front.pid), pid: front.pid)
 let webArea = Target(element: AXUIElementCreateSystemWide(), pid: front.pid)
 let renderer = Target(element: AXUIElementCreateApplication(other.pid), pid: other.pid)
+
+expect(focusResult(.cannotComplete, value: field.element, owner: { _ in (.success, front.pid) }).0 == .failure,
+       "An error accompanied by a value is not an empty busy reply")
+expect(focusResult(.success, value: field.element, owner: { _ in (.cannotComplete, 0) }).0 == .failure,
+       "Never replace a field whose owner could not be determined")
 
 typealias FocusRead = (AXError, Target?)
 final class FocusProbe {
@@ -64,11 +80,13 @@ final class FocusProbe {
             in: app, binding: binding, preparedPID: preparedPID, foreground: { self.current },
             systemFocus: {
                 defer { self.afterSystem() }
+                expect(!self.system.isEmpty, "Unexpected system focus lookup")
                 return self.system.removeFirst()
             },
             appFocus: { pid in
                 expect(pid == app.pid, "Ask only the original foreground app")
                 defer { self.afterLocal() }
+                expect(!self.local.isEmpty, "Unexpected app focus lookup")
                 return self.local.removeFirst()
             },
             window: WindowFocus(read: { node, key in
@@ -185,15 +203,17 @@ expect(recoveredLocal.resolve()?.pid == front.pid && recoveredLocal.enables == 1
        "Recover an app field when system focus stays absent")
 let retryError = FocusProbe()
 retryError.system = [(.noValue, nil), (.cannotComplete, nil), (.noValue, nil), (.success, field)]
-retryError.local = [(.noValue, nil), (.cannotComplete, nil)]
+retryError.local = [(.noValue, nil), (.cannotComplete, nil), (.cannotComplete, nil)]
 expect(retryError.resolve()?.pid == front.pid && retryError.waits == 3 && retryError.enables == 1,
        "Restart both focus reads after a transient error")
 let transient = FocusProbe()
 transient.system = [(.cannotComplete, nil), (.success, field)]
+transient.local = [(.cannotComplete, nil)]
 expect(transient.resolve()?.pid == front.pid && transient.waits == 1 && transient.enables == 0,
        "Recover a transient system error in the same window")
 let moved = FocusProbe()
 moved.system = [(.cannotComplete, nil), (.success, field)]
+moved.local = [(.noValue, nil)]
 moved.afterWait = { moved.window = AXUIElementCreateApplication(6789) }
 expect(moved.resolve() == nil && moved.failure == .changed && moved.system.count == 1,
        "Do not follow focus to another window after a busy first read")
@@ -205,14 +225,89 @@ expect(unknownWindow.resolve() == nil && unknownWindow.failure == .unavailable &
        "A transient app error needs a known window before retrying")
 let transientBeforeEnable = FocusProbe()
 transientBeforeEnable.system = [(.cannotComplete, nil), (.noValue, nil), (.success, field)]
-transientBeforeEnable.local = [(.noValue, nil)]
+transientBeforeEnable.local = [(.cannotComplete, nil), (.noValue, nil)]
 expect(transientBeforeEnable.resolve()?.pid == front.pid && transientBeforeEnable.enables == 1,
        "Pinning a window must not suppress the Electron request")
-let busy = FocusProbe()
-busy.system = Array(repeating: (.cannotComplete, nil), count: 5)
-expect(busy.resolve() == nil && busy.failure == .busy && busy.waits == 3 && busy.enables == 0,
-       "Bound transient errors separately from Electron startup")
-expect(busy.resolve(binding: false) == nil && busy.waits == 3, "Never retry during insertion")
+
+func busyProbe(_ local: FocusRead, count: Int = 1) -> FocusProbe {
+    let probe = FocusProbe()
+    probe.system = Array(repeating: (.cannotComplete, nil), count: count)
+    probe.local = Array(repeating: local, count: count)
+    return probe
+}
+for binding in [true, false] {
+    let recovered = busyProbe((.success, field))
+    if !binding { recovered.direct = field.element }
+    let result = recovered.resolve(binding: binding)
+    expect(result?.matches(field) == true && recovered.waits == 0 && recovered.enables == 0,
+           "Recover the exact app field immediately during binding and insertion")
+}
+expect(!field.matches(Target(element: field.element, pid: other.pid)) && !field.matches(webArea),
+       "A different PID or AX element cannot replace the bound field at insertion")
+for invalid: FocusRead in [(.success, renderer), (.success, nil), (.cannotComplete, field), (.apiDisabled, nil)] {
+    let probe = busyProbe(invalid)
+    expect(probe.resolve() == nil && probe.waits == 0 && probe.enables == 0,
+           "Busy system focus cannot excuse a foreign, malformed or denied app reply")
+}
+let busyUnknown = busyProbe((.success, field))
+busyUnknown.window = nil
+expect(busyUnknown.resolve() == nil && busyUnknown.failure == .unavailable && busyUnknown.waits == 0,
+       "Require a known window before accepting app focus")
+let busyMoved = busyProbe((.success, field))
+busyMoved.afterLocal = { busyMoved.window = AXUIElementCreateApplication(6789) }
+expect(busyMoved.resolve() == nil && busyMoved.failure == .changed,
+       "Pin the original window before asking the app")
+let busySwitched = busyProbe((.success, field))
+busySwitched.afterLocal = { busySwitched.current = other }
+expect(busySwitched.resolve() == nil && busySwitched.failure == .changed,
+       "Reject a foreground switch during busy recovery")
+let busyParent = busyProbe((.success, field))
+busyParent.parent = nil
+expect(busyParent.resolve() == nil, "Require the app field's AXWindow")
+for active in [true, false] {
+    let container = busyProbe((.success, webArea))
+    container.active = active
+    container.parent = AXUIElementCreateApplication(6789)
+    expect(container.resolve() == nil && container.failure == .changed &&
+           container.waits == 0 && container.enables == 0,
+           "Reject a web area from another window before enabling or retrying")
+}
+let busyConflict = busyProbe((.success, field))
+busyConflict.direct = AXUIElementCreateApplication(6789)
+expect(busyConflict.resolve() == nil && busyConflict.failure == .changed, "Reject conflicting window focus")
+let busyValidation = busyProbe((.success, field))
+busyValidation.windowError = .busy
+expect(busyValidation.resolve() == nil && busyValidation.failure == .busy && busyValidation.waits == 0,
+       "Do not retry against another field if validation of a known field fails")
+let busyStale = busyProbe((.success, field))
+busyStale.focused = kCFBooleanFalse
+expect(busyStale.resolve(binding: false) == nil, "Recheck AXFocused before insertion")
+let busyPractice = busyProbe((.success, field))
+busyPractice.current = own
+expect(busyPractice.resolve(own) == nil && busyPractice.local.count == 1 && busyPractice.waits == 0,
+       "Recorder practice still requires system focus")
+let delayed = busyProbe((.cannotComplete, nil), count: 19)
+delayed.system.append((.cannotComplete, nil))
+delayed.local.append((.success, field))
+expect(delayed.resolve()?.pid == front.pid && delayed.elapsed > 2 && delayed.enables == 0,
+       "Allow Electron to publish app focus late while system focus stays busy")
+let busy = busyProbe((.noValue, nil), count: 22)
+expect(busy.resolve() == nil && busy.failure == .busy && busy.waits == 21 && busy.enables == 1 &&
+       busy.elapsed < 2.4, "Keep persistent busy replies within the Electron startup budget")
+let nativeBusy = busyProbe((.cannotComplete, nil), count: 7)
+nativeBusy.electron = false
+expect(nativeBusy.resolve() == nil && nativeBusy.failure == .busy && nativeBusy.waits == 6 &&
+       nativeBusy.elapsed < 0.6, "Keep the shorter retry budget for native apps")
+let preparedBusy = busyProbe((.success, webArea), count: 4)
+preparedBusy.preparedPID = front.pid
+preparedBusy.system.append((.success, field))
+expect(preparedBusy.resolve()?.matches(field) == true && preparedBusy.enables == 0,
+       "Do not restart Electron's debounce while a web area waits for its field")
+let busyInsertion = busyProbe((.noValue, nil))
+busyInsertion.direct = field.element
+expect(busyInsertion.resolve(binding: false) == nil && busyInsertion.waits == 0 && busyInsertion.enables == 0,
+       "Never wait or substitute a window-only field during busy insertion")
+
 let failed = FocusProbe()
 failed.system = [(.noValue, nil), (.noValue, nil)]
 failed.local = failed.system

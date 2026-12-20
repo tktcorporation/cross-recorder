@@ -46,6 +46,7 @@ expect(focusResult(.success, value: field.element, owner: { _ in (.cannotComplet
 
 typealias FocusRead = (AXError, Target?)
 final class FocusProbe {
+    var snapshot = FocusSnapshot()
     var current = front
     var system: [FocusRead] = []
     var local: [FocusRead] = []
@@ -85,8 +86,9 @@ final class FocusProbe {
     var afterWait: () -> Void = {}
 
     func resolve(_ app: ForegroundApplication = front, binding: Bool = true) -> Target? {
+        snapshot = FocusSnapshot()
         let result = resolveFocusedTarget(
-            in: app, binding: binding, preparedPID: preparedPID, foreground: { self.current },
+            in: app, binding: binding, preparedPID: preparedPID, snapshot: snapshot, foreground: { self.current },
             readRole: readRole,
             systemFocus: {
                 defer { self.afterSystem() }
@@ -296,7 +298,7 @@ let unknownWindow = FocusProbe()
 unknownWindow.system = [(.noValue, nil)]
 unknownWindow.local = [(.cannotComplete, nil)]
 unknownWindow.window = nil
-expect(unknownWindow.resolve() == nil && unknownWindow.failure == .unavailable && unknownWindow.waits == 0 &&
+expect(unknownWindow.resolve() == nil && unknownWindow.failure == .missing && unknownWindow.waits == 0 &&
        unknownWindow.roleReads.isEmpty && unknownWindow.local.count == 1,
        "Absent system focus needs a known window before preparing the app")
 let transientBeforeEnable = FocusProbe()
@@ -327,7 +329,7 @@ for invalid: FocusRead in [(.success, renderer), (.success, nil), (.cannotComple
 }
 let busyUnknown = busyProbe((.success, field))
 busyUnknown.window = nil
-expect(busyUnknown.resolve() == nil && busyUnknown.failure == .unavailable && busyUnknown.waits == 0,
+expect(busyUnknown.resolve() == nil && busyUnknown.failure == .missing && busyUnknown.waits == 0,
        "Require a known window before accepting app focus")
 let busyMoved = busyProbe((.success, field))
 busyMoved.afterLocal = { busyMoved.window = AXUIElementCreateApplication(6789) }
@@ -535,6 +537,125 @@ let changedDuringLookup = windowProbe()
 changedDuringLookup.afterWindow = { changedDuringLookup.current = other }
 expect(changedDuringLookup.resolve() == nil && changedDuringLookup.failure == .changed,
        "Recheck the foreground after window lookup")
+
+for probe in [busy, persistent, firstWindowBusy, unknownWindow, failed, exhausted] {
+    expect(probe.snapshot.allowsShortcut(in: front, failure: probe.failure!),
+           "Unidentified focus can use a PID-scoped shortcut")
+}
+for probe in [busyValidation, unreadableLocal, unreadableRenderer, invalidRole] {
+    expect(!probe.snapshot.allowsShortcut(in: front, failure: probe.failure!, safe: { _ in false }),
+           "A known control must survive failed validation as a veto")
+}
+for reason: FocusFailure in [.permission, .changed, .unavailable] {
+    expect(!FocusSnapshot().allowsShortcut(in: front, failure: reason),
+           "Denied, changed or malformed focus is never eligible")
+}
+expect(!busyPractice.snapshot.allowsShortcut(in: own, failure: .busy), "Never send Paste to practice")
+let containers = FocusSnapshot()
+containers.observe(webArea)
+expect(containers.allowsShortcut(in: front, failure: .missing, safe: { $0.matches(webArea) }),
+       "Accept a validated web container")
+containers.observe(field)
+expect(!containers.allowsShortcut(in: front, failure: .busy, safe: { _ in true }),
+       "Reject conflicting AX identities")
+for role in ["AXWebArea", kAXGroupRole] {
+    expect(plainContainer { $0 == kAXRoleAttribute ? role as CFString : nil }, "Plain containers allow paste")
+}
+var selection = CFRange(location: 3, length: 1)
+let selectedRange = AXValueCreate(.cfRange, &selection)!
+let unsafeAttributes: [(String, CFTypeRef)] = [
+    (kAXRoleAttribute, kAXButtonRole as CFString), (kAXRoleAttribute, kAXTextAreaRole as CFString),
+    (kAXEnabledAttribute, kCFBooleanFalse), (kAXEnabledAttribute, "true" as CFString),
+    (kAXSubroleAttribute, "AXSecureTextField" as CFString), ("AXProtectedContent", kCFBooleanTrue),
+    ("AXEditable", kCFBooleanTrue), (kAXFocusedUIElementAttribute, field.element),
+    (kAXSelectedTextRangeAttribute, selectedRange),
+    (kAXSelectedTextRangesAttribute, [selectedRange] as NSArray)
+]
+for (key, value) in unsafeAttributes {
+    expect(!plainContainer { attribute in
+        if attribute == key { return value }
+        return attribute == kAXRoleAttribute ? kAXGroupRole as CFString : nil
+    }, "Reject unsafe container attribute \(key)")
+}
+expect(!plainContainer { key in
+    if key == kAXRoleAttribute { return kAXGroupRole as CFString }
+    throw FocusFailure.busy
+}, "A failed protection check cannot authorize a shortcut")
+
+let pinned = AXUIElementCreateApplication(6789)
+func recheck(_ active: AXUIElement?, _ response: FocusRead, original: AXUIElement? = pinned) -> Bool {
+    let snapshot = FocusSnapshot()
+    snapshot.window = original
+    let windows = WindowFocus(read: { _, key in key == kAXFocusedWindowAttribute ? active : nil },
+                              owned: { _, _ in true })
+    return snapshot.stillUnidentified(in: front, windows: windows, focus: { _ in response })
+}
+for busyKey in [kAXFocusedUIElementAttribute, kAXFocusedWindowAttribute] {
+    let snapshot = FocusSnapshot()
+    snapshot.window = pinned
+    let windows = WindowFocus(read: { _, key in
+        if key == busyKey { throw FocusFailure.busy }
+        return pinned
+    }, owned: { _, _ in true })
+    expect(snapshot.stillUnidentified(in: front, windows: windows, focus: { _ in (.cannotComplete, nil) })
+           == (busyKey == kAXFocusedUIElementAttribute), "Require window identity even if field lookup stays busy")
+}
+expect(recheck(pinned, (.cannotComplete, nil)), "Busy focus may persist in the original window")
+expect(recheck(nil, (.noValue, nil), original: nil), "An app may expose no AX window")
+expect(!recheck(nil, (.noValue, nil)), "Never lose an already known window")
+expect(!recheck(field.element, (.noValue, nil)), "Reject a different window of the original app")
+for reply: FocusRead in [(.apiDisabled, nil), (.cannotComplete, field), (.success, nil), (.success, renderer)] {
+    expect(!recheck(pinned, reply), "Stop on denied, malformed or foreign replies after stdin")
+}
+
+func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, clipboard: Int? = 42,
+                   changeOwner: Bool = false, switchApp: Bool = false, loseFocus: Bool = false,
+                   key: CGKeyCode? = 9, switchLayout: Bool = false, expected: String) {
+    var current = app
+    var prepares = 0
+    var events: [CGEvent] = []
+    let result = shortcutPaste("a🌊", in: app, validate: { !loseFocus || prepares == 0 },
+        foreground: { current }, authorized: { allowed }, prepare: { text in
+            expect(text == "a🌊", "Keep clipboard text unchanged")
+            prepares += 1
+            if switchApp { current = other }
+            return clipboard
+        }, owns: { text, generation in text == "a🌊" && generation == 42 && !changeOwner },
+        resolveKey: { switchLayout && prepares > 0 ? 47 : key },
+        post: { event, pid in
+            expect(pid == front.pid, "Address only the original process")
+            events.append(event)
+        })
+    expect(result == expected && prepares <= 1, "Report dispatch separately from confirmed insertion")
+    if !allowed || app != front || key == nil { expect(prepares == 0, "Reject before clipboard access") }
+    if expected == "paste-sent" {
+        expect(events.map { $0.getIntegerValueField(.keyboardEventKeycode) } == [55, Int64(key!), Int64(key!), 55],
+               "Post one Command-V chord without Return")
+        expect(events[1].type == .keyDown && events[2].type == .keyUp &&
+               events[1].flags == .maskCommand && events[2].flags == .maskCommand && events[3].flags.isEmpty,
+               "Hold Command for V down and up, then release")
+    } else {
+        expect(events.isEmpty, "Never send a partial shortcut")
+    }
+}
+expect(pasteKey { _ in 0x76 } == 9, "Prefer the standard V key when it translates to v")
+let dvorak = pasteKey { $0 == 47 ? 0x56 : 0x6B }
+expect(dvorak == 47, "Find V on Dvorak when Command plus key 9 would type K")
+expect(pasteKey { $0 == 36 ? 0x76 : nil } == nil, "Never dispatch Return even on a custom layout")
+checkShortcut(expected: "paste-sent")
+checkShortcut(key: dvorak, expected: "paste-sent")
+checkShortcut(key: nil, expected: "unsupported-write")
+checkShortcut(switchLayout: true, expected: "unsupported-write")
+checkShortcut(app: own, expected: "focus-changed")
+checkShortcut(app: ForegroundApplication(pid: 0, bundleIdentifier: "invalid"), expected: "focus-changed")
+checkShortcut(allowed: false, expected: "permission")
+checkShortcut(clipboard: nil, expected: "unsupported-write")
+checkShortcut(changeOwner: true, expected: "focus-changed")
+checkShortcut(switchApp: true, expected: "focus-changed")
+checkShortcut(loseFocus: true, expected: "focus-changed")
+expect(writeMethod(status: .success, writable: false, explicitlyEnabled: true,
+                   sameProcess: true, electron: false, editable: true) == .shortcut,
+       "Allow a non-settable control that explicitly supports editing")
 
 expect(writeMethod(status: .success, writable: true, explicitlyEnabled: true,
                    sameProcess: true, electron: true) == .selectedText, "Direct writes always take priority")

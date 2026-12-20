@@ -3,7 +3,7 @@ import type { RPCSchema } from "electrobun/main";
 // The overlay sees only presentation data. Audio, notes, target tokens and
 // transcripts stay in the recorder window.
 export type FloatingState = {
-  phase: "idle" | "starting" | "recording" | "saving" | "transcribing" | "error" | "copy" | "inserted" | "retry" | "saved" | "local-saved";
+  phase: "idle" | "starting" | "recording" | "saving" | "transcribing" | "error" | "copy" | "inserted" | "paste-sent" | "retry" | "saved" | "local-saved";
   checkField?: boolean;
   copyStatus?: "pending" | "copied" | "failed";
   mode: "recorder" | "dictation" | "meeting";

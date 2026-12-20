@@ -140,6 +140,8 @@ export function DictationTest({
       ? "Check the field first. Add the transcript only if it’s missing."
       : fallback
       ? "Not inserted. Place the cursor in the field, then choose Add transcript."
+      : result?.status === "paste-sent"
+      ? "Paste sent. Check the field."
       : result?.status === "inserted" && result.reason
       ? "Added to practice field."
       : result?.status === "inserted" || applied

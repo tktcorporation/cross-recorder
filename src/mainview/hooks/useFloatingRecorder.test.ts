@@ -409,12 +409,12 @@ describe("floating recorder", () => {
     expect(latest()?.phase).toBe("idle");
   });
 
-  it("acknowledges insertion briefly and clears the notice on the next recording", () => {
+  it.each(["inserted", "paste-sent"] as const)("shows %s briefly and clears the notice on the next recording", (status) => {
     useFloatingRecorder(options);
-    const inserted = { token: "secret", recordingId: "clip", status: "inserted", text: "sensitive" } as const;
+    const inserted = { token: "secret", recordingId: "clip", status, text: "sensitive" } as const;
     useDictationStore.setState({ result: inserted });
     vi.advanceTimersByTime(1399);
-    expect(latest()?.phase).toBe("inserted");
+    expect(latest()?.phase).toBe(status);
     vi.advanceTimersByTime(1);
     expect(latest()?.phase).toBe("idle");
     useDictationStore.setState({ result: { ...inserted } });

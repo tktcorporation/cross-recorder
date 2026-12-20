@@ -38,12 +38,13 @@ function ResultHeader({ result, label }: { result: DictationResult; label: strin
   const compact = feedback === "copied" || (!feedback && copiedToClipboard === true);
   const uncertain = reason === "failed" || reason === "timeout";
   const copyStatus = copying ? "Copying…"
+    : status === "paste-sent" && !feedback ? null
     : compact ? "Copied"
     : feedback === "failed" || copiedToClipboard === false ? "Copy failed"
     : null;
   const heading = status === "copy"
     ? copyStatus ?? (uncertain ? "Check field" : "Not inserted")
-    : [status === "inserted" ? "Text inserted" : "Dictation failed", copyStatus]
+    : [status === "inserted" ? "Text inserted" : status === "paste-sent" ? "Paste sent" : "Dictation failed", copyStatus]
         .filter(Boolean).join(" · ");
 
   return (
@@ -95,7 +96,7 @@ export function DictationFeedback({
   library = false,
 }: FeedbackProps) {
   const result = useDictationStore((s) => s.result);
-  if (!result || (library && result.status === "inserted")) return null;
+  if (!result || (library && (result.status === "inserted" || result.status === "paste-sent"))) return null;
   const { status, text, reason, raw } = result;
   const permission =
     /permission|accessibility|denied|not allowed|not authorized/i.test(

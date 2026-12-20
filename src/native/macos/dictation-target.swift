@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ApplicationServices
 import Foundation
 
@@ -215,8 +216,9 @@ struct WindowFocus {
         guard let active = try current(pid), CFEqual(active, window) else { throw FocusFailure.changed }
     }
 
-    func target(in window: AXUIElement, pid: pid_t, container: Target?) throws -> Target? {
+    func target(in window: AXUIElement, pid: pid_t, container: Target?, snapshot: FocusSnapshot) throws -> Target? {
         let direct = try element(window, kAXFocusedUIElementAttribute, pid: pid)
+        if let direct { snapshot.observe(Target(element: direct, pid: pid)) }
         var field = direct
         if let container {
             try check(window, pid: pid, field: container)
@@ -228,6 +230,7 @@ struct WindowFocus {
             }
         }
         guard let field else { return nil }
+        snapshot.observe(Target(element: field, pid: pid))
         try checkField(field)
         return Target(element: field, pid: pid)
     }
@@ -241,10 +244,24 @@ struct WindowFocus {
     }
 }
 
+// Preserve evidence from every scope, even if validation later fails with
+// "busy". A known control must never become an unidentified paste destination.
+final class FocusSnapshot {
+    var window: AXUIElement?
+    private(set) var observed: Target?
+    private(set) var conflict = false
+
+    func observe(_ target: Target) {
+        if let observed, !observed.matches(target) { conflict = true }
+        observed = target
+    }
+}
+
 func resolveFocusedTarget(
     in app: ForegroundApplication,
     binding: Bool,
     preparedPID: pid_t? = nil,
+    snapshot: FocusSnapshot = FocusSnapshot(),
     foreground: () -> ForegroundApplication?,
     readRole: (pid_t) -> Void = readApplicationRole,
     systemFocus: () -> (AXError, Target?),
@@ -260,12 +277,13 @@ func resolveFocusedTarget(
     let recorder = app.bundleIdentifier == "dev.crossrecorder.app"
     var originalWindow: AXUIElement?
     // A failed first window read must never be retried against a new window.
-    func pinWindow(ifMissing failure: FocusFailure) -> FocusFailure? {
+    func pinWindow() -> FocusFailure? {
         if originalWindow != nil { return nil }
         do {
             originalWindow = try window.current(app.pid)
             guard foreground() == app else { return .changed }
-            return originalWindow == nil ? failure : nil
+            snapshot.window = originalWindow
+            return originalWindow == nil ? .missing : nil
         } catch FocusFailure.busy {
             return .windowBusy
         } catch {
@@ -309,9 +327,10 @@ func resolveFocusedTarget(
             if systemBusy {
                 // Practice may retry the system query but never use app focus.
                 if recorder { throw FocusFailure.busy }
-                if let failure = pinWindow(ifMissing: .unavailable) { return .failure(failure) }
+                if let failure = pinWindow() { return .failure(failure) }
             }
             if let system {
+                snapshot.observe(system)
                 if system.pid != app.pid {
                     // A browser renderer must be confirmed by both scopes.
                     guard let local = try checkedFocus(appFocus(app.pid), busy: .appBusy),
@@ -324,7 +343,7 @@ func resolveFocusedTarget(
             guard !recorder else { return .failure(.missing) }
             if system == nil, binding, !roleRead {
                 // The role read can block while another window of the same app takes focus.
-                if let failure = pinWindow(ifMissing: .unavailable) { return .failure(failure) }
+                if let failure = pinWindow() { return .failure(failure) }
                 guard let originalWindow else { return .failure(.unavailable) }
                 roleRead = true
                 readRole(app.pid)
@@ -344,6 +363,7 @@ func resolveFocusedTarget(
             let local = appBusy ? nil : (try checkedFocus(appRead))
             guard foreground() == app else { return .failure(.changed) }
             if let local {
+                snapshot.observe(local)
                 guard local.pid == app.pid else { return .failure(.changed) }
                 guard webContainer(local), electron(app) else {
                     // A busy system query requires an explicit app field.
@@ -368,7 +388,7 @@ func resolveFocusedTarget(
                 return .failure(.missing)
             }
             guard foreground() == app else { return .failure(.changed) }
-            if let failure = pinWindow(ifMissing: .missing) { return .failure(failure) }
+            if let failure = pinWindow() { return .failure(failure) }
             guard let originalWindow else { return .failure(.missing) }
             let container = local ?? system
             if systemBusy && !appBusy {
@@ -380,7 +400,7 @@ func resolveFocusedTarget(
                 if appBusy { throw FocusFailure.appBusy }
                 if systemBusy { throw FocusFailure.busy }
                 guard foreground() == app else { return .failure(.changed) }
-                if let field = try window.target(in: originalWindow, pid: app.pid, container: container) {
+                if let field = try window.target(in: originalWindow, pid: app.pid, container: container, snapshot: snapshot) {
                     return accept(field)
                 }
                 // The web accessibility tree can follow the mode change by a few frames.
@@ -408,7 +428,7 @@ func resolveFocusedTarget(
                   ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(reason) }
             // A busy first read can precede Electron setup. Never wait without
             // a known window, even when the foreground PID has stayed the same.
-            if let failure = pinWindow(ifMissing: .unavailable) { return .failure(failure) }
+            if let failure = pinWindow() { return .failure(failure) }
             busyRetries += 1
         }
         guard ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(timeout) }
@@ -418,9 +438,10 @@ func resolveFocusedTarget(
     return .failure(.busy)
 }
 
-func focusedTarget(in app: ForegroundApplication, binding: Bool, preparedPID: pid_t? = nil) -> Result<Target, FocusFailure> {
+func focusedTarget(in app: ForegroundApplication, binding: Bool, preparedPID: pid_t? = nil,
+                   snapshot: FocusSnapshot = FocusSnapshot()) -> Result<Target, FocusFailure> {
     resolveFocusedTarget(
-        in: app, binding: binding, preparedPID: preparedPID, foreground: foregroundApplication,
+        in: app, binding: binding, preparedPID: preparedPID, snapshot: snapshot, foreground: foregroundApplication,
         systemFocus: { readFocus(AXUIElementCreateSystemWide()) },
         appFocus: { readFocus(AXUIElementCreateApplication($0)) },
         window: WindowFocus(), webContainer: isWebContainer, electron: isElectron,
@@ -441,14 +462,17 @@ func reportsEnabledField(role: String, status: AXError, enabled: Bool?) -> Bool 
 enum WriteMethod: Equatable {
     case selectedText
     case paste
+    case shortcut
 }
 
 func writeMethod(status: AXError, writable: Bool, explicitlyEnabled: Bool,
-                 sameProcess: Bool, electron: @autoclosure () -> Bool) -> WriteMethod? {
+                 sameProcess: Bool, electron: @autoclosure () -> Bool,
+                 editable: @autoclosure () -> Bool = false) -> WriteMethod? {
     guard status == .success else { return nil }
     if writable { return .selectedText }
-    guard explicitlyEnabled, sameProcess, electron() else { return nil }
-    return .paste
+    guard explicitlyEnabled, sameProcess else { return nil }
+    if electron() { return .paste }
+    return editable() ? .shortcut : nil
 }
 
 // Optional attributes may be absent. Transport errors and malformed replies
@@ -467,9 +491,9 @@ func unprotectedField(read: (String) throws -> CFTypeRef?) -> Bool {
     }
 }
 
-func permitsPaste(_ element: AXUIElement) -> Bool {
+func permitsPaste(_ element: AXUIElement, requireExplicit: Bool = false) -> Bool {
     do {
-        guard let editable = try checkedAttribute(element, "AXEditable") else { return true }
+        guard let editable = try checkedAttribute(element, "AXEditable") else { return !requireExplicit }
         return CFGetTypeID(editable) == CFBooleanGetTypeID() && editable as? Bool == true
     } catch {
         return false
@@ -478,8 +502,8 @@ func permitsPaste(_ element: AXUIElement) -> Bool {
 
 func eligibility(_ target: Target, in app: ForegroundApplication) -> Result<WriteMethod, TargetFailure> {
     let element = target.element
-    guard let role = attribute(element, kAXRoleAttribute) as? String,
-          role == kAXTextFieldRole || role == kAXTextAreaRole else { return .failure(.role) }
+    guard let role = attribute(element, kAXRoleAttribute) as? String else { return .failure(.focused) }
+    guard role == kAXTextFieldRole || role == kAXTextAreaRole else { return .failure(.role) }
     var enabled: CFTypeRef?
     let enabledStatus = AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &enabled)
     guard reportsEnabledField(role: role, status: enabledStatus, enabled: enabled as? Bool) else {
@@ -490,7 +514,8 @@ func eligibility(_ target: Target, in app: ForegroundApplication) -> Result<Writ
     let status = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &writable)
     guard let method = writeMethod(status: status, writable: writable.boolValue,
                                    explicitlyEnabled: enabledStatus == .success,
-                                   sameProcess: target.pid == app.pid, electron: isElectron(app)) else {
+                                   sameProcess: target.pid == app.pid, electron: isElectron(app),
+                                   editable: permitsPaste(element, requireExplicit: true)) else {
         return .failure(.writeAccess)
     }
     guard unprotectedField(read: { key in
@@ -535,6 +560,14 @@ func validPasteItem(_ item: AXUIElement, in app: ForegroundApplication) -> Bool 
                        enabled: attribute(item, kAXEnabledAttribute) as? Bool)
 }
 
+func hasNoMenuBar(_ app: ForegroundApplication) -> Bool {
+    do {
+        return try checkedAttribute(AXUIElementCreateApplication(app.pid), kAXMenuBarAttribute, allowNoValue: true) == nil
+    } catch {
+        return false
+    }
+}
+
 func pasteItem(_ app: ForegroundApplication) -> AXUIElement? {
     guard let barValue = attribute(AXUIElementCreateApplication(app.pid), kAXMenuBarAttribute),
           CFGetTypeID(barValue) == AXUIElementGetTypeID() else { return nil }
@@ -569,6 +602,165 @@ func pasteOnce(_ text: String, at caret: Int, prepare: () -> Int?, owns: (Int) -
     return false
 }
 
+// The fallback is only for absent focus or a plain container. A concrete
+// control, selection, malformed reply or protection read error vetoes it.
+func plainContainer(read: (String) throws -> CFTypeRef?) -> Bool {
+    do {
+        guard let role = try read(kAXRoleAttribute) as? String,
+              role == "AXWebArea" || role == kAXGroupRole,
+              unprotectedField(read: read) else { return false }
+        for (key, expected) in [(kAXEnabledAttribute, true), ("AXEditable", false)] {
+            if let flag = try read(key) {
+                guard CFGetTypeID(flag) == CFBooleanGetTypeID(), flag as? Bool == expected else { return false }
+            }
+        }
+        var caret: Int?
+        if let range = try read(kAXSelectedTextRangeAttribute) {
+            guard let position = caretLocation(range) else { return false }
+            caret = position
+        }
+        if let ranges = try read(kAXSelectedTextRangesAttribute) {
+            guard let values = ranges as? [AnyObject], values.count <= 1 else { return false }
+            if let first = values.first {
+                guard let position = caretLocation(first), caret == nil || caret == position else { return false }
+            } else if caret != nil { return false }
+        }
+        return try read(kAXFocusedUIElementAttribute) == nil
+    } catch {
+        return false
+    }
+}
+
+extension FocusSnapshot {
+    func allowsShortcut(in app: ForegroundApplication, failure: FocusFailure,
+                        safe: (Target) -> Bool = { target in
+        plainContainer { try checkedAttribute(target.element, $0, allowNoValue: $0 == kAXSubroleAttribute) }
+    }) -> Bool {
+        switch failure {
+        case .missing, .busy, .appBusy, .windowBusy, .access: break
+        case .permission, .unavailable, .changed: return false
+        }
+        guard !conflict, app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app" else { return false }
+        guard let observed else { return true }
+        return observed.pid == app.pid && safe(observed)
+    }
+
+    // Check all available scopes without retrying or activating accessibility.
+    // A pinned window must still be identifiable. An absent window is allowed
+    // only while the foreground application remains the sole destination.
+    func stillUnidentified(in app: ForegroundApplication, windows: WindowFocus = WindowFocus(),
+                           focus: (AXUIElement) -> (AXError, Target?) = readFocus) -> Bool {
+        do {
+            for root in [AXUIElementCreateSystemWide(), AXUIElementCreateApplication(app.pid)] {
+                let read = focus(root)
+                if read.0 == .cannotComplete && read.1 == nil { continue }
+                if let target = try checkedFocus(read) { observe(target) }
+            }
+            if let active = try windows.current(app.pid) {
+                if let window, !CFEqual(active, window) { return false }
+                window = active
+                do {
+                    if let direct = try windows.element(active, kAXFocusedUIElementAttribute, pid: app.pid) {
+                        observe(Target(element: direct, pid: app.pid))
+                    }
+                } catch FocusFailure.busy {
+                    // The window matched. Its focused element is still unknown.
+                }
+            } else if window != nil { return false }
+        } catch FocusFailure.busy {
+            if window != nil { return false }
+        } catch {
+            return false
+        }
+        return allowsShortcut(in: app, failure: .missing)
+    }
+}
+
+func canPostPaste() -> Bool {
+    guard AXIsProcessTrusted() else { return false }
+    if #available(macOS 10.15, *) { return CGPreflightPostEventAccess() }
+    return true
+}
+
+func putPlainText(_ text: String) -> Int? {
+    let board = NSPasteboard.general
+    let count = board.declareTypes([.string], owner: nil)
+    guard board.changeCount == count, board.setString(text, forType: .string) else { return nil }
+    return count
+}
+
+func ownsPlainText(_ text: String, _ count: Int) -> Bool {
+    let board = NSPasteboard.general
+    return board.changeCount == count && board.string(forType: .string)?.utf8.elementsEqual(text.utf8) == true
+        && board.changeCount == count
+}
+
+// Check the Command layer, including layouts such as Dvorak-QWERTY ⌘.
+// Search only printable key positions. Never use Return (36).
+func pasteKey(translated: (CGKeyCode) -> UniChar?) -> CGKeyCode? {
+    func isV(_ code: CGKeyCode) -> Bool {
+        guard let character = translated(code) else { return false }
+        return character == 0x76 || character == 0x56
+    }
+    if isV(9) { return 9 }
+    return (CGKeyCode(0)...47).first { $0 != 36 && $0 != 9 && isV($0) }
+}
+
+func currentPasteKey() -> CGKeyCode? {
+    // Request the underlying keyboard layout even when an IME is active.
+    guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+          let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+    else { return nil }
+    let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
+    guard CFDataGetLength(data) >= MemoryLayout<UCKeyboardLayout>.size,
+          let bytes = CFDataGetBytePtr(data) else { return nil }
+    let keyboard = UInt32(LMGetKbdType())
+    return withExtendedLifetime(data) {
+        let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+        return pasteKey { code in
+            var state: UInt32 = 0
+            var length: Int = 0
+            var character: UniChar = 0
+            let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8),
+                                        keyboard, UInt32(kUCKeyTranslateNoDeadKeysMask),
+                                        &state, 1, &length, &character)
+            return status == noErr && length == 1 && state == 0 ? character : nil
+        }
+    }
+}
+
+// Build the entire chord before touching the clipboard. Once dispatch starts
+// always release both keys on the same PID. Posting offers no receipt.
+func shortcutPaste(_ text: String, in app: ForegroundApplication,
+                   validate: () -> Bool, foreground: () -> ForegroundApplication? = foregroundApplication,
+                   authorized: () -> Bool = canPostPaste, prepare: (String) -> Int? = putPlainText,
+                   owns: (String, Int) -> Bool = ownsPlainText,
+                   resolveKey: () -> CGKeyCode? = currentPasteKey,
+                   post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) -> String {
+    guard app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app", foreground() == app else {
+        return "focus-changed"
+    }
+    guard authorized() else { return "permission" }
+    guard let key = resolveKey(), let source = CGEventSource(stateID: .privateState),
+          let command = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true),
+          let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+          let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false),
+          let release = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: false)
+    else { return "unsupported-write" }
+    command.flags = .maskCommand
+    down.flags = .maskCommand
+    up.flags = .maskCommand
+    release.flags = []
+    guard validate(), foreground() == app else { return "focus-changed" }
+    guard let count = prepare(text) else { return "unsupported-write" }
+    guard validate() else { return "focus-changed" }
+    guard authorized() else { return "permission" }
+    guard resolveKey() == key else { return "unsupported-write" }
+    guard owns(text, count), foreground() == app else { return "focus-changed" }
+    for event in [command, down, up, release] { post(event, app.pid) }
+    return "paste-sent"
+}
+
 func paste(_ text: String, at caret: Int, target: Target, in app: ForegroundApplication) -> String {
     func position() -> Int? {
         guard AXIsProcessTrusted(), case .success(let current) = focusedTarget(in: app, binding: false),
@@ -577,18 +769,20 @@ func paste(_ text: String, at caret: Int, target: Target, in app: ForegroundAppl
               let location = emptyCaret(current.element), foregroundApplication() == app else { return nil }
         return location
     }
-    guard let item = pasteItem(app) else { return "unsupported-write" }
+    guard let item = pasteItem(app) else {
+        guard permitsPaste(target.element, requireExplicit: true),
+              hasNoMenuBar(app) else { return "unsupported-write" }
+        return shortcutPaste(text, in: app, validate: {
+            position() == caret && permitsPaste(target.element, requireExplicit: true)
+        })
+    }
     guard position() == caret else { return "focus-changed" }
     var attempted = false
-    let board = NSPasteboard.general
     let confirmed = pasteOnce(text, at: caret, prepare: {
-        let count = board.declareTypes([.string], owner: nil)
-        guard board.changeCount == count, board.setString(text, forType: .string),
-              validPasteItem(item, in: app) else { return nil }
+        guard let count = putPlainText(text), validPasteItem(item, in: app) else { return nil }
         return count
     }, owns: { count in
-        board.changeCount == count && board.string(forType: .string)?.utf8.elementsEqual(text.utf8) == true
-            && board.changeCount == count
+        ownsPlainText(text, count)
     }, position: position, press: {
         guard foregroundApplication() == app else { return .failure }
         attempted = true
@@ -633,17 +827,28 @@ if CommandLine.arguments.count == 2, CommandLine.arguments[1].hasPrefix(prepared
     preparedPID = nil
 }
 guard let originalApp = foregroundApplication() else { print("focus-unavailable"); exit(0) }
-let target: Target
-switch focusedTarget(in: originalApp, binding: true, preparedPID: preparedPID) {
-case .success(let field): target = field
-case .failure(let reason): print(reason.rawValue); exit(0)
+let snapshot = FocusSnapshot()
+let bound: (Target, WriteMethod, Int)?
+switch focusedTarget(in: originalApp, binding: true, preparedPID: preparedPID, snapshot: snapshot) {
+case .success(let field):
+    switch eligibility(field, in: originalApp) {
+    case .success(let method):
+        guard let caret = emptyCaret(field.element) else { print("unsupported-caret"); exit(0) }
+        bound = (field, method, caret)
+    case .failure(let reason):
+        guard reason == .role, snapshot.allowsShortcut(in: originalApp, failure: .missing)
+        else { print(reason.rawValue); exit(0) }
+        bound = nil
+    }
+case .failure(let reason):
+    guard snapshot.allowsShortcut(in: originalApp, failure: reason) else { print(reason.rawValue); exit(0) }
+    bound = nil
 }
-let method: WriteMethod
-switch eligibility(target, in: originalApp) {
-case .success(let choice): method = choice
-case .failure(let reason): print(reason.rawValue); exit(0)
+if (bound == nil || bound?.1 == .shortcut) && snapshot.window == nil {
+    do { snapshot.window = try WindowFocus().current(originalApp.pid) }
+    catch FocusFailure.busy { /* The foreground PID is the only available identity. */ }
+    catch { print("focus-unavailable"); exit(0) }
 }
-guard let caret = emptyCaret(target.element) else { print("unsupported-caret"); exit(0) }
 guard foregroundApplication() == originalApp else { print("focus-changed"); exit(0) }
 // FileHandle writes directly to the pipe without buffered stdio.
 FileHandle.standardOutput.write(Data("ready\n".utf8))
@@ -653,6 +858,23 @@ guard AXIsProcessTrusted() else { print("permission"); exit(0) }
 guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
 else { print("failed"); exit(0) }
+guard let (target, method, caret) = bound else {
+    print(shortcutPaste(text, in: originalApp, validate: { snapshot.stillUnidentified(in: originalApp) }))
+    exit(0)
+}
+if method == .shortcut {
+    print(shortcutPaste(text, in: originalApp, validate: {
+        if let pinned = snapshot.window {
+            do { try WindowFocus().check(pinned, pid: originalApp.pid, field: target) }
+            catch { return false }
+        }
+        guard case .success(let current) = focusedTarget(in: originalApp, binding: false),
+              current.matches(target), case .success(.shortcut) = eligibility(current, in: originalApp)
+        else { return false }
+        return emptyCaret(current.element) == caret
+    }))
+    exit(0)
+}
 guard case .success(let current) = focusedTarget(in: originalApp, binding: false),
       current.matches(target) else { print("focus-changed"); exit(0) }
 switch eligibility(current, in: originalApp) {

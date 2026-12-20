@@ -255,7 +255,7 @@ describe("RPC WAV track limit notifications", () => {
       state.mockRestore();
       begin.mockRestore();
       requestInsertion.mockRestore();
-      isolated.dispose();
+      isolated.discardCurrentSession();
       disposeDictation();
     });
     mocks.clipboardReadText.mockReturnValueOnce(text);

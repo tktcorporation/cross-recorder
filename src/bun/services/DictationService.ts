@@ -36,6 +36,7 @@ function openHostTarget(): Target | null {
   async function readStatus(): Promise<string> {
     let line = "";
     const decoder = new TextDecoder();
+    // Check between reads. The last chunk can take the line past 64 characters.
     while (line.length < 64) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -78,7 +79,8 @@ const publicTargetFailures = new Set([
 
 function bindingFailure(status: string, platform: NodeJS.Platform): string {
   if (publicTargetFailures.has(status)) return status;
-  // Unknown replies and late acknowledgements count as handshake timeouts.
+  // Preserve known failures even if late. A late "ready" or unknown
+  // well-formed token counts as a timeout. Malformed lines arrive as "failed".
   // On Mac, distinguish lookup failures from writes that may already have landed.
   const failure = status === "failed" ? "failed" : "timeout";
   return platform === "darwin" ? `bind-${failure}` : failure;
@@ -141,6 +143,8 @@ export class DictationService {
       target,
       unavailable: late ? "timeout" : undefined,
       phase: target?.bindingStatus ? "binding" : "recording",
+      // Recheck wall time before writing even if the expiry timer runs late.
+      // Short binding budgets use performance.now() independently.
       writeStartDeadline: Date.now() + remaining,
       expiry: setTimeout(() => {
         session.unavailable = "expired";
@@ -183,6 +187,7 @@ export class DictationService {
     if (this.current?.token === token) this.discardCurrentSession();
   }
 
+  // Release the insertion target. Recognition already underway continues for the Library.
   discardCurrentSession(): void {
     const session = this.current;
     if (!session) return;
@@ -240,7 +245,8 @@ export class DictationService {
       }
       this.prepareInsertion(session, update.text, preferences, complete);
     };
-    // When native recognition was selected, never silently upload audio to Whisper.
+    // If the selected native recognizer is unavailable, block automatic
+    // fallback to the configured Whisper API. Explicit API use is unaffected.
     const started = Effect.runSyncExit(Effect.sync(() =>
       this.transcribe(recordingId, "mic", onTranscription, { allowNativeFallback: false }),
     ));
@@ -264,6 +270,7 @@ export class DictationService {
     // for manual review but is never automatically copied or inserted.
     const requireManualInsertion = (reason: string) =>
       complete({ status: "copy", text: text || raw, raw, reason });
+    // Cleanup can hide control characters, so check the raw transcript too.
     if (!text.trim() || unsafeForAutomaticInsertion.test(raw) || unsafeForAutomaticInsertion.test(text)) {
       return requireManualInsertion("unsafe-text");
     }

@@ -37,8 +37,8 @@ export function MeetingMode({
   shortcut: string | null;
 }) {
   const armed = useMeetingStore((s) => s.armed);
-  const setArmed = useMeetingStore((s) => s.setArmed);
-  const promote = useMeetingStore((s) => s.promoteToMeeting);
+  const selectNextRecordingMode = useMeetingStore((s) => s.selectNextRecordingMode);
+  const continueRecordingAsMeeting = useMeetingStore((s) => s.continueRecordingAsMeeting);
 
   if (tracks) {
     return (
@@ -47,7 +47,7 @@ export function MeetingMode({
           className="capture-promote inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm text-playback hover:bg-playback/10"
           aria-label="Switch to meeting"
           aria-describedby="meeting-carry-over"
-          onClick={promote}
+          onClick={continueRecordingAsMeeting}
           title="Keep recording the same audio and start notes. No text will be inserted."
         >
           <ModeIcon meeting />
@@ -74,7 +74,7 @@ export function MeetingMode({
         <button
           key={String(meeting)}
           aria-pressed={armed === meeting}
-          onClick={() => setArmed(meeting)}
+          onClick={() => selectNextRecordingMode(meeting ? "meeting" : "voice")}
         >
           <ModeIcon meeting={meeting} />
           {meeting ? "Meeting" : "Voice"}

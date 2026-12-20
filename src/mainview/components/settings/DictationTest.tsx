@@ -103,7 +103,7 @@ export function DictationTest({
         <Button
           variant="outline"
           onClick={() => {
-            useMeetingStore.getState().setArmed(false);
+            useMeetingStore.getState().selectNextRecordingMode("voice");
             input.current?.focus();
           }}
         >

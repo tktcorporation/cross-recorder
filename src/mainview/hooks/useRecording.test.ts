@@ -119,7 +119,7 @@ describe("useRecording lifecycle", () => {
     fixtures.handlers.get("promote-meeting")?.({});
     expect(useMeetingStore.getState().meeting).toBeNull();
     useRecordingStore.getState().updateStatus(1750.5, 1024);
-    useMeetingStore.getState().promoteToMeeting();
+    useMeetingStore.getState().continueRecordingAsMeeting();
     expect(useRecordingStore.getState().elapsedMs).toBe(1750.5);
     expect(useRecordingStore.getState().sessionState).toMatchObject({ activeTracks: ["mic", "system"] });
     expect(fixtures.manager.start).toHaveBeenCalledOnce();
@@ -145,7 +145,7 @@ describe("useRecording lifecycle", () => {
 
   it("keeps an immutable snapshot for a delayed save even if the view closes", async () => {
     const actions = mount();
-    useMeetingStore.getState().setArmed(true);
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     actions.startRecording();
     await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
     useMeetingStore.getState().setDraft("Last note");
@@ -164,14 +164,14 @@ describe("useRecording lifecycle", () => {
 
   it("clears meeting mode when acquisition is cancelled or finalization fails", async () => {
     const actions = mount();
-    useMeetingStore.getState().setArmed(true);
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     actions.startRecording();
     actions.stopRecording();
     await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
     expect(useMeetingStore.getState()).toMatchObject({ armed: false, meeting: null });
     actions.startRecording();
     await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
-    useMeetingStore.getState().promoteToMeeting();
+    useMeetingStore.getState().continueRecordingAsMeeting();
     useMeetingStore.getState().setDraft("Temporary note");
     fixtures.manager.stop.mockRejectedValueOnce(new Error("Disk full"));
     actions.stopRecording();
@@ -181,7 +181,7 @@ describe("useRecording lifecycle", () => {
 
   it.each(["failed", "missing", "empty", "changed text", "changed offset", "saved"])("preserves notes exactly once after disconnect (%s)", async (outcome) => {
     const actions = mount();
-    useMeetingStore.getState().setArmed(true);
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     actions.startRecording();
     await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
     useRecordingStore.getState().updateStatus(1250, 1024);
@@ -219,7 +219,7 @@ describe("useRecording lifecycle", () => {
       return;
     }
     expect(useMeetingStore.getState().unsavedMeetings).toEqual([snapshot]);
-    useMeetingStore.getState().setArmed(true);
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     actions.startRecording();
     await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
     expect(useMeetingStore.getState().meeting?.notes).toEqual([]);
@@ -259,10 +259,10 @@ describe("useRecording lifecycle", () => {
 
     function configureMeetingProfile() {
       const meeting = useMeetingStore.getState();
-      meeting.setArmed(true);
+      meeting.selectNextRecordingMode("meeting");
       useRecordingStore.getState().setMicEnabled(false);
       useRecordingStore.getState().setSystemAudioEnabled(true);
-      meeting.setArmed(false);
+      meeting.selectNextRecordingMode("voice");
     }
 
     it("saves voice audio without insertion, then starts a separate meeting with its system-audio profile", async () => {
@@ -280,12 +280,12 @@ describe("useRecording lifecycle", () => {
         }));
       fixtures.manager.start.mockResolvedValueOnce("s2");
       const revealRecorder = vi.fn();
-      actions.startMeetingFromDictation(revealRecorder);
+      actions.saveDictationThenPrepareNewMeeting(revealRecorder);
       expect(state().sessionState.type).toBe("stopping");
       expect(useDictationStore.getState().phase).toBe("idle");
       await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "target" }));
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
-      actions.startMeetingFromDictation(revealRecorder);
+      actions.saveDictationThenPrepareNewMeeting(revealRecorder);
       complete();
       await vi.waitFor(() => expect(state().sessionState).toMatchObject({
         type: "recording", sessionId: "s2", activeTracks: ["system"],
@@ -304,13 +304,35 @@ describe("useRecording lifecycle", () => {
       expect(state()).toMatchObject({ audioMode: "voice", micEnabled: true, systemAudioEnabled: false });
     });
 
+    it("keeps a late voice save without arming a meeting in a remounted recorder", async () => {
+      configureMeetingProfile();
+      const actions = dictate();
+      const state = useRecordingStore.getState;
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
+      let complete!: () => void;
+      fixtures.manager.stop.mockImplementationOnce(() => new Promise((resolve) => {
+        complete = () => resolve({ id: "late-voice" });
+      }));
+      const revealRecorder = vi.fn();
+      actions.saveDictationThenPrepareNewMeeting(revealRecorder);
+      unmount();
+      mount();
+      complete();
+      await vi.waitFor(() => expect(state().recordings[0]?.id).toBe("late-voice"));
+      expect(state()).toMatchObject({ sessionState: { type: "idle" }, audioMode: "voice" });
+      expect(useMeetingStore.getState()).toMatchObject({ armed: false, meeting: null });
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(revealRecorder).not.toHaveBeenCalled();
+    });
+
     it("does not start the next recording if voice audio fails to save", async () => {
       configureMeetingProfile();
       const actions = dictate();
       const state = useRecordingStore.getState;
       await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
       fixtures.manager.stop.mockRejectedValueOnce(new Error("Disk full"));
-      actions.startMeetingFromDictation(vi.fn());
+      actions.saveDictationThenPrepareNewMeeting(vi.fn());
       await vi.waitFor(() => expect(state().sessionState.type).toBe("error"));
       expect(state().recordingError).toBe("Disk full");
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
@@ -324,7 +346,7 @@ describe("useRecording lifecycle", () => {
       const state = useRecordingStore.getState;
       await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
       fixtures.request.finalizeRecording.mockResolvedValueOnce({ id: "s1", incompleteAudio: true });
-      actions.startMeetingFromDictation(vi.fn());
+      actions.saveDictationThenPrepareNewMeeting(vi.fn());
       await vi.waitFor(() => expect(state().sessionState.type).toBe("idle"));
       expect(state().recordings[0]?.id).toBe("s1");
       expect(state().recordingError).toContain("partial recording");
@@ -342,7 +364,7 @@ describe("useRecording lifecycle", () => {
         fixtures.manager.onError.mock.lastCall?.[0]("The end of the recording may be missing.");
         return finalizeRecording({ sessionId: "s1" });
       });
-      actions.startMeetingFromDictation(vi.fn());
+      actions.saveDictationThenPrepareNewMeeting(vi.fn());
       await vi.waitFor(() => expect(state().recordings[0]?.id).toBe("saved-s1"));
       expect(state().sessionState.type).toBe("idle");
       expect(state().recordingError).toBe("The end of the recording may be missing.");
@@ -357,7 +379,7 @@ describe("useRecording lifecycle", () => {
       const state = useRecordingStore.getState;
       await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
       const revealRecorder = vi.fn();
-      actions.startMeetingFromDictation(revealRecorder);
+      actions.saveDictationThenPrepareNewMeeting(revealRecorder);
       await vi.waitFor(() => expect(revealRecorder).toHaveBeenCalledOnce());
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
       expect(state().recordings[0]?.id).toBe("saved-s1");
@@ -403,7 +425,7 @@ describe("useRecording lifecycle", () => {
         await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
         fixtures.request.finalizeRecording.mockResolvedValueOnce({ id: "s1", incompleteAudio: true });
         if (destination === "insert") actions.stopRecording();
-        else actions.saveLocally();
+        else actions.saveDictationAudioOnly();
         await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
         expect(useRecordingStore.getState().recordings[0]).toEqual({ id: "s1" });
         expect(useRecordingStore.getState().recordingError).toContain("partial recording");
@@ -422,7 +444,7 @@ describe("useRecording lifecycle", () => {
       try {
         window.addEventListener("dictation-audio-saved", saved);
         const actions = dictate();
-        actions.saveLocally();
+        actions.saveDictationAudioOnly();
         expect(useRecordingStore.getState().sessionState.type).toBe("acquiring");
         await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
         fixtures.manager.stop.mockImplementationOnce(async ({ finalizeRecording }) => {
@@ -430,11 +452,11 @@ describe("useRecording lifecycle", () => {
           if (!success) throw new Error("Disk full");
           return finalizeRecording({ sessionId: "s1" });
         });
-        actions.saveLocally();
+        actions.saveDictationAudioOnly();
         expect(useDictationStore.getState().phase).toBe("idle");
         expect(useRecordingStore.getState().sessionState.type).toBe("stopping");
         expect(saved).not.toHaveBeenCalled();
-        actions.saveLocally();
+        actions.saveDictationAudioOnly();
         actions.stopRecording();
         await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe(success ? "idle" : "error"));
         fixtures.handlers.get("dictation-result")?.(result);
@@ -455,7 +477,7 @@ describe("useRecording lifecycle", () => {
     });
 
     it("gives an armed meeting priority for one shortcut start, then restores dictation", async () => {
-      useMeetingStore.getState().setArmed(true);
+      useMeetingStore.getState().selectNextRecordingMode("meeting");
       useRecordingStore.getState().setMicEnabled(false);
       useRecordingStore.getState().setSystemAudioEnabled(true);
       const clock = vi.spyOn(performance, "now").mockReturnValue(100);
@@ -495,13 +517,13 @@ describe("useRecording lifecycle", () => {
       expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({
         micDeviceId: "rotated", micEnabled: true, systemAudioEnabled: false,
       }));
-      const promote = fixtures.handlers.get("promote-meeting");
+      const continueRecordingAsMeeting = fixtures.handlers.get("promote-meeting");
       useRecordingStore.getState().updateStatus(1250, 1024);
-      promote?.({});
-      actions.saveLocally();
+      continueRecordingAsMeeting?.({});
+      actions.saveDictationAudioOnly();
       expect(useDictationStore.getState()).toMatchObject({ phase: "idle", enabled: true });
       useRecordingStore.getState().updateStatus(1500, 2048);
-      promote?.({});
+      continueRecordingAsMeeting?.({});
       expect(useRecordingStore.getState().sessionState).toMatchObject({ activeTracks: ["mic"] });
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
       expect(fixtures.manager.stop).not.toHaveBeenCalled();
@@ -511,7 +533,7 @@ describe("useRecording lifecycle", () => {
       expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
       expect(useRecordingStore.getState().recordings[0]?.meeting?.startedAtMs).toBe(1250);
       expect(useRecordingStore.getState().systemAudioEnabled).toBe(true);
-      promote?.({});
+      continueRecordingAsMeeting?.({});
       expect(useMeetingStore.getState().meeting).toBeNull();
     });
 
@@ -549,7 +571,7 @@ describe("useRecording lifecycle", () => {
         micEnabled: true, systemAudioEnabled: false, nativeSystemAudio: false,
       }));
       actions.stopRecording();
-      actions.saveLocally();
+      actions.saveDictationAudioOnly();
       await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledExactlyOnceWith({
         token: "target", recordingId: "saved-s1", preferences: { cleanup: true, replacements: [] },
       }));
@@ -734,7 +756,7 @@ describe("useRecording lifecycle", () => {
 
   it.each(["button", "shortcut", "meeting"])("uses current microphone and toggles on %s", async (mode) => {
     const actions = mount();
-    if (mode === "meeting") useMeetingStore.getState().setArmed(true);
+    if (mode === "meeting") useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSelectedMicId("studio");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     if (mode === "button") actions.startRecording();
@@ -750,7 +772,7 @@ describe("useRecording lifecycle", () => {
     });
     const recorder = useRecordingStore.getState;
     const actions = mount();
-    useMeetingStore.getState().setArmed(true);
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     recorder().setDevices([{ deviceId: "usb", label: "Studio 42", isDefault: false, kind: "audioinput" }]);
     recorder().setSelectedMicId("usb");
     recorder().setSystemAudioEnabled(true);

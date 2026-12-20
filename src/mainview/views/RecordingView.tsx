@@ -74,13 +74,15 @@ export function RecordingView({
     desktop.accelerator || DEFAULT_RECORDING,
     mac,
   );
-  const { recordingState, sessionState, startRecording, stopRecording, saveLocally, startMeetingFromDictation } =
-    useRecording();
+  const {
+    recordingState, sessionState, startRecording, stopRecording,
+    saveDictationAudioOnly, saveDictationThenPrepareNewMeeting,
+  } = useRecording();
   const { state, onAction } = useFloatingRecorder({
     desktop,
     startRecording,
     stopRecording,
-    startMeetingFromDictation,
+    saveDictationThenPrepareNewMeeting,
     onOpenMinutes,
   });
 
@@ -404,7 +406,7 @@ export function RecordingView({
                   type="button"
                   className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-foreground/20 px-3 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   title="Save to the library without transcribing or inserting text"
-                  onClick={saveLocally}
+                  onClick={saveDictationAudioOnly}
                 >
                   <svg
                     width="15"

@@ -9,21 +9,21 @@ describe("practice field", () => {
     const meeting = useMeetingStore.getState;
     try {
       recorder().setMicEnabled(false);
-      meeting().setArmed(true);
+      meeting().selectNextRecordingMode("meeting");
       recorder().setMicEnabled(false);
       expect(enableVoiceMicForPractice()).toBe(false);
       expect(recorder().micEnabled).toBe(false);
-      meeting().setArmed(false);
+      meeting().selectNextRecordingMode("voice");
       recorder().setSessionState({ type: "acquiring", requestedTracks: ["system"] });
       expect(enableVoiceMicForPractice()).toBe(false);
       expect(recorder().micEnabled).toBe(false);
       recorder().setSessionState({ type: "idle" });
       expect(enableVoiceMicForPractice()).toBe(true);
       expect(recorder().micEnabled).toBe(true);
-      meeting().setArmed(true);
+      meeting().selectNextRecordingMode("meeting");
       expect(recorder().micEnabled).toBe(false);
     } finally {
-      meeting().reset();
+      meeting().clearMeetingAndRestoreVoice();
       recorder().reset();
     }
   });

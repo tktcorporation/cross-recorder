@@ -25,6 +25,20 @@ function needsPickerGesture() {
     (typeof document === "undefined" || !document.hasFocus() || !navigator.userActivation?.isActive);
 }
 
+type StopIntent =
+  | { type: "automatic" }
+  | { type: "stop-recording" }
+  | { type: "insert-dictation" }
+  | { type: "save-dictation-only" }
+  | { type: "save-then-prepare-meeting"; revealRecorder: () => void };
+
+function savedMeetingMatches(snapshot: MeetingNotes, saved: MeetingNotes | undefined) {
+  return saved?.startedAtMs === snapshot.startedAtMs &&
+    saved.notes?.length === snapshot.notes.length &&
+    snapshot.notes.every(({ atMs, text }, index) =>
+      saved.notes[index]?.atMs === atMs && saved.notes[index]?.text === text);
+}
+
 type NativeNotification =
   | { type: "error"; track: TrackKind; sessionId: string; reason: string }
   | { type: "receive"; track: TrackKind; sessionId: string; status: "gap" | "receiving" };
@@ -35,8 +49,7 @@ export function useRecording() {
   const managerRef = useRef<AudioCaptureManager | null>(null);
   const acquisitionRef = useRef<AbortController | null>(null);
   const finalization = useRef<{ meeting?: MeetingNotes }>({});
-  const dictationStop = useRef<"automatic" | "insert" | "local">("automatic");
-  const meetingAfterVoiceSave = useRef<(() => void) | null>(null);
+  const stopIntent = useRef<StopIntent>({ type: "automatic" });
   const captureStopped = useRef(false);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -105,7 +118,7 @@ export function useRecording() {
 
   function cleanupResources() {
     stopStatusTimer();
-    useMeetingStore.getState().reset();
+    useMeetingStore.getState().clearMeetingAndRestoreVoice();
     acquisitionRef.current?.abort();
     acquisitionRef.current = null;
     managerRef.current = null;
@@ -165,14 +178,15 @@ export function useRecording() {
     acquisitionRef.current = controller;
     let acquired = false;
     try {
-      // WebView prompts wait for focus binding. The native macOS mic may
-      // overlap binding, with the native helper gating any permission prompt.
+      // Both mic paths await a dictation session token. WebView prompts wait
+      // for any startup focus check to settle, even if it fails. macOS checks
+      // the destination after transcription and can return the token early for a native mic.
       const dictation = useDictationStore.getState();
       // The saved AVFoundation input also needs native capture on a cold
       // foreground start, before the platform RPC has populated the store.
       const needsPlatform = backgroundStart.current || requestedTracks.includes("system") ||
         useRecordingStore.getState().selectedMicId?.startsWith("avf:");
-      const [targetReady] = await Promise.all([
+      const [dictationReady] = await Promise.all([
         dictation.phase === "recording" ? dictation.waitForTarget() : true,
         needsPlatform ? platformReady.current : undefined,
       ]);
@@ -189,7 +203,7 @@ export function useRecording() {
         return;
       }
 
-      if (!targetReady) {
+      if (!dictationReady) {
         session.dispatch({ type: "ERROR", reason: "Could not prepare dictation. Try the shortcut again." });
         return;
       }
@@ -309,28 +323,34 @@ export function useRecording() {
     }
   }
 
-  async function handleStopping() {
+  function prepareNewMeeting(revealRecorder: () => void) {
+    // A processor can warn about a missing tail but still return usable metadata.
+    if (useRecordingStore.getState().recordingError) return;
+    // FINALIZED has restored the voice profile. Select the new sources only now.
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
+    if (!useMeetingStore.getState().armed) return;
+    const { systemAudioEnabled, nativeSystemAudioAvailable, platform } = useRecordingStore.getState();
+    if (systemAudioEnabled && !nativeSystemAudioAvailable && platform !== "browser-preview") {
+      // A relayed click cannot open a share picker. Wait for Start in Recorder.
+      revealRecorder();
+    } else {
+      startWithSources("background");
+    }
+  }
+
+  async function finalizeRecording(intent: StopIntent) {
     const session = sessionRef.current;
     if (!session) return;
     stopStatusTimer();
     const meeting = useMeetingStore.getState().snapshot();
     const payload = finalization.current;
-    const destination = dictationStop.current;
-    const revealMeetingRecorder = meetingAfterVoiceSave.current;
-    meetingAfterVoiceSave.current = null;
-    let localRecordingId: string | undefined;
+    let savedDictationId: string | undefined;
     let notesSaved = false;
     try {
       if (managerRef.current) {
         if (meeting) payload.meeting = meeting;
         const { incompleteAudio, ...metadata } = await managerRef.current.stop();
-        const saved = metadata.meeting;
-        if (meeting && saved) {
-          notesSaved = saved.startedAtMs === meeting.startedAtMs &&
-            saved.notes?.length === meeting.notes.length &&
-            meeting.notes.every(({ atMs, text }, index) =>
-              saved.notes[index]?.atMs === atMs && saved.notes[index]?.text === text);
-        }
+        if (meeting) notesSaved = savedMeetingMatches(meeting, metadata.meeting);
         const dictation = useDictationStore.getState();
         addRecording(metadata);
         if (sessionRef.current === session &&
@@ -339,10 +359,19 @@ export function useRecording() {
           if (!useRecordingStore.getState().recordingError) {
             setRecordingError("Only a partial recording was saved. Review the audio in Library.");
           }
-        } else if (sessionRef.current === session && dictation.phase === "recording" && destination === "insert") {
-          dictation.finish(metadata.id);
-        } else if (destination === "local") {
-          localRecordingId = metadata.id;
+        } else {
+          switch (intent.type) {
+            case "insert-dictation":
+              if (sessionRef.current === session && dictation.phase === "recording") dictation.finish(metadata.id);
+              break;
+            case "save-dictation-only":
+            case "save-then-prepare-meeting":
+              savedDictationId = metadata.id;
+              break;
+            case "automatic":
+            case "stop-recording":
+              break;
+          }
         }
       }
       session.dispatch({ type: "FINALIZED" });
@@ -354,27 +383,11 @@ export function useRecording() {
       delete payload.meeting;
       if (meeting && !notesSaved) useMeetingStore.getState().keepUnsavedMeeting(meeting);
     }
-    if (localRecordingId && sessionRef.current === session && session.getState().type === "idle") {
-      if (!revealMeetingRecorder) {
-        window.dispatchEvent(new CustomEvent("dictation-audio-saved", { detail: { recordingId: localRecordingId } }));
-        return;
-      }
-      // Some processors report an incomplete tail via onError but still
-      // return usable metadata. Preserve the warning and leave capture idle.
-      if (useRecordingStore.getState().recordingError) return;
-      // FINALIZED releases the voice session and restores its profile. Arm
-      // the meeting profile only now, so it owns the next capture from t=0.
-      const meeting = useMeetingStore.getState();
-      meeting.setArmed(true);
-      if (!useMeetingStore.getState().armed) return;
-      const { systemAudioEnabled, nativeSystemAudioAvailable, platform } = useRecordingStore.getState();
-      if (systemAudioEnabled && !nativeSystemAudioAvailable && platform !== "browser-preview") {
-        // A delayed click from another WebView cannot open a share picker.
-        // Reveal the armed recorder for an explicit Start meeting click.
-        revealMeetingRecorder();
-      } else {
-        startWithSources(true);
-      }
+    if (!savedDictationId || sessionRef.current !== session || session.getState().type !== "idle") return;
+    if (intent.type === "save-then-prepare-meeting") {
+      prepareNewMeeting(intent.revealRecorder);
+    } else {
+      window.dispatchEvent(new CustomEvent("dictation-audio-saved", { detail: { recordingId: savedDictationId } }));
     }
   }
 
@@ -387,7 +400,6 @@ export function useRecording() {
         clearTimeout(retryTimer.current);
         captureStopped.current = false;
         useMeetingStore.getState().beginIfArmed();
-        dictationStop.current = "automatic";
         clearRecordingLimits();
         pendingTrackLimitsRef.current = [];
         pendingNativeRef.current = [];
@@ -397,7 +409,7 @@ export function useRecording() {
         break;
       case "cancelling":
         useDictationStore.getState().cancel();
-        useMeetingStore.getState().reset();
+        useMeetingStore.getState().clearMeetingAndRestoreVoice();
         acquisitionRef.current?.abort();
         break;
       case "recording":
@@ -405,15 +417,18 @@ export function useRecording() {
         setCurrentSessionId(state.sessionId);
         startStatusTimer();
         break;
-      case "stopping":
+      case "stopping": {
         captureStopped.current = true;
-        // Lost tracks, writer failures and WAV limits also cause automatic
-        // finalization. Only an explicit stop can authorize text insertion.
-        if (dictationStop.current !== "insert") useDictationStore.getState().cancel();
+        // STOP enters here synchronously. Track loss, writer failures and WAV
+        // limits can also enter stopping without a user request.
+        const intent = stopIntent.current;
+        stopIntent.current = { type: "automatic" };
+        if (intent.type !== "insert-dictation") useDictationStore.getState().cancel();
         setNativeSystemReceiveState(null);
         setNativeSystemLevel(0);
-        handleStopping();
+        finalizeRecording(intent);
         break;
+      }
       case "error":
         useDictationStore.getState().cancel();
         setRecordingError(state.message);
@@ -533,7 +548,7 @@ export function useRecording() {
 
   useWindowEvent("promote-meeting", () => {
     if (useDictationStore.getState().phase === "recording") {
-      useMeetingStore.getState().promoteToMeeting();
+      useMeetingStore.getState().continueRecordingAsMeeting();
     }
   }, []);
 
@@ -541,7 +556,8 @@ export function useRecording() {
     useDictationStore.getState().receive(result);
   }, []);
 
-  const startWithSources = useCallback((background: boolean) => {
+  const startWithSources = useCallback((context: "foreground" | "background") => {
+    const background = context === "background";
     if (useDictationStore.getState().phase !== "idle") return;
     const state = sessionRef.current?.getState();
     if (state?.type !== "idle" && state?.type !== "error") return;
@@ -562,31 +578,33 @@ export function useRecording() {
     sessionRef.current?.dispatch({ type: "START", requestedTracks: tracks });
   }, [setRecordingError]);
 
-  const startRecording = useCallback((origin?: "floating") => startWithSources(origin === "floating"), [startWithSources]);
+  const startRecording = useCallback((origin?: "floating") => {
+    startWithSources(origin === "floating" ? "background" : "foreground");
+  }, [startWithSources]);
 
   const stopRecording = useCallback(() => {
     const session = sessionRef.current;
-    if (session?.getState().type === "recording" && useDictationStore.getState().phase === "recording") {
-      dictationStop.current = "insert";
+    const state = session?.getState();
+    if (state?.type === "recording" || state?.type === "degraded") {
+      stopIntent.current = state.type === "recording" && useDictationStore.getState().phase === "recording"
+        ? { type: "insert-dictation" }
+        : { type: "stop-recording" };
     }
+    // While acquiring, STOP cancels startup without finalizing any audio.
     session?.dispatch({ type: "STOP" });
   }, []);
 
-  const saveLocally = useCallback(() => {
+  const saveDictationAudioOnly = useCallback(() => {
     const session = sessionRef.current;
     if (session?.getState().type !== "recording" || useDictationStore.getState().phase !== "recording") return;
-    dictationStop.current = "local";
-    // STOP synchronously enters stopping and revokes the target before the audio flush.
+    stopIntent.current = { type: "save-dictation-only" };
     session.dispatch({ type: "STOP" });
   }, []);
 
-  const startMeetingFromDictation = useCallback((revealRecorder: () => void) => {
+  const saveDictationThenPrepareNewMeeting = useCallback((revealRecorder: () => void) => {
     const session = sessionRef.current;
     if (session?.getState().type !== "recording" || useDictationStore.getState().phase !== "recording") return;
-    // Preserve the dictation audio, not its automatic insertion destination.
-    // handleStopping consumes this handoff once; no new start on save failure.
-    meetingAfterVoiceSave.current = revealRecorder;
-    dictationStop.current = "local";
+    stopIntent.current = { type: "save-then-prepare-meeting", revealRecorder };
     session.dispatch({ type: "STOP" });
   }, []);
 
@@ -625,7 +643,7 @@ export function useRecording() {
           dictation.begin(request);
           sessionRef.current?.dispatch({ type: "START", requestedTracks: ["mic"] });
         } else {
-          startWithSources(true);
+          startWithSources("background");
         }
         break;
       }
@@ -640,5 +658,8 @@ export function useRecording() {
 
   const recordingState = selectRecordingState(sessionState);
 
-  return { recordingState, sessionState, startRecording, stopRecording, saveLocally, startMeetingFromDictation };
+  return {
+    recordingState, sessionState, startRecording, stopRecording,
+    saveDictationAudioOnly, saveDictationThenPrepareNewMeeting,
+  };
 }

@@ -60,7 +60,7 @@ function copyDictationText(text: string): boolean {
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 let shortcutAt = -Infinity;
-let pending: { token: string; binding?: Promise<void>; sessionId?: string; saved?: boolean } | undefined;
+let pending: { token: string; startupSettled?: Promise<void>; sessionId?: string; saved?: boolean } | undefined;
 
 export function canPromoteMeeting(): boolean {
   return Boolean(pending?.sessionId && !pending.saved);
@@ -160,12 +160,12 @@ function startNativeTracks(params: StartRequest, signal: AbortSignal) {
       // immediately, including its first buffer during the handshake.
       let waiting = Boolean(params.nativeMic && params.nativeSystemAudio);
       const ready = () => !waiting && !signal.aborted;
-      // Keep the first PCM even when it arrives before focus is bound.
-      // Do not acknowledge startup to the UI until both are ready.
-      const binding = pending?.sessionId === sessionId ? pending.binding : undefined;
+      // Keep the first PCM even if dictation startup is still pending.
+      // Wait for startup to settle before notifying the UI. Mac focus is checked later.
+      const startupSettled = pending?.sessionId === sessionId ? pending.startupSettled : undefined;
       await Promise.all([
-        binding,
-        params.nativeMic && startNativeTrack(params, "mic", ready, binding),
+        startupSettled,
+        params.nativeMic && startNativeTrack(params, "mic", ready, startupSettled),
         params.nativeSystemAudio && startNativeTrack(params, "system", ready),
       ]);
       signal.throwIfAborted();
@@ -227,14 +227,14 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         }
         const pressedAt = shortcutAt;
         shortcutAt = -Infinity;
-        const { token, ready } = dictation.begin(pressedAt);
-        pending = { token, binding: ready };
+        const { token, startupSettled } = dictation.begin(pressedAt);
+        pending = { token, startupSettled };
         // Only the native mic can defer its permission prompt independently
         // of hardware startup. WebView prompts must still wait here.
         if (nativeMic && process.platform === "darwin") return { token };
-        await ready;
+        await startupSettled;
         if (pending?.token !== token) throw new Error("Dictation was cancelled.");
-        pending.binding = undefined;
+        pending.startupSettled = undefined;
         return { token };
       },
       finishDictation: async ({
@@ -244,7 +244,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           throw new Error("This recording does not belong to the current dictation.");
         }
         pending = undefined;
-        const success = dictation.finish(
+        const accepted = dictation.requestTranscriptionAndInsertion(
           token, recordingId,
           (result) => {
             if (!audioStorage) {
@@ -267,7 +267,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           preferences,
           copyDictationText,
         );
-        return { success };
+        return { success: accepted };
       },
       discardDictation: async ({ token }: { token: string }) => {
         if (pending?.token === token) pending = undefined;
@@ -310,7 +310,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
             !tracks.some((track) => track.trackKind === "mic" && track.channels === 1))) {
           throw new Error("Native microphone capture requires a mono microphone track.");
         }
-        if (pending && (!pending.binding || params.nativeMic) && !pending.sessionId && tracks.length === 1 &&
+        if (pending && (!pending.startupSettled || params.nativeMic) && !pending.sessionId && tracks.length === 1 &&
             tracks[0]?.trackKind === "mic" && !params.nativeSystemAudio) {
           pending.sessionId = sessionId;
         }

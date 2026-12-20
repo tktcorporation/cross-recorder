@@ -242,18 +242,19 @@ describe("RPC WAV track limit notifications", () => {
   it.for(["persisted", "disk-write failure"])("returns finished dictation even when the Library text is %s", async (condition, { onTestFinished }) => {
     const snapshot = desktopControls.getState();
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
-    const target = { ready: Promise.resolve("unsupported-focus"), insert: vi.fn(), cancel: vi.fn() };
+    const target = { bindingStatus: Promise.resolve("unsupported-focus"), insert: vi.fn(), cancel: vi.fn() };
     const text = "明日の予定";
     const isolated = new DictationService(() => target, (_id, _kind, notify) => {
       notify({ status: "done", text, trackKind: "mic" });
       return { status: "transcribing" };
     }, "darwin");
     const begin = vi.spyOn(dictation, "begin").mockImplementation(() => isolated.begin());
-    const finish = vi.spyOn(dictation, "finish").mockImplementation((...args) => isolated.finish(...args));
+    const requestInsertion = vi.spyOn(dictation, "requestTranscriptionAndInsertion")
+      .mockImplementation((...args) => isolated.requestTranscriptionAndInsertion(...args));
     onTestFinished(() => {
       state.mockRestore();
       begin.mockRestore();
-      finish.mockRestore();
+      requestInsertion.mockRestore();
       isolated.dispose();
       disposeDictation();
     });
@@ -289,14 +290,14 @@ describe("RPC WAV track limit notifications", () => {
     }
   });
 
-  it("stores first native microphone PCM while the original target is still binding", async ({ onTestFinished }) => {
+  it("stores first native microphone PCM while dictation startup is pending", async ({ onTestFinished }) => {
     const snapshot = desktopControls.getState();
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
-    let bind!: () => void;
-    const ready = new Promise<void>((resolve) => { bind = resolve; });
-    const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "binding", ready });
+    let settleStartup!: () => void;
+    const startupSettled = new Promise<void>((resolve) => { settleStartup = resolve; });
+    const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "binding", startupSettled });
     onTestFinished(() => {
-      bind();
+      settleStartup();
       state.mockRestore();
       begin.mockRestore();
       disposeDictation();
@@ -315,14 +316,14 @@ describe("RPC WAV track limit notifications", () => {
     }).then(started);
     await vi.waitFor(() => expect(mocks.startCapture).toHaveBeenCalledOnce());
     const mic = mocks.startCapture.mock.calls[0];
-    if (!mic) throw new Error("Expected microphone startup during focus lookup");
-    expect(mic[7]).toBe(ready);
+    if (!mic) throw new Error("Expected microphone startup during dictation startup");
+    expect(mic[7]).toBe(startupSettled);
     mocks.writeChunkSync.mockReturnValue({ success: true, chunkSizeBytes: 2, limitReached: false });
     const firstSamples = Buffer.from([1, 2]);
     mic[2](firstSamples);
     expect(mocks.writeChunkSync).toHaveBeenCalledExactlyOnceWith(mixed.sessionId, "mic", firstSamples);
     expect(started).not.toHaveBeenCalled();
-    bind();
+    settleStartup();
     await session;
     expect(started).toHaveBeenCalledOnce();
   });
@@ -330,7 +331,7 @@ describe("RPC WAV track limit notifications", () => {
   it.for(["write failure", "gap", "recovery"])("revokes backend insertion after %s", async (condition, { onTestFinished }) => {
     const snapshot = desktopControls.getState();
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
-    const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "late", ready: Promise.resolve() });
+    const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "late", startupSettled: Promise.resolve() });
     const discard = vi.spyOn(dictation, "discard");
     onTestFinished(() => {
       state.mockRestore();
@@ -477,12 +478,12 @@ describe("RPC WAV track limit notifications", () => {
 
 });
 
-it("waits for target binding before acknowledging the microphone start", async ({ onTestFinished }) => {
-  let bound!: () => void;
-  const ready = new Promise<void>((resolve) => { bound = resolve; });
+it("waits for startup to settle before acknowledging WebView dictation", async ({ onTestFinished }) => {
+  let settleStartup!: () => void;
+  const startupSettled = new Promise<void>((resolve) => { settleStartup = resolve; });
   const snapshot = desktopControls.getState();
   const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
-  const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "job", ready });
+  const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "job", startupSettled });
   onTestFinished(() => {
     state.mockRestore();
     begin.mockRestore();
@@ -495,7 +496,7 @@ it("waits for target binding before acknowledging the microphone start", async (
   await Promise.resolve();
   expect(acknowledged).not.toHaveBeenCalled();
   expect(begin.mock.calls[0]?.[0]).toBeGreaterThanOrEqual(before);
-  bound();
+  settleStartup();
   await request;
   expect(acknowledged).toHaveBeenCalledWith({ token: "job" });
 });

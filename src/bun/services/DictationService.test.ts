@@ -18,7 +18,7 @@ function setup(status = "inserted", preferences?: DictationPreferences, recordin
   const library = vi.fn();
   const copyToClipboard = vi.fn((_text: string) => false);
   if (recordingMs) vi.advanceTimersByTime(recordingMs);
-  service.finish(token, "clip", notify, library, preferences, copyToClipboard);
+  service.requestTranscriptionAndInsertion(token, "clip", notify, library, preferences, copyToClipboard);
   function done(text: string) {
     callbacks[0]?.({ status: "done", trackKind: "mic", text });
   }
@@ -29,7 +29,7 @@ afterEach(() => { vi.useRealTimers(); });
 
 it("sends cleaned text only once and keeps the raw transcript", async () => {
   const { service, target, token, notify, done, callbacks, copyToClipboard } = setup();
-  service.finish(token, "clip", notify);
+  service.requestTranscriptionAndInsertion(token, "clip", notify);
   expect(callbacks).toHaveLength(1);
   done("えっと、 こんにちは");
   done("repeat");
@@ -84,6 +84,27 @@ it.each(["inserted", "focus-changed"])("keeps the original target for a 125s rec
   expect(target.insert).toHaveBeenCalledExactlyOnceWith("冒頭から最後まで");
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({
     status: status === "inserted" ? "inserted" : "copy", text: "冒頭から最後まで",
+  }));
+});
+
+it("allows a write started just before expiry to finish within its own timeout", async () => {
+  vi.useFakeTimers();
+  const { target, done, notify } = setup("inserted", undefined, 299_999);
+  target.insert.mockImplementationOnce(() => new Promise<string>((resolve) => {
+    setTimeout(() => resolve("inserted"), 4_999);
+  }));
+  done("hello");
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "inserted" }));
+});
+
+it("offers the raw transcript when cleanup removes all speech", () => {
+  const { target, done, notify, copyToClipboard } = setup();
+  done("えっと");
+  expect(target.insert).not.toHaveBeenCalled();
+  expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith("えっと");
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+    status: "copy", text: "えっと", reason: "unsafe-text", copiedToClipboard: false,
   }));
 });
 
@@ -167,7 +188,7 @@ it("terminates an unresponsive helper", () => {
 function bindingFixture() {
   let ready!: (status: string) => void;
   const target = {
-    ready: new Promise<string>((resolve) => { ready = resolve; }),
+    bindingStatus: new Promise<string>((resolve) => { ready = resolve; }),
     insert: vi.fn(async (_text: string) => "inserted"),
     cancel: vi.fn(),
   };
@@ -183,8 +204,8 @@ function bindingFixture() {
 it("does not open a target after a delayed shortcut RPC", async () => {
   const { service, open, notify } = bindingFixture();
   const job = service.begin(performance.now() - 300);
-  await job.ready;
-  service.finish(job.token, "clip", notify);
+  await job.startupSettled;
+  service.requestTranscriptionAndInsertion(job.token, "clip", notify);
   expect(open).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
 });
@@ -196,13 +217,25 @@ it.each(["unsupported-focus", "unsupported-role", "unsupported-enabled", "unsupp
     const { service, target, ready, notify } = bindingFixture();
     const job = service.begin();
     ready(reason);
-    await job.ready;
-    service.finish(job.token, "clip", notify);
+    await job.startupSettled;
+    service.requestTranscriptionAndInsertion(job.token, "clip", notify);
     expect(target.cancel).toHaveBeenCalledOnce();
     expect(target.insert).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason }));
   },
 );
+
+it("treats unknown handshake output as a timeout and omits unattempted clipboard status", async () => {
+  const { service, target, ready, notify } = bindingFixture();
+  const job = service.begin();
+  ready("unknown-helper-status");
+  await job.startupSettled;
+  expect(service.requestTranscriptionAndInsertion(job.token, "clip", notify)).toBe(true);
+  expect(target.insert).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledExactlyOnceWith({
+    token: job.token, recordingId: "clip", status: "copy", reason: "timeout", text: "hello", raw: "hello",
+  });
+});
 
 it("does not display unknown output from the insertion helper", async () => {
   const { done, notify } = setup("unknown-helper-status");
@@ -215,11 +248,11 @@ it("does not display unknown output from the insertion helper", async () => {
 it("allows only a helper which acknowledged binding before transcription", async () => {
   const { service, target, ready, notify } = bindingFixture();
   const job = service.begin();
-  service.finish(job.token, "clip", notify);
+  service.requestTranscriptionAndInsertion(job.token, "clip", notify);
   expect(target.insert).not.toHaveBeenCalled();
   ready("ready");
-  await job.ready;
-  service.finish(job.token, "clip", notify);
+  await job.startupSettled;
+  service.requestTranscriptionAndInsertion(job.token, "clip", notify);
   expect(target.insert).toHaveBeenCalledExactlyOnceWith("hello");
   await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "inserted" })));
 });
@@ -231,8 +264,8 @@ it("counts RPC time against the startup budget and ignores a late acknowledgemen
   await vi.advanceTimersByTimeAsync(90);
   expect(target.cancel).toHaveBeenCalledOnce();
   ready("ready");
-  await job.ready;
-  service.finish(job.token, "clip", notify);
+  await job.startupSettled;
+  service.requestTranscriptionAndInsertion(job.token, "clip", notify);
   expect(target.insert).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
 });
@@ -241,8 +274,8 @@ it.each(["focus-changed", "permission", "unsupported", "failed"])("preserves ear
   const { service, target, ready, notify } = bindingFixture();
   const job = service.begin();
   ready(reason);
-  await job.ready;
-  service.finish(job.token, "clip", notify);
+  await job.startupSettled;
+  service.requestTranscriptionAndInsertion(job.token, "clip", notify);
   expect(target.cancel).toHaveBeenCalledOnce();
   expect(target.insert).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason }));
@@ -273,7 +306,7 @@ function macFixture(initialFocus: string | null = null, shortcutDelay = 350) {
   const open = vi.fn(() => {
     const field = focus;
     return {
-      ready: new Promise<string>((resolve) => { acknowledge = resolve; }),
+      bindingStatus: new Promise<string>((resolve) => { acknowledge = resolve; }),
       insert: (text: string) => insert(field, text),
       cancel,
     };
@@ -286,7 +319,7 @@ function macFixture(initialFocus: string | null = null, shortcutDelay = 350) {
   const copy = vi.fn(() => true);
   const job = service.begin(performance.now() - shortcutDelay);
   expect(open).not.toHaveBeenCalled();
-  expect(service.finish(job.token, "clip", notify, undefined, undefined, copy)).toBe(true);
+  expect(service.requestTranscriptionAndInsertion(job.token, "clip", notify, undefined, undefined, copy)).toBe(true);
   expect(open).not.toHaveBeenCalled();
   return {
     open, notify, cancel, insert, copy,

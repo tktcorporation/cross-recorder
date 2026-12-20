@@ -8,12 +8,12 @@ import { startTranscription } from "./TranscriptionService.js";
 
 type Target = {
   // Injected, already-bound targets need no handshake.
-  ready?: Promise<string>;
+  bindingStatus?: Promise<string>;
   insert: (text: string) => Promise<string>;
   cancel: () => void;
 };
 
-function openTarget(): Target | null {
+function openHostTarget(): Target | null {
   const file = process.platform === "darwin" ? "dictation-target"
     : process.platform === "win32" ? "dictation-target.exe"
     : process.platform === "linux" ? "dictation-target.py" : null;
@@ -46,7 +46,7 @@ function openTarget(): Target | null {
   }
 
   return {
-    ready: readStatus().catch(() => "failed"),
+    bindingStatus: readStatus().catch(() => "failed"),
     async insert(text) {
       if (child.exitCode !== null) return "failed";
       child.stdin.write(text);
@@ -61,17 +61,33 @@ function openTarget(): Target | null {
 }
 
 // Fixed helper statuses only; never display raw process output or target data.
-const unsupportedTarget = new Set([
+const publicTargetFailures = new Set([
+  "focus-changed",
+  "permission",
   "unsupported",
-  "unsupported-focus",
+  "unsupported-focus", // No focused target could be located.
   "unsupported-role",
   "unsupported-enabled",
-  "unsupported-focused",
+  "unsupported-focused", // The located field did not confirm focus.
   "unsupported-protected",
-  "unsupported-write-access",
+  "unsupported-write-access", // Field checks did not authorize a write.
   "unsupported-caret",
-  "unsupported-write",
+  "unsupported-write", // The insertion operation was unsupported.
 ]);
+
+function bindingFailure(status: string, platform: NodeJS.Platform): string {
+  if (publicTargetFailures.has(status)) return status;
+  // Unknown replies and late acknowledgements count as handshake timeouts.
+  // On Mac, distinguish lookup failures from writes that may already have landed.
+  const failure = status === "failed" ? "failed" : "timeout";
+  return platform === "darwin" ? `bind-${failure}` : failure;
+}
+
+type Complete = (result:
+  | { status: "inserted"; text: string; raw: string }
+  | { status: "copy"; text: string; raw: string; reason: string }
+  | { status: "error"; text: ""; reason: string }
+) => void;
 
 type Session = {
   token: string;
@@ -80,16 +96,16 @@ type Session = {
   timer?: ReturnType<typeof setTimeout>;
   unavailable?: string;
   phase: "binding" | "recording" | "transcribing" | "inserting";
-  expiresAt: number;
+  writeStartDeadline: number;
 };
 
 // Windows and Linux capture the shortcut's target. macOS launches the
 // helper only when text is ready, with a bounded cold-start allowance.
 const BIND_TIMEOUT_MS = 200;
 const MAC_BIND_TIMEOUT_MS = 1_000;
-// The destination expires from the shortcut, independently of how long
-// recognition takes after stop. A two-minute utterance must fit both.
-const TARGET_LIFETIME_MS = 300_000;
+// The shortcut starts the window for starting a write. Once started, a
+// write gets its own full timeout, even if the window closes meanwhile.
+const WRITE_START_WINDOW_MS = 300_000;
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;
 const INSERT_TIMEOUT_MS = 5_000;
 const unsafeInput = /[\p{Cc}\p{Zl}\p{Zp}]/u;
@@ -98,8 +114,9 @@ export class DictationService {
   private current: Session | null = null;
 
   constructor(
-    private readonly open = openTarget,
+    private readonly open = openHostTarget,
     private readonly transcribe = startTranscription,
+    // Controls focus timing and failure reporting. The default helper always runs on the host OS.
     private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 
@@ -108,46 +125,44 @@ export class DictationService {
     return opened._tag === "Success" ? opened.value : null;
   }
 
-  begin(shortcutAt = performance.now()): { token: string; ready: Promise<void> } {
+  // Startup settles even if focus capture fails or is deferred until after
+  // transcription on Mac. Recording can proceed without an insertion target.
+  begin(shortcutAt = performance.now()): { token: string; startupSettled: Promise<void> } {
     this.dispose();
     const token = crypto.randomUUID();
     const deadline = shortcutAt + BIND_TIMEOUT_MS;
     const late = this.platform !== "darwin" && performance.now() >= deadline;
     const target = this.platform === "darwin" || late ? null : this.openTarget();
-    const remaining = Math.max(0, TARGET_LIFETIME_MS - Math.max(0, performance.now() - shortcutAt));
+    const remaining = Math.max(0, WRITE_START_WINDOW_MS - Math.max(0, performance.now() - shortcutAt));
     const session: Session = {
       token,
       target,
       unavailable: late ? "timeout" : undefined,
-      phase: target?.ready ? "binding" : "recording",
-      expiresAt: Date.now() + remaining,
+      phase: target?.bindingStatus ? "binding" : "recording",
+      writeStartDeadline: Date.now() + remaining,
       expiry: setTimeout(() => {
         session.unavailable = "expired";
         this.closeTarget(session);
       }, remaining),
     };
     this.current = session;
-    const ready = target?.ready
-      ? this.bind(session, target.ready, deadline)
+    const startupSettled = target?.bindingStatus
+      ? this.bind(session, target.bindingStatus, deadline)
       : Promise.resolve();
-    return { token, ready };
+    return { token, startupSettled };
   }
 
-  private async bind(session: Session, ready: Promise<string>, deadline: number): Promise<void> {
+  private async bind(session: Session, bindingStatus: Promise<string>, deadline: number): Promise<void> {
     // Check the monotonic clock as well as the timer in case Bun was busy.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<string>((resolve) => {
       timer = setTimeout(() => resolve("timeout"), Math.max(0, deadline - performance.now()));
     });
-    const status = await Promise.race([ready.catch(() => "failed"), timeout]);
+    const status = await Promise.race([bindingStatus.catch(() => "failed"), timeout]);
     clearTimeout(timer);
     if (this.current !== session) return;
     if (status !== "ready" || performance.now() >= deadline) {
-      // A Mac lookup failure is safe to retry manually. A timed-out write
-      // may already have reached the field and needs separate feedback.
-      const failure = status === "failed" ? "failed" : "timeout";
-      session.unavailable = status === "focus-changed" || status === "permission" || unsupportedTarget.has(status) ? status
-        : this.platform === "darwin" ? `bind-${failure}` : failure;
+      session.unavailable = bindingFailure(status, this.platform);
       this.closeTarget(session);
     }
     if (session.phase === "binding") session.phase = "recording";
@@ -175,7 +190,8 @@ export class DictationService {
     this.closeTarget(session);
   }
 
-  finish(
+  // True means the session accepted the request. Only notify reports its outcome.
+  requestTranscriptionAndInsertion(
     token: string,
     recordingId: string,
     notify: (update: DictationResult) => void,
@@ -187,15 +203,16 @@ export class DictationService {
     if (!session || session.token !== token || session.phase !== "recording") return false;
     session.phase = "transcribing";
 
-    const complete = (result: Omit<DictationResult, "token" | "recordingId">) => {
+    const complete: Complete = (result) => {
       if (this.current !== session) return;
       this.dispose();
-      // Only copy a completed fallback from this session. A native Paste
-      // command already supplies its own clipboard text on success.
-      const copied = result.status === "copy" && result.text.trim().length > 0 && copyToClipboard
-        ? Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text))) : null;
+      // RPC status "copy" requests manual insertion. Omit copiedToClipboard
+      // unless an automatic clipboard write was actually attempted.
       const feedback: DictationResult = { token, recordingId, ...result };
-      if (copied) feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
+      if (result.status === "copy" && result.text.trim() && copyToClipboard) {
+        const copied = Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text)));
+        feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
+      }
       const delivery = Effect.runSyncExit(Effect.sync(() => notify(feedback)));
       if (delivery._tag === "Failure") console.error("[Dictation] Result delivery failed", delivery.cause);
     };
@@ -219,36 +236,9 @@ export class DictationService {
         complete({ status: "error", text: "", reason: update.error ?? "empty" });
         return;
       }
-      const raw = update.text;
-      const text = formatDictation(raw, preferences);
-      const copy = (reason: string) => complete({ status: "copy", text: text || raw, raw, reason });
-      if (!text.trim() || unsafeInput.test(raw) || unsafeInput.test(text)) return copy("unsafe-text");
-      if (Date.now() >= session.expiresAt) return copy("expired");
-      clearTimeout(session.timer);
-      const insert = () => {
-        // A cancellation or replacement can arrive during the Mac handshake.
-        if (this.current !== session || session.phase !== "transcribing") return;
-        if (Date.now() >= session.expiresAt) return copy("expired");
-        const target = session.target;
-        if (!target) return copy(session.unavailable ?? "unsupported");
-        session.phase = "inserting";
-        session.timer = setTimeout(() => copy("timeout"), INSERT_TIMEOUT_MS);
-        void target.insert(text).then((status) => {
-          if (status === "inserted") complete({ status: "inserted", text, raw });
-          else if (status === "focus-changed" || status === "permission" || unsupportedTarget.has(status)) copy(status);
-          else copy("failed");
-        }, () => copy("failed"));
-      };
-      if (this.platform === "darwin") {
-        const deadline = performance.now() + Math.min(MAC_BIND_TIMEOUT_MS, session.expiresAt - Date.now());
-        session.target = this.openTarget();
-        if (session.target?.ready) {
-          void this.bind(session, session.target.ready, deadline).then(insert);
-          return;
-        }
-      }
-      insert();
+      this.prepareInsertion(session, update.text, preferences, complete);
     };
+    // When native recognition was selected, never silently upload audio to Whisper.
     const started = Effect.runSyncExit(Effect.sync(() =>
       this.transcribe(recordingId, "mic", onTranscription, { allowNativeFallback: false }),
     ));
@@ -259,6 +249,54 @@ export class DictationService {
       onTranscription(started.value);
     }
     return true;
+  }
+
+  private prepareInsertion(
+    session: Session,
+    raw: string,
+    preferences: DictationPreferences | undefined,
+    complete: Complete,
+  ): void {
+    const text = formatDictation(raw, preferences);
+    // Only an empty string falls back to raw. Whitespace remains available
+    // for manual review but is never automatically copied or inserted.
+    const requireManualInsertion = (reason: string) =>
+      complete({ status: "copy", text: text || raw, raw, reason });
+    if (!text.trim() || unsafeInput.test(raw) || unsafeInput.test(text)) return requireManualInsertion("unsafe-text");
+    if (Date.now() >= session.writeStartDeadline) return requireManualInsertion("expired");
+    clearTimeout(session.timer);
+
+    const write = () => this.writeToTarget(session, text, raw, complete, requireManualInsertion);
+    if (this.platform === "darwin") {
+      const deadline = performance.now() + Math.min(MAC_BIND_TIMEOUT_MS, session.writeStartDeadline - Date.now());
+      session.target = this.openTarget();
+      if (session.target?.bindingStatus) {
+        void this.bind(session, session.target.bindingStatus, deadline).then(write);
+        return;
+      }
+    }
+    write();
+  }
+
+  private writeToTarget(
+    session: Session,
+    text: string,
+    raw: string,
+    complete: Complete,
+    requireManualInsertion: (reason: string) => void,
+  ): void {
+    // A cancellation, replacement or expiry can arrive during the Mac handshake.
+    if (this.current !== session || session.phase !== "transcribing") return;
+    if (Date.now() >= session.writeStartDeadline) return requireManualInsertion("expired");
+    const target = session.target;
+    if (!target) return requireManualInsertion(session.unavailable ?? "unsupported");
+
+    session.phase = "inserting";
+    session.timer = setTimeout(() => requireManualInsertion("timeout"), INSERT_TIMEOUT_MS);
+    void target.insert(text).then((status) => {
+      if (status === "inserted") complete({ status: "inserted", text, raw });
+      else requireManualInsertion(publicTargetFailures.has(status) ? status : "failed");
+    }, () => requireManualInsertion("failed"));
   }
 }
 

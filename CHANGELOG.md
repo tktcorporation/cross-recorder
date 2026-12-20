@@ -1,5 +1,21 @@
 # cross-recorder
 
+## 0.17.3
+
+### Patch Changes
+
+- [#115](https://github.com/tktcorporation/cross-recorder/pull/115) [`98e711e`](https://github.com/tktcorporation/cross-recorder/commit/98e711e39357ac03d32e5fd89971f2866f156bab) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の音声入力で、文字起こしが終わったときにカーソルがある欄に文章を挿入します。一部の Electron アプリで直接入力できない場合は、アプリのペースト機能を使います。
+
+- [#110](https://github.com/tktcorporation/cross-recorder/pull/110) [`e0d01d1`](https://github.com/tktcorporation/cross-recorder/commit/e0d01d190a962cd320e1298185632eb33038b470) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Recover the original macOS text field when the system-wide focus query has no result, and copy completed dictation to the clipboard when automatic insertion does not complete.
+
+- [#108](https://github.com/tktcorporation/cross-recorder/pull/108) [`d1978e4`](https://github.com/tktcorporation/cross-recorder/commit/d1978e47e1a6344e0e76592a4593b60400c72254) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Save voice dictation to Library without inserting it when starting a meeting from the floating recorder, then use the meeting audio profile for the new recording.
+
+- [#109](https://github.com/tktcorporation/cross-recorder/pull/109) [`2b55e40`](https://github.com/tktcorporation/cross-recorder/commit/2b55e40715e61e3c884c9d931a339c915271165b) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Transcribe microphone and system audio together from a meeting recording, with separate results and retry options for each source.
+
+- [#113](https://github.com/tktcorporation/cross-recorder/pull/113) [`4744402`](https://github.com/tktcorporation/cross-recorder/commit/474440209edb2d3de082de4960506c5e6ff233f0) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep new Mac recordings’ compact audio for 30 days. Only recordings with saved transcripts for every source are eligible for cleanup. Transcripts, formatted dictation, meeting notes, timestamps and duration remain available after audio expires.
+
+- [#112](https://github.com/tktcorporation/cross-recorder/pull/112) [`36c36c8`](https://github.com/tktcorporation/cross-recorder/commit/36c36c82e8ad1db3334168a90bfea4625ac6e23c) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Save new macOS recordings as compact M4A after verifying each recorded source. Playback, audio export and re-transcription still use the separate microphone and system tracks. Existing and incomplete recordings stay unchanged.
+
 ## 0.17.2
 
 ### Patch Changes

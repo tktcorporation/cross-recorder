@@ -22,7 +22,14 @@ const sourceErrors = [NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, MIC_UNAVAILABLE_E
 type AudioMode = "voice" | "meeting";
 
 // Session-only. Different raw and formatted strings alone do not indicate a retry.
-export type LibraryRecording = RecordingMetadata & { micRetranscribed?: true };
+export type LibraryRecording = RecordingMetadata & {
+  micRetranscribed?: true;
+  transcriptionErrors?: Partial<Record<TrackKind, string>>;
+};
+
+type TranscribeRequest = (params: {
+  recordingId: string; trackKind: TrackKind;
+}) => Promise<TranscriptionResult>;
 
 type RecordingStore = AudioPreferences & {
   // The active profile is exposed as flat fields to capture and UI consumers.
@@ -62,8 +69,8 @@ type RecordingStore = AudioPreferences & {
   addRecording: (recording: RecordingMetadata) => void;
   transcribe: (
     id: string,
-    trackKind: TrackKind,
-    request: (params: { recordingId: string; trackKind: TrackKind }) => Promise<TranscriptionResult>,
+    selection: TrackKind | "all",
+    request: TranscribeRequest,
   ) => Promise<void>;
   finishTranscription: (id: string, result: TranscriptionResult) => void;
   removeRecording: (id: string) => void;
@@ -130,6 +137,35 @@ export function selectRecordingState(state: SessionState): RecordingState {
   }
 }
 
+// Continue from terminal RPC events, not receipt of the initial acknowledgement.
+// This queue lives outside the player so collapsing or changing cards is safe.
+const queued = new Map<string, { remaining: TrackKind[]; request: TranscribeRequest }>();
+
+async function transcribeTrack(id: string, trackKind: TrackKind, request: TranscribeRequest) {
+  const { setState: set, getState: get } = useRecordingStore;
+  // Publish before the RPC. A reopened card must see the same pending job.
+  const pending: TranscriptionResult = { status: "transcribing", trackKind };
+  set((s) => ({
+    recordings: s.recordings.map((r) => r.id === id
+      ? {
+        ...r, transcripts: transcriptTexts(r), transcription: pending,
+        transcriptionErrors: { ...r.transcriptionErrors, [trackKind]: undefined },
+      }
+      : r),
+  }));
+  let response: TranscriptionResult;
+  try {
+    response = await request({ recordingId: id, trackKind });
+  } catch (error) {
+    response = { status: "error", trackKind, error: String(error) };
+  }
+  // A final event may have arrived before this acknowledgement, or another
+  // request may already own the same track after a retry.
+  if (get().recordings.find((r) => r.id === id)?.transcription === pending) {
+    get().finishTranscription(id, response);
+  }
+}
+
 export const useRecordingStore = create<RecordingStore>((set, get) => ({
   ...initialState,
 
@@ -181,26 +217,22 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   setRecordings: (recordings) => set({ recordings }),
   addRecording: (recording) =>
     set((s) => ({ recordings: [recording, ...s.recordings] })),
-  transcribe: async (id, trackKind, request) => {
+  transcribe: async (id, selection, request) => {
     const recording = get().recordings.find((r) => r.id === id);
-    if (!recording?.tracks?.some((t) => t.trackKind === trackKind) ||
-        recording.transcription?.status === "transcribing") return;
+    if (!recording || recording.transcription?.status === "transcribing" || queued.has(id)) return;
 
-    // Publish before the RPC. A reopened card must see the same pending job.
-    const pending: TranscriptionResult = { status: "transcribing", trackKind };
-    set((s) => ({
-      recordings: s.recordings.map((r) => r.id === id
-        ? { ...r, transcripts: transcriptTexts(r), transcription: pending }
-        : r),
-    }));
-    const response = await request({ recordingId: id, trackKind }).catch(
-      (error): TranscriptionResult => ({ status: "error", trackKind, error: String(error) }),
-    );
-    // A final event may have arrived before this acknowledgement, or another
-    // request may already own the same track after a retry.
-    if (get().recordings.find((r) => r.id === id)?.transcription === pending) {
-      get().finishTranscription(id, response);
+    const tracks = (recording.tracks ?? []).map(({ trackKind }) => trackKind);
+    if (selection !== "all") {
+      if (tracks.includes(selection)) await transcribeTrack(id, selection, request);
+      return;
     }
+
+    const texts = transcriptTexts(recording);
+    const missing = tracks.filter((trackKind) => texts[trackKind] === undefined);
+    const [first, ...remaining] = missing.length ? missing : tracks;
+    if (!first) return;
+    if (remaining.length) queued.set(id, { remaining, request });
+    await transcribeTrack(id, first, request);
   },
   finishTranscription: (id, result) => {
     if (result.status !== "done" && result.status !== "error") return;
@@ -214,16 +246,29 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
         const transcripts = transcription.status === "done" && transcription.trackKind
           ? { ...r.transcripts, [transcription.trackKind]: transcription.text ?? "" }
           : r.transcripts;
+        const transcriptionErrors = transcription.status === "error" && transcription.trackKind
+          ? { ...r.transcriptionErrors, [transcription.trackKind]: transcription.error || "Transcription failed. Try again." }
+          : r.transcriptionErrors;
         if (transcription.status === "done" && transcription.trackKind === "mic" &&
             transcription.text?.trim() && r.transcripts?.mic !== undefined) {
-          return { ...r, transcription, transcripts, micRetranscribed: true as const };
+          return { ...r, transcription, transcripts, transcriptionErrors, micRetranscribed: true as const };
         }
-        return { ...r, transcription, transcripts };
+        return { ...r, transcription, transcripts, transcriptionErrors };
       }),
     }));
+    const job = queued.get(id);
+    const next = job?.remaining.shift();
+    if (job && next && get().recordings.some((r) => r.id === id)) {
+      if (!job.remaining.length) queued.delete(id);
+      void transcribeTrack(id, next, job.request);
+    } else {
+      queued.delete(id);
+    }
   },
-  removeRecording: (id) =>
-    set((s) => ({ recordings: s.recordings.filter((r) => r.id !== id) })),
+  removeRecording: (id) => {
+    queued.delete(id);
+    set((s) => ({ recordings: s.recordings.filter((r) => r.id !== id) }));
+  },
   updateStatus: (elapsedMs, fileSizeBytes) =>
     set({ elapsedMs, fileSizeBytes }),
   setCurrentSessionId: (id) => set({ currentSessionId: id }),
@@ -242,7 +287,10 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   setNativeSystemLevel: (level) => set({ nativeSystemLevel: level }),
   setNativeSystemReceiveState: (status) => set({ nativeSystemReceiveState: status }),
   setPlatform: (platform) => set({ platform }),
-  reset: () => set(initialState),
+  reset: () => {
+    queued.clear();
+    set(initialState);
+  },
 }));
 
 useRecordingStore.subscribe((state, previous) => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { transcriptTexts } from "@shared/transcripts.js";
 import { useRpc } from "../../hooks/useRpc.js";
-import { useRecordingStore } from "../../stores/recordingStore.js";
+import { useRecordingStore, type LibraryRecording } from "../../stores/recordingStore.js";
 import {
   PLAYBACK_TRACK_HEIGHT,
   useTrackPlayback,
@@ -28,7 +28,6 @@ import {
 } from "@/lib/format.js";
 import type {
   ExportFormat,
-  RecordingMetadata,
   TrackKind,
 } from "@shared/types.js";
 
@@ -64,7 +63,7 @@ function SkipButton({ forward = false, disabled, skip }: {
 
 type Props = {
   dictation: boolean;
-  recording: RecordingMetadata;
+  recording: LibraryRecording;
   search: SearchDetails;
   initialJump: boolean;
   onJumpHandled: () => void;
@@ -110,6 +109,16 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
   const text = source ? transcripts[source] ??
     (dictation && transcription?.status === "done" ? transcription.text : undefined) : undefined;
   const hasTranscript = text !== undefined;
+  const multipleMeetingSources = !dictation && sources.length > 1;
+  const missingSources = sources.filter(({ trackKind }) => transcripts[trackKind] === undefined).length;
+  const visibleSources = multipleMeetingSources ? sources.map(({ trackKind }) => trackKind) : source ? [source] : [];
+  function sourceError(trackKind: TrackKind) {
+    return recording.transcriptionErrors?.[trackKind] ?? (
+      transcription?.status === "error" && transcription.trackKind === trackKind
+        ? transcription.error || "Transcription failed. Try again."
+        : undefined
+    );
+  }
 
   // エクスポート関連の状態。実行中はフォーマットを保持し、二重実行を防ぐ。
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(
@@ -295,6 +304,27 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
         <div className="flex flex-wrap gap-1 border-t border-border/60 pt-2">
           {!preview && (
             <>
+              {multipleMeetingSources && (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={isTranscribing}
+                  onClick={() => {
+                    resetDeleteConfirm();
+                    void transcribe(recording.id, "all", request.transcribeRecording);
+                  }}
+                  className="w-full"
+                >
+                  <SparkleIcon className="h-3.5 w-3.5" />
+                  <span aria-live="polite">
+                    {isTranscribing ? `Transcribing ${transcription?.trackKind ? trackKindLabel(transcription.trackKind) : "audio"}…`
+                      : missingSources === 0 ? "Re-transcribe both sources"
+                      : missingSources === 1 ? "Transcribe missing source"
+                      : "Transcribe both sources"}
+                  </span>
+                </Button>
+              )}
               {source && sources.length > 0 && (
                 <div className="flex w-full flex-wrap items-center justify-between gap-1">
                   {sources.length > 1 ? (
@@ -332,7 +362,8 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
                   >
                     <SparkleIcon className="h-3.5 w-3.5" />
                     <span aria-live="polite">
-                      {isTranscribing ? "Transcribing…" : hasTranscript ? "Re-transcribe" : "Transcribe"}
+                      {isTranscribing ? "Transcribing…" :
+                        `${hasTranscript ? "Re-transcribe" : "Transcribe"}${multipleMeetingSources ? ` ${trackKindLabel(source)} only` : ""}`}
                     </span>
                   </Button>
                 </div>
@@ -415,17 +446,25 @@ export function ExpandedPlayer({ recording, dictation, search, initialJump, onJu
       )}
 
       {/* 文字起こし結果 */}
-      {source && hasTranscript && (
-        <Transcript key={source} source={source} text={text} dictation={dictation} />
-      )}
-      {transcription?.status === "error" && transcription.trackKind === source && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-          <p role="alert" className="wrap-break-word text-xs text-destructive">
-            {transcription.trackKind && `${trackKindLabel(transcription.trackKind)} · `}
-            {transcription.error || "Transcription failed. Try again."}
-          </p>
-        </div>
-      )}
+      {visibleSources.map((trackKind) => {
+        const transcript = trackKind === source ? text : transcripts[trackKind];
+        const error = sourceError(trackKind);
+        if (transcript === undefined && !error) return null;
+        return (
+          <div key={trackKind} className="space-y-2">
+            {transcript !== undefined && (
+              <Transcript source={trackKind} text={transcript} dictation={dictation} />
+            )}
+            {error && (
+              <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                <p role="alert" className="wrap-break-word text-xs text-destructive">
+                  {trackKindLabel(trackKind)} · {error}
+                </p>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

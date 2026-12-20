@@ -2,7 +2,8 @@ import { afterAll, expect, it, vi } from "vitest";
 import { Effect } from "effect";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { TranscriptionResult } from "../../shared/types.js";
+import type { TrackKind, TranscriptionResult } from "../../shared/types.js";
+import { useRecordingStore } from "../../mainview/stores/recordingStore.js";
 import { DictationService } from "./DictationService.js";
 import { startSession, writeChunk, finalizeRecording } from "./FileService.js";
 import { addRecording, getRecordings } from "./RecordingManager.js";
@@ -206,4 +207,65 @@ it("does not upload dictation when selected Mac recognition is unavailable", asy
   await vi.waitFor(() => expect(updates.at(-1)?.status).toBe("error"));
   expect(updates.at(-1)?.error).toContain("音声は送信していません");
   expect(uploads).not.toHaveBeenCalled();
+});
+
+const meetingInputs: Array<{ name: string; sources: [TrackKind, ...TrackKind[]] }> = [
+  { name: "microphone only", sources: ["mic"] },
+  { name: "system only", sources: ["system"] },
+  { name: "microphone and system", sources: ["mic", "system"] },
+];
+
+it.for(meetingInputs)("transcribes $name through the library action", async ({ name, sources }, context) => {
+  const store = useRecordingStore.getState;
+  context.onTestFinished(() => store().reset());
+  const uploads: Array<{ name: string; pcm: Buffer; channels: number }> = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const file = (await request.formData()).get("file");
+      if (!(file instanceof File)) return new Response("Missing WAV", { status: 400 });
+      const wav = Buffer.from(await file.arrayBuffer());
+      uploads.push({ name: file.name, channels: wav.readUInt16LE(22), pcm: wav.subarray(44) });
+      return new Response(file.name === "mic.wav" ? "Local speaker" : "Remote speaker");
+    },
+  });
+  context.onTestFinished(() => server.stop(true));
+  await run(saveConfig({
+    apiKey: "local-test", apiBaseUrl: server.url.href, model: "whisper-1",
+    language: "en", useNative: false,
+  }));
+  const id = `meeting-${name}`;
+  const config = {
+    sampleRate: 48000, channels: 2, bitDepth: 16, micEnabled: sources.includes("mic"),
+    systemAudioEnabled: sources.includes("system"), micDeviceId: null,
+  };
+  const fixtures = {
+    mic: Buffer.from([7, 0, 44, 0]),
+    // Nonzero signal exists only in the right channel, with opposite signs.
+    system: Buffer.from([0, 0, 28, 10, 0, 0, 228, 245]),
+  };
+  await run(startSession(id, config, sources.map((trackKind) => ({
+    trackKind, channels: trackKind === "mic" ? 1 : 2,
+  }))));
+  for (const source of sources) await run(writeChunk(id, source, fixtures[source]));
+  const recording = await run(finalizeRecording(id, config, {
+    mic: Number(config.micEnabled), system: Number(config.systemAudioEnabled),
+  }));
+  await run(addRecording(recording));
+  store().addRecording(recording);
+
+  await store().transcribe(id, sources.length === 2 ? "all" : sources[0], async (params) => (
+    startTranscription(params.recordingId, params.trackKind,
+      (result) => store().finishTranscription(params.recordingId, result))
+  ));
+
+  const expected = Object.fromEntries(sources.map((source) => (
+    [source, source === "mic" ? "Local speaker" : "Remote speaker"]
+  )));
+  await vi.waitFor(() => expect(store().recordings[0]?.transcripts).toEqual(expected));
+  expect((await run(getRecordings())).find((item) => item.id === id)?.transcripts).toEqual(expected);
+  expect(uploads).toEqual(sources.map((source) => ({
+    name: `${source}.wav`, channels: source === "mic" ? 1 : 2, pcm: fixtures[source],
+  })));
 });

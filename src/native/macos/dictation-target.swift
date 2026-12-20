@@ -764,12 +764,12 @@ enum PasteRejection: String, Error {
 // Build the entire chord before touching the clipboard. Once dispatch starts
 // always release both keys on the same PID. Posting offers no receipt.
 func shortcutPaste(_ text: String, in app: ForegroundApplication,
-                   validate: () -> Bool, foreground: () -> ForegroundApplication? = foregroundApplication,
-                   authorized: () -> Bool = canPostPaste,
+                   validate: @escaping () -> Bool, foreground: @escaping () -> ForegroundApplication? = foregroundApplication,
+                   authorized: @escaping () -> Bool = canPostPaste,
                    prepare: (String, () throws -> Void) throws -> TemporaryPaste? = {
                        try TemporaryPaste.prepare($0, validate: $1)
                    },
-                   resolveKey: () -> CGKeyCode? = currentPasteKey,
+                   resolveKey: @escaping () -> CGKeyCode? = currentPasteKey,
                    post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) -> String {
     guard app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app", foreground() == app else {
         return "focus-changed"

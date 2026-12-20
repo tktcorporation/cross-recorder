@@ -19,6 +19,10 @@ case "$(uname -s)" in
     SWIFT_SRC="$PROJECT_ROOT/src/native/macos/capture-system-audio.swift"
     OUTPUT="$OUTPUT_DIR/capture-system-audio"
 
+    if [[ "${CI:-}" == "true" ]]; then
+      cat "$SWIFT_SRC" "$SCRIPT_DIR/check-system-audio-pcm.swift" | swift -D SYSTEM_AUDIO_TEST -
+    fi
+
     swiftc \
       -O \
       -o "$OUTPUT" \

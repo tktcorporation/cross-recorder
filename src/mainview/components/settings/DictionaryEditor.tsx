@@ -14,7 +14,7 @@ export function DictionaryEditor() {
   const { cleanup, replacements } = preferences;
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState(empty);
-  const [sample, setSample] = useState("Um, open git hub.");
+  const [sample, setSample] = useState("Um, send the notes.");
   const customSample = useRef(false);
   const spoken = useRef<HTMLInputElement>(null);
 
@@ -43,16 +43,16 @@ export function DictionaryEditor() {
   }
 
   return (
-    <details className="group border-t border-border">
+    <details className="group border-t border-border wrap-anywhere">
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         Personal dictionary
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" />
       </summary>
       <div className="space-y-4 pb-5 text-[13px] leading-5 text-muted-foreground">
-        <p>Customize dictated text before insertion or copying. Rules stay on this device. Library transcripts stay unchanged.</p>
+        <p>Rules stay on this device and apply only to dictation. Library transcripts stay unchanged.</p>
         <div className="flex items-center justify-between gap-3">
           <label htmlFor="dictionary-cleanup" className="text-sm font-medium text-foreground">
-            Remove filler words and tidy spacing
+            Remove filler words and fix spacing
           </label>
           <Switch id="dictionary-cleanup" checked={cleanup}
             onCheckedChange={(checked) => save({ ...preferences, cleanup: checked })} />
@@ -69,22 +69,22 @@ export function DictionaryEditor() {
             <input className={field} placeholder="GitHub" required maxLength={80}
               value={draft.to} onChange={(event) => setDraft({ ...draft, to: event.target.value })} />
           </label>
-          <div className="flex h-9 items-center">
+          <div className="ml-auto flex flex-wrap items-center justify-end">
             {editing && <Button type="button" variant="ghost" size="sm" onClick={() => edit()}>Cancel</Button>}
-            <Button type="submit" variant="secondary" size="sm">{editing ? "Save rule" : "Add rule"}</Button>
+            <Button type="submit" variant="secondary" size="sm" className="h-9">{editing ? "Save rule" : "Add rule"}</Button>
           </div>
         </form>
         {error && <p role="alert" className="text-destructive">{error}</p>}
         <div onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })}>
           <label className="block">
-            Try a sample
+            Sample text
             <input autoComplete="off" className={field} maxLength={500} value={sample}
               onChange={(event) => {
                 customSample.current = true;
                 setSample(event.target.value);
               }} />
           </label>
-          <output aria-label="Dictation preview" className="mt-2 block min-h-5 wrap-anywhere whitespace-pre-wrap text-playback">
+          <output aria-label="Dictation preview" className="mt-2 block min-h-5 wrap-anywhere whitespace-pre-wrap text-playback not-empty:before:content-['→_']">
             {formatDictation(sample, preferences)}
           </output>
         </div>
@@ -95,7 +95,7 @@ export function DictionaryEditor() {
                 <span className="min-w-0 flex-[1_1_10rem] wrap-anywhere">
                   {rule.from} → <span className="font-medium text-foreground">{rule.to}</span>
                 </span>
-                <div>
+                <div className="ml-auto flex flex-wrap justify-end">
                   <Button size="sm" variant="ghost" type="button" aria-label={"Edit " + rule.from}
                     onClick={() => edit(rule)}>Edit</Button>
                   <Button size="sm" variant="ghost" type="button" aria-label={"Remove " + rule.from}

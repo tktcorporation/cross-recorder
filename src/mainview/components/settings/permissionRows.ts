@@ -41,7 +41,7 @@ function accessRow(
   if (access === "granted") return { label, status, tone: "ready" };
   if (access === "restricted") return {
     label, status, tone: "warning",
-    hint: "This feature is restricted by your device. Contact your administrator.",
+    hint: "Contact your device administrator.",
   };
   return {
     label, status, hint,
@@ -63,9 +63,9 @@ export function permissionRows({
       if (!desktop.accelerator) return { label, status: "Unknown", hint: "Reopen Settings to check registration." };
       if (!available) return {
         label, status: "Unavailable", tone: "warning",
-        hint: "Choose an unused key combination above, then turn the shortcut on.",
+        hint: "Choose an unused shortcut above, then turn it on.",
       };
-      if (!enabled) return { label, status: "Off", hint: "Enable the shortcut above to record from other apps." };
+      if (!enabled) return { label, status: "Off", hint: "Turn on the shortcut to record from other apps." };
       return { label, status: "Registered", tone: "ready",
         hint: platform === "linux" && label === "Global shortcut"
           ? "Shortcuts use X11 and may not work across Wayland apps." : undefined,
@@ -86,16 +86,16 @@ export function permissionRows({
     : mac && !permissions ? undefined : microphone ?? "unknown";
   rows.push(accessRow("Microphone", mic,
     mic === "prompt" ? "Start a microphone recording and allow access when asked."
-      : mac ? "For dictation and mic recording, enable Cross Recorder under Microphone."
-      : win ? "For voice input, turn on Microphone access and Let desktop apps access your microphone."
+      : mac ? "Allow Cross Recorder under Microphone."
+      : win ? "Turn on Microphone access and Let desktop apps access your microphone."
       : preview ? "Allow microphone access in your browser’s site settings."
-      : "For voice input, check the input device in Sound settings and allow microphone access.",
+      : "Allow microphone access and check the input in Sound settings.",
     mac || win ? "microphone" : undefined));
 
   if (mac) {
     const accessibility = current("accessibility");
     const insertion = accessRow("Text insertion", accessibility,
-      "Enable Accessibility for this copy of Cross Recorder. Shortcuts and manual copy still work.", "accessibility");
+      "Enable Cross Recorder in Accessibility. Shortcuts and manual copy still work.", "accessibility");
     if (accessibility === "not-granted") {
       insertion.status = "Not active";
       insertion.action = "request";
@@ -107,22 +107,22 @@ export function permissionRows({
       const speech = current("speech");
       rows.push(accessRow("Apple speech recognition", speech,
         speech === "prompt" ? "Allow Speech Recognition on your first Apple transcription."
-          : "To transcribe with Apple, enable Cross Recorder under Speech Recognition.", "speech"));
+          : "Allow Cross Recorder under Speech Recognition.", "speech"));
     }
     const screen = current("screen");
     // Screen preflight alone can't establish whether audio capture works.
     if (screen === "not-granted" || screen === "unknown") {
       rows.push(verification === "passed" ? {
         label: "System audio", status: "Check passed", tone: "ready",
-        hint: "Recording sources were accessible. No audio was recorded.",
+        hint: "Sources available. No audio was recorded.",
       } : {
         label: "System audio", status: verification === "failed" ? "Check incomplete" : "Not verified",
         settings: "screen", action: "verify",
-        hint: "Check Screen & System Audio Recording. Verification may ask for access and won’t record.",
+        hint: "Check Screen & System Audio Recording. Verification may ask for access but won’t record.",
       });
     } else {
       rows.push(accessRow("System audio", screen,
-        "For computer sound, allow Screen & System Audio Recording.", "screen"));
+        "Allow Screen & System Audio Recording.", "screen"));
     }
   } else {
     if (win) rows.push({ label: "Text insertion", status: "Field dependent", hint: "Use an Edit or RichEdit field. Copy text for unsupported fields." });

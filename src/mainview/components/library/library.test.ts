@@ -254,3 +254,54 @@ it("keeps expired meetings and formatted dictation searchable and copyable", () 
   expect(dictation.formatted).toBe("Exact formatted text.");
   expect(dictation.copy?.()).toContain("Exact formatted text.");
 });
+
+it.each([false, true])("retains full multiline dictation without a visible title duplicate (retry %s)", (retry) => {
+  const text = "明日の朝、確認します。\n" + "長いメモ".repeat(40);
+  const entry = libraryEntry({
+    ...recording,
+    formattedDictation: retry ? "Earlier" : text,
+    transcripts: { mic: retry ? text : "Original" },
+    micRetranscribed: retry ? true : undefined,
+  });
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(card).toContain(`class="sr-only" title="${entry.title}"`);
+  expect(card).toContain(text);
+  expect(card.match(/title="Copy formatted"/g)).toHaveLength(1);
+  if (!retry) {
+    expect(card.indexOf("Formatted text")).toBeLessThan(card.indexOf('title="Copy formatted"'));
+    expect(card).toContain('aria-label="Copy formatted"');
+  }
+  expect(entry.copy?.()).toBe(text);
+});
+
+it.each([0, 5000])("keeps a meeting start jump only for a mid-recording switch at %d ms", (startedAtMs) => {
+  const entry = libraryEntry({ ...recording, meeting: { ...meeting, startedAtMs } });
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(card.includes("Meeting mode from")).toBe(startedAtMs > 0);
+  expect(card.includes('aria-label="Jump to 0:05"')).toBe(startedAtMs > 0);
+  expect(card).toContain("Copy minutes");
+});
+
+it.each([
+  [{}, "all", "Transcribe"],
+  [{ mic: "Hello" }, "system", "Transcribe"],
+  [{ system: "Hello" }, "mic", "Transcribe"],
+  [{ mic: "Hello", system: "Reply" }, "all", "Re-transcribe"],
+] as const)("selects the appropriate transcription scope for %j", (transcripts, source, action) => {
+  const tracks = (["mic", "system"] as const).map((trackKind) => ({
+    trackKind, channels: 1, filePath: "/sample.wav", fileSizeBytes: 42, fileName: "sample.wav",
+  }));
+  const entry = libraryEntry({ ...recording, meeting, tracks, transcripts });
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(card).toContain(`value="${source}" selected=""`);
+  expect(card.includes("Both sources")).toBe(source === "all");
+  expect(card).toContain(`>${action}<`);
+  expect(card).toContain("Microphone");
+  expect(card).toContain("System audio");
+});

@@ -32,11 +32,13 @@ export function enableVoiceMicForPractice() {
 
 export function DictationTest({
   chord,
+  promptForMic,
   preview,
   platform,
   onTested,
 }: {
   chord: string;
+  promptForMic: boolean;
   preview: boolean;
   platform: string;
   onTested: (inserted: boolean) => void;
@@ -125,22 +127,24 @@ export function DictationTest({
           </Button>
         </div>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <label htmlFor="dictation-test" className="text-sm font-medium">
-          Practice field
-        </label>
-        <kbd className="rounded-md border border-border bg-surface px-2.5 py-1.5 font-sans text-xs">
-          {chord}
-        </kbd>
-      </div>
+      <p id="practice-instructions" className="text-sm leading-7">
+        {preview ? "Type here to try the field. Voice input requires the desktop app." : (
+          <>
+            Press <kbd className="rounded-md border border-border bg-surface px-2 py-1 font-sans text-xs font-medium">{chord}</kbd>,
+            speak, then press it again. Keep this field focused.
+            {promptForMic && " Allow microphone access when prompted."}
+          </>
+        )}
+      </p>
       <textarea
         ref={input}
         id="dictation-test"
-        rows={4}
+        rows={3}
+        aria-label="Practice field"
         onSelect={({ currentTarget }) => setSelected(currentTarget.selectionStart !== currentTarget.selectionEnd)}
         spellCheck={false}
         autoComplete="off"
-        aria-describedby={needsMic ? "practice-mic practice-help" : "practice-help"}
+        aria-describedby={`${needsMic ? "practice-mic " : ""}practice-instructions practice-help`}
         placeholder="Your words will appear here…"
         className="w-full resize-y rounded-xl border border-border bg-surface p-4 text-base leading-6 outline-hidden focus:border-playback focus:ring-2 focus:ring-playback/20"
       />
@@ -168,6 +172,10 @@ export function DictationTest({
             Add transcript
           </Button>
         )}
+        <p id="practice-help" className="min-w-40 flex-1 text-[13px] leading-5 text-muted-foreground">
+          This field is temporary.
+          {!preview && " Test recordings stay in Library until deleted."}
+        </p>
         <Button
           size="sm"
           variant="ghost"
@@ -183,17 +191,16 @@ export function DictationTest({
           Clear text
         </Button>
       </div>
-      <p
-        id="practice-help"
-        className="text-[13px] leading-5 text-muted-foreground"
-      >
-        {!preview &&
-          (platform === "win32"
-            ? "Windows automatic insertion requires a supported native text field. Try the shortcut in a desktop text editor. "
-            : "If the shortcut or insertion doesn’t work here, try a text editor in another app. ")}
-        This field is temporary.
-        {!preview && " Test recordings stay in Library until deleted."}
-      </p>
+      {!preview && (
+        <details className="text-[13px] leading-5 text-muted-foreground">
+          <summary className="w-fit cursor-pointer py-1 hover:text-foreground">
+            No text appearing?
+          </summary>
+          {platform === "win32"
+            ? "Windows requires a supported native text field. Try the shortcut in a desktop text editor."
+            : "Try the shortcut in a text editor in another app."}
+        </details>
+      )}
     </div>
   );
 }

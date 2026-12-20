@@ -23,6 +23,8 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
   const { meeting, transcription, tracks } = recording;
   const systemOnly = tracks?.length === 1 && tracks[0]?.trackKind === "system";
 
+  // Switching tracks can hide the latest mic retry while it remains the copy target.
+  const showFullText = isExpanded && Boolean(formatted) && !(retry && tracks && tracks.length > 1);
   const typeLabel = meeting ? "Meeting" : formatted ? "Dictation" : systemOnly ? "System audio" : "Recording";
 
   return (
@@ -34,7 +36,10 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
     >
       <button
         type="button"
-        className="flex min-w-0 items-center gap-3 rounded-lg py-3 text-left focus-visible:outline-2 focus-visible:outline-ring sm:gap-4"
+        className={cn(
+          "flex min-w-0 items-center gap-3 rounded-lg py-3 text-left focus-visible:outline-2 focus-visible:outline-ring sm:gap-4",
+          isExpanded && !retry && "col-span-2",
+        )}
         onClick={() => {
           setJumpQuery(null);
           onToggleExpand();
@@ -42,7 +47,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
         aria-expanded={isExpanded}
         title={typeLabel}
       >
-        <span className="sr-only">{typeLabel}</span>
+        {!showFullText && <span className="sr-only">{typeLabel}</span>}
         {meeting ? (
           <svg
             aria-hidden
@@ -67,10 +72,11 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
           <MicIcon className="size-5 shrink-0 text-muted-foreground" />
         )}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium" title={title}>
+          <span className={showFullText ? "sr-only" : "block truncate text-sm font-medium"} title={title}>
             {title}
           </span>
-          <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-muted-foreground">
+          <span className={cn("flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-muted-foreground", !showFullText && "mt-1")}>
+            {showFullText && <span className="text-sm font-medium text-foreground">{typeLabel}</span>}
             <span>{time}</span>
             <span>·</span>
             <span>{formatDurationMs(recording.durationMs)}</span>
@@ -87,7 +93,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
           )}
         />
       </button>
-      {formatted && (
+      {formatted && (!isExpanded || retry) && (
         <CopyText compact dictation label={retry ? "Copy latest transcript" : "Copy formatted"} text={retry ?? formatted} />
       )}
       {!formatted && !isExpanded && copy && (

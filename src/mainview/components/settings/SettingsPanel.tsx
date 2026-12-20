@@ -47,6 +47,7 @@ function SettingRow({
   disabled,
   onChange,
   children,
+  setup,
 }: {
   id: string;
   label: string;
@@ -55,10 +56,14 @@ function SettingRow({
   disabled: boolean;
   onChange: (enabled: boolean) => void;
   children?: ReactNode;
+  setup?: boolean;
 }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-y-1 py-3 @lg:py-4">
-      <label htmlFor={id} className="wrap-anywhere text-sm font-medium">
+      <label
+        htmlFor={id}
+        className={setup ? "wrap-anywhere text-lg font-semibold" : "wrap-anywhere text-sm font-medium"}
+      >
         {label}
       </label>
       <p
@@ -255,10 +260,15 @@ export function SettingsPanel({
 
   const shortcutRow = (
     <SettingRow
+      setup={setup}
       id="global-shortcut"
-      label="Global shortcut"
+      label={setup ? "Enable shortcut" : "Global shortcut"}
       hint={
-        enabled && !preview
+        setup && conflict
+          ? "Shortcut unavailable. Select the keys and press a different combination."
+          : setup && !desktop.accelerator
+          ? "Restart Cross Recorder to reconnect desktop controls."
+          : enabled && !preview
           ? mac
             ? "Press to dictate, then again to stop."
             : "Press to dictate, then again to insert."
@@ -278,8 +288,9 @@ export function SettingsPanel({
   );
   const dictationRow = (
     <SettingRow
+      setup={setup}
       id="dictation"
-      label="Dictation"
+      label={setup ? "Enable dictation" : "Dictation"}
       checked={!preview && enabled}
       disabled={disabled || preview || (!enabled && Boolean(setupHint))}
       onChange={setEnabled}
@@ -289,7 +300,9 @@ export function SettingsPanel({
             <span className="font-medium text-foreground">{setupHint} </span>
           )}
           {(preview || enabled || !setupHint) &&
-            (mac && !preview
+            (setup
+              ? "The shortcut uses your mic to insert text in the active field."
+              : mac && !preview
               ? "Inserts text in the active field after transcription."
               : "Inserts speech in the focused field.")}
           {!preview && saved && (native || apiReady(saved)) && (
@@ -473,27 +486,6 @@ export function SettingsPanel({
         : preview || (step === 1 ? status.completed[1] : enabled && !setupHint);
     const needsSave = !preview && step === 0 && dirty;
     const chord = formatShortcut(desktop.accelerator, mac);
-    const hints = [
-      preview
-        ? "Choose the language you’ll speak. The desktop app supports Apple speech recognition on Mac or a speech API."
-        : nativeAvailable
-        ? "Turn off Apple speech recognition to connect a speech API."
-        : "Connect an OpenAI-compatible speech API and choose the language you’ll speak.",
-      conflict
-        ? "Shortcut unavailable. Select the keys and press a different combination."
-        : !desktop.accelerator
-        ? "Desktop controls are unavailable. Restart Cross Recorder to reconnect."
-        : "Select the keys to change the shortcut.",
-      "The shortcut uses your mic. The record button keeps your usual sources.",
-      preview
-        ? "Try typing in the practice field. Voice input requires the desktop app."
-        : (microphone === "prompt"
-            ? "Allow microphone access when prompted. "
-            : "") +
-          (mac
-            ? "Press the shortcut, speak, then press it again. Keep this field active until the text appears."
-            : "With this field focused, press the shortcut, speak, then press it again."),
-    ];
     async function advance() {
       if (step === 3) {
         window.dispatchEvent(new Event("show-recorder"));
@@ -549,14 +541,18 @@ export function SettingsPanel({
         <h3
           ref={heading}
           tabIndex={-1}
-          className="text-lg font-semibold tracking-tight outline-none"
+          className="sr-only"
         >
           <span className="sr-only">Step {step + 1} of 4. </span>
           {titles[step]}
         </h3>
-        <p className="mt-1 mb-4 text-sm leading-relaxed text-muted-foreground">
-          {hints[step]}
-        </p>
+        {step === 0 && !preview && (
+          <p className="mb-3 text-sm text-muted-foreground">
+            {nativeAvailable
+              ? "Turn off Apple speech recognition to use a speech API."
+              : "Connect an OpenAI-compatible speech API."}
+          </p>
+        )}
         {preview && step !== 3 && (
           <p className="mb-3 border-l-2 border-playback pl-3 text-[13px] text-muted-foreground">
             Browser preview · These choices aren’t saved.
@@ -573,12 +569,13 @@ export function SettingsPanel({
         {step === 3 && (
           <DictationTest
             chord={chord}
+            promptForMic={microphone === "prompt"}
             preview={preview}
             platform={platform}
             onTested={setTested}
           />
         )}
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border py-5">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border py-4">
           {step === 0 ? (
             <Button
               variant="ghost"

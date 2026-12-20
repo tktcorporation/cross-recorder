@@ -103,7 +103,8 @@ export function FloatingBar({ state, onAction }: Props) {
     error: "Check recorder",
     inserted: "Inserted",
     retry: "Press again",
-    copy: copied ? "Copied" : state.copyStatus === "pending" ? "Copying…"
+    copy: copied ? state.checkField ? "Copied · check field" : "Copied"
+      : state.copyStatus === "pending" ? "Copying…"
       : state.copyStatus === "failed" ? "Copy failed" : state.checkField ? "Check field" : "Not inserted",
     saved: "Saved",
     "local-saved": "Audio saved",

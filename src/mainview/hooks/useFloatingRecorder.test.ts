@@ -468,6 +468,31 @@ describe("floating recorder", () => {
     expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/secret|clip|sensitive|private/);
   });
 
+  it("shows successful automatic copy without sending the transcript or copying again", () => {
+    const { onAction } = useFloatingRecorder(options);
+    useDictationStore.setState({
+      result: { token: "private", recordingId: "clip", status: "copy", text: "secret", copiedToClipboard: true },
+    });
+    expect(latest()).toMatchObject({ phase: "copy", copyStatus: "copied" });
+    onAction("copy");
+    expect(fixture.copy).not.toHaveBeenCalled();
+    expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/secret|clip|private/);
+  });
+
+  it("reports a failed automatic copy and leaves manual retry available", async () => {
+    const { onAction } = useFloatingRecorder(options);
+    fixture.copy.mockResolvedValueOnce({ success: true });
+    useDictationStore.setState({
+      result: { token: "private", recordingId: "clip", status: "copy", text: "secret", copiedToClipboard: false },
+    });
+    expect(latest()).toMatchObject({ phase: "copy", copyStatus: "failed" });
+    expect(fixture.copy).not.toHaveBeenCalled();
+    onAction("copy");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fixture.copy).toHaveBeenCalledExactlyOnceWith({ text: "secret" });
+    expect(latest()).toMatchObject({ phase: "copy", copyStatus: "copied" });
+  });
+
   it("never restores stale copy feedback after a new session", async () => {
     const { onAction } = useFloatingRecorder(options);
     fixture.copy.mockResolvedValueOnce({ success: true });

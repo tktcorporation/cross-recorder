@@ -5,6 +5,8 @@ export type DictationResult = {
   text: string;
   raw?: string;
   reason?: string;
+  /** Whether an attempted automatic clipboard copy succeeded. */
+  copiedToClipboard?: boolean;
 };
 
 export type DesktopControls = {

@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -5,6 +6,7 @@ import Foundation
 struct Target {
     let element: AXUIElement
     let pid: pid_t
+    var requiresFrontmost = false
 }
 
 func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -51,14 +53,53 @@ enum TargetFailure: String {
     case writeAccess = "unsupported-write-access"
 }
 
-func focusedTarget() -> Target? {
-    let system = AXUIElementCreateSystemWide()
-    guard let value = attribute(system, kAXFocusedUIElementAttribute),
-          CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+struct ForegroundApplication {
+    let pid: pid_t
+    let bundleIdentifier: String
+}
+
+func foregroundApplication() -> ForegroundApplication? {
+    guard let app = NSWorkspace.shared.frontmostApplication,
+          let identifier = app.bundleIdentifier else { return nil }
+    return ForegroundApplication(pid: app.processIdentifier, bundleIdentifier: identifier)
+}
+
+func readFocus(_ root: AXUIElement) -> (AXError, Target?) {
+    var value: CFTypeRef?
+    let status = AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &value)
+    guard status == .success, let value,
+          CFGetTypeID(value) == AXUIElementGetTypeID() else { return (status, nil) }
     let element = value as! AXUIElement
     var pid: pid_t = 0
-    guard AXUIElementGetPid(element, &pid) == .success, pid > 0 else { return nil }
-    return Target(element: element, pid: pid)
+    guard AXUIElementGetPid(element, &pid) == .success, pid > 0 else { return (status, nil) }
+    return (status, Target(element: element, pid: pid))
+}
+
+func resolveFocusedTarget(
+    foreground: () -> ForegroundApplication?,
+    systemFocus: () -> (AXError, Target?),
+    appFocus: (pid_t) -> Target?
+) -> Target? {
+    // Take the foreground snapshot before either AX lookup. If the system-wide
+    // lookup did not expose a value, ask only that same app for its focused element.
+    let before = foreground()
+    let (status, systemTarget) = systemFocus()
+    if status == .success { return systemTarget }
+    guard status == .noValue || status == .attributeUnsupported,
+          let before, before.pid > 0, before.bundleIdentifier != "dev.crossrecorder.app",
+          var candidate = appFocus(before.pid), candidate.pid == before.pid,
+          let after = foreground(), after.pid == before.pid,
+          after.bundleIdentifier == before.bundleIdentifier else { return nil }
+    candidate.requiresFrontmost = true
+    return candidate
+}
+
+func focusedTarget() -> Target? {
+    resolveFocusedTarget(
+        foreground: foregroundApplication,
+        systemFocus: { readFocus(AXUIElementCreateSystemWide()) },
+        appFocus: { readFocus(AXUIElementCreateApplication($0)).1 }
+    )
 }
 
 func reportsEnabledField(role: String, status: AXError, enabled: Bool?) -> Bool {
@@ -121,7 +162,9 @@ guard let current = focusedTarget(), current.pid == target.pid,
 if let reason = eligibilityFailure(current) { print(reason.rawValue); exit(0) }
 
 guard let position = emptyCaret(target.element) else { print("unsupported-caret"); exit(0) }
-guard position == caret else { print("focus-changed"); exit(0) }
+guard position == caret,
+      !target.requiresFrontmost || foregroundApplication()?.pid == target.pid
+else { print("focus-changed"); exit(0) }
 
 // AXSelectedText replaces the selection directly, with no synthetic keystrokes.
 switch AXUIElementSetAttributeValue(target.element, kAXSelectedTextAttribute as CFString,

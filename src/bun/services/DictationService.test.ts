@@ -16,31 +16,33 @@ function setup(status = "inserted", preferences?: DictationPreferences, recordin
   const { token } = service.begin();
   expect(open).toHaveBeenCalledOnce();
   const library = vi.fn();
+  const copyToClipboard = vi.fn((_text: string) => false);
   if (recordingMs) vi.advanceTimersByTime(recordingMs);
-  service.finish(token, "clip", notify, library, preferences);
+  service.finish(token, "clip", notify, library, preferences, copyToClipboard);
   function done(text: string) {
     callbacks[0]?.({ status: "done", trackKind: "mic", text });
   }
-  return { service, target, token, notify, done, callbacks, library };
+  return { service, target, token, notify, done, callbacks, library, copyToClipboard };
 }
 
 afterEach(() => { vi.useRealTimers(); });
 
 it("sends cleaned text only once and keeps the raw transcript", async () => {
-  const { service, target, token, notify, done, callbacks } = setup();
+  const { service, target, token, notify, done, callbacks, copyToClipboard } = setup();
   service.finish(token, "clip", notify);
   expect(callbacks).toHaveLength(1);
   done("えっと、 こんにちは");
   done("repeat");
   await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce());
   expect(target.insert).toHaveBeenCalledExactlyOnceWith("こんにちは");
+  expect(copyToClipboard).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith({
     token, recordingId: "clip", text: "こんにちは", raw: "えっと、 こんにちは", status: "inserted",
   });
 });
 
 it.each(["discard", "replace", "dispose"])("ignores late replies after %s", (action) => {
-  const { service, target, token, notify, done, library } = setup();
+  const { service, target, token, notify, done, library, copyToClipboard } = setup();
   if (action === "replace") service.begin();
   else if (action === "discard") service.discard(token);
   else service.dispose();
@@ -49,6 +51,7 @@ it.each(["discard", "replace", "dispose"])("ignores late replies after %s", (act
   expect(target.cancel).toHaveBeenCalledOnce();
   expect(target.insert).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
+  expect(copyToClipboard).not.toHaveBeenCalled();
   service.dispose();
 });
 
@@ -93,6 +96,50 @@ it("expires the destination five minutes from start even while recognizing speec
   expect(target.insert).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", text: "全文", reason: "expired" }));
   expect(library).toHaveBeenCalledWith(expect.objectContaining({ text: "全文" }));
+});
+
+it("copies the finished formatted transcript once after insertion fails", async () => {
+  const { done, notify, copyToClipboard } = setup("focus-changed");
+  copyToClipboard.mockReturnValueOnce(true);
+  done("えっと、 こんにちは");
+  done("duplicate");
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    status: "copy", text: "こんにちは", reason: "focus-changed", copiedToClipboard: true,
+  })));
+  expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith("こんにちは");
+});
+
+it("keeps the manual option when the native clipboard rejects the write", async () => {
+  const { done, notify, copyToClipboard } = setup("permission");
+  copyToClipboard.mockImplementationOnce(() => { throw new Error("clipboard unavailable"); });
+  done("hello");
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce());
+  expect(notify.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ status: "copy", text: "hello" }));
+  expect(notify.mock.calls[0]?.[0]).toHaveProperty("copiedToClipboard", false);
+});
+
+it("does not copy an empty or failed transcription", () => {
+  const first = setup("permission");
+  first.done("  ");
+  expect(first.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "error" }));
+  expect(first.copyToClipboard).not.toHaveBeenCalled();
+  const second = setup("permission");
+  second.callbacks[0]?.({ status: "error", error: "recognition failed" });
+  expect(second.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "error" }));
+  expect(second.copyToClipboard).not.toHaveBeenCalled();
+});
+
+it("never copies a late insertion reply after cancellation", async () => {
+  const { service, target, token, notify, done, copyToClipboard } = setup();
+  let rejectTarget!: (status: string) => void;
+  target.insert.mockImplementationOnce(() => new Promise<string>((resolve) => { rejectTarget = resolve; }));
+  done("hello");
+  expect(target.insert).toHaveBeenCalledOnce();
+  service.discard(token);
+  rejectTarget("focus-changed");
+  await Promise.resolve();
+  expect(notify).not.toHaveBeenCalled();
+  expect(copyToClipboard).not.toHaveBeenCalled();
 });
 
 it("times out a stalled transcription and ignores its late result", () => {

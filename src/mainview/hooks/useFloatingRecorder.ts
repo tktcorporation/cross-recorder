@@ -187,7 +187,13 @@ export function useFloatingRecorder(options: Options) {
         // A terminal notification from a prior job must not obscure a new
         // recording's controls or override its meeting mode.
         const session = useRecordingStore.getState().sessionState;
-        if (session.type === "idle") show({ phase: next.result.status, mode: "dictation" });
+        if (session.type === "idle") {
+          const { status, copiedToClipboard } = next.result;
+          show(status === "copy"
+            ? { phase: "copy", mode: "dictation",
+                copyStatus: copiedToClipboard === undefined ? undefined : copiedToClipboard ? "copied" : "failed" }
+            : { phase: status, mode: "dictation" });
+        }
       } else if (next.phase !== prev.phase || next.result !== prev.result) {
         // The session publishes its error before revoking the dictation
         // target. Releasing the target must not dismiss that failure.

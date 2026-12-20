@@ -22,6 +22,16 @@ import { NativeSystemAudioCapture } from "./services/NativeSystemAudioCapture.js
 import { DesktopControlsService } from "./services/DesktopControls.js";
 import { dictation } from "./services/DictationService.js";
 
+function copyDictationText(text: string): boolean {
+  if (typeof text !== "string" || !text.trim() || text.includes("\0")) return false;
+  const write = Effect.runSyncExit(Effect.sync(() => {
+    Utils.clipboardWriteText(text);
+    // The native writer returns void. Keep readback local to the comparison.
+    return Utils.clipboardReadText() === text;
+  }));
+  return write._tag === "Success" && write.value;
+}
+
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 let shortcutAt = -Infinity;
@@ -181,15 +191,9 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
       // A hidden recorder cannot rely on navigator.clipboard having focus.
       // Only the owner WebView receives text. The panel sends an action.
-      copyDictationText: async ({ text }: { text: string }) => {
-        if (typeof text !== "string" || !text.trim() || text.includes("\0")) return { success: false };
-        const write = Effect.runSyncExit(Effect.sync(() => {
-          Utils.clipboardWriteText(text);
-          // The native writer returns void. Keep the readback local to this comparison.
-          return Utils.clipboardReadText() === text;
-        }));
-        return { success: write._tag === "Success" && write.value };
-      },
+      copyDictationText: async ({ text }: { text: string }) => ({
+        success: copyDictationText(text),
+      }),
       beginDictation: async ({ nativeMic }: { nativeMic?: boolean }) => {
         if (!desktopControls.getState().shortcutEnabled || performance.now() - shortcutAt > 2500) {
           throw new Error("Start dictation with the global recording shortcut.");
@@ -218,6 +222,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           (result) => rpc.send.dictationResult(result),
           (result) => rpc.send.transcriptionStatus({ recordingId, result }),
           preferences,
+          copyDictationText,
         );
         return { success };
       },

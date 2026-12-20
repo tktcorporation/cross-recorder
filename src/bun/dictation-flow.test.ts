@@ -28,7 +28,7 @@ vi.mock("./services/DictationService.js", async (original) => {
   const { DictationService } = await original<typeof import("./services/DictationService.js")>();
   const dictation = new DictationService(() => {
     fixture.lookup();
-    return { ready: Promise.resolve("ready"), insert: fixture.insert, cancel: vi.fn() };
+    return { bindingStatus: Promise.resolve("ready"), insert: fixture.insert, cancel: vi.fn() };
   }, undefined, "darwin");
   return { dictation };
 });

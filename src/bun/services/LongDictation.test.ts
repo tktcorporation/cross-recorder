@@ -73,11 +73,11 @@ console.log(pcm.length > 60 * 32000 ? phrases.at(-1) : phrases.join(""));
 
   const insert = vi.fn(async () => "inserted");
   const service = new DictationService(() => ({ insert, cancel: vi.fn() }));
-  context.onTestFinished(() => service.dispose());
+  context.onTestFinished(() => service.discardCurrentSession());
   const job = service.begin();
-  await job.ready;
+  await job.startupSettled;
   const result = await new Promise<DictationResult>((resolve) => {
-    expect(service.finish(job.token, id, resolve)).toBe(true);
+    expect(service.requestTranscriptionAndInsertion(job.token, id, resolve)).toBe(true);
   });
   expect(result).toMatchObject({ status: "inserted", text: full, raw: full });
   expect(insert).toHaveBeenCalledExactlyOnceWith(full);

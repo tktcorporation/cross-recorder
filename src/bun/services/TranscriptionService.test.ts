@@ -103,7 +103,7 @@ it("delivers completion to the library after cancelling insertion without a seco
   const dictation = new DictationService(() => target);
   const { token } = dictation.begin();
   const onInsertion = vi.fn();
-  dictation.finish(token, id, onInsertion);
+  dictation.requestTranscriptionAndInsertion(token, id, onInsertion);
   dictation.discard(token);
 
   const library = vi.fn();

@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   writeChunkSync: vi.fn(),
   cancelSession: vi.fn(),
   finalizeRecording: vi.fn(),
+  addRecording: vi.fn(),
+  audioMaintenance: vi.fn(),
   resetReceipt: vi.fn(),
   startCapture: vi.fn(),
   stopCapture: vi.fn(),
@@ -36,6 +38,10 @@ vi.mock("electrobun/main", () => ({
   BrowserView: {
     defineRPC: (options: object) => ({ ...options, send: mocks.send }),
   },
+}));
+vi.mock("./services/AudioStorage.js", () => ({
+  createMacAudioStorage: () => ({ schedule: mocks.audioMaintenance }),
+  resolvePlaybackPath: (file: string) => file,
 }));
 vi.mock("./services/RunningApp.js", () => ({ revealRunningApp: mocks.revealRunningApp }));
 vi.mock("./services/PermissionStatus.js", () => ({ requestAccessibilityAccess: mocks.requestAccessibilityAccess }));
@@ -54,7 +60,7 @@ vi.mock("./services/NativeSystemAudioCapture.js", () => ({
     stopIfActive = mocks.stopCapture;
   },
 }));
-vi.mock("./services/RecordingManager.js", () => ({ addRecording: () => Effect.void }));
+vi.mock("./services/RecordingManager.js", () => ({ addRecording: (row: unknown) => { mocks.addRecording(row); return Effect.void; } }));
 vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn() }));
 vi.mock("./services/UpdateService.js", () => ({}));
 
@@ -255,7 +261,9 @@ describe("RPC WAV track limit notifications", () => {
     mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: mixed.sessionId }));
     await requests.finalizeRecording({ sessionId: mixed.sessionId, config, totalChunks: { mic: 0, system: 0 } });
     expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    mocks.audioMaintenance.mockClear();
     expect(await requests.finishDictation({ token, recordingId: mixed.sessionId })).toEqual({ success: true });
+    if (process.platform === "darwin") expect(mocks.audioMaintenance).toHaveBeenCalledOnce();
     expect(target.insert).not.toHaveBeenCalled();
     expect(mocks.clipboardWriteText).toHaveBeenCalledExactlyOnceWith(text);
     expect(mocks.send.dictationResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -337,6 +345,7 @@ describe("RPC WAV track limit notifications", () => {
     });
     expect(saved).toEqual({ ...original, incompleteAudio: true });
     expect(original).not.toHaveProperty("incompleteAudio");
+    expect(mocks.addRecording).toHaveBeenLastCalledWith(saved);
     expect(discard).toHaveBeenCalledExactlyOnceWith("late");
     await expect(requests.finishDictation({ token: "late", recordingId: saved.id })).rejects.toThrow("current dictation");
   });
@@ -351,7 +360,9 @@ describe("RPC WAV track limit notifications", () => {
     await vi.waitFor(() => expect(mocks.stopCapture.mock.calls).toEqual([["background", true], ["background", true]]));
     expect(mocks.finalizeRecording).not.toHaveBeenCalled();
     release();
-    await expect(saved).resolves.toEqual({ id: mixed.sessionId });
+    await expect(saved).resolves.toEqual(process.platform === "darwin"
+      ? { id: mixed.sessionId, audioStorage: "wav" }
+      : { id: mixed.sessionId });
   });
 
   it("tears down both producers and discards files if microphone permission was denied", async () => {

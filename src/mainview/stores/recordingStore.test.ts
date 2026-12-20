@@ -154,3 +154,21 @@ it("does not queue the system track when a meeting is deleted during microphone 
   state().finishTranscription(id, done);
   expect(request).toHaveBeenCalledOnce();
 });
+
+
+it("accepts a storage completion before the capture reply or initial Library data", () => {
+  const store = useRecordingStore;
+  const row: RecordingMetadata = {
+    id: "fast-encode", fileName: "fixture", filePath: "/fixture",
+    durationMs: 1000, fileSizeBytes: 100, createdAt: "",
+    config: { sampleRate: 48000, channels: 1, bitDepth: 16, micDeviceId: null, micEnabled: true, systemAudioEnabled: false },
+    tracks: [],
+  };
+  for (const receive of ["addRecording", "setRecordings"] as const) {
+    store.getState().reset();
+    store.getState().updateRecordingStorage({ id: row.id, audioStorage: "compact", fileSizeBytes: 40, tracks: [] });
+    if (receive === "addRecording") store.getState().addRecording(row);
+    else store.getState().setRecordings([row]);
+    expect(store.getState().recordings[0]).toMatchObject({ audioStorage: "compact", fileSizeBytes: 40 });
+  }
+});

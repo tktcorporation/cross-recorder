@@ -10,6 +10,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
 import { transcribeWav, type SpeechResult } from "./SpeechChunks.js";
 
 /** ネイティブ文字起こしバイナリの名前 */
@@ -203,9 +204,12 @@ export async function transcribe(
   // SFSpeechRecognizer は BCP 47 ロケールを期待する
   const bcp47Language = toBcp47(language);
 
-  return transcribeWav(audioFilePath, bcp47Language, (file) =>
+  const recognizeWave = (wave: string) => transcribeWav(wave, bcp47Language, (file) =>
     recognizeFile(binaryPath, file, bcp47Language),
   );
+  return path.extname(audioFilePath) === COMPACT_AUDIO_EXT
+    ? decodeCompactAudio(audioFilePath, recognizeWave)
+    : recognizeWave(audioFilePath);
 }
 
 async function recognizeFile(binaryPath: string, file: string, language: string): Promise<SpeechResult> {

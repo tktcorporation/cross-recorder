@@ -11,7 +11,7 @@ function setup(status = "inserted", preferences?: DictationPreferences, recordin
     expect(options?.allowNativeFallback).toBe(false);
     callbacks.push(notify);
     return { status: "transcribing" };
-  });
+  }, "linux");
   const notify = vi.fn();
   const { token } = service.begin();
   expect(open).toHaveBeenCalledOnce();
@@ -176,7 +176,7 @@ function bindingFixture() {
   const service = new DictationService(open, (_id, _kind, onResult) => {
     onResult({ status: "done", trackKind: "mic", text: "hello" });
     return { status: "transcribing" };
-  });
+  }, "linux");
   return { service, target, ready, notify, open };
 }
 
@@ -237,7 +237,7 @@ it("counts RPC time against the startup budget and ignores a late acknowledgemen
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
 });
 
-it.each(["permission", "unsupported", "failed"])("preserves early helper status %s without writing stdin", async (reason) => {
+it.each(["focus-changed", "permission", "unsupported", "failed"])("preserves early helper status %s without writing stdin", async (reason) => {
   const { service, target, ready, notify } = bindingFixture();
   const job = service.begin();
   ready(reason);
@@ -261,4 +261,102 @@ it.each(["inserted", "focus-changed"])("uses dictionary output for %s but preser
   })));
   expect(target.insert).toHaveBeenCalledExactlyOnceWith(text);
   expect(library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: raw });
+});
+
+function macFixture(initialFocus: string | null = null, shortcutDelay = 350) {
+  vi.useFakeTimers();
+  let focus = initialFocus;
+  let acknowledge!: (status: string) => void;
+  let recognize!: (result: TranscriptionResult) => void;
+  const insert = vi.fn(async (_field: string | null, _text: string) => "inserted");
+  const cancel = vi.fn();
+  const open = vi.fn(() => {
+    const field = focus;
+    return {
+      ready: new Promise<string>((resolve) => { acknowledge = resolve; }),
+      insert: (text: string) => insert(field, text),
+      cancel,
+    };
+  });
+  const service = new DictationService(open, (_id, _kind, onResult) => {
+    recognize = onResult;
+    return { status: "transcribing" };
+  }, "darwin");
+  const notify = vi.fn();
+  const copy = vi.fn(() => true);
+  const job = service.begin(performance.now() - shortcutDelay);
+  expect(open).not.toHaveBeenCalled();
+  expect(service.finish(job.token, "clip", notify, undefined, undefined, copy)).toBe(true);
+  expect(open).not.toHaveBeenCalled();
+  return {
+    open, notify, cancel, insert, copy,
+    focus: (field: string) => { focus = field; },
+    done: (text = "hello") => recognize({ status: "done", trackKind: "mic", text }),
+    ready: (status = "ready") => acknowledge(status),
+    discard: () => service.discard(job.token),
+  };
+}
+
+it.each(["A", null])("macOS ignores startup focus %s and waits for field B when recognition finishes", async (initial) => {
+  const mac = macFixture(initial);
+  vi.advanceTimersByTime(15_000);
+  mac.focus("B");
+  mac.done();
+  mac.done("duplicate");
+  expect(mac.open).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(350);
+  expect(mac.insert).not.toHaveBeenCalled();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("B", "hello");
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "inserted" }));
+  expect(mac.copy).not.toHaveBeenCalled();
+});
+
+it.each(["expired", "unsafe", "cancelled"])("macOS never looks up a field for %s speech", (reason) => {
+  const mac = macFixture(null, reason === "expired" ? 300_001 : 0);
+  if (reason === "cancelled") mac.discard();
+  mac.done(reason === "unsafe" ? "line\nbreak" : "hello");
+  expect(mac.open).not.toHaveBeenCalled();
+});
+
+it.each(["discard", "timeout", "expired"])("macOS ignores a late focus acknowledgement after %s", async (reason) => {
+  const mac = macFixture("B", reason === "expired" ? 299_900 : 0);
+  mac.done();
+  if (reason === "discard") mac.discard();
+  await vi.advanceTimersByTimeAsync(1_001);
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.cancel).toHaveBeenCalledOnce();
+  expect(mac.insert).not.toHaveBeenCalled();
+  if (reason === "discard") {
+    expect(mac.notify).not.toHaveBeenCalled();
+    expect(mac.copy).not.toHaveBeenCalled();
+  } else {
+    expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      status: "copy", reason: reason === "expired" ? "expired" : "bind-timeout",
+    }));
+    expect(mac.copy).toHaveBeenCalledExactlyOnceWith("hello");
+  }
+});
+
+it.each(["focus-changed", "permission", "unsupported-focus", "failed"])("macOS withholds text on %s during lookup", async (status) => {
+  const mac = macFixture("B");
+  mac.done();
+  mac.ready(status);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).not.toHaveBeenCalled();
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    status: "copy", reason: status === "failed" ? "bind-failed" : status,
+  }));
+});
+
+it("macOS distinguishes an unconfirmed write from a lookup timeout", async () => {
+  const mac = macFixture("B");
+  mac.insert.mockImplementationOnce(() => new Promise<string>(() => {}));
+  mac.done();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(5_001);
+  expect(mac.insert).toHaveBeenCalledOnce();
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
 });

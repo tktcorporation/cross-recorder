@@ -253,6 +253,9 @@ export function RecordingView({
     desktop.shortcutEnabled &&
     (!dictationEnabled || meetingReady || isRecording);
   const shortcut = globalToggle ? accelerator : "Space";
+  const dictationHint = mac
+    ? "Text goes into the field that’s active when transcription finishes."
+    : "Focus a text field in another app first";
   const showDictation =
     platform &&
     !preview &&
@@ -300,7 +303,9 @@ export function RecordingView({
 
       {transcribing ? (
         <p className="text-sm text-muted-foreground">
-          Keep the original text field active.
+          {mac
+            ? "Focus the field you want to use before transcription finishes."
+            : "Keep the original text field active."}
         </p>
       ) : savedMeeting && lastRecording ? (
         <div className="flex flex-wrap items-center justify-center gap-3">
@@ -421,11 +426,10 @@ export function RecordingView({
                 setup &&
                 (!setup.action ? (
                   <p className="capture-shortcut">
-                    <span title="Focus a text field in another app first">
+                    <span title={dictationHint}>
                       {micEnabled ? "Dictate" : "Enable mic to dictate"}
                       <span className="sr-only">
-                        {" "}
-                        in a focused text field
+                        {mac ? `. ${dictationHint}` : " in a focused text field"}
                       </span>
                     </span>
                     {micEnabled && <Keycaps shortcut={accelerator} />}

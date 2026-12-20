@@ -6,7 +6,9 @@ import { Button } from "../ui/button.js";
 
 const reasons: Record<string, string> = {
   "focus-changed": "The field or cursor changed.",
-  expired: "The original field expired after five minutes. Copy the text to paste it yourself.",
+  "bind-timeout": "Timed out checking the active text field.",
+  "bind-failed": "Couldn’t verify the active text field.",
+  expired: "The five-minute limit for automatic insertion passed. Paste the text manually.",
   permission: "Allow Accessibility access to insert text automatically.",
   unsupported: "This field or selection doesn’t support insertion.",
   "unsupported-focus": "macOS didn’t report an active input field.",

@@ -41,6 +41,17 @@ const issueLabels = {
   "system-gap": "No system signal",
 } satisfies Record<NonNullable<FloatingState["audioIssue"]>, string>;
 
+function CopiedStatus() {
+  const mac = navigator.platform.startsWith("Mac");
+  return (
+    <>
+      Copied
+      <span aria-hidden="true"> · Paste {mac ? "⌘V" : "Ctrl+V"}</span>
+      <span className="fb-sr">. Press {mac ? "Command" : "Control"} and V to paste.</span>
+    </>
+  );
+}
+
 function Meter({ state }: { state: FloatingState }) {
   const path = useRef<SVGPathElement>(null);
   const history = useRef(Array<number>(8).fill(0));
@@ -104,7 +115,7 @@ export function FloatingBar({ state, onAction }: Props) {
     error: "Check recorder",
     inserted: "Inserted",
     retry: "Press again",
-    copy: copied ? state.checkField ? "Copied · check field" : "Copied"
+    copy: copied ? state.checkField ? "Copied · check field" : <CopiedStatus />
       : state.copyStatus === "pending" ? "Copying…"
       : state.copyStatus === "failed" ? "Copy failed" : state.checkField ? "Check field" : "Not inserted",
     saved: "Saved",

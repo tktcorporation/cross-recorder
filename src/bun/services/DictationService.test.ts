@@ -59,7 +59,11 @@ it.each(["tab\there", "submit\n", "escape\u001b", "separator\u2028"])("rejects c
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "unsafe-text" }));
 });
 
-it.each(["focus-changed", "permission", "unsupported", "failed"])("offers manual copying on %s", async (reason) => {
+it.each([
+  "focus-changed", "permission", "unsupported", "unsupported-role", "unsupported-enabled",
+  "unsupported-focused", "unsupported-protected", "unsupported-write-access", "unsupported-caret",
+  "unsupported-write", "failed",
+])("offers manual copying on %s", async (reason) => {
   const { done, notify } = setup(reason);
   done("hello");
   await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(
@@ -136,6 +140,29 @@ it("does not open a target after a delayed shortcut RPC", async () => {
   service.finish(job.token, "clip", notify);
   expect(open).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+});
+
+it.each(["unsupported-focus", "unsupported-role", "unsupported-enabled", "unsupported-focused",
+  "unsupported-protected", "unsupported-write-access", "unsupported-caret"])(
+  "reports %s without giving the helper the transcript",
+  async (reason) => {
+    const { service, target, ready, notify } = bindingFixture();
+    const job = service.begin();
+    ready(reason);
+    await job.ready;
+    service.finish(job.token, "clip", notify);
+    expect(target.cancel).toHaveBeenCalledOnce();
+    expect(target.insert).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason }));
+  },
+);
+
+it("does not display unknown output from the insertion helper", async () => {
+  const { done, notify } = setup("unknown-helper-status");
+  done("hello");
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(
+    expect.objectContaining({ status: "copy", reason: "failed" }),
+  ));
 });
 
 it("allows only a helper which acknowledged binding before transcription", async () => {

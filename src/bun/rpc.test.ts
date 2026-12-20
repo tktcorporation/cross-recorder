@@ -235,7 +235,7 @@ describe("RPC WAV track limit notifications", () => {
     const isolated = new DictationService(() => target, (_id, _kind, notify) => {
       notify({ status: "done", text, trackKind: "mic" });
       return { status: "transcribing" };
-    });
+    }, "darwin");
     const begin = vi.spyOn(dictation, "begin").mockImplementation(() => isolated.begin());
     const finish = vi.spyOn(dictation, "finish").mockImplementation((...args) => isolated.finish(...args));
     onTestFinished(() => {
@@ -256,6 +256,7 @@ describe("RPC WAV track limit notifications", () => {
     await requests.finalizeRecording({ sessionId: mixed.sessionId, config, totalChunks: { mic: 0, system: 0 } });
     expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
     expect(await requests.finishDictation({ token, recordingId: mixed.sessionId })).toEqual({ success: true });
+    await vi.waitFor(() => expect(mocks.send.dictationResult).toHaveBeenCalledOnce());
     expect(target.insert).not.toHaveBeenCalled();
     expect(mocks.clipboardWriteText).toHaveBeenCalledExactlyOnceWith(text);
     expect(mocks.send.dictationResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({

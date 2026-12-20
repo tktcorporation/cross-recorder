@@ -1,5 +1,15 @@
 # cross-recorder
 
+## 0.17.4
+
+### Patch Changes
+
+- [#121](https://github.com/tktcorporation/cross-recorder/pull/121) [`b49c822`](https://github.com/tktcorporation/cross-recorder/commit/b49c82259f2b4df3c37a8438c281e06a3e43ab92) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS で音声入力を始めると、Electron アプリが入力欄を公開する準備を進めます。文字起こし完了時にフォーカス中の欄へ入力し、入力先を確認できない場合は自動でコピーします。
+
+- [#122](https://github.com/tktcorporation/cross-recorder/pull/122) [`2ae7294`](https://github.com/tktcorporation/cross-recorder/commit/2ae729427db09cd1f111c59171e7b73e32e01ad8) Thanks [@tktcorporation](https://github.com/tktcorporation)! - ライブラリの各行をアイコンとタイトル中心に整理し、録音画面のタイマーを1か所にまとめました。設定では表示中のキーを選んでショートカットを変更できます。
+
+- [#119](https://github.com/tktcorporation/cross-recorder/pull/119) [`87a0c8b`](https://github.com/tktcorporation/cross-recorder/commit/87a0c8b163592666e2d7e757477b65dc0e8911db) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 録音と文字起こしのエラー処理を Effect 4 に移行し、画面表示や録音セッション ID の生成に使うライブラリを更新しました。
+
 ## 0.17.3
 
 ### Patch Changes

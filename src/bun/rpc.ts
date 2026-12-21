@@ -421,6 +421,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         format: ExportFormat;
         data: string;
       }) => {
+        if (params.format !== "mp3") throw new Error("Only MP3 downloads are supported");
         const buffer = Buffer.from(params.data, "base64");
         return runRequest(
           FileService.saveExport(params.fileName, params.format, buffer),

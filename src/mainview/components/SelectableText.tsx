@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { normalizePreferences } from "@shared/dictationPreferences.js";
 import { loadPreferences, previewCorrection, saveCorrection } from "../lib/dictationPreferences.js";
 import { Button } from "./ui/button.js";
@@ -82,6 +82,21 @@ export function SelectableText({ text, label, library = false }: { text: string;
   const [saved, setSaved] = useState(false);
   const [invalid, setInvalid] = useState(false);
 
+  // WebKit versions without field-sizing need an explicit height on wrap or resize.
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!library || !element || CSS.supports("field-sizing", "content")) return;
+    let width = 0;
+    const observer = new ResizeObserver(() => {
+      if (width === element.clientWidth) return;
+      width = element.clientWidth;
+      element.style.height = "auto";
+      element.style.height = element.scrollHeight + "px";
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [library, text]);
+
   useEffect(() => {
     const element = field.current;
     if (!element || editing) return;
@@ -103,8 +118,8 @@ export function SelectableText({ text, label, library = false }: { text: string;
   }, [editing]);
 
   return (
-    <div className="group/transcript mt-2">
-      <textarea aria-describedby={editing || phrase || saved ? undefined : hintId} ref={field} readOnly rows={2} onKeyDown={moveCaret} aria-label={label} value={text}
+    <div className={library ? "group/transcript" : "group/transcript mt-2"}>
+      <textarea aria-describedby={editing || phrase || saved ? undefined : hintId} ref={field} readOnly rows={library ? 1 : 2} onKeyDown={moveCaret} aria-label={label} value={text}
         className={`block w-full resize-none select-text overflow-y-auto bg-transparent text-sm leading-relaxed [field-sizing:content] focus-visible:outline-ring ${library ? "max-h-60" : "max-h-28"}`} />
       {editing ? (
         <CorrectionForm from={phrase} text={text} close={(didSave) => {
@@ -125,7 +140,7 @@ export function SelectableText({ text, label, library = false }: { text: string;
           ) : saved ? (
             <p role="status">Saved to your dictionary.</p>
           ) : (
-            <p id={hintId} className={library ? "pt-1" : "hidden pt-1 group-focus-within/transcript:block"}>
+            <p id={hintId} className="hidden pt-1 group-focus-within/transcript:block">
               {invalid ? "Select up to 80 characters on one line." : "Select a phrase to add it to your dictionary."}
             </p>
           )}

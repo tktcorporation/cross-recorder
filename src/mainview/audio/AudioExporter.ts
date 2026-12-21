@@ -1,7 +1,6 @@
 import { Mp3Encoder } from "@breezystack/lamejs";
 import { EXPORT_MP3_BITRATE } from "@shared/constants.js";
 import type { ExportFormat } from "@shared/types.js";
-import { createWavHeader } from "./WavEncoder.js";
 
 /**
  * エンコード対象の PCM 音源を表す最小インターフェース。
@@ -65,36 +64,6 @@ export async function mixTracks(buffers: AudioBuffer[]): Promise<AudioBuffer> {
   return ctx.startRendering();
 }
 
-/** PCM 音源を 16bit PCM の WAV (44 byte ヘッダ付き) にエンコードする。 */
-export function encodeWav(source: PcmSource): Uint8Array {
-  const { numberOfChannels, length, sampleRate } = source;
-  const bytesPerSample = 2;
-  const dataSize = length * numberOfChannels * bytesPerSample;
-
-  const out = new Uint8Array(44 + dataSize);
-  out.set(
-    new Uint8Array(
-      createWavHeader({ sampleRate, channels: numberOfChannels, bitDepth: 16, dataSize }),
-    ),
-    0,
-  );
-
-  const view = new DataView(out.buffer);
-  const channels: Float32Array[] = [];
-  for (let c = 0; c < numberOfChannels; c++) {
-    channels.push(source.getChannelData(c));
-  }
-
-  let offset = 44;
-  for (let i = 0; i < length; i++) {
-    for (let c = 0; c < numberOfChannels; c++) {
-      view.setInt16(offset, floatToInt16Sample(channels[c]![i]!), true);
-      offset += 2;
-    }
-  }
-  return out;
-}
-
 /** PCM 音源を MP3 にエンコードする。lamejs はモノラル/ステレオのみ対応。 */
 export function encodeMp3(
   source: PcmSource,
@@ -151,7 +120,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /**
- * 複数トラックを 1 本にミックスダウンし、指定フォーマットでエンコードする。
+ * 複数トラックを 1 本にミックスダウンし、MP3 にエンコードする。
  *
  * 呼び出し元: ExpandedPlayer のエクスポート操作。
  */
@@ -159,6 +128,6 @@ export async function exportTracks(
   buffers: AudioBuffer[],
   format: ExportFormat,
 ): Promise<Uint8Array> {
-  const mixed = await mixTracks(buffers);
-  return format === "mp3" ? encodeMp3(mixed) : encodeWav(mixed);
+  if (format !== "mp3") throw new Error("Only MP3 downloads are supported");
+  return encodeMp3(await mixTracks(buffers));
 }

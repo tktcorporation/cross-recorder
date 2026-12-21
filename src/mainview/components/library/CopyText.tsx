@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { rpc } from "../../rpc.js";
 import { Button } from "../ui/button.js";
 
-type Props = { label: string; text: string | (() => string); compact?: boolean; dictation?: boolean };
+type Props = { label: string; text: string | (() => string); primary?: boolean; compact?: boolean; dictation?: boolean };
 
-export function CopyText({ label, text, compact, dictation }: Props) {
+export function CopyText({ label, text, primary, compact, dictation }: Props) {
   const [feedback, setFeedback] = useState<{
     source: Props["text"];
     status: "copied" | "failed";
@@ -39,14 +39,14 @@ export function CopyText({ label, text, compact, dictation }: Props) {
   return (
     <>
       <Button
-        variant="ghost"
+        variant={primary ? "default" : "ghost"}
         size={compact ? "icon" : "sm"}
         title={action}
         aria-label={compact ? action : undefined}
-        className={compact ? "justify-self-end" : "h-7 px-2 text-playback"}
+        className={primary ? "bg-playback px-2.5 text-playback-foreground hover:bg-playback/90" : compact ? "justify-self-end" : "h-7 px-2 text-playback"}
         onClick={copy}
       >
-        {compact && (
+        {(compact || primary) && (
           <svg
             aria-hidden
             viewBox="0 0 24 24"
@@ -57,7 +57,7 @@ export function CopyText({ label, text, compact, dictation }: Props) {
             className="size-4"
           >
             {copyStatus === "copied" ? (
-              <path className="text-playback" d="m4 12 5 5 11-11" />
+              <path d="m4 12 5 5 11-11" />
             ) : (
               <>
                 <rect x="8" y="8" width="13" height="13" rx="3" />

@@ -2,9 +2,11 @@ import { describe, it, expect, afterAll, afterEach, vi } from "vitest";
 import { Effect } from "effect";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { APP_DATA_DIR, RECORDINGS_DIR } from "../../shared/constants.js";
+import { APP_DATA_DIR, DOWNLOADS_DIR, RECORDINGS_DIR } from "../../shared/constants.js";
+import { encodeMp3 } from "../../mainview/audio/AudioExporter.js";
 import type { RecordingConfig } from "../../shared/types.js";
 import {
+  saveExport,
   startSession,
   writeChunkSync,
   writeChunk,
@@ -60,6 +62,25 @@ async function runOrThrow<A, E>(effect: Effect.Effect<A, E>): Promise<A> {
 function readDataSizeFromHeader(filePath: string): number {
   return fs.readFileSync(filePath).readUInt32LE(40);
 }
+
+describe("saveExport", () => {
+  it("rejects WAV bytes even if the request says MP3", async () => {
+    const result = await Effect.runPromiseExit(saveExport("uncompressed", "mp3", Buffer.from("RIFF....WAVE")));
+    expect(result._tag).toBe("Failure");
+    expect(fs.existsSync(path.join(testHome, DOWNLOADS_DIR, "uncompressed.mp3"))).toBe(false);
+  });
+
+  it("writes MP3 bytes to Downloads", async () => {
+    const samples = new Float32Array(1152);
+    const mp3 = Buffer.from(encodeMp3({
+      sampleRate: 48000, numberOfChannels: 1, length: samples.length,
+      getChannelData: () => samples,
+    }));
+    const { filePath } = await runOrThrow(saveExport("clip", "mp3", mp3));
+    expect(filePath).toBe(path.join(testHome, DOWNLOADS_DIR, "clip.mp3"));
+    expect(fs.readFileSync(filePath)).toEqual(mp3);
+  });
+});
 
 describe("FileService — pure helpers", () => {
   describe("clampChunkForTrack", () => {

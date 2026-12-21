@@ -4,7 +4,7 @@ import App from "../../src/mainview/App";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { resetRpc } from "./electrobun-view";
-import { expiredRecording, recording } from "./fixtures";
+import { expiredRecording, longDictation, meeting, recording, shortDictation } from "./fixtures";
 
 const meta = {
   title: "Workspace/Main window",
@@ -66,5 +66,88 @@ export const Saved: Story = {
     setSessionState({ type: "stopping", sessionId: recording.id });
     setSessionState({ type: "idle" });
     await expect(await canvas.findByText("Saved for this session only")).toBeVisible();
+  },
+};
+
+export const LibraryDictation: Story = {
+  beforeEach() { resetRpc([shortDictation, meeting, expiredRecording], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Transcribe again" })).toBeEnabled();
+    await expect(canvas.queryByRole("slider")).not.toBeInTheDocument();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled());
+  },
+};
+
+export const LibraryLongTranscript: Story = {
+  beforeEach() { resetRpc([longDictation, expiredRecording], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /revised rehearsal plan/ }));
+    const text = canvas.getByRole("textbox", { name: "Latest transcript" });
+    await expect(text).toHaveValue(longDictation.formattedDictation);
+    await expect(text.scrollHeight).toBeGreaterThan(text.clientHeight);
+    await expect(text).toHaveStyle({ overflowY: "auto" });
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled());
+  },
+};
+
+export const LibraryMeeting: Story = {
+  beforeEach() { resetRpc([meeting], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /Sound check/ }));
+    await expect(canvas.getByRole("button", { name: "Copy minutes" })).toBeVisible();
+    const jump = canvas.getByRole("button", { name: "Jump to 0:21" });
+    await waitFor(() => expect(jump).toBeEnabled());
+    await userEvent.click(jump);
+    const tracks = canvas.getAllByRole("slider");
+    await expect(tracks).toHaveLength(2);
+    for (const track of tracks) await expect(track).toHaveAttribute("aria-valuenow", "50");
+  },
+};
+
+export const LibraryActions: Story = {
+  beforeEach() { resetRpc([shortDictation, expiredRecording], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
+    await expect(canvas.queryByRole("button", { name: /Download/ })).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "More actions" }));
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Download MP3" })).toBeEnabled());
+    await expect(canvas.queryByText(/WAV/i)).not.toBeInTheDocument();
+    await expect(canvas.getByRole("button", { name: "Open recording folder" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Delete recording" })).toBeVisible();
+  },
+};
+
+export const LibraryUntranscribed: Story = {
+  beforeEach() { resetRpc([{ ...recording, transcripts: undefined }], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { expanded: false, name: /Recording/ }));
+    await expect(canvas.getByRole("button", { name: "Transcribe" })).toBeEnabled();
+    await expect(canvas.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled());
+  },
+};
+
+export const LibraryTranscriptionFailed: Story = {
+  beforeEach() { resetRpc([shortDictation], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
+    const retry = canvas.getByRole("button", { name: "Transcribe again" });
+    await userEvent.click(retry);
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Speech recognition is temporarily unavailable.");
+    await expect(retry).toBeEnabled();
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeEnabled();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled());
+  },
+};
+
+export const CopyDictation: Story = {
+  tags: ["!visual"],
+  beforeEach() { resetRpc([shortDictation], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
+    await userEvent.click(canvas.getByRole("button", { name: "Copy" }));
+    await expect(await canvas.findByRole("button", { name: "Copied" })).toBeVisible();
   },
 };

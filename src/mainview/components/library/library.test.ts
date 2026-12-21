@@ -140,7 +140,7 @@ it.each(["Updated speech", ""])("separates delivered text from a new transcript 
   }));
   expect(entry.copy?.()).toBe("Delivered wording");
   expect(entry.search).not.toContain("earlier speech");
-  expect(card).toContain("Copy formatted");
+  expect(card).toContain('title="Copy"');
   expect(card).toContain("Latest transcript");
   expect(card).not.toContain("Copy original");
   expect(card).toContain(text || "No speech detected.");
@@ -155,7 +155,7 @@ it.each([
   const card = renderToStaticMarkup(createElement(RecordingCard, {
     entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
   }));
-  expect(card).toContain('title="Copy formatted"');
+  expect(card).toContain('title="Copy"');
   expect(card).toContain("Latest transcript");
   expect(card).not.toContain("Copy latest transcript");
   expect(card).not.toContain("Formatted text");
@@ -169,9 +169,9 @@ it.each([true, false])("labels distinct formatted text according to persistence 
   const card = renderToStaticMarkup(createElement(RecordingCard, {
     entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
   }));
-  expect(card).toContain("Formatted text");
+  expect(card).not.toContain("Formatted text");
   expect(card.includes("This session only")).toBe(!saved);
-  expect(card).toContain('title="Copy formatted"');
+  expect(card).toContain('title="Copy"');
   expect(card).toContain('title="Copy latest transcript"');
 });
 
@@ -180,8 +180,8 @@ it("keeps the formatted text and copy action without a playable transcript", () 
   const card = renderToStaticMarkup(createElement(RecordingCard, {
     entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
   }));
-  expect(card).toContain("Formatted text · This session only");
-  expect(card).toContain('title="Copy formatted"');
+  expect(card).toContain("This session only");
+  expect(card).toContain('title="Copy"');
   expect(card).not.toContain("Copy latest transcript");
 });
 
@@ -203,7 +203,8 @@ it("puts the latest microphone retry first and retains the original formatted re
   expect(card.indexOf("Latest transcript")).toBeLessThan(card.indexOf(formatted));
   expect(card).toContain("Copy formatted");
   expect(card).toContain("<details");
-  expect(card.match(/title="Copy latest transcript"/g)).toHaveLength(1);
+  expect(card.match(/title="Copy"/g)).toHaveLength(1);
+  expect(card).toContain("System audio transcript");
 });
 
 it("combines local calendar dates and relative days with words across midnight", () => {
@@ -239,11 +240,14 @@ it("names expanded recording actions and keeps file details in the folder toolti
   const card = renderToStaticMarkup(createElement(RecordingCard, {
     entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
   }));
-  for (const label of ["Play", "Export as WAV", "Export as MP3", "Delete recording"]) {
-    expect(card).toContain(`aria-label="${label}"`);
-    expect(card).toContain(`title="${label}"`);
+  expect(card).toContain('aria-label="Play"');
+  expect(card).toContain('aria-label="More actions"');
+  const [main, overflow] = card.split('popover="auto"');
+  for (const label of ["Download MP3", "Open recording folder", "Delete recording"]) {
+    expect(main).not.toContain(label);
+    expect(overflow).toContain(label);
   }
-  expect(card).toContain('aria-label="Open recording folder"');
+  expect(card).not.toContain("WAV");
   expect(card).toContain(`title="Open recording folder · ${recording.fileName} · 1.0 KB"`);
   expect(card).not.toContain(`>${recording.fileName}`);
 });
@@ -264,8 +268,8 @@ it("keeps expired meetings and formatted dictation searchable and copyable", () 
   }));
   expect(card.match(/Audio expired/g)).toHaveLength(1);
   expect(card).toContain("Transcripts and notes are still available.");
-  expect(card).not.toContain("Export as");
-  expect(card).toContain('aria-label="Open recording folder"');
+  expect(card).not.toContain("Download MP3");
+  expect(card).toContain("Open recording folder");
   const dictation = libraryEntry({ ...recording, audioStorage: "expired", formattedDictation: "Exact formatted text." });
   expect(dictation.formatted).toBe("Exact formatted text.");
   expect(dictation.copy?.()).toContain("Exact formatted text.");
@@ -284,11 +288,13 @@ it.each([false, true])("retains full multiline dictation without a visible title
   }));
   expect(card).toContain(`class="sr-only" title="${entry.title}"`);
   expect(card).toContain(text);
-  expect(card.match(/title="Copy formatted"/g)).toHaveLength(1);
-  if (!retry) {
-    expect(card.indexOf("Formatted text")).toBeLessThan(card.indexOf('title="Copy formatted"'));
-    expect(card).toContain('aria-label="Copy formatted"');
-  }
+  expect(card.match(/title="Copy"/g)).toHaveLength(1);
+  expect(card.indexOf(text)).toBeLessThan(card.indexOf('title="Copy"'));
+  expect(card).not.toContain('aria-label="Playback"');
+  expect(card).not.toContain('Back 5 seconds');
+  expect(card).not.toContain('Forward 5 seconds');
+  expect(card).not.toContain('role="slider"');
+  expect(card).toContain('aria-label="Play"');
   expect(entry.copy?.()).toBe(text);
 });
 
@@ -306,7 +312,7 @@ it.each([
   [{}, "all", "Transcribe"],
   [{ mic: "Hello" }, "system", "Transcribe"],
   [{ system: "Hello" }, "mic", "Transcribe"],
-  [{ mic: "Hello", system: "Reply" }, "all", "Re-transcribe"],
+  [{ mic: "Hello", system: "Reply" }, "all", "Transcribe again"],
 ] as const)("selects the appropriate transcription scope for %j", (transcripts, source, action) => {
   const tracks = (["mic", "system"] as const).map((trackKind) => ({
     trackKind, channels: 1, filePath: "/sample.wav", fileSizeBytes: 42, fileName: "sample.wav",
@@ -320,4 +326,38 @@ it.each([
   expect(card).toContain(`>${action}<`);
   expect(card).toContain("Microphone");
   expect(card).toContain("System audio");
+});
+
+it("keeps dictation copy and retry together ahead of the secondary transcript", () => {
+  const entry = libraryEntry({
+    ...recording,
+    tracks: [{ trackKind: "mic", channels: 1, filePath: "/sample.wav", fileSizeBytes: 42, fileName: "sample.wav" }],
+    formattedDictation: "Rehearsal at noon.",
+    transcripts: { mic: "Rehearsal at twelve" },
+  });
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "twelve", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  expect(card).toContain('title="Copy"');
+  expect(card).toContain("Transcribe again");
+  expect(card.indexOf('title="Copy"')).toBeLessThan(card.indexOf("Transcribe again"));
+  expect(card.indexOf("Transcribe again")).toBeLessThan(card.indexOf("<details"));
+  expect(card).toContain('<details open=""');
+  expect(card).toContain("Rehearsal at twelve");
+  expect(card).not.toContain("Both sources");
+});
+
+it("puts notes and both transcripts before meeting playback and copy actions", () => {
+  const entry = libraryEntry({ ...recording, meeting, transcripts: { mic: "Question", system: "Reply" } });
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  const playback = card.indexOf('aria-label="Playback"');
+  expect(playback).toBeGreaterThan(0);
+  for (const field of ["Bookmark", "Question", "Reply", "Copy mic transcript", "Copy system transcript"]) {
+    expect(card).toContain(field);
+    expect(card.indexOf(field)).toBeLessThan(playback);
+  }
+  expect(card.indexOf("Copy minutes")).toBeGreaterThan(playback);
+  expect(card).toContain('aria-label="Forward 5 seconds"');
 });

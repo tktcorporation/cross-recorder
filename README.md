@@ -4,7 +4,7 @@
 
 **A cross-platform desktop audio recorder with multi-track support**
 
-Record microphone and system audio simultaneously into separate WAV tracks.
+Record microphone and system audio simultaneously on separate tracks.
 Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 
 [![CI](https://github.com/tktcorporation/cross-recorder/actions/workflows/ci.yml/badge.svg)](https://github.com/tktcorporation/cross-recorder/actions/workflows/ci.yml)
@@ -20,10 +20,10 @@ Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 
 ## ✨ Features
 
-- 🎤 **Multi-track recording** — Capture mic (mono) and system audio (stereo) simultaneously as separate WAV files
+- 🎤 **Multi-track recording** — Capture mic (mono) and system audio (stereo) simultaneously on separate tracks
 - 🖥️ **Native system audio** — macOS uses ScreenCaptureKit for direct system bus capture, no screen sharing dialog
 - 🎚️ **Real-time level meters** — Pulsing visual feedback synchronized to mic and system audio levels
-- 📊 **Live waveform** — Horizontal scrolling waveform visualization during recording and playback
+- 📊 **Live waveform** — Horizontal scrolling waveform during recording and meeting playback
 - 🔀 **Multi-track playback** — Mix and scrub through recorded tracks with Web Audio API
 - 📁 **Recording library** — Find recordings by transcript or meeting note, listen back, and copy text
 - 🔄 **Auto-updater** — Built-in update system with manual check support
@@ -100,9 +100,11 @@ While dictating, choose **Save audio only** in the recorder to stop without tran
 
 In **Library**, press **Cmd+F** on macOS or **Ctrl+F** on Windows or Linux to search filenames, meeting notes, current transcripts and formatted text. Combine words with **today**, **yesterday** or a local date such as **2026-01-15**. Press **↓** from the search field to reach the first match and **Esc** to clear filters. When several types are available, filter by **Dictations**, **Meetings** or **Recordings**. Select a matching note’s timestamp to jump to it, then press Play to listen.
 
-In the expanded player, jump back or forward five seconds or choose **Playback speed** (1×, 1.25× or 1.5×). Faster playback raises the pitch. The original audio, exported files and note timestamps stay unchanged.
+Open a dictation to read the full text. Choose **Copy** to reuse it, **Transcribe again** to retry recognition or **Play** to check the audio. After a successful retry, the latest transcript appears first. Earlier wording is available when it differs.
 
-Use the copy icon at the right of a dictation row to reuse the formatted text. Expand the row to copy the original transcript if it differs. After a successful microphone retry, the title and copy icon use the latest transcript. **Earlier formatted text** keeps the previous wording available if it differs.
+For meetings, use the timeline to listen to a specific passage, jump five seconds in either direction or change playback speed. Faster playback raises the pitch without changing the recording or note timestamps.
+
+Choose **… → Download MP3** to save a compressed copy. This mixes the available tracks into one file and leaves the original tracks in the library.
 
 On macOS, the app saves formatted dictations with the recording. Session-only results are held in memory for up to 50 recent dictations and cleared on reload or quit. Deleting a recording also clears its result.
 

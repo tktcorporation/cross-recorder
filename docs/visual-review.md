@@ -28,7 +28,7 @@ pnpm --dir visual capture storybook-static visual-output/after
 pnpm --dir visual compare - visual-output/after visual-output/report
 ```
 
-比較するときは第 1 引数 `-` に基準の撮影ディレクトリを指定する。初回以降は出力に新しいディレクトリを指定する。CI は同じ Chromium を使って両コミットの静的ビルドを撮影する。標準は 960×760、フローティングバーは 340×80、挿入結果は 680×240。時刻、UTC、英語ロケール、ダークテーマ、Noto Sans、画素比 1、アニメーションを固定する。1 コミットにつき 11 枚で、比較できる PR は計 22 枚を撮影する。Argos に送る場合は After の 11 枚を再利用する。
+比較するときは第 1 引数 `-` に基準の撮影ディレクトリを指定する。初回以降は出力に新しいディレクトリを指定する。CI は同じ Chromium を使って両コミットの静的ビルドを撮影する。標準は 960×760、フローティングバーは 340×80、挿入結果は 680×240。時刻、UTC、英語ロケール、ダークテーマ、Noto Sans、画素比 1、アニメーションを固定する。同一ランナーの画像をピクセル単位で比較し、色差の許容値は設けない。1 コミットにつき 11 枚で、比較できる PR は計 22 枚を撮影する。Argos に送る場合は After の 11 枚を再利用する。
 
 Storybook 11 の React ドキュメント生成は専用パッケージの TypeScript 6 を使う。製品の依存関係と lockfile はそのまま利用する。カタログは静的ビルドでも型付きの RPC fixture を使い、未定義の RPC をエラーとして扱う。合成した履歴とテキストのみを表示し、音声デバイスとシステムクリップボードを使わない。既存の設定画面のショートカットボタンでは、表示されたキーとアクセシブル名が異なるため、その Story に限り axe の `label-content-name-mismatch` を除外している。Chromium の結果は WKWebView、マイク、OS の貼り付け、ネイティブウィンドウの動作確認を兼ねない。
 
@@ -38,7 +38,7 @@ Storybook 11 の React ドキュメント生成は専用パッケージの TypeS
 
 ## 任意の Argos 接続
 
-リポジトリを既存の Argos プロジェクトに接続し、プロジェクト設定の **Authentication → GitHub OIDC** を有効にする。GitHub の **Settings → Secrets and variables → Actions → Variables** に変数 `ARGOS_PROJECT` を追加し、値を Argos の `owner/project` にする。OIDC はアップロード用ジョブでだけ有効で、認証用のシークレット登録は不要。外部 fork の PR は GitHub 成果物でレビューできる。Argos は接続後に main と同一リポジトリの PR へ動作し、直下の PR に撮影結果があればそれを比較に使う。PR に表示される Argos のチェックから差分を開く。
+リポジトリを既存の Argos プロジェクトに接続し、プロジェクト設定の **Authentication → GitHub OIDC** を有効にする。GitHub の **Settings → Secrets and variables → Actions → Variables** に変数 `ARGOS_PROJECT` を追加し、値を Argos の `owner/project` にする。OIDC はアップロード用ジョブでだけ有効で、認証用のシークレット登録は不要。外部 fork の PR は GitHub 成果物でレビューできる。Argos は接続後に main と同一リポジトリの PR へ動作し、直下の PR に撮影結果があればそれを比較に使う。PR に表示される Argos のチェックから差分を開く。PR の OIDC 認証は GitHub が発行したマージ SHA に紐づく。Argos SDK は撮影対象の PR head も別のフィールドで送る。
 
 GitHub 成果物には画像リンク付きの HTML を同梱する。PR 本文への画像の直接添付はこのワークフローで行わない。Argos の Media Sharing は個別の共有リンクを発行する別操作として扱う。公開リポジトリでは合成した画像だけを共有する。無料枠の 5,000 枚/月を計算する場合、main の実行、PR の更新、再実行をそれぞれ 11 枚として数える。利用枠は [Argos の料金ページ](https://argos-ci.com/pricing) で確認する。
 

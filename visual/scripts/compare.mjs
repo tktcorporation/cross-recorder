@@ -62,7 +62,7 @@ export async function compare(beforePath, afterPath, output, expectedBase = "loc
     }
     const diff = new PNG({ width: left.width, height: left.height });
     item.pixels = pixelmatch(left.data, right.data, diff.data, left.width, left.height, {
-      threshold: 0.1, includeAA: true,
+      threshold: 0, includeAA: true,
     });
     if (item.pixels > 0) {
       item.status = "changed";

@@ -11,6 +11,7 @@ import { useMeetingStore } from "../../src/mainview/stores/meetingStore";
 const preview: Preview = {
   parameters: {
     layout: "fullscreen",
+    throwPlayFunctionExceptions: true,
     a11y: { test: "error" },
     docs: { story: { inline: false } },
   },

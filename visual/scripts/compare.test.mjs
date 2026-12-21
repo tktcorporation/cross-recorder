@@ -31,8 +31,8 @@ test("reports absent, main and parent baselines without accepting a newer or unr
   const parentDir = join(root, "parent");
   const childDir = join(root, "child");
   await fixture(mainDir, main, { same: [40], change: [40], size: [40], old: [40] });
-  await fixture(parentDir, parent, { same: [40], change: [235], size: [40, 5], new: [40] });
-  await fixture(childDir, child, { same: [40], change: [235], size: [40, 5], new: [40] });
+  await fixture(parentDir, parent, { same: [40], change: [42], size: [40, 5], new: [40] });
+  await fixture(childDir, child, { same: [40], change: [42], size: [40, 5], new: [40] });
 
   const absent = await compare(null, parentDir, join(root, "unavailable"), main);
   assert.equal(absent.counts.unpaired, 4);

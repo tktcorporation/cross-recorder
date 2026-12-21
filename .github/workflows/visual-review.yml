@@ -10,11 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: visual-review-${{ github.event.pull_request.number || github.ref }}
+  group: visual-review-${{ github.event.action == 'edited' && !github.event.changes.base.ref.from && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   visual:
+    if: github.event.action != 'edited' || github.event.changes.base.ref.from != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -121,5 +122,6 @@ jobs:
         with:
           name: visual-review
           path: ${{ runner.temp }}/visual-report
+      # The PR OIDC claim binds to GitHub's merge SHA. The SDK sends the PR head separately.
       - name: Upload the existing After images
         run: pnpm --dir visual exec argos upload "$RUNNER_TEMP/visual-report/after"

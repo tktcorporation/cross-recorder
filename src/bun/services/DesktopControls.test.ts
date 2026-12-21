@@ -137,7 +137,7 @@ describe("paste last dictation shortcut", () => {
   it("requires a supported action and a separate opt-in after recording", () => {
     const unsupported = launch();
     expect(unsupported.service.getState().pasteLastAccelerator).toBeUndefined();
-    expect(() => unsupported.service.setShortcutKey("pasteLast", "F8")).toThrow("unavailable");
+    expect(() => unsupported.service.setShortcutKey("pasteLast", "Alt+F8")).toThrow("unavailable");
     const { service, shortcut, toggle, promote, pasteLast } = launch(true, true);
     expect(service.setPasteLastShortcut(true).pasteLastShortcutEnabled).toBe(false);
     expect(service.setGlobalShortcut(true).pasteLastShortcutEnabled).toBe(false);
@@ -160,26 +160,27 @@ describe("paste last dictation shortcut", () => {
     const first = launch(true, true);
     first.service.setGlobalShortcut(true);
     first.service.setPasteLastShortcut(true);
-    first.service.setShortcutKey("pasteLast", "F8");
+    first.service.setShortcutKey("pasteLast", "Alt+F8");
     first.shortcut.register.mock.calls[1]?.[1]();
     expect(first.pasteLast).not.toHaveBeenCalled();
     first.service.dispose();
     first.shortcut.register.mock.calls[2]?.[1]();
     expect(first.pasteLast).not.toHaveBeenCalled();
-    expect(first.shortcut.unregister).toHaveBeenCalledWith("F8");
+    expect(first.shortcut.unregister).toHaveBeenCalledWith("Alt+F8");
     const next = launch(true, true);
-    expect(next.shortcut.register).toHaveBeenLastCalledWith("F8", expect.any(Function));
+    expect(next.shortcut.register).toHaveBeenLastCalledWith("Alt+F8", expect.any(Function));
     expect(next.service.setGlobalShortcut(false).pasteLastShortcutEnabled).toBe(false);
-    expect(next.shortcut.unregister).toHaveBeenCalledWith("F8");
+    expect(next.shortcut.unregister).toHaveBeenCalledWith("Alt+F8");
     const last = launch(true, true);
     expect(last.service.setGlobalShortcut(true)).toMatchObject({
-      pasteLastAccelerator: "F8", pasteLastShortcutEnabled: false,
+      pasteLastAccelerator: "Alt+F8", pasteLastShortcutEnabled: false,
     });
     expect(last.shortcut.register).toHaveBeenCalledOnce();
   });
 
   it("rejects duplicate keys in either direction and reserves Cmd+V for native paste", () => {
     const { service, shortcut } = launch(true, true);
+    expect(() => service.setShortcutKey("pasteLast", "F8")).toThrow("modifier");
     expect(() => service.setShortcutKey("pasteLast", "Cmd+V")).toThrow("reserved");
     expect(() => service.setShortcutKey("pasteLast", "Cmd+Shift+R")).toThrow("different");
     expect(() => service.setShortcutKey("pasteLast", "Cmd+Option+Shift+M")).toThrow("different");
@@ -188,12 +189,12 @@ describe("paste last dictation shortcut", () => {
     expect(shortcut.register).not.toHaveBeenCalled();
   });
 
-  it("does not restore a conflicting saved key or claim a fallback automatically", () => {
+  it.each(["Cmd+Shift+R", "Cmd+V", "F8"])("does not restore unsafe key %s or claim a fallback", (key) => {
     const first = launch(true, true);
     first.service.setGlobalShortcut(true);
     first.service.setPasteLastShortcut(true);
     first.service.dispose();
-    writeFileSync(join(directory, "settings", "paste-last-shortcut.enabled.key"), "Cmd+Shift+R");
+    writeFileSync(join(directory, "settings", "paste-last-shortcut.enabled.key"), key);
     const next = launch(true, true);
     expect(next.service.getState()).toMatchObject({
       shortcutEnabled: true, pasteLastShortcutAvailable: false, pasteLastShortcutEnabled: false,

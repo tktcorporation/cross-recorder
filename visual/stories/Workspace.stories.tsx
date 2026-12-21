@@ -62,6 +62,10 @@ export const PasteLastDictationShortcut: Story = {
     await expect(toggle).not.toBeChecked();
     await expect(editor).toHaveTextContent("Cmd+Option+Shift+P");
     await userEvent.click(editor);
+    await userEvent.keyboard("[F8]");
+    await expect(canvas.getByText(/Hold Cmd, Ctrl or Option/)).toBeVisible();
+    await userEvent.keyboard("{Meta>}v{/Meta}");
+    await expect(canvas.getByText(/Cmd\+V is reserved for Paste/)).toBeVisible();
     await userEvent.keyboard("{Meta>}{Shift>}r{/Shift}{/Meta}");
     await expect(canvas.getByText(/Already used for recording/)).toBeVisible();
     await userEvent.keyboard("{Alt>}p{/Alt}");

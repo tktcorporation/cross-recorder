@@ -4,7 +4,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { APP_DATA_DIR } from "../../shared/constants.js";
 import {
-  DEFAULT_RECORDING, DEFAULT_MEETING, DEFAULT_PASTE_LAST, normalizeShortcut, type ShortcutTarget,
+  DEFAULT_RECORDING, DEFAULT_MEETING, DEFAULT_PASTE_LAST,
+  isPasteLastShortcutAllowed, normalizeShortcut, type ShortcutTarget,
 } from "../../shared/shortcuts.js";
 import type { DesktopControls } from "../../shared/types.js";
 import type { FloatingWindow } from "./FloatingWindow.js";
@@ -157,7 +158,7 @@ export class DesktopControlsService {
       // Only offer the fallback for explicit repair. Never register it on launch.
       const fallback = !taken.includes(DEFAULT_PASTE_LAST) ? DEFAULT_PASTE_LAST
         : !taken.includes(DEFAULT_MEETING) ? DEFAULT_MEETING : DEFAULT_RECORDING;
-      const chord = key && !taken.includes(key) && key !== "CommandOrControl+V" ? key : null;
+      const chord = key && !taken.includes(key) && isPasteLastShortcutAllowed(key) ? key : null;
       validPasteLast = chord !== null;
       let lastPress = -Infinity;
       pasteLast = new ShortcutBinding(shortcut, chord ?? fallback, preference, () => {
@@ -202,9 +203,8 @@ export class DesktopControlsService {
     if (!binding) throw new Error("This shortcut is unavailable.");
     const normalized = typeof accelerator === "string" && normalizeKey(accelerator);
     if (!normalized) throw new Error("Invalid shortcut. Choose a different key combination.");
-    // The macOS insertion helper sends Cmd+V to the foreground app.
-    if (target === "pasteLast" && normalized === "CommandOrControl+V") {
-      throw new Error("Cmd+V is reserved for Paste. Choose a different key combination.");
+    if (target === "pasteLast" && !isPasteLastShortcutAllowed(normalized)) {
+      throw new Error("Include a modifier key. Cmd+V is reserved for Paste.");
     }
     const { recording, meeting, pasteLast } = this.desktop;
     if ([recording, meeting, pasteLast].some((other) => other !== binding && other?.chord === normalized)) {

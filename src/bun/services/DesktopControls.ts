@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { APP_DATA_DIR } from "../../shared/constants.js";
 import {
   DEFAULT_RECORDING, DEFAULT_MEETING, DEFAULT_PASTE_LAST,
-  isPasteLastShortcutAllowed, normalizeShortcut, type ShortcutTarget,
+  isPasteLastShortcutAllowed, isReservedPasteShortcut, normalizeShortcut, type ShortcutTarget,
 } from "../../shared/shortcuts.js";
 import type { DesktopControls } from "../../shared/types.js";
 import type { FloatingWindow } from "./FloatingWindow.js";
@@ -121,7 +121,8 @@ function normalizeKey(input: string): string | null {
 
 function loadKey(preference: string, fallback: string): string | null {
   try {
-    return normalizeKey(fs.readFileSync(preference + ".key", "utf8").trim());
+    const key = normalizeKey(fs.readFileSync(preference + ".key", "utf8").trim());
+    return key && isReservedPasteShortcut(key, process.platform === "darwin") ? null : key;
   } catch (error) {
     if (!(error instanceof Error) || !("code" in error)) throw error;
     // Only legacy opt-ins without a saved key can safely use the default.
@@ -211,6 +212,9 @@ export class DesktopControlsService {
     if (!binding) throw new Error("This shortcut is unavailable.");
     const normalized = typeof accelerator === "string" && normalizeKey(accelerator);
     if (!normalized) throw new Error("Invalid shortcut. Choose a different key combination.");
+    if (isReservedPasteShortcut(normalized, process.platform === "darwin")) {
+      throw new Error("Cmd+V is reserved for Paste.");
+    }
     if (target === "pasteLast" && !isPasteLastShortcutAllowed(normalized)) {
       throw new Error("Include a modifier key. Cmd+V is reserved for Paste.");
     }

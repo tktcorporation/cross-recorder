@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_MEETING, DEFAULT_PASTE_LAST, DEFAULT_RECORDING, formatShortcut, normalizeShortcut, shortcutFromEvent,
+  DEFAULT_MEETING, DEFAULT_PASTE_LAST, DEFAULT_RECORDING, formatShortcut, isReservedPasteShortcut,
+  normalizeShortcut, shortcutFromEvent,
 } from "./shortcuts.js";
 
 const plain = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
 
 describe("global shortcut accelerators", () => {
+  it("reserves only the exact macOS Paste chord", () => {
+    expect(isReservedPasteShortcut("CommandOrControl+V", true)).toBe(true);
+    expect(isReservedPasteShortcut("CommandOrControl+V", false)).toBe(false);
+    for (const key of ["Control+V", "CommandOrControl+Shift+V", "CommandOrControl+Alt+V", "CommandOrControl+Control+V"]) {
+      expect(isReservedPasteShortcut(key, true)).toBe(false);
+    }
+  });
+
   it("normalizes native aliases and modifier order to stable persisted strings", () => {
     expect(normalizeShortcut(" shift + CMDORCTRL + r ")).toBe(DEFAULT_RECORDING);
     expect(normalizeShortcut("option+shift+command+m")).toBe(DEFAULT_MEETING);

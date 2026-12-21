@@ -49,6 +49,37 @@ export const Settings: Story = {
   },
 };
 
+export const ReservedPasteShortcut: Story = {
+  parameters: Settings.parameters,
+  beforeEach() {
+    resetRpc([], "desktop");
+    useDictationStore.setState({ enabled: true });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    const meeting = await canvas.findByRole("button", { name: "Change meeting shortcut" });
+    const recording = canvas.getByRole("button", { name: "Change recording shortcut" });
+    const warning = "Cmd+V is reserved for Paste. Choose a different shortcut.";
+    await userEvent.click(meeting);
+    await userEvent.keyboard("{Meta>}v{/Meta}");
+    await expect(meeting).toHaveAccessibleDescription(warning);
+    await userEvent.keyboard("{Meta>}{Shift>}v{/Shift}{/Meta}");
+    await waitFor(() => expect(meeting).toHaveTextContent("Cmd+Shift+V"));
+    await userEvent.click(canvas.getByRole("button", { name: "Reset meeting shortcut" }));
+    await waitFor(() => expect(meeting).toHaveTextContent("Cmd+Option+Shift+M"));
+    await userEvent.click(recording);
+    await userEvent.keyboard("{Meta>}v{/Meta}");
+    await expect(recording).toHaveAccessibleDescription(warning);
+    await userEvent.keyboard("{Escape}");
+    await expect(recording).toHaveTextContent("Cmd+Shift+R");
+    await userEvent.click(recording);
+    await userEvent.keyboard("{Meta>}v{/Meta}");
+    await expect(canvas.getByText(warning)).toBeVisible();
+    const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
+    await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
+  },
+};
+
 export const PasteLastDictationShortcut: Story = {
   parameters: Settings.parameters,
   beforeEach() {

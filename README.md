@@ -70,6 +70,8 @@ Use different keys for the two actions. If the operating system rejects a replac
 3. Press your global shortcut, speak, and press again to stop. **On macOS, text goes to the field focused when transcription finishes.** You can start speaking before choosing a field, or move to another app while speaking. Place the caret where you want the text before recognition completes, with no text selected. On Windows and Linux, focus the destination before starting and keep the caret there. Cross Recorder cleans up filler words, spacing and punctuation locally, then inserts text without pressing Enter.
 4. On macOS, keep the destination active until dictation finishes. Cross Recorder sends **⌘V** once to the external app in front when recognition finishes. **Paste sent** means the shortcut was sent. Check the destination before pasting again.
 
+On macOS, **⌘V** is reserved for Paste. If you previously assigned it to recording or meeting mode, choose another shortcut in **Settings** and enable it again.
+
 The receiving app handles ⌘V like a manual paste. If macOS cannot identify the field, the app may replace selected text, paste outside a text field or ignore the command.
 
 Standard text fields and editable web controls can receive ⌘V even when macOS does not expose a writable selection or a cursor position. In Terminal and Ghostty, leave the prompt focused. Cross Recorder never presses Return. It skips automatic paste in external apps when macOS reports Secure Keyboard Entry. Some password prompts do not signal secure input, so avoid dictating secrets.

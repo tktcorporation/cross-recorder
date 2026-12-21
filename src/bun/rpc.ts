@@ -412,14 +412,14 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       deleteRecording: async (params: { recordingId: string }) => {
+        // A failed delete leaves the Library waiting for the dictation result.
+        const deleted = await runRequest(RecordingManager.deleteRecording(params.recordingId));
         if (pending?.sessionId === params.recordingId) {
           dictation.discard(pending.token);
           pending = undefined;
         }
         dictation.forgetRecording(params.recordingId);
-        return runRequest(
-          RecordingManager.deleteRecording(params.recordingId),
-        );
+        return deleted;
       },
 
       openFileLocation: async (params: { filePath: string }) => {

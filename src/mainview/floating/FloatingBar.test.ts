@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import type { FloatingState } from "@shared/floating.js";
+import { paintLiveBar } from "./paintLiveBar.js";
 import { FloatingBar } from "./FloatingBar.js";
 
 function render(state: Partial<FloatingState>) {
@@ -61,8 +62,7 @@ it.each(["starting", "recording", "error", "copy", "retry"] as const)(
 it("shows a waveform and short clock while dictating", () => {
   const html = render({ phase: "recording", elapsedMs: 65_000 });
   expect(html).toContain('role="timer">01:05');
-  expect(html).toContain('viewBox="0 0 52 26"');
-  expect(html).toContain('class="fb-dot"');
+  expect(html).toContain('<canvas aria-hidden="true"');
   expect(html).toContain("Dictating · Microphone");
 });
 
@@ -72,7 +72,7 @@ it("keeps the full clock and source detail without extra meeting labels", () => 
     elapsedMs: 360_000_000,
   });
   expect(html).toContain('role="timer">100:00:00');
-  expect(html).toContain('viewBox="0 0 28 26"');
+  expect(html).toContain('<canvas aria-hidden="true"');
   expect(html).toContain('title="Recording · System audio · 100:00:00"');
   expect(html).not.toMatch(/>Meeting|mark|data-icon/i);
 });
@@ -95,4 +95,45 @@ it("guides recovery without controls", () => {
   expect(render({ phase: "error" })).toContain("Check Library");
   expect(render({ phase: "retry" })).toContain("Press shortcut again");
   expect(render({ phase: "error", audioIssue: "mic-disabled" })).toContain("Turn on mic");
+});
+
+function drawingContext() {
+  return {
+    canvas: { width: 0, height: 0 },
+    setTransform: vi.fn(), clearRect: vi.fn(), roundRect: vi.fn(),
+    save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(),
+    fill: vi.fn(), stroke: vi.fn(), arc: vi.fn(),
+    moveTo: vi.fn(), lineTo: vi.fn(), fillText: vi.fn(),
+  };
+}
+
+it.each([1, 2])("redraws the complete live surface on consecutive samples at %ix", (dpr) => {
+  const ctx = drawingContext();
+  const context = ctx as unknown as CanvasRenderingContext2D;
+  paintLiveBar(context, dpr, "dictation", "00:16", [0], false);
+  paintLiveBar(context, dpr, "dictation", "00:16", [1], false);
+
+  expect(ctx.canvas).toEqual({ width: 176 * dpr, height: 54 * dpr });
+  expect(ctx.setTransform).toHaveBeenLastCalledWith(dpr, 0, 0, dpr, 0, 0);
+  expect(ctx.clearRect.mock.calls).toEqual([[0, 0, 176, 54], [0, 0, 176, 54]]);
+  expect(ctx.roundRect).toHaveBeenCalledTimes(2);
+  expect(ctx.roundRect).toHaveBeenLastCalledWith(10.5, 10.5, 155, 33, 16.5);
+  expect(ctx.fill).toHaveBeenCalledTimes(4);
+  expect(ctx.stroke).toHaveBeenCalledTimes(4);
+  expect(ctx.arc).toHaveBeenCalledTimes(2);
+  expect(ctx.moveTo).toHaveBeenCalledTimes(26);
+  expect(ctx.moveTo.mock.calls[6]?.[1]).toBe(27);
+  expect(ctx.moveTo.mock.calls[19]?.[1]).toBe(17);
+  expect(ctx.fillText.mock.calls.map(([clock]) => clock)).toEqual(["00:16", "00:16"]);
+});
+
+it("keeps the dot and clock when reduced motion hides the compact meeting waveform", () => {
+  const ctx = drawingContext();
+  const context = ctx as unknown as CanvasRenderingContext2D;
+  paintLiveBar(context, 2, "meeting", "100:00:00", [1], false);
+  expect(ctx.moveTo).toHaveBeenCalledTimes(7);
+  paintLiveBar(context, 2, "meeting", "100:00:01", [1], true);
+  expect(ctx.moveTo).toHaveBeenCalledTimes(7);
+  expect(ctx.arc).toHaveBeenCalledTimes(2);
+  expect(ctx.fillText.mock.calls.at(-1)?.[0]).toBe("100:00:01");
 });

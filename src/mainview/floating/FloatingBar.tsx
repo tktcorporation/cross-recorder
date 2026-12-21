@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffectEvent, useLayoutEffect, useRef } from "react";
 import { shouldShowFloatingBar, type FloatingState } from "@shared/floating.js";
 import { formatClock } from "../lib/format.js";
+import { paintLiveBar } from "./paintLiveBar.js";
 import "./FloatingBar.css";
 
 const issueLabels = {
@@ -18,34 +19,37 @@ const issueLabels = {
   "system-gap": "No system signal",
 } satisfies Record<NonNullable<FloatingState["audioIssue"]>, string>;
 
-function Meter({ state, compact }: { state: FloatingState; compact: boolean }) {
-  const path = useRef<SVGPathElement>(null);
+function LiveBar({ state, clock }: { state: FloatingState; clock: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
   const history = useRef(Array<number>(7).fill(0));
+  const motion = useRef<MediaQueryList | null>(null);
+  const repaint = useEffectEvent(() => {
+    const ctx = canvas.current?.getContext("2d");
+    if (ctx) paintLiveBar(ctx, window.devicePixelRatio, state.mode, clock, history.current, !!motion.current?.matches);
+  });
 
-  // Each snapshot is a sample, even if the level is steady or the clock is throttled.
-  // Update a single path before paint, without scheduling a second React render.
   useLayoutEffect(() => {
-    if (!path.current) return;
-    const { level } = state;
-    const samples = history.current;
-    samples.pop();
-    samples.unshift(Number.isFinite(level) ? Math.sqrt(Math.min(1, Math.max(0, level))) : 0);
-    let d = "";
-    const center = compact ? 3 : 6;
-    for (let index = 0; index <= center * 2; index++) {
-      // Show attacks at the center and taper recent levels toward both edges.
-      const age = Math.abs(index - center);
-      const amplitude = (samples[age] ?? 0) * (10 - 6 * age / center);
-      d += `M${index * 4 + 2} ${13 - amplitude}v${amplitude * 2 + 0.1}`;
-    }
-    path.current.setAttribute("d", d);
-  }, [state, compact]);
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    motion.current = query;
+    query.addEventListener("change", repaint);
+    window.addEventListener("resize", repaint);
+    document.addEventListener("visibilitychange", repaint);
+    return () => {
+      query.removeEventListener("change", repaint);
+      window.removeEventListener("resize", repaint);
+      document.removeEventListener("visibilitychange", repaint);
+    };
+  }, []);
 
-  return (
-    <svg className="fb-wave" viewBox={compact ? "0 0 28 26" : "0 0 52 26"} aria-hidden="true">
-      <path ref={path} />
-    </svg>
-  );
+  // Resize and visibility changes repaint the latest sample without advancing it.
+  useLayoutEffect(() => {
+    const { level } = state;
+    history.current.pop();
+    history.current.unshift(Number.isFinite(level) ? Math.sqrt(Math.min(1, Math.max(0, level))) : 0);
+    repaint();
+  }, [state]);
+
+  return <canvas ref={canvas} aria-hidden="true" />;
 }
 
 function copyNotice({ copyStatus, checkField }: FloatingState) {
@@ -69,7 +73,7 @@ export function FloatingBar({ state }: { state: FloatingState }) {
   if (!shouldShowFloatingBar(state)) return null;
 
   const clock = formatClock(elapsedMs);
-  const longClock = !clock.startsWith("00:");
+  const timer = clock.startsWith("00:") ? clock.slice(3) : clock;
   const input = [state.mic && "Microphone", state.system && "System audio"].filter(Boolean).join(" + ");
   const issue = audioIssue && issueLabels[audioIssue];
   const partial = live && mode === "dictation" && (audioIssue === "mic-gap" || audioIssue === "mic-resumed");
@@ -92,24 +96,15 @@ export function FloatingBar({ state }: { state: FloatingState }) {
   return (
     <div className="fb-frame">
       <div className="fb-pill electrobun-webkit-app-region-drag" role="group"
-        aria-label="Floating recorder" data-phase={phase} data-mode={mode}
+        aria-label="Floating recorder" data-live={live && !issue || undefined}
         title={detail}>
         <span role={warning ? "alert" : "status"}
           className={live && !issue ? "fb-sr" : warning ? "fb-warning" : undefined}>
           {status}
           {live && input && <span className="fb-sr"> · {input}</span>}
         </span>
-        {live && !issue && (
-          <>
-            <span className="fb-dot" aria-hidden="true" />
-            <Meter state={state} compact={longClock} />
-          </>
-        )}
-        {live && (
-          <span className={issue ? "fb-sr" : "fb-clock"} role="timer">
-            {longClock ? clock : clock.slice(3)}
-          </span>
-        )}
+        {live && !issue && <LiveBar state={state} clock={timer} />}
+        {live && <span className="fb-sr" role="timer">{timer}</span>}
       </div>
     </div>
   );

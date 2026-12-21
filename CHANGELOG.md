@@ -1,5 +1,19 @@
 # cross-recorder
 
+## 0.18.0
+
+### Minor Changes
+
+- [#136](https://github.com/tktcorporation/cross-recorder/pull/136) [`892d0f5`](https://github.com/tktcorporation/cross-recorder/commit/892d0f54636394cc2242c62a051736780fce7b36) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS で、履歴を開かずに直前の音声入力をもう一度貼り付けるショートカットを設定できるようになりました。
+
+- [#135](https://github.com/tktcorporation/cross-recorder/pull/135) [`d4e7ef5`](https://github.com/tktcorporation/cross-recorder/commit/d4e7ef566ea7b41e61d171fa9b66193b055732b0) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 履歴で音声入力の全文を先に表示し、コピーと再文字起こしを近くに配置しました。議事録ではメモと文章を読みながら該当箇所を聞き直せます。音声のダウンロードは「…」から MP3 で行えます。
+
+### Patch Changes
+
+- [#137](https://github.com/tktcorporation/cross-recorder/pull/137) [`1599207`](https://github.com/tktcorporation/cross-recorder/commit/159920727efd699add994d812c6cc9d317241aac) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS で貼り直しをオフにすると、再びオンにしても以前の音声入力を貼り直せないようにしました。
+
+- [#133](https://github.com/tktcorporation/cross-recorder/pull/133) [`7188a52`](https://github.com/tktcorporation/cross-recorder/commit/7188a52ea7cb288140e59fa18125aab61ccc5b83) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS のブラウザやエディタ、ターミナル、Ghostty などで、音声入力の貼り付けが取り消される問題を修正しました。
+
 ## 0.17.6
 
 ### Patch Changes

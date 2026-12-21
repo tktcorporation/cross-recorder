@@ -46,7 +46,7 @@ The Vite browser preview keeps recordings in memory until reload. The floating b
 - When **Dictation** is on, the Voice shortcut uses only the selected microphone. If the microphone is off, enable it in Voice before dictating. The recorder button still uses both switches.
 - Select **Meeting** before starting to use its saved sources. Stopping a meeting returns to Voice.
 
-Closing the desktop window keeps Cross Recorder running. Enable **Global shortcut** to start and stop while the window is closed. On macOS, shortcut recording use a native microphone helper, so the main window can stay hidden. The OS may ask for microphone permission on first use. On macOS, each listed microphone has a stable identifier. A short code distinguishes identical names. If a saved device is disconnected, reconnect it or choose a different input. If system audio needs a screen picker, start from the recorder and select a source there.
+Closing the desktop window keeps Cross Recorder running. Enable **Global shortcut** to start and stop while the window is closed. On macOS, shortcut recording uses a native microphone helper, so the main window can stay hidden. The OS may ask for microphone permission on first use. On macOS, each listed microphone has a stable identifier. A short code distinguishes identical names. If a saved device is disconnected, reconnect it or choose a different input. If system audio needs a screen picker, start from the recorder and select a source there.
 
 Reopen from the tray menu or the macOS Dock. On systems without a usable tray or Dock, closing minimizes to the taskbar. To stop background operation, finish your recording and choose **Quit Cross Recorder** from Settings or the app menu. This does not start the app automatically at login.
 

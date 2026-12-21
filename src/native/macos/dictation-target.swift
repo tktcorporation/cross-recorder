@@ -831,8 +831,12 @@ func pasteModifiersReleased() -> Bool {
     return flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]).isEmpty
 }
 
+func pauseForPasteRelease() {
+    Thread.sleep(forTimeInterval: 0.01)
+}
+
 func waitForPasteRelease(released: () -> Bool = pasteModifiersReleased,
-                         pause: () -> Void = { Thread.sleep(forTimeInterval: 0.01) }) -> Bool {
+                         pause: () -> Void = pauseForPasteRelease) -> Bool {
     for _ in 0..<75 {
         if released() { return true }
         pause()
@@ -848,6 +852,7 @@ enum PasteRejection: String, Error {
     case permission
     case layout = "unsupported-write"
     case cancelled = "pasteboard-changed"
+    case modifiersHeld = "pasteboard-unavailable"
 }
 
 // Build the entire chord before touching the clipboard. Once dispatch starts
@@ -856,7 +861,9 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
                    validate: @escaping () throws -> Bool, foreground: @escaping () -> ForegroundApplication? = foregroundApplication,
                    authorized: @escaping () -> Bool = canPostPaste,
                    secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
-                   modifiersReleased: () -> Bool = { true },
+                   modifiersReleased: @escaping () -> Bool = pasteModifiersReleased,
+                   pause: () -> Void = pauseForPasteRelease,
+                   changeCount: @escaping () -> Int = { NSPasteboard.general.changeCount },
                    prepare: (String, () throws -> Void) throws -> TemporaryPaste? = {
                        try TemporaryPaste.prepare($0, validate: $1)
                    },
@@ -877,12 +884,19 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
     down.flags = .maskCommand
     up.flags = .maskCommand
     release.flags = []
-    do {
-        guard try validate(), foreground() == app else { return "focus-changed" }
-    } catch let failure as TargetFailure {
-        return failure.rawValue
-    } catch {
-        return "focus-changed"
+    // A copy made while waiting must veto the host's copy fallback, even
+    // when focus also moves. Keep the same generation until we take ownership.
+    let original = changeCount()
+    let released = waitForPasteRelease(released: modifiersReleased, pause: pause)
+    guard changeCount() == original else { return "pasteboard-changed" }
+    guard released else { return "pasteboard-unavailable" }
+    func checkTarget() throws {
+        guard try validate(), foreground() == app else { throw PasteRejection.focus }
+        guard authorized() else { throw PasteRejection.permission }
+        if secureInput() { throw TargetFailure.protectedField }
+        guard resolveKey() == key else { throw PasteRejection.layout }
+        guard changeCount() == original else { throw PasteRejection.cancelled }
+        guard modifiersReleased() else { throw PasteRejection.modifiersHeld }
     }
     // Cancellation during the last AX reads must still run clipboard cleanup.
     pasteCancelled = 0
@@ -890,19 +904,16 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
     defer { signal(SIGTERM, previous) }
     let paste: TemporaryPaste
     do {
+        try checkTarget()
         guard let prepared = try prepare(text, {
-            guard try validate(), foreground() == app else { throw PasteRejection.focus }
-            guard authorized() else { throw PasteRejection.permission }
-            if secureInput() { throw TargetFailure.protectedField }
-            guard resolveKey() == key else { throw PasteRejection.layout }
+            try checkTarget()
             guard pasteCancelled == 0 else { throw PasteRejection.cancelled }
         }) else { return "pasteboard-unavailable" }
         paste = prepared
-    } catch let failure as TargetFailure {
-        return failure.rawValue
-    } catch let rejection as PasteRejection {
-        return rejection.rawValue
     } catch {
+        guard changeCount() == original else { return "pasteboard-changed" }
+        if let failure = error as? TargetFailure { return failure.rawValue }
+        if let rejection = error as? PasteRejection { return rejection.rawValue }
         return "pasteboard-unavailable"
     }
     var sent = false
@@ -911,7 +922,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
     guard paste.owns() else { return "pasteboard-changed" }
     guard stillFront else { return "focus-changed" }
     if secureInput() { return TargetFailure.protectedField.rawValue }
-    guard modifiersReleased() else { return "unsupported-write" }
+    guard modifiersReleased() else { return "pasteboard-unavailable" }
     // Once committed, finish the chord and cleanup even if the host cancels.
     signal(SIGTERM, SIG_IGN)
     guard pasteCancelled == 0 else { return "pasteboard-changed" }
@@ -988,14 +999,13 @@ if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInput
     exit(0)
 }
 guard foregroundApplication() == originalApp else { print("focus-changed"); exit(0) }
-// Pin the target before waiting for the global shortcut to be released.
-// The host bounds binding and withholds the text until we report ready.
+// Keep the direct-write shortcut's release check during binding.
+// External targets wait once in shortcutPaste, after receiving the text.
 let pasteLast = CommandLine.arguments.dropFirst().elementsEqual(["--paste-last"])
-if pasteLast && (!waitForPasteRelease() || foregroundApplication() != originalApp) {
+if pasteLast && bound?.1 == .selectedText && (!waitForPasteRelease() || foregroundApplication() != originalApp) {
     print("focus-changed")
     exit(0)
 }
-let modifiersReleased = { !pasteLast || pasteModifiersReleased() }
 // FileHandle writes directly to the pipe without buffered stdio.
 FileHandle.standardOutput.write(Data("ready\n".utf8))
 let input = FileHandle.standardInput.readDataToEndOfFile()
@@ -1005,8 +1015,7 @@ guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
 else { print("failed"); exit(0) }
 guard let (target, method, caret) = bound else {
-    print(shortcutPaste(text, in: originalApp, validate: { snapshot.stillUnidentified(in: originalApp) },
-                        modifiersReleased: modifiersReleased))
+    print(shortcutPaste(text, in: originalApp, validate: { snapshot.stillUnidentified(in: originalApp) }))
     exit(0)
 }
 if method != .selectedText {
@@ -1020,7 +1029,7 @@ if method != .selectedText {
             catch { return false }
         }
         return insertionPoint(for: method, read: { readAttribute(current.element, $0) }) == caret
-    }, modifiersReleased: modifiersReleased))
+    }))
     exit(0)
 }
 guard case .success(let current) = focusedTarget(in: originalApp, binding: false),

@@ -27,7 +27,7 @@ function LiveBar({ state, clock }: { state: FloatingState; clock: string }) {
   const wave = useRef(new MeetingWave());
   const frame = useRef<number | null>(null);
   const repaint = useEffectEvent(() => {
-    const reducedMotion = !!motion.current?.matches;
+    const reducedMotion = Boolean(motion.current?.matches);
     if (state.mode === "meeting") {
       const active = wave.current.advance(performance.now(), history.current);
       if (document.hidden || reducedMotion || !active) {

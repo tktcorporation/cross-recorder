@@ -34,6 +34,6 @@ export class MeetingWave {
     for (let i = 0; i < bars.length; i++) bars[i] = this.levelAt(time - i * spacingMs);
     const latest = this.samples[0];
     const starting = latest && latest.target > 0 && time < latest.at + attackMs;
-    return !!starting || bars.some(level => level > 0);
+    return Boolean(starting) || bars.some(level => level > 0);
   }
 }

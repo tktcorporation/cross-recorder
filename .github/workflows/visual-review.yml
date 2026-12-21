@@ -1,0 +1,125 @@
+name: Visual review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      STORYBOOK_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            visual/pnpm-lock.yaml
+
+      - name: Install locked dependencies
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir visual install --frozen-lockfile --ignore-scripts
+          pnpm --dir visual exec playwright install --with-deps chromium
+
+      - name: Test stories, renderer routes and image comparison
+        run: |
+          pnpm --dir visual typecheck
+          pnpm --dir visual test:stories
+          pnpm --dir visual test:e2e
+          pnpm --dir visual test:compare
+
+      - name: Build and capture the exact head
+        run: |
+          pnpm --dir visual build
+          pnpm --dir visual capture storybook-static "$RUNNER_TEMP/visual-head" "$HEAD_SHA"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: visual-baseline
+          persist-credentials: false
+
+      - name: Build and capture the pull request base
+        if: github.event_name == 'pull_request'
+        run: |
+          if [ ! -f visual-baseline/visual/package.json ]; then
+            echo "The pull request base has no visual catalog yet."
+            exit 0
+          fi
+          pnpm --dir visual-baseline install --frozen-lockfile --ignore-scripts
+          pnpm --dir visual-baseline/visual install --frozen-lockfile --ignore-scripts
+          pnpm --dir visual-baseline/visual build
+          pnpm --dir visual capture ../visual-baseline/visual/storybook-static "$RUNNER_TEMP/visual-base" "$BASE_SHA"
+
+      - name: Create the review report
+        run: |
+          before=-
+          if [ -d "$RUNNER_TEMP/visual-base" ]; then
+            before="$RUNNER_TEMP/visual-base"
+          fi
+          pnpm --dir visual compare "$before" "$RUNNER_TEMP/visual-head" "$RUNNER_TEMP/visual-report" "${BASE_SHA:-local}"
+
+      - name: Upload Before, After and full report
+        id: report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-review
+          path: ${{ runner.temp }}/visual-report/
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Link the downloadable report
+        env:
+          REPORT_URL: ${{ steps.report.outputs.artifact-url }}
+        run: |
+          printf '\n[Download visual-review](%s) and open `index.html` after extraction.\n' "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  argos:
+    name: Upload head screenshots to Argos
+    if: vars.ARGOS_PROJECT != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: visual
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARGOS_PROJECT: ${{ vars.ARGOS_PROJECT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm --dir visual install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: visual-review
+          path: ${{ runner.temp }}/visual-report
+      - name: Upload the existing After images
+        run: pnpm --dir visual exec argos upload "$RUNNER_TEMP/visual-report/after"

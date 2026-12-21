@@ -1,0 +1,46 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "node"
+    ],
+    "typeRoots": [
+      "../node_modules/@types",
+      "./node_modules/@types"
+    ],
+    "paths": {
+      "react": [
+        "../node_modules/@types/react/index.d.ts"
+      ],
+      "react/*": [
+        "../node_modules/@types/react/*"
+      ],
+      "electrobun/main": [
+        "./stories/rpc-schema.ts"
+      ],
+      "electrobun/view": [
+        "./stories/electrobun-view.ts"
+      ],
+      "@shared/*": [
+        "../src/shared/*"
+      ],
+      "@audio/*": [
+        "../src/mainview/audio/*"
+      ],
+      "@/*": [
+        "../src/mainview/*"
+      ]
+    }
+  },
+  "include": [
+    ".storybook",
+    "stories",
+    "*.ts",
+    "tests",
+    "../src/css.d.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "storybook-static"
+  ]
+}

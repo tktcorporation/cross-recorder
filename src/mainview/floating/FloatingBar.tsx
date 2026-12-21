@@ -42,8 +42,8 @@ function Meter({ state, compact }: { state: FloatingState; compact: boolean }) {
   }, [state, compact]);
 
   return (
-    <svg className="fb-wave" width={compact ? 28 : 52} viewBox={compact ? "0 0 28 26" : "0 0 52 26"} preserveAspectRatio="none" aria-hidden="true">
-      <path vectorEffect="non-scaling-stroke" ref={path} />
+    <svg className="fb-wave" viewBox={compact ? "0 0 28 26" : "0 0 52 26"} aria-hidden="true">
+      <path ref={path} />
     </svg>
   );
 }

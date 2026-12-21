@@ -61,7 +61,7 @@ it.each(["starting", "recording", "error", "copy", "retry"] as const)(
 it("shows a waveform and short clock while dictating", () => {
   const html = render({ phase: "recording", elapsedMs: 65_000 });
   expect(html).toContain('role="timer">01:05');
-  expect(html).toContain('class="fb-wave"');
+  expect(html).toContain('viewBox="0 0 52 26"');
   expect(html).toContain('class="fb-dot"');
   expect(html).toContain("Dictating · Microphone");
 });
@@ -72,6 +72,7 @@ it("keeps the full clock and source detail without extra meeting labels", () => 
     elapsedMs: 360_000_000,
   });
   expect(html).toContain('role="timer">100:00:00');
+  expect(html).toContain('viewBox="0 0 28 26"');
   expect(html).toContain('title="Recording · System audio · 100:00:00"');
   expect(html).not.toMatch(/>Meeting|mark|data-icon/i);
 });

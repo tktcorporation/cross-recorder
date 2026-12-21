@@ -20,17 +20,6 @@ for role in [kAXTextAreaRole, kAXTextFieldRole] {
 expect(!reportsEnabledField(role: kAXTextAreaRole, status: .attributeUnsupported, enabled: false),
        "Reject a disabled value even if the attribute return is inconsistent")
 
-expect(unprotectedField(read: { _ in nil }), "Optional protection attributes may be unsupported")
-expect(unprotectedField(read: { key in
-    if key == kAXSubroleAttribute { return "AXSearchField" as CFString }
-    return kCFBooleanFalse
-}), "Allow explicitly unprotected fields")
-expect(!unprotectedField(read: { _ in "AXSecureTextField" as CFString }), "Reject secure fields")
-expect(!unprotectedField(read: { $0 == "AXProtectedContent" ? kCFBooleanTrue : nil }), "Reject protected fields")
-expect(!unprotectedField(read: { _ in throw FocusFailure.busy }), "Do not ignore protection read failures")
-expect(!unprotectedField(read: { $0 == "AXProtectedContent" ? "false" as CFString : nil }),
-       "Require a Boolean protection flag")
-
 // Drive the production resolver without inspecting any live UI or sleeping.
 let front = ForegroundApplication(pid: 1234, bundleIdentifier: "test.editor")
 let other = ForegroundApplication(pid: 4321, bundleIdentifier: "test.other")
@@ -38,6 +27,74 @@ let own = ForegroundApplication(pid: 1234, bundleIdentifier: "dev.crossrecorder.
 let field = Target(element: AXUIElementCreateApplication(front.pid), pid: front.pid)
 let webArea = Target(element: AXUIElementCreateSystemWide(), pid: front.pid)
 let renderer = Target(element: AXUIElementCreateApplication(other.pid), pid: other.pid)
+
+// Exercise raw AX replies through the same decoder and write policy as a focused text control.
+typealias FieldReply = (AXError, CFTypeRef?)
+func fieldResult(writable: Bool = true, electron: Bool = false,
+                 replies: [String: FieldReply] = [:]) -> Result<WriteMethod, TargetFailure> {
+    fieldWriteMethod(in: front, status: .success, writable: writable, explicitlyEnabled: true,
+                     sameProcess: true, electron: electron,
+                     read: { replies[$0] ?? (.attributeUnsupported, nil) })
+}
+// After system and app focus agree on a Chrome renderer, Chromium distinguishes
+// password fields with the secure subrole even when AXProtectedContent is absent.
+func chromeRendererResult(subrole: FieldReply) -> Result<WriteMethod, TargetFailure> {
+    let chrome = ForegroundApplication(pid: front.pid, bundleIdentifier: "com.google.Chrome")
+    return fieldWriteMethod(in: chrome, status: .success, writable: true, explicitlyEnabled: true,
+                            sameProcess: renderer.pid == chrome.pid, electron: false) { key in
+        switch key {
+        case kAXSubroleAttribute: return subrole
+        case "AXProtectedContent": return (.noValue, nil)
+        default: return (.attributeUnsupported, nil)
+        }
+    }
+}
+expect(chromeRendererResult(subrole: (.noValue, nil)) == .success(.shortcut),
+       "Allow a verified writable Chrome renderer with no subrole")
+expect(chromeRendererResult(subrole: (.success, "AXSecureTextField" as CFString)) == .failure(.protectedField),
+       "Reject a Chrome password field with the same write capability")
+
+expect(fieldResult() == .success(.shortcut), "Optional attributes may be unsupported")
+expect(fieldResult(replies: [kAXSubroleAttribute: (.success, "AXSearchField" as CFString),
+                             "AXProtectedContent": (.success, kCFBooleanFalse)]) == .success(.shortcut),
+       "Allow explicitly unprotected fields")
+let absentFlags: [String: FieldReply] = [kAXSubroleAttribute: (.noValue, nil),
+                                         "AXProtectedContent": (.noValue, nil), "AXEditable": (.noValue, nil)]
+expect(fieldResult(replies: absentFlags) == .success(.shortcut), "Allow ordinary writable fields")
+expect(fieldResult(writable: false, electron: true, replies: absentFlags) == .success(.shortcut),
+       "Electron may omit optional attributes without supporting selected text writes")
+expect(fieldResult(writable: false, replies: absentFlags) == .failure(.writeAccess),
+       "A missing editability flag is not explicit permission")
+expect(fieldResult(writable: false, replies: [kAXSubroleAttribute: (.noValue, nil),
+                                             "AXProtectedContent": (.noValue, nil),
+                                             "AXEditable": (.success, kCFBooleanTrue)]) == .success(.shortcut),
+       "An explicitly editable field may omit its subrole and protection flag")
+for writable in [false, true] {
+    expect(fieldResult(writable: writable, replies: [kAXSubroleAttribute: (.success, "AXSecureTextField" as CFString),
+                                                    "AXProtectedContent": (.noValue, nil)]) == .failure(.protectedField),
+           "Secure fields remain protected regardless of write capability")
+    expect(fieldResult(writable: writable, replies: [kAXSubroleAttribute: (.noValue, nil),
+                                                    "AXProtectedContent": (.success, kCFBooleanTrue)]) == .failure(.protectedField),
+           "An absent subrole cannot override a protection flag")
+    expect(fieldResult(writable: writable, electron: true,
+                       replies: ["AXEditable": (.success, kCFBooleanFalse)]) == .failure(.writeAccess),
+           "Never paste into a read-only control")
+}
+for key in [kAXSubroleAttribute, "AXProtectedContent", "AXEditable"] {
+    let failure: TargetFailure = key == "AXEditable" ? .writeAccess : .protectionUnknown
+    let malformed: CFTypeRef = NSNumber(value: 2)
+    let payload: CFTypeRef
+    switch key {
+    case kAXSubroleAttribute: payload = "AXSearchField" as CFString
+    case "AXProtectedContent": payload = kCFBooleanFalse
+    default: payload = kCFBooleanTrue
+    }
+    for reply: FieldReply in [(.noValue, payload), (.attributeUnsupported, payload), (.success, nil),
+                               (.success, malformed), (.cannotComplete, nil), (.apiDisabled, nil), (.invalidUIElement, nil)] {
+        expect(fieldResult(replies: [key: reply]) == .failure(failure),
+               "Malformed or unreadable \(key) must block insertion without claiming protection")
+    }
+}
 
 expect(focusResult(.cannotComplete, value: field.element, owner: { _ in (.success, front.pid) }).0 == .failure,
        "An error accompanied by a value is not an empty busy reply")
@@ -610,7 +667,8 @@ for reply: FocusRead in [(.apiDisabled, nil), (.cannotComplete, field), (.succes
 
 func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, clipboard: Bool = true,
                    changeOwner: Bool = false, switchApp: Bool = false, loseFocus: Bool = false,
-                   key: CGKeyCode? = 9, switchLayout: Bool = false, cancel: Bool = false, expected: String) {
+                   key: CGKeyCode? = 9, switchLayout: Bool = false, cancel: Bool = false,
+                   rejection: TargetFailure? = nil, expected: String) {
     var current = app
     var prepares = 0
     var events: [CGEvent] = []
@@ -619,6 +677,7 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
     let result = shortcutPaste("a🌊", in: app, validate: {
             expect(!activated, "Never query AX while holding the clipboard")
             if cancel && prepares > 0 { raise(SIGTERM) }
+            if let rejection, prepares > 0 { throw rejection }
             return !loseFocus || prepares == 0
         },
         foreground: { current }, authorized: { allowed }, prepare: { text, validate in
@@ -668,6 +727,8 @@ checkShortcut(clipboard: false, expected: "pasteboard-unavailable")
 checkShortcut(changeOwner: true, expected: "pasteboard-changed")
 checkShortcut(switchApp: true, expected: "focus-changed")
 checkShortcut(loseFocus: true, expected: "focus-changed")
+checkShortcut(rejection: .protectedField, expected: "unsupported-protected")
+checkShortcut(rejection: .protectionUnknown, expected: "protection-unknown")
 checkShortcut(changeOwner: true, switchApp: true, expected: "pasteboard-changed")
 expect(writeMethod(in: front, status: .success, writable: false, explicitlyEnabled: true,
                    sameProcess: true, electron: false, editable: true) == .shortcut,

@@ -14,14 +14,17 @@ type Panel = {
 };
 
 function initialFrame() {
-  const width = 168;
-  const height = 44;
+  // Leave room for the pill's shadow without moving its visible bottom edge.
+  const inset = 10;
+  const width = 156 + 2 * inset;
+  const height = 34 + 2 * inset;
+  const bottomGap = 41 - inset;
   const area = Screen.getPrimaryDisplay().workArea;
   if (area.width < width || area.height < height) return { width, height };
   return {
     width, height,
     x: Math.round(area.x + (area.width - width) / 2),
-    y: Math.round(area.y + Math.max(0, area.height - height - 36)),
+    y: Math.round(area.y + Math.max(0, area.height - height - bottomGap)),
   };
 }
 

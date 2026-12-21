@@ -76,6 +76,8 @@ describe("Library dictation recovery", () => {
     ["focus-unavailable", "macOS couldn’t identify the active app or field."],
     ["focus-access", "Couldn’t enable accessibility in the active app."],
     ["unsupported-focus", "macOS didn’t report an active input field."],
+    ["unsupported-protected", "Text is not inserted into protected fields."],
+    ["protection-unknown", "Couldn’t verify whether this field is protected."],
     ["bind-timeout", "Timed out checking the active text field."],
     ["bind-failed", "Couldn’t verify the active text field."],
   ])("reports %s before insertion without a duplicate warning", (reason, message) => {

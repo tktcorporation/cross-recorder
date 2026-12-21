@@ -2,11 +2,9 @@
   --fb-coral: #ff705b;
   --fb-mint: #86e4cd;
   --fb-warning: #ffcf86;
-  display: grid;
-  place-items: center;
-  width: 168px;
-  height: 44px;
-  font: 500 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  /* The client area can be smaller than the requested window. Fit the
+     156 × 34 pill plus 8px for its shadow on each side, at most 10px per em. */
+  font: 500 min(10px, 100vw / 17.2, 100vh / 5) / 1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #fafafa;
   user-select: none;
 }
@@ -16,33 +14,35 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 11px;
-  width: 156px;
-  height: 34px;
+  gap: 1.1em;
+  width: 15.6em;
+  height: 3.4em;
   border-radius: 999px;
   background: #101113;
   border: 1px solid #38393c;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 20%);
+  box-shadow: 0 0.1em 0.4em rgb(0 0 0 / 20%);
   cursor: grab;
   white-space: nowrap;
 }
 
 .fb-pill:active { cursor: grabbing; }
+.fb-pill > [role="status"], .fb-warning { font-size: 1.2em; }
+
 .fb-dot {
-  width: 7px;
-  height: 7px;
+  width: 0.7em;
+  height: 0.7em;
   border-radius: 50%;
   background: var(--fb-coral);
 }
 
 .fb-clock {
-  font-size: 14px;
+  font-size: 1.4em;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
 
 .fb-wave {
-  height: 26px;
+  height: 2.6em;
   stroke: var(--fb-coral);
   stroke-width: 2.25;
   stroke-linecap: round;

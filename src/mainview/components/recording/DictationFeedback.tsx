@@ -23,6 +23,7 @@ const reasons: Record<string, string> = {
   "unsupported-enabled": "macOS didn’t confirm that the active field is enabled.",
   "unsupported-focused": "macOS didn’t confirm focus inside the active field.",
   "unsupported-protected": "Text is not inserted into protected fields.",
+  "protection-unknown": "Couldn’t verify whether this field is protected.",
   "unsupported-write-access": "The focused field doesn’t allow direct text insertion.",
   "unsupported-caret": "Couldn’t verify a single text cursor.",
   "unsupported-write": "The focused field rejected the insertion request.",

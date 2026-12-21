@@ -124,7 +124,8 @@ describe("session dictation history", () => {
   });
 
   it.each([
-    "pasteboard-changed", "pasteboard-unavailable", "failed", "timeout", "unsupported-write", "unsupported-protected", "unsafe-text",
+    "pasteboard-changed", "pasteboard-unavailable", "failed", "timeout", "unsupported-write",
+    "unsupported-protected", "protection-unknown", "unsafe-text",
     "focus-changed", "expired", "cancelled", "unsupported", "bind-failed", "unknown", undefined,
   ])("keeps manual recovery for %s", async (reason) => {
     library().setPlatform("darwin");

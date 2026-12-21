@@ -64,7 +64,7 @@ it.each(["tab\there", "submit\n", "escape\u001b", "separator\u2028"])("rejects c
 
 it.each([
   "focus-changed", "permission", "unsupported", "unsupported-role", "unsupported-enabled",
-  "unsupported-focused", "unsupported-protected", "unsupported-write-access", "unsupported-caret",
+  "unsupported-focused", "unsupported-protected", "protection-unknown", "unsupported-write-access", "unsupported-caret",
   "unsupported-write", "failed",
 ])("offers manual copying on %s", async (reason) => {
   const { done, notify } = setup(reason);
@@ -211,7 +211,7 @@ it("does not open a target after a delayed shortcut RPC", async () => {
 });
 
 it.each(["unsupported-focus", "unsupported-role", "unsupported-enabled", "unsupported-focused",
-  "unsupported-protected", "unsupported-write-access", "unsupported-caret"])(
+  "unsupported-protected", "protection-unknown", "unsupported-write-access", "unsupported-caret"])(
   "reports %s without giving the helper the transcript",
   async (reason) => {
     const { service, target, ready, notify } = bindingFixture();
@@ -450,6 +450,7 @@ it.each(["discard", "timeout", "expired"])("macOS ignores a late focus acknowled
 it.each([
   "focus-busy", "focus-window-busy", "focus-app-busy",
   "focus-unavailable", "focus-access", "focus-changed", "permission", "unsupported-focus", "failed",
+  "unsupported-protected", "protection-unknown",
 ])("macOS copies formatted text once without inserting on %s during lookup", async (status) => {
   const mac = macFixture("B");
   const raw = "えっと、  明日の予定を確認。";

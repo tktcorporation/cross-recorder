@@ -17,10 +17,8 @@ const sessions = new Map<string, PreviewTrack[]>();
 const recordings = new Map<string, RecordingMetadata>();
 const files = new Map<string, string>();
 
-let compact = false;
 const shortcuts = { recording: DEFAULT_RECORDING, meeting: DEFAULT_MEETING };
 const previewControls = () => ({
-  compact,
   accelerator: shortcuts.recording,
   meetingAccelerator: shortcuts.meeting,
   meetingShortcutEnabled: false,
@@ -47,11 +45,6 @@ const requests: PreviewHandlers = {
     return { success: false };
   },
   async getDesktopControls() {
-    return previewControls();
-  },
-
-  async setCompactMode({ enabled }) {
-    compact = enabled;
     return previewControls();
   },
 

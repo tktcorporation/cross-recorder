@@ -53,7 +53,7 @@ it("looks up Mac focus once after transcribing a saved shortcut clip", async (co
   });
   context.onTestFinished(() => server.stop(true));
   vi.spyOn(desktopControls, "getState").mockReturnValue({
-    shortcutEnabled: true, shortcutAvailable: true, compact: false, accelerator: "CommandOrControl+Shift+R",
+    shortcutEnabled: true, shortcutAvailable: true, accelerator: "CommandOrControl+Shift+R",
   });
   await request.setTranscriptionConfig({
     apiBaseUrl: server.url.href, apiKey: "fixture", language: "ja", model: "whisper-1", useNative: false,
@@ -92,7 +92,7 @@ it("looks up Mac focus once after transcribing a saved shortcut clip", async (co
 
 it("keeps the original WAV and meeting notes but revokes insertion even without a discard notification", async () => {
   vi.spyOn(desktopControls, "getState").mockReturnValue({
-    shortcutEnabled: true, shortcutAvailable: true, compact: false, accelerator: "CommandOrControl+Shift+R",
+    shortcutEnabled: true, shortcutAvailable: true, accelerator: "CommandOrControl+Shift+R",
   });
   const config = {
     sampleRate: 48000, channels: 1, bitDepth: 16,

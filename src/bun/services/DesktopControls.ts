@@ -7,7 +7,7 @@ import { DEFAULT_RECORDING, DEFAULT_MEETING, normalizeShortcut } from "../../sha
 import type { DesktopControls } from "../../shared/types.js";
 import type { FloatingWindow } from "./FloatingWindow.js";
 
-type WindowControls = Pick<FloatingWindow, "pinned" | "setPinned" | "dispose">;
+type WindowControls = Pick<FloatingWindow, "dispose">;
 type Shortcut = Pick<typeof GlobalShortcut, "register" | "unregister">;
 
 // Keep opt-in and registration separate. A conflicting accelerator is never ours
@@ -159,7 +159,6 @@ export class DesktopControlsService {
       meetingAccelerator: meeting?.chord,
       meetingShortcutEnabled: meeting?.enabled ?? false,
       meetingShortcutAvailable: meeting?.available,
-      compact: this.desktop?.window.pinned ?? false,
     };
   }
 
@@ -188,12 +187,6 @@ export class DesktopControlsService {
   setMeetingShortcut(enabled: boolean): DesktopControls {
     if (!this.desktop) throw new Error("Desktop controls are not ready.");
     if (!enabled || this.desktop.recording.enabled) this.desktop.meeting?.setEnabled(enabled);
-    return this.getState();
-  }
-
-  setCompactMode(enabled: boolean): DesktopControls {
-    if (!this.desktop) throw new Error("Desktop controls are not ready.");
-    this.desktop.window.setPinned(enabled);
     return this.getState();
   }
 

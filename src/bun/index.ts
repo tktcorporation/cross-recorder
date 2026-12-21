@@ -44,7 +44,7 @@ const mainWindow = new BrowserWindow({
   rpc,
 });
 
-const floating = new FloatingWindow(mainWindow, (action, revision) => rpc.send.floatingAction({ action, revision }));
+const floating = new FloatingWindow(mainWindow, () => rpc.send.showRecorder({}));
 setFloatingPublisher((state) => floating.publish(state));
 desktopControls.attach(floating, GlobalShortcut, () => {
   floating.watchShortcut();

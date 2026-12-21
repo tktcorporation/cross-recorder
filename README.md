@@ -32,11 +32,11 @@ Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 ## Recording while you work
 
 - The app opens in **Library**. Choose **Recorder** to open the recording controls above your history. Select **Voice** or **Meeting**, then press **Space** with the recorder focused to start or stop. Open a saved recording in the library to listen back.
-- Recording opens a floating bar with a timer, live audio level and stop button. Drag the timer to move it. Choose **Floating recorder** beside the settings gear to hide the main window and keep the bar between recordings. Use **Open recorder** to return. If system audio needs a sharing prompt, press Record again in the main window to choose what to share.
+- A small floating bar shows the live audio level and elapsed time. Drag it to move it. Stop with the same shortcut or use **Recorder**. The bar disappears when recording stops. A brief message can still appear if something needs attention, such as a manual paste.
 - In **Settings** (top right), enable **Global shortcut** to start or stop from another app. The default is **Cmd+Shift+R** on macOS or **Ctrl+Shift+R** on Windows and Linux. This shortcut is off by default. When enabled, it can override another app’s shortcut.
 - Expand a saved recording and choose **Transcribe**. For a meeting, select **Both sources** to transcribe the microphone and system audio together. The app processes one track at a time and shows the two transcripts separately. If only one succeeds, the missing track is selected for retry. You can close the card while recognition runs. When API transcription is selected, the app sends each requested track to the configured service.
 
-The Vite browser preview keeps recordings in memory until reload. Window pinning, global shortcuts and transcription require the desktop app.
+The Vite browser preview keeps recordings in memory until reload. The floating bar, global shortcuts and transcription require the desktop app.
 
 ## Choose inputs and keep recording in the background
 
@@ -44,11 +44,11 @@ The Vite browser preview keeps recordings in memory until reload. Window pinning
 
 - In **Recorder**, pick **Voice** or **Meeting**, then select the microphone name. Choose **System default** to follow the OS or choose a specific input. Use **Refresh microphones** after connecting a device. If you see **Allow access to list microphones**, choose it to reveal available inputs.
 - When **Dictation** is on, the Voice shortcut uses only the selected microphone. If the microphone is off, enable it in Voice before dictating. The recorder button still uses both switches.
-- Select **Meeting** before starting to use its saved sources. During dictation, the floating bar can also start a separate meeting with those sources. Stopping a meeting returns to Voice.
+- Select **Meeting** before starting to use its saved sources. Stopping a meeting returns to Voice.
 
-Closing the desktop window keeps Cross Recorder running. Enable **Global shortcut** to start and stop while the window is closed. On macOS, shortcut and floating bar recording use a native microphone helper, so the main window can stay hidden. The OS may ask for microphone permission on first use. On macOS, each listed microphone has a stable identifier. A short code distinguishes identical names. If a saved device is disconnected, reconnect it or choose a different input. If system audio needs a screen picker, start from the recorder and select a source there.
+Closing the desktop window keeps Cross Recorder running. Enable **Global shortcut** to start and stop while the window is closed. On macOS, shortcut recording uses a native microphone helper, so the main window can stay hidden. The OS may ask for microphone permission on first use. On macOS, each listed microphone has a stable identifier. A short code distinguishes identical names. If a saved device is disconnected, reconnect it or choose a different input. If system audio needs a screen picker, start from the recorder and select a source there.
 
-Reopen from the tray menu, the macOS Dock or the floating bar. On systems without a usable tray or Dock, closing minimizes to the taskbar. To stop background operation, finish your recording and choose **Quit Cross Recorder** from Settings or the app menu. This does not start the app automatically at login.
+Reopen from the tray menu or the macOS Dock. On systems without a usable tray or Dock, closing minimizes to the taskbar. To stop background operation, finish your recording and choose **Quit Cross Recorder** from Settings or the app menu. This does not start the app automatically at login.
 
 ## Customize shortcuts
 
@@ -107,18 +107,13 @@ On macOS, the app saves formatted dictations with the recording. Session-only re
 
 ## Switch from dictation to meeting notes
 
-Both options cancel automatic text insertion for the entire dictation.
+Choose **Switch to meeting** in Recorder or use the meeting shortcut. The current microphone and clock continue, notes start at the switch, and automatic text insertion is cancelled for the entire dictation.
 
-| Goal | Action | Recording |
-| --- | --- | --- |
-| Keep the conversation in one recording | Choose **Switch to meeting** in Recorder or press the meeting shortcut | The same microphone and clock continue. Notes start at the switch. |
-| Use your saved Meeting sources, such as system audio | Click the people icon in the floating bar during dictation | Voice audio is saved separately. A new meeting starts at zero once saving succeeds. |
-
-If the app needs a click to share system audio, choose **Start meeting** in Recorder. If the voice recording is incomplete or saving fails, check Recorder before starting another recording. During a regular recording, switching to Meeting keeps the current sources.
+To use different sources, choose **Save audio only** in Recorder during dictation, then select **Meeting** and start a new recording. If the app needs permission to share system audio, select the source in Recorder.
 
 Enable **Meeting shortcut** in Settings to switch without leaving your app. The default is **Cmd+Option+Shift+M** on macOS or **Ctrl+Alt+Shift+M** on Windows and Linux. The shortcut only acts during dictation.
 
-- Use the bookmark icon to mark the current time without interrupting a draft.
+- In **Recorder**, choose **Add bookmark** to mark the current time without interrupting a draft.
 - Press **Enter** or select the arrow next to the note to save it. Its timestamp marks when you started typing, even if you add a bookmark before finishing. Clear the draft to reset the timestamp. Stopping saves the current draft and restores the usual shortcut behavior for the next recording.
 - Choose **Open minutes** after stopping or expand the meeting in **Library**. Click a timestamp to listen, or use the copy icon on a meeting row for notes and available transcripts. Select **Both sources** or a single track before you transcribe. When you kept one recording, this includes audio from before the switch. Switching and stopping do not automatically upload meeting audio.
 - If saving fails, use **Copy notes** before closing the app. Unsaved notes, bookmarks and drafts stay in memory until dismissed or the app closes. This cannot restore missing audio.

@@ -159,11 +159,9 @@ export function MeetingMinutes({
       ) : (
         <p className="my-1 text-xs text-muted-foreground">No notes taken.</p>
       )}
-      {!hasTranscript && recording.transcription?.status !== "transcribing" && (
+      {preview && !hasTranscript && recording.transcription?.status !== "transcribing" && (
         <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-          {preview
-            ? "Transcription is available in the desktop app."
-            : "Transcribe a source below to add its transcript to the minutes."}
+          Transcription is available in the desktop app.
         </p>
       )}
     </section>

@@ -10,8 +10,6 @@ afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
 function launch(registers = true) {
   const window = {
-    pinned: false,
-    setPinned(enabled: boolean) { this.pinned = enabled; },
     dispose: vi.fn(),
   };
   const toggle = vi.fn();
@@ -255,11 +253,8 @@ describe("custom shortcut keys", () => {
   });
 });
 
-it("reports the actual panel state, including native closure, and disposes it on shutdown", () => {
+it("disposes the floating window on shutdown", () => {
   const { service, window } = launch();
-  expect(service.setCompactMode(true).compact).toBe(true);
-  window.pinned = false;
-  expect(service.getState().compact).toBe(false);
   service.dispose();
   expect(window.dispose).toHaveBeenCalledOnce();
 });

@@ -15,6 +15,7 @@ type RecordButtonProps = {
   phase: SessionState["type"];
   disabled: boolean;
   meetingReady: boolean;
+  localRecording: boolean;
   onClick: () => void;
 };
 
@@ -22,6 +23,7 @@ export function RecordButton({
   phase,
   disabled,
   meetingReady,
+  localRecording,
   onClick,
 }: RecordButtonProps) {
   const idle = phase === "idle" || phase === "error";
@@ -33,7 +35,7 @@ export function RecordButton({
       className="capture-button"
       data-phase={phase}
       aria-label={label}
-      title={label}
+      title={disabled ? label : `${localRecording ? "Record locally" : label} (Space)`}
       aria-keyshortcuts="Space"
       onClick={onClick}
       onKeyDown={(event) => {

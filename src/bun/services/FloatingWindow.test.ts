@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import type { FloatingAction, FloatingState } from "../../shared/floating.js";
+import type { FloatingState } from "../../shared/floating.js";
 import { pinPlatform, restorePlatform } from "./testHelpers/platformMock.js";
 import { FloatingWindow } from "./FloatingWindow.js";
 
 type Handlers = {
   requests: { ready: () => FloatingState };
-  messages: { action: (payload: { action: FloatingAction; revision?: number }) => void };
 };
 
 const native = vi.hoisted(() => ({
@@ -14,7 +13,6 @@ const native = vi.hoisted(() => ({
   send: vi.fn(),
   panel: {
     showInactive: vi.fn(), hide: vi.fn(), close: vi.fn(),
-    isVisible: vi.fn(() => true),
     setAlwaysOnTop: vi.fn(), setVisibleOnAllWorkspaces: vi.fn(),
     on: vi.fn<(_: string, callback: () => void) => void>(),
   },
@@ -40,19 +38,18 @@ vi.mock("electrobun/main", () => ({
 
 const recording: FloatingState = {
   revision: 1, phase: "recording", mode: "dictation", elapsedMs: 1200, level: 0.5,
-  canStart: false, noteCount: 0, mic: true, system: false,
+  mic: true, system: false,
 };
 
 function setup() {
   const owner = { webview: { executeJavascript: vi.fn() }, show: vi.fn(), showInactive: vi.fn(), hide: vi.fn(), minimize: vi.fn(), isMinimized: vi.fn(() => false), unminimize: vi.fn() };
-  const dispatch = vi.fn();
-  const floating = new FloatingWindow(owner, dispatch);
+  const showRecorder = vi.fn();
+  const floating = new FloatingWindow(owner, showRecorder);
   const handlers = native.configure.mock.calls[0]?.[0];
   const close = native.panel.on.mock.calls.find(([name]) => name === "close")?.[1];
   if (!handlers || !close) throw new Error("Panel did not attach");
-  const action = (value: FloatingAction, revision = 1) => handlers.messages.action({ action: value, revision });
   native.panel.hide.mockClear();
-  return { owner, dispatch, floating, close, action, ready: handlers.requests.ready };
+  return { owner, showRecorder, floating, close, ready: handlers.requests.ready };
 }
 
 beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); });
@@ -63,7 +60,7 @@ it("prewarms a hidden, borderless panel and shows it without activating the owne
   expect(native.create).toHaveBeenCalledWith(expect.objectContaining({
     titleBarStyle: "hidden", transparent: true, hidden: true, activate: false,
     url: "views://mainview/floating.html",
-    frame: { x: -756, y: 646, width: 312, height: 68 },
+    frame: { x: -684, y: 670, width: 168, height: 44 },
   }));
   expect(native.panel.setAlwaysOnTop).toHaveBeenCalledExactlyOnceWith(true);
   floating.publish(recording);
@@ -79,33 +76,54 @@ it("prewarms a hidden, borderless panel and shows it without activating the owne
   floating.dispose();
 });
 
-it.each(["expand", "minutes"] as const)("restores the owner on %s and suppresses just this session", (name) => {
-  const { floating, owner, ready, dispatch, action } = setup();
+it.each(["recorder", "dictation", "meeting"] as const)("hides immediately on stop in %s mode", (mode) => {
+  const { floating, owner, ready } = setup();
   ready();
-  floating.publish(recording);
-  action("meeting");
-  expect(dispatch).toHaveBeenCalledWith("meeting", 1);
-  expect(owner.show).not.toHaveBeenCalled();
-  owner.isMinimized.mockReturnValue(true);
-  action(name);
-  expect(owner.unminimize).toHaveBeenCalledOnce();
-  expect(owner.show).toHaveBeenCalledOnce();
-  expect(dispatch).toHaveBeenLastCalledWith(name, 1);
-  action("stop");
-  expect(dispatch).toHaveBeenCalledTimes(2);
-  floating.publish({ ...recording, phase: "saving" });
+  floating.background(true);
+  floating.publish({ ...recording, mode });
+  floating.watchShortcut();
+  floating.publish({ ...recording, mode, phase: mode === "dictation" ? "transcribing" : "saving" });
+  expect(native.panel.hide).toHaveBeenCalledOnce();
+  for (const phase of ["saved", "inserted", "paste-sent", "local-saved", "idle"] as const) {
+    floating.publish({ ...recording, mode, phase });
+  }
+  vi.advanceTimersByTime(6000);
   expect(native.panel.showInactive).toHaveBeenCalledOnce();
-  floating.publish({ ...recording, phase: "idle" });
-  floating.publish(recording);
+  expect(owner.show).not.toHaveBeenCalled();
+  expect(owner.showInactive).not.toHaveBeenCalled();
+  floating.publish({ ...recording, mode, phase: "starting" });
   expect(native.panel.showInactive).toHaveBeenCalledTimes(2);
   floating.dispose();
 });
 
+it.each(["error", "copy", "retry", "saved"] as const)("shows a %s warning after stop without taking focus", (phase) => {
+  const { floating, owner, ready } = setup();
+  ready();
+  floating.background(true);
+  floating.publish(recording);
+  floating.publish({ ...recording, phase: "saving" });
+  expect(native.panel.hide).toHaveBeenCalledOnce();
+  floating.publish({ ...recording, phase, audioIssue: phase === "saved" ? "mic-gap" : undefined });
+  expect(native.panel.showInactive).toHaveBeenCalledTimes(2);
+  expect(owner.show).not.toHaveBeenCalled();
+  expect(owner.showInactive).not.toHaveBeenCalled();
+  floating.dispose();
+});
+
+it("stays hidden when the panel finishes loading after stop", () => {
+  const { floating, ready } = setup();
+  floating.publish(recording);
+  floating.publish({ ...recording, phase: "saving" });
+  expect(ready().phase).toBe("saving");
+  expect(native.panel.showInactive).not.toHaveBeenCalled();
+  floating.dispose();
+});
+
 it("allows immediate restart from a notice, but does not reopen mid-recording", () => {
-  const { floating, ready, action } = setup();
+  const { floating, ready } = setup();
   ready();
   floating.publish({ ...recording, phase: "starting" });
-  action("expand");
+  floating.reopen();
   floating.publish(recording);
   floating.publish({ ...recording, phase: "saved" });
   expect(native.panel.showInactive).toHaveBeenCalledOnce();
@@ -114,85 +132,59 @@ it("allows immediate restart from a notice, but does not reopen mid-recording", 
   floating.dispose();
 });
 
-it("waits for ready before hiding the owner, stays pinned while idle, and restores on OS close", () => {
-  const { floating, owner, ready, close, dispatch } = setup();
-  floating.setPinned(true);
-  expect(owner.hide).not.toHaveBeenCalled();
+it("does not activate the owner when the visible bar is closed", () => {
+  const { floating, owner, ready, close, showRecorder } = setup();
   ready();
-  expect(native.panel.showInactive).toHaveBeenCalledBefore(owner.hide);
   floating.publish(recording);
-  floating.publish({ ...recording, phase: "idle" });
-  expect(native.panel.hide).not.toHaveBeenCalled();
-  expect(owner.hide).toHaveBeenCalledOnce();
   close();
-  expect(floating.pinned).toBe(false);
-  expect(dispatch).toHaveBeenCalledExactlyOnceWith("expand");
-  expect(owner.show).toHaveBeenCalledOnce();
+  floating.publish(recording);
+  expect(native.create).toHaveBeenCalledOnce();
+  expect(showRecorder).not.toHaveBeenCalled();
+  expect(owner.show).not.toHaveBeenCalled();
   floating.dispose();
 });
 
 it("disposes the hidden panel on quit and ignores any late callback", () => {
-  const { floating, owner, ready, close, dispatch, action } = setup();
+  const { floating, owner, ready, close, showRecorder } = setup();
   floating.dispose();
   floating.dispose();
   ready();
   close();
-  action("start");
   floating.publish(recording);
   expect(native.panel.close).toHaveBeenCalledOnce();
   expect(native.create).toHaveBeenCalledOnce();
   expect(owner.show).not.toHaveBeenCalled();
-  expect(dispatch).not.toHaveBeenCalled();
+  expect(showRecorder).not.toHaveBeenCalled();
 });
 
-it.each(["timeout", "invisible", "send"])("recovers the main controls after %s failure", (failure) => {
+it.each(["timeout", "send"])("reveals the resident owner without focus on %s failure", (failure) => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const { floating, owner, ready, dispatch } = setup();
-  floating.setPinned(true);
-  if (failure === "timeout") vi.advanceTimersByTime(5100);
-  if (failure === "invisible") {
-    native.panel.isVisible.mockReturnValueOnce(false);
-    ready();
-  }
+  const { floating, owner, ready, showRecorder } = setup();
+  floating.background(true);
   if (failure === "send") {
     ready();
     native.send.mockImplementationOnce(() => { throw new Error("Connection lost"); });
-    floating.publish(recording);
   }
-  expect(native.panel.close).toHaveBeenCalledOnce();
-  expect(owner.show).toHaveBeenCalledOnce();
-  expect(dispatch).toHaveBeenCalledWith("expand");
-  expect(floating.pinned).toBe(false);
-  floating.dispose();
-});
-
-it("ignores outdated clicks before even restoring focus to the owner", () => {
-  const { floating, owner, ready, dispatch, action } = setup();
-  ready();
   floating.publish(recording);
-  floating.publish({ ...recording, revision: 2 });
-  action("stop");
-  action("mark");
-  action("copy");
-  action("expand");
+  if (failure === "timeout") vi.advanceTimersByTime(5100);
+  expect(native.panel.close).toHaveBeenCalledOnce();
+  expect(owner.showInactive).toHaveBeenCalledOnce();
   expect(owner.show).not.toHaveBeenCalled();
-  expect(dispatch).not.toHaveBeenCalled();
-  action("stop", 2);
-  expect(dispatch).toHaveBeenCalledWith("stop", 2);
+  expect(showRecorder).not.toHaveBeenCalled();
   floating.dispose();
 });
 
 it("restores a suppressed live overlay on close, then expands the same hidden owner", () => {
-  const { floating, owner, ready, action, dispatch } = setup();
+  const { floating, owner, ready, showRecorder } = setup();
   ready();
   floating.publish(recording);
-  action("expand");
+  floating.reopen();
   floating.background(true);
   expect(native.panel.showInactive).toHaveBeenCalledTimes(2);
   expect(owner.hide).toHaveBeenCalledOnce();
-  action("expand");
+  floating.reopen();
   expect(owner.show).toHaveBeenCalledTimes(2);
-  expect(dispatch).toHaveBeenCalledTimes(2);
+  expect(showRecorder).toHaveBeenCalledTimes(2);
   floating.dispose();
 });
 
@@ -211,7 +203,7 @@ it.each(["transcribing", "saving"] as const)("keeps the resident owner hidden wh
 it.each(["no response", "starting"])("reveals a browser mic prompt without focus after %s", (scenario) => {
   const platform = pinPlatform("win32");
   onTestFinished(() => restorePlatform(platform));
-  const { floating, owner, ready, dispatch } = setup();
+  const { floating, owner, ready, showRecorder } = setup();
   ready();
   floating.background(true);
   floating.watchShortcut();
@@ -221,7 +213,7 @@ it.each(["no response", "starting"])("reveals a browser mic prompt without focus
   vi.advanceTimersByTime(1500);
   expect(owner.showInactive).toHaveBeenCalledOnce();
   expect(owner.show).not.toHaveBeenCalled();
-  expect(dispatch).not.toHaveBeenCalled();
+  expect(showRecorder).not.toHaveBeenCalled();
   floating.dispose();
 });
 
@@ -242,10 +234,10 @@ it("keeps the owner hidden after a successful shortcut and cancels the watchdog 
 });
 
 it.each(["no-input", "share-required"] as const)("unsuppresses %s and supports restoring the taskbar fallback", (audioIssue) => {
-  const { floating, owner, ready, action, dispatch } = setup();
+  const { floating, owner, ready, showRecorder } = setup();
   ready();
   floating.publish(recording);
-  action("expand");
+  floating.reopen();
   floating.publish({ ...recording, phase: "error", audioIssue });
   expect(native.panel.showInactive).toHaveBeenCalledTimes(2);
   floating.background(false);
@@ -253,27 +245,16 @@ it.each(["no-input", "share-required"] as const)("unsuppresses %s and supports r
   owner.isMinimized.mockReturnValue(true);
   floating.reopen();
   expect(owner.unminimize).toHaveBeenCalledOnce();
-  expect(dispatch).toHaveBeenLastCalledWith("expand");
+  expect(showRecorder).toHaveBeenCalled();
   floating.dispose();
 });
-
-it("can enter compact mode after a taskbar restore without an OS reopen callback", () => {
-  const { floating, owner, ready } = setup();
-  ready();
-  floating.background(false);
-  floating.setPinned(true);
-  expect(native.panel.showInactive).toHaveBeenCalledBefore(owner.hide);
-  expect(owner.hide).toHaveBeenCalledOnce();
-  floating.dispose();
-});
-
 
 it.each(["idle", "starting", "error", "recording"] as const)(
   "keeps the macOS owner hidden after a shortcut reaches %s",
   (phase) => {
     const platform = pinPlatform("darwin");
     onTestFinished(() => restorePlatform(platform));
-    const { floating, owner, ready, dispatch, action } = setup();
+    const { floating, owner, ready, showRecorder } = setup();
     ready();
     floating.background(true);
     floating.watchShortcut();
@@ -282,10 +263,10 @@ it.each(["idle", "starting", "error", "recording"] as const)(
     vi.advanceTimersByTime(30000);
     expect(owner.showInactive).not.toHaveBeenCalled();
     expect(owner.show).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
+    expect(showRecorder).not.toHaveBeenCalled();
     if (phase !== "idle") {
       expect(native.panel.showInactive).toHaveBeenCalledOnce();
-      action("expand");
+      floating.reopen();
       expect(owner.show).toHaveBeenCalledOnce();
     }
     floating.dispose();

@@ -77,6 +77,9 @@ export const ReservedPasteShortcut: Story = {
     await expect(canvas.getByText(warning)).toBeVisible();
     const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
     await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
+    // Blurring the shortcut editor cancels capture and clears the warning.
+    await expect(recording).toHaveFocus();
+    recording.dataset.visualKeepFocus = "true";
   },
 };
 

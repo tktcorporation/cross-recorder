@@ -253,7 +253,7 @@ export function RecordingView({
     desktop.shortcutEnabled &&
     (!dictationEnabled || meetingReady || isRecording);
   const routineSave =
-    sessionState.type === "idle" && hasResult && !preview && !recordingError && !transcribing &&
+    sessionState.type === "idle" && hasResult && !noSourceSelected && !preview && !recordingError && !transcribing &&
     state.phase !== "local-saved" && !currentResult;
   const localRecording = dictationEnabled && !preview && !meetingReady && sessionState.type === "idle";
   const dictationHint = mac

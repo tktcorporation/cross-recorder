@@ -44,11 +44,16 @@ final class Check: NSObject, WKNavigationDelegate {
     }
 
     func snapshot(_ view: WKWebView, _ time: String) async throws -> [Bool] {
-        let timer = try await view.callAsyncJavaScript("""
+        let script = """
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             return document.querySelector('[role=timer]').textContent;
-            """, arguments: [:], in: nil, in: .page)
-        guard timer as? String == time, panel.isVisible, !panel.isKeyWindow else {
+            """
+        let timer: String? = try await withCheckedThrowingContinuation { continuation in
+            view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+                continuation.resume(with: result.map { $0 as? String })
+            }
+        }
+        guard timer == time, panel.isVisible, !panel.isKeyWindow else {
             fail("Expected visible, inactive panel at \(time)")
         }
 
@@ -87,9 +92,11 @@ final class Check: NSObject, WKNavigationDelegate {
     }
 }
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-let check = Check()
-check.start(URL(fileURLWithPath: CommandLine.arguments[1]))
-DispatchQueue.main.asyncAfter(deadline: .now() + 30) { fail("Timed out waiting for WebKit") }
-app.run()
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let check = Check()
+    check.start(URL(fileURLWithPath: CommandLine.arguments[1]))
+    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { fail("Timed out waiting for WebKit") }
+    withExtendedLifetime(check) { app.run() }
+}

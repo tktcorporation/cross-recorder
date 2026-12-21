@@ -79,3 +79,14 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: bash scripts/verify-macos-release.sh --layout-only
+
+      - name: Check floating bar pixels in a transparent WebKit panel
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: |
+          fixture="$RUNNER_TEMP/floating-bar"
+          bun build scripts/check-floating-bar.tsx --production --outdir "$fixture"
+          sed -e 's|</head>|<link rel="stylesheet" href="check-floating-bar.css"></head>|' \
+              -e 's|type="module" src="[.]/floating/main[.]tsx"|src="check-floating-bar.js"|' \
+              src/mainview/floating.html > "$fixture/floating.html"
+          swift scripts/check-floating-bar.swift "$fixture/floating.html"

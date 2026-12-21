@@ -104,6 +104,7 @@ const publicTargetFailures = new Set([
   "unsupported-enabled", // The field is disabled or its enabled state could not be verified.
   "unsupported-focused", // The located field did not confirm focus.
   "unsupported-protected",
+  "protection-unknown", // macOS could not verify whether the field is protected.
   "unsupported-write-access", // Field checks did not authorize a write.
   "unsupported-caret",
   "unsupported-write", // The insertion operation was unsupported.

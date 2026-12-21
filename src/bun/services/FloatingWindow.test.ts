@@ -60,7 +60,8 @@ it("prewarms a hidden, borderless panel and shows it without activating the owne
   expect(native.create).toHaveBeenCalledWith(expect.objectContaining({
     titleBarStyle: "hidden", transparent: true, hidden: true, activate: false,
     url: "views://mainview/floating.html",
-    frame: { x: -684, y: 670, width: 168, height: 44 },
+    styleMask: { Resizable: false, Miniaturizable: false, NonactivatingPanel: true },
+    frame: { x: -688, y: 665, width: 176, height: 54 },
   }));
   expect(native.panel.setAlwaysOnTop).toHaveBeenCalledExactlyOnceWith(true);
   floating.publish(recording);

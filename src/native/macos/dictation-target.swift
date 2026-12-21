@@ -855,47 +855,64 @@ enum PasteRejection: String, Error {
     case modifiersHeld = "pasteboard-unavailable"
 }
 
+// A field rejection can prompt the host to copy the transcript. A newer
+// copy must veto that fallback even if lookup never reaches the ready phase.
+struct ClipboardGeneration {
+    private let count: () -> Int
+    private let initial: Int
+
+    init(count: @escaping () -> Int = { NSPasteboard.general.changeCount }) {
+        self.count = count
+        initial = count()
+    }
+
+    var unchanged: Bool { count() == initial }
+
+    func rejection(_ reason: String) -> String {
+        unchanged ? reason : "pasteboard-changed"
+    }
+}
+
 // Build the entire chord before touching the clipboard. Once dispatch starts
 // always release both keys on the same PID. Posting offers no receipt.
-func shortcutPaste(_ text: String, in app: ForegroundApplication,
+func shortcutPaste(_ text: String, in app: ForegroundApplication, clipboard: ClipboardGeneration,
                    validate: @escaping () throws -> Bool, foreground: @escaping () -> ForegroundApplication? = foregroundApplication,
                    authorized: @escaping () -> Bool = canPostPaste,
                    secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
                    modifiersReleased: @escaping () -> Bool = pasteModifiersReleased,
                    pause: () -> Void = pauseForPasteRelease,
-                   changeCount: @escaping () -> Int = { NSPasteboard.general.changeCount },
                    prepare: (String, () throws -> Void) throws -> TemporaryPaste? = {
                        try TemporaryPaste.prepare($0, validate: $1)
                    },
                    resolveKey: @escaping () -> CGKeyCode? = currentPasteKey,
                    post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) -> String {
+    guard clipboard.unchanged else { return "pasteboard-changed" }
     guard app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app", foreground() == app else {
-        return "focus-changed"
+        return clipboard.rejection("focus-changed")
     }
-    guard authorized() else { return "permission" }
-    if secureInput() { return TargetFailure.protectedField.rawValue }
+    guard authorized() else { return clipboard.rejection("permission") }
+    if secureInput() { return clipboard.rejection(TargetFailure.protectedField.rawValue) }
     guard let key = resolveKey(), let source = CGEventSource(stateID: .privateState),
           let command = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true),
           let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
           let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false),
           let release = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: false)
-    else { return "unsupported-write" }
+    else { return clipboard.rejection("unsupported-write") }
     command.flags = .maskCommand
     down.flags = .maskCommand
     up.flags = .maskCommand
     release.flags = []
     // A copy made while waiting must veto the host's copy fallback, even
     // when focus also moves. Keep the same generation until we take ownership.
-    let original = changeCount()
     let released = waitForPasteRelease(released: modifiersReleased, pause: pause)
-    guard changeCount() == original else { return "pasteboard-changed" }
+    guard clipboard.unchanged else { return "pasteboard-changed" }
     guard released else { return "pasteboard-unavailable" }
     func checkTarget() throws {
         guard try validate(), foreground() == app else { throw PasteRejection.focus }
         guard authorized() else { throw PasteRejection.permission }
         if secureInput() { throw TargetFailure.protectedField }
         guard resolveKey() == key else { throw PasteRejection.layout }
-        guard changeCount() == original else { throw PasteRejection.cancelled }
+        guard clipboard.unchanged else { throw PasteRejection.cancelled }
         guard modifiersReleased() else { throw PasteRejection.modifiersHeld }
     }
     // Cancellation during the last AX reads must still run clipboard cleanup.
@@ -911,7 +928,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
         }) else { return "pasteboard-unavailable" }
         paste = prepared
     } catch {
-        guard changeCount() == original else { return "pasteboard-changed" }
+        guard clipboard.unchanged else { return "pasteboard-changed" }
         if let failure = error as? TargetFailure { return failure.rawValue }
         if let rejection = error as? PasteRejection { return rejection.rawValue }
         return "pasteboard-unavailable"
@@ -965,10 +982,14 @@ if CommandLine.arguments.count == 2, CommandLine.arguments[1].hasPrefix(prepared
 } else {
     preparedPID = nil
 }
-guard let originalApp = foregroundApplication() else { print("focus-unavailable"); exit(0) }
-if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInputEnabled() {
-    print(TargetFailure.protectedField.rawValue)
+let clipboard = ClipboardGeneration()
+func reject(_ reason: String) -> Never {
+    print(clipboard.rejection(reason))
     exit(0)
+}
+guard let originalApp = foregroundApplication() else { reject("focus-unavailable") }
+if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInputEnabled() {
+    reject(TargetFailure.protectedField.rawValue)
 }
 let snapshot = FocusSnapshot()
 let bound: (Target, WriteMethod, InsertionPoint)?
@@ -977,49 +998,47 @@ case .success(let field):
     switch eligibility(field, in: originalApp) {
     case .success(let method):
         guard let caret = insertionPoint(for: method, read: { readAttribute(field.element, $0) })
-        else { print("unsupported-caret"); exit(0) }
+        else { reject("unsupported-caret") }
         bound = (field, method, caret)
     case .failure(let reason):
         guard reason == .role, snapshot.allowsShortcut(in: originalApp, failure: .missing)
-        else { print(reason.rawValue); exit(0) }
+        else { reject(reason.rawValue) }
         bound = nil
     }
 case .failure(let reason):
-    guard snapshot.allowsShortcut(in: originalApp, failure: reason) else { print(reason.rawValue); exit(0) }
+    guard snapshot.allowsShortcut(in: originalApp, failure: reason) else { reject(reason.rawValue) }
     bound = nil
 }
 if bound?.1 != .selectedText && snapshot.window == nil {
     do { snapshot.window = try WindowFocus().current(originalApp.pid) }
     catch FocusFailure.busy { /* The foreground PID is the only available identity. */ }
-    catch { print("focus-unavailable"); exit(0) }
+    catch { reject("focus-unavailable") }
 }
-if bound?.1 == .terminalShortcut && snapshot.window == nil { print("focus-unavailable"); exit(0) }
+if bound?.1 == .terminalShortcut && snapshot.window == nil { reject("focus-unavailable") }
 if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInputEnabled() {
-    print(TargetFailure.protectedField.rawValue)
-    exit(0)
+    reject(TargetFailure.protectedField.rawValue)
 }
-guard foregroundApplication() == originalApp else { print("focus-changed"); exit(0) }
+guard foregroundApplication() == originalApp else { reject("focus-changed") }
 // Keep the direct-write shortcut's release check during binding.
 // External targets wait once in shortcutPaste, after receiving the text.
 let pasteLast = CommandLine.arguments.dropFirst().elementsEqual(["--paste-last"])
 if pasteLast && bound?.1 == .selectedText && (!waitForPasteRelease() || foregroundApplication() != originalApp) {
-    print("focus-changed")
-    exit(0)
+    reject("focus-changed")
 }
 // FileHandle writes directly to the pipe without buffered stdio.
 FileHandle.standardOutput.write(Data("ready\n".utf8))
 let input = FileHandle.standardInput.readDataToEndOfFile()
 if input.isEmpty { exit(0) }
-guard AXIsProcessTrusted() else { print("permission"); exit(0) }
+guard AXIsProcessTrusted() else { reject("permission") }
 guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
-else { print("failed"); exit(0) }
+else { reject("failed") }
 guard let (target, method, caret) = bound else {
-    print(shortcutPaste(text, in: originalApp, validate: { snapshot.stillUnidentified(in: originalApp) }))
+    print(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: { snapshot.stillUnidentified(in: originalApp) }))
     exit(0)
 }
 if method != .selectedText {
-    print(shortcutPaste(text, in: originalApp, validate: {
+    print(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: {
         guard case .success(let current) = focusedTarget(in: originalApp, binding: false),
               current.matches(target), try eligibility(current, in: originalApp).get() == method
         else { return false }
@@ -1033,25 +1052,25 @@ if method != .selectedText {
     exit(0)
 }
 guard case .success(let current) = focusedTarget(in: originalApp, binding: false),
-      current.matches(target) else { print("focus-changed"); exit(0) }
+      current.matches(target) else { reject("focus-changed") }
 switch eligibility(current, in: originalApp) {
 case .success(let choice) where choice == method: break
-case .success: print("unsupported-write-access"); exit(0)
-case .failure(let reason): print(reason.rawValue); exit(0)
+case .success: reject("unsupported-write-access")
+case .failure(let reason): reject(reason.rawValue)
 }
 
 guard let position = insertionPoint(for: method, read: { readAttribute(target.element, $0) })
-else { print("unsupported-caret"); exit(0) }
+else { reject("unsupported-caret") }
 guard position == caret,
       foregroundApplication() == originalApp
-else { print("focus-changed"); exit(0) }
+else { reject("focus-changed") }
 
 // Only the recorder’s own Practice field uses AXSelectedText directly.
 // Even a permission error after an attempted write must not trigger local insertion.
 switch AXUIElementSetAttributeValue(target.element, kAXSelectedTextAttribute as CFString,
                                    text as CFString) {
 case .success: print("inserted")
-case .attributeUnsupported, .notImplemented: print("unsupported-write")
+case .attributeUnsupported, .notImplemented: reject("unsupported-write")
 default: print("failed")
 }
 #endif

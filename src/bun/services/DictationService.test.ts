@@ -467,6 +467,24 @@ it.each([
   }));
 });
 
+it.each([false, true])("macOS preserves a newer copy during focus lookup (expired: %s)", async (expired) => {
+  const mac = macFixture("B");
+  const raw = "えっと、 こんにちは";
+  mac.done(raw);
+  await vi.advanceTimersByTimeAsync(500);
+  if (expired) vi.setSystemTime(Date.now() + 300_000);
+  mac.ready("pasteboard-changed");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.cancel).toHaveBeenCalledOnce();
+  expect(mac.insert).not.toHaveBeenCalled();
+  expect(mac.copy).not.toHaveBeenCalled();
+  expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: raw });
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    status: "copy", reason: expired ? "expired" : "pasteboard-changed", text: "こんにちは", raw,
+  }));
+  expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+});
+
 it("macOS accepts paste-sent only after a write and does not copy or insert again", async () => {
   const mac = macFixture("B");
   mac.insert.mockResolvedValueOnce("paste-sent");

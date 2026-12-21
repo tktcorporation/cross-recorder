@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   clipboardWriteText: vi.fn(),
   clipboardReadText: vi.fn(),
   quit: vi.fn(),
+  playDictationCue: vi.fn(),
   revealRunningApp: vi.fn(),
   requestAccessibilityAccess: vi.fn(),
   hasActiveRecording: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock("electrobun/main", () => ({
     defineRPC: (options: object) => ({ ...options, send: mocks.send }),
   },
 }));
+vi.mock("./services/DictationCue.js", () => ({ playDictationCue: mocks.playDictationCue }));
 vi.mock("./services/AudioStorage.js", () => ({
   createMacAudioStorage: () => ({ schedule: mocks.audioMaintenance }),
   resolvePlaybackPath: (file: string) => file,
@@ -90,6 +92,20 @@ it("rejects a legacy WAV request before saving a download", async () => {
   await expect(requests.exportRecording({ fileName: "clip", format: "wav", data: "UklGRg==" }))
     .rejects.toThrow("Only MP3");
   expect(mocks.saveExport).not.toHaveBeenCalled();
+});
+
+it("accepts only known macOS dictation cues", () => {
+  const { dictationCue } = (rpc as unknown as {
+    handlers: { messages: { dictationCue: (message: unknown) => void } };
+  }).handlers.messages;
+  withPlatform("linux", () => dictationCue({ cue: "start" }));
+  withPlatform("darwin", () => {
+    dictationCue(null);
+    dictationCue({ cue: "/tmp/private.wav" });
+    dictationCue({ cue: "start" });
+    dictationCue({ cue: "complete" });
+  });
+  expect(mocks.playDictationCue.mock.calls).toEqual([["start"], ["complete"]]);
 });
 
 it("dispatches quit from the main window without waiting for a shutdown reply", () => {

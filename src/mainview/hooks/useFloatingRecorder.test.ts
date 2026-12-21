@@ -8,11 +8,17 @@ import { useFloatingRecorder } from "./useFloatingRecorder.js";
 const fixture = vi.hoisted(() => ({
   dispose: undefined as (() => void) | undefined,
   copy: vi.fn<(params: {text: string}) => Promise<{success: boolean}>>(),
+  nativeCue: vi.fn(),
+  localCue: vi.fn(),
   send: vi.fn<(state: FloatingState) => void>(),
   render: vi.fn<(state: FloatingState) => void>(),
 }));
 
-vi.mock("../rpc.js", () => ({ rpc: { request: { copyDictationText: fixture.copy }, send: { floatingState: fixture.send } } }));
+vi.mock("../audio/DictationCue.js", () => ({ playDictationCue: fixture.localCue }));
+vi.mock("../rpc.js", () => ({ rpc: {
+  request: { copyDictationText: fixture.copy },
+  send: { floatingState: fixture.send, dictationCue: fixture.nativeCue },
+} }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useEffect: (effect: () => () => void) => { fixture.dispose = effect(); },
@@ -38,6 +44,63 @@ describe("floating recorder", () => {
     useDictationStore.setState(useDictationStore.getInitialState(), true);
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it.each([
+    ["inserted", undefined, true],
+    ["paste-sent", undefined, true],
+    ["copy", true, true],
+    ["copy", false, false],
+    ["copy", undefined, false],
+    ["error", undefined, false],
+  ] as const)("keeps dictation visible until %s (copied %s) and cues only delivery", (status, copiedToClipboard, success) => {
+    useFloatingRecorder();
+    useDictationStore.setState({ phase: "recording" });
+    recorder().setSessionState({ type: "acquiring", requestedTracks: ["mic"] });
+    expect(fixture.nativeCue).not.toHaveBeenCalled();
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    recorder().setNativeMicLevel(0.5);
+    vi.advanceTimersByTime(1000);
+    expect(fixture.nativeCue).toHaveBeenCalledExactlyOnceWith({ cue: "start" });
+    fixture.send.mockClear();
+    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
+    useDictationStore.setState({ phase: "transcribing" });
+    recorder().setSessionState({ type: "idle" });
+    vi.advanceTimersByTime(10000);
+    const result = { token: "private", recordingId: "clip", status, text: "secret", copiedToClipboard };
+    useDictationStore.setState({ phase: "idle", result });
+    expect(fixture.send.mock.calls.map(([state]) => state.phase)).toEqual(["saving", "saving", "transcribing", status]);
+    expect(fixture.send.mock.calls.every(([state]) => state.mode === "dictation")).toBe(true);
+    useDictationStore.setState({ result: { ...result } });
+    if (status === "copy") useDictationStore.setState({ manualCopy: "copied" });
+    expect(fixture.nativeCue.mock.calls).toEqual(success
+      ? [[{ cue: "start" }], [{ cue: "complete" }]] : [[{ cue: "start" }]]);
+    expect(fixture.localCue).not.toHaveBeenCalled();
+  });
+
+  it.each(["win32", "linux"])("plays locally on %s and stays silent on cancellation", (platform) => {
+    recorder().setPlatform(platform);
+    useFloatingRecorder();
+    useDictationStore.setState({ phase: "recording" });
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
+    useDictationStore.setState({ phase: "transcribing" });
+    recorder().setSessionState({ type: "idle" });
+    useDictationStore.setState({ phase: "idle" });
+    expect(latest()?.phase).toBe("idle");
+    expect(fixture.localCue).toHaveBeenCalledExactlyOnceWith("start");
+    expect(fixture.nativeCue).not.toHaveBeenCalled();
+  });
+
+  it("stays silent for meetings and system capture", () => {
+    useFloatingRecorder();
+    meeting().selectNextRecordingMode("meeting");
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    recorder().setSessionState({ type: "idle" });
+    meeting().selectNextRecordingMode("voice");
+    useDictationStore.setState({ phase: "recording" });
+    recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
+    expect(fixture.nativeCue).not.toHaveBeenCalled();
   });
 
   it("forwards a native mic attack before the next timer, then stays quiet after stop", () => {

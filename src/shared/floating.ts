@@ -37,6 +37,7 @@ export function shouldShowFloatingBar(state: FloatingState): boolean {
       return state.audioIssue !== undefined;
     case "saving":
     case "transcribing":
+      return state.mode === "dictation";
     case "idle":
     case "inserted":
     case "paste-sent":

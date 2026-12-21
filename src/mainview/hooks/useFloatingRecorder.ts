@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { DictationCue } from "@shared/dictationCue.js";
+import { playDictationCue } from "../audio/DictationCue.js";
 import type { FloatingState } from "@shared/floating.js";
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
@@ -10,6 +12,18 @@ type Notice = { audioIssue?: AudioIssue } & (
   | { phase: "saved"; durationMs: number }
   | { phase: "copy"; mode: "dictation"; copyStatus?: FloatingState["copyStatus"] }
   | { phase: "inserted" | "paste-sent" | "local-saved" | "retry" | "error"; mode: FloatingState["mode"] });
+
+function cueDictation(cue: DictationCue) {
+  const { platform } = useRecordingStore.getState();
+  if (platform === "win32" || platform === "linux") return playDictationCue(cue);
+  if (platform !== "darwin") return;
+  try {
+    rpc.send.dictationCue({ cue });
+  } catch {
+    // A failed notification must never interrupt the recording transition.
+    console.warn("Could not send dictation cue");
+  }
+}
 
 function snapshot(notice?: Notice, revision = 0): FloatingState {
   const {
@@ -74,6 +88,7 @@ export function useFloatingRecorder() {
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let notice: Notice | undefined;
     let lastIssue: AudioIssue;
+    let cueSessionId: string | undefined;
     let finalizedId: string | undefined;
     // Meter samples share the revision of the current session or notice.
     let revision = Date.now();
@@ -130,6 +145,12 @@ export function useFloatingRecorder() {
       if (session !== prev.sessionState) {
         finalizedId = undefined;
         if (session.type === "acquiring") lastIssue = undefined;
+        if (session.type === "recording" && prev.sessionState.type !== "recording" &&
+            session.activeTracks.includes("mic") && !session.activeTracks.includes("system") &&
+            useDictationStore.getState().phase === "recording" && snapshot().mode === "dictation") {
+          cueSessionId = session.sessionId;
+          cueDictation("start");
+        }
         if (session.type === "error") return show({ phase: "error", mode: snapshot().mode });
         if (session.type === "idle" && prev.sessionState.type === "stopping") {
           const id = prev.sessionState.sessionId;
@@ -157,6 +178,9 @@ export function useFloatingRecorder() {
       else if (Boolean(next.meeting) !== Boolean(prev.meeting)) publish();
     });
     const unsubscribeDictation = useDictationStore.subscribe((next, prev) => {
+      const completing = prev.phase === "transcribing" && next.phase === "idle" &&
+        cueSessionId !== undefined && cueSessionId === next.result?.recordingId;
+      if (next.phase === "idle") cueSessionId = undefined;
       if (next.result && next.result !== prev.result) {
         // A terminal notification from a prior job must not obscure a new
         // recording or override its meeting mode.
@@ -167,6 +191,8 @@ export function useFloatingRecorder() {
             ? { phase: "copy", mode: "dictation",
                 copyStatus: copiedToClipboard === undefined ? undefined : copiedToClipboard ? "copied" : "failed" }
             : { phase: status, mode: "dictation" });
+          if (completing && next.result.text.trim() && (status === "inserted" || status === "paste-sent" ||
+              (status === "copy" && copiedToClipboard === true))) cueDictation("complete");
         }
       } else if (notice?.phase === "copy" && next.manualCopy && next.manualCopy !== prev.manualCopy) {
         // Keep active notices in sync without reopening an expired one.

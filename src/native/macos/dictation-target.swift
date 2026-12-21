@@ -826,6 +826,20 @@ func currentPasteKey() -> CGKeyCode? {
     }
 }
 
+func pasteModifiersReleased() -> Bool {
+    let flags = CGEventSource.flagsState(.combinedSessionState)
+    return flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]).isEmpty
+}
+
+func waitForPasteRelease(released: () -> Bool = pasteModifiersReleased,
+                         pause: () -> Void = { Thread.sleep(forTimeInterval: 0.01) }) -> Bool {
+    for _ in 0..<75 {
+        if released() { return true }
+        pause()
+    }
+    return released()
+}
+
 // The helper handles one request. Keep signal handling free of AppKit calls.
 private var pasteCancelled: sig_atomic_t = 0
 
@@ -842,6 +856,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
                    validate: @escaping () throws -> Bool, foreground: @escaping () -> ForegroundApplication? = foregroundApplication,
                    authorized: @escaping () -> Bool = canPostPaste,
                    secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
+                   modifiersReleased: () -> Bool = { true },
                    prepare: (String, () throws -> Void) throws -> TemporaryPaste? = {
                        try TemporaryPaste.prepare($0, validate: $1)
                    },
@@ -896,6 +911,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
     guard paste.owns() else { return "pasteboard-changed" }
     guard stillFront else { return "focus-changed" }
     if secureInput() { return TargetFailure.protectedField.rawValue }
+    guard modifiersReleased() else { return "unsupported-write" }
     // Once committed, finish the chord and cleanup even if the host cancels.
     signal(SIGTERM, SIG_IGN)
     guard pasteCancelled == 0 else { return "pasteboard-changed" }
@@ -972,6 +988,14 @@ if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInput
     exit(0)
 }
 guard foregroundApplication() == originalApp else { print("focus-changed"); exit(0) }
+// Pin the target before waiting for the global shortcut to be released.
+// The host bounds binding and withholds the text until we report ready.
+let pasteLast = CommandLine.arguments.dropFirst().elementsEqual(["--paste-last"])
+if pasteLast && (!waitForPasteRelease() || foregroundApplication() != originalApp) {
+    print("focus-changed")
+    exit(0)
+}
+let modifiersReleased = { !pasteLast || pasteModifiersReleased() }
 // FileHandle writes directly to the pipe without buffered stdio.
 FileHandle.standardOutput.write(Data("ready\n".utf8))
 let input = FileHandle.standardInput.readDataToEndOfFile()
@@ -981,7 +1005,8 @@ guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
 else { print("failed"); exit(0) }
 guard let (target, method, caret) = bound else {
-    print(shortcutPaste(text, in: originalApp, validate: { snapshot.stillUnidentified(in: originalApp) }))
+    print(shortcutPaste(text, in: originalApp, validate: { snapshot.stillUnidentified(in: originalApp) },
+                        modifiersReleased: modifiersReleased))
     exit(0)
 }
 if method != .selectedText {
@@ -995,7 +1020,7 @@ if method != .selectedText {
             catch { return false }
         }
         return insertionPoint(for: method, read: { readAttribute(current.element, $0) }) == caret
-    }))
+    }, modifiersReleased: modifiersReleased))
     exit(0)
 }
 guard case .success(let current) = focusedTarget(in: originalApp, binding: false),

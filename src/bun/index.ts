@@ -1,5 +1,5 @@
 import { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/main";
-import { canPromoteMeeting, desktopControls, disposeDictation, disposeNativeTracks, onRecordingShortcut, rpc, setFloatingPublisher } from "./rpc.js";
+import { canPromoteMeeting, desktopControls, disposeDictation, disposeNativeTracks, onPasteLastShortcut, onRecordingShortcut, rpc, setFloatingPublisher } from "./rpc.js";
 import { FloatingWindow } from "./services/FloatingWindow.js";
 import { installResidentWindow } from "./services/ResidentWindow.js";
 import * as UpdateService from "./services/UpdateService.js";
@@ -51,7 +51,7 @@ desktopControls.attach(floating, GlobalShortcut, () => {
   onRecordingShortcut();
 }, () => {
   if (canPromoteMeeting()) rpc.send.promoteMeeting({});
-});
+}, process.platform === "darwin" ? onPasteLastShortcut : undefined);
 function disposeControls() {
   disposeDictation();
   disposeNativeTracks();

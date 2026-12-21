@@ -8,6 +8,7 @@ const fixture = vi.hoisted(() => ({
     getDesktopControls: vi.fn(),
     setGlobalShortcut: vi.fn(),
     setMeetingShortcut: vi.fn(),
+    setPasteLastShortcut: vi.fn(),
     setShortcutKey: vi.fn(),
   },
   controls: undefined as DesktopControls | undefined,
@@ -87,6 +88,21 @@ describe("desktop controls", () => {
     expect(fixture.request.setGlobalShortcut).not.toHaveBeenCalled();
   });
 
+  it("reports a paste shortcut conflict without changing other shortcuts", async () => {
+    const controls = useDesktopControls();
+    const conflict = {
+      ...initial, shortcutEnabled: true, pasteLastShortcutEnabled: false, pasteLastShortcutAvailable: false,
+    };
+    fixture.request.setPasteLastShortcut.mockResolvedValue(conflict);
+    controls.setPasteLastShortcut(true);
+    await vi.waitFor(() => expect(fixture.setError).toHaveBeenLastCalledWith(
+      expect.stringContaining("Paste last dictation shortcut unavailable"),
+    ));
+    expect(fixture.setControls).toHaveBeenLastCalledWith(conflict);
+    expect(fixture.request.setGlobalShortcut).not.toHaveBeenCalled();
+    expect(fixture.request.setMeetingShortcut).not.toHaveBeenCalled();
+  });
+
   it("keeps the previous keys on conflict and accepts a retry without opting in", async () => {
     const controls = useDesktopControls();
     const accelerator = "CommandOrControl+Shift+J";
@@ -115,6 +131,7 @@ describe("desktop controls", () => {
     vi.stubGlobal("navigator", { platform: "Win32" });
     fixture.controls = {
       ...initial, shortcutEnabled: true, accelerator: "CommandOrControl+Shift+J",
+      pasteLastShortcutEnabled: !enabled, pasteLastAccelerator: "CommandOrControl+Shift+P",
       meetingShortcutEnabled: enabled, meetingAccelerator: "CommandOrControl+Shift+R",
     };
     useDesktopControls();
@@ -130,6 +147,8 @@ describe("desktop controls", () => {
     expect(preventDefault).toHaveBeenCalledOnce();
     keydown("R");
     expect(preventDefault).toHaveBeenCalledTimes(enabled ? 2 : 1);
+    keydown("P");
+    expect(preventDefault).toHaveBeenCalledTimes(2);
     for (const dispose of cleanup) dispose?.();
     expect(removeEventListener).toHaveBeenCalledWith("keydown", listener, true);
   });

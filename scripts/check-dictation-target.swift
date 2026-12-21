@@ -773,7 +773,7 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
                    changeOwner: Bool = false, switchApp: Bool = false, loseFocus: Bool = false,
                    key: CGKeyCode? = 9, switchLayout: Bool = false, cancel: Bool = false,
                    secure: Bool = false, secureDuringPrepare: Bool = false, secureAfterPrepare: Bool = false,
-                   rejection: TargetFailure? = nil, expected: String) {
+                   modifiersHeld: Bool = false, rejection: TargetFailure? = nil, expected: String) {
     var current = app
     var prepares = 0
     var events: [CGEvent] = []
@@ -787,6 +787,7 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
         },
         foreground: { current }, authorized: { allowed },
         secureInput: { secure || (secureDuringPrepare && prepares > 0) || (secureAfterPrepare && activated) },
+        modifiersReleased: { !modifiersHeld },
         prepare: { text, validate in
             expect(text == "a🌊", "Keep clipboard text unchanged")
             prepares += 1
@@ -821,6 +822,11 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
         expect(finishes == (activated ? [false] : []), "Clean up every prepared paste")
     }
 }
+var releasePolls = 0
+expect(waitForPasteRelease(released: { releasePolls == 3 }, pause: { releasePolls += 1 }),
+       "Wait until shortcut modifiers are released")
+expect(!waitForPasteRelease(released: { false }, pause: {}), "Bound the wait for held modifiers")
+checkShortcut(modifiersHeld: true, expected: "unsupported-write")
 expect(pasteKey { _ in 0x76 } == 9, "Prefer the standard V key when it translates to v")
 let dvorak = pasteKey { $0 == 47 ? 0x56 : 0x6B }
 expect(dvorak == 47, "Find V on Dvorak when Command plus key 9 would type K")

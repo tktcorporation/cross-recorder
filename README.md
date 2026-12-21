@@ -78,6 +78,8 @@ Cross Recorder temporarily puts the transcript on the clipboard. After a clipboa
 
 If Cross Recorder detects a change of app or window, a protected field or a selection, it skips automatic input and copies the text. A dictation started more than five minutes ago also falls back to copy. If copying fails, use **Copy text** or **Copy all**. **Cancel insertion** stops pending input. Recognition may still finish. Original transcripts remain in Library until you delete the recording. See [audio retention on macOS](#on-disk-audio-size-macos).
 
+On macOS, enable **Paste last dictation** in Settings with the global shortcut enabled. Check the destination first to avoid a duplicate. Focus the field you want and press **⌘⌥⇧P** (customizable) to paste again without reopening Library or transcribing again. This shortcut is off by default. The app keeps the last eligible result in memory for up to five minutes after completion. Starting another recording, deleting the recording or quitting clears it.
+
 If the native macOS microphone stops delivering data for at least two seconds during shortcut recording, the app warns you and saves the captured audio without inserting text, even if the microphone reconnects. Quiet audio still counts as incoming data.
 
 On macOS, allow Microphone and Accessibility in Privacy & Security, plus Speech Recognition for native recognition. Windows supports standard Edit and RichEdit controls. Linux requires an AT-SPI accessible text field and system Python with PyGObject and AT-SPI bindings (Debian packages `python3-gi` and `gir1.2-atspi-2.0`). Some custom editors and desktop environments do not support these features.

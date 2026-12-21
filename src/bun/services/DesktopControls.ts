@@ -3,7 +3,10 @@ import * as fs from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { APP_DATA_DIR } from "../../shared/constants.js";
-import { DEFAULT_RECORDING, DEFAULT_MEETING, normalizeShortcut } from "../../shared/shortcuts.js";
+import {
+  DEFAULT_RECORDING, DEFAULT_MEETING, DEFAULT_PASTE_LAST,
+  isPasteLastShortcutAllowed, normalizeShortcut, type ShortcutTarget,
+} from "../../shared/shortcuts.js";
 import type { DesktopControls } from "../../shared/types.js";
 import type { FloatingWindow } from "./FloatingWindow.js";
 
@@ -124,13 +127,17 @@ export class DesktopControlsService {
     window: WindowControls;
     recording: ShortcutBinding;
     meeting?: ShortcutBinding;
+    pasteLast?: ShortcutBinding;
   };
 
   constructor(
     private readonly preference = join(homedir(), APP_DATA_DIR, "global-shortcut.enabled"),
   ) {}
 
-  attach(window: WindowControls, shortcut: Shortcut, toggle: () => void, onPromote?: () => void): void {
+  attach(
+    window: WindowControls, shortcut: Shortcut, toggle: () => void,
+    onPromote?: () => void, onPasteLast?: () => void,
+  ): void {
     this.dispose();
     const meetingPreference = join(dirname(this.preference), "meeting-shortcut.enabled");
     const recordingKey = loadKey(this.preference, DEFAULT_RECORDING);
@@ -142,16 +149,38 @@ export class DesktopControlsService {
       shortcut, validMeeting ? meetingKey : fallbackMeeting, meetingPreference,
       () => { if (recording.enabled) onPromote(); },
     ) : undefined;
-    this.desktop = { window, recording, meeting };
+    let pasteLast: ShortcutBinding | undefined;
+    let validPasteLast = false;
+    if (onPasteLast) {
+      const preference = join(dirname(this.preference), "paste-last-shortcut.enabled");
+      const key = loadKey(preference, DEFAULT_PASTE_LAST);
+      const taken = [recording.chord, meeting?.chord];
+      // Only offer the fallback for explicit repair. Never register it on launch.
+      const fallback = !taken.includes(DEFAULT_PASTE_LAST) ? DEFAULT_PASTE_LAST
+        : !taken.includes(DEFAULT_MEETING) ? DEFAULT_MEETING : DEFAULT_RECORDING;
+      const chord = key && !taken.includes(key) && isPasteLastShortcutAllowed(key) ? key : null;
+      validPasteLast = chord !== null;
+      let lastPress = -Infinity;
+      pasteLast = new ShortcutBinding(shortcut, chord ?? fallback, preference, () => {
+        // OS key repeat can outlive an individual paste operation.
+        const now = performance.now();
+        const repeat = now - lastPress < 500;
+        lastPress = now;
+        if (recording.enabled && !repeat) onPasteLast();
+      });
+    }
+    this.desktop = { window, recording, meeting, pasteLast };
     // Never register an unrequested default if a saved key became invalid.
     if (recordingKey) recording.restore();
     else recording.available = false;
     if (meeting && !validMeeting) meeting.available = false;
     else if (recording.enabled) meeting?.restore();
+    if (pasteLast && !validPasteLast) pasteLast.available = false;
+    else if (recording.enabled) pasteLast?.restore();
   }
 
   getState(): DesktopControls {
-    const { recording, meeting } = this.desktop ?? {};
+    const { recording, meeting, pasteLast } = this.desktop ?? {};
     return {
       accelerator: recording?.chord ?? DEFAULT_RECORDING,
       shortcutEnabled: recording?.enabled ?? false,
@@ -159,19 +188,27 @@ export class DesktopControlsService {
       meetingAccelerator: meeting?.chord,
       meetingShortcutEnabled: meeting?.enabled ?? false,
       meetingShortcutAvailable: meeting?.available,
+      pasteLastAccelerator: pasteLast?.chord,
+      pasteLastShortcutEnabled: pasteLast?.enabled ?? false,
+      pasteLastShortcutAvailable: pasteLast?.available,
     };
   }
 
-  setShortcutKey(target: "recording" | "meeting", accelerator: string): DesktopControls {
+  setShortcutKey(target: ShortcutTarget, accelerator: string): DesktopControls {
     if (!this.desktop) throw new Error("Desktop controls are not ready.");
-    if (target !== "recording" && target !== "meeting") throw new Error("Unknown shortcut.");
+    if (target !== "recording" && target !== "meeting" && target !== "pasteLast") {
+      throw new Error("Unknown shortcut.");
+    }
     const binding = this.desktop[target];
     if (!binding) throw new Error("This shortcut is unavailable.");
     const normalized = typeof accelerator === "string" && normalizeKey(accelerator);
     if (!normalized) throw new Error("Invalid shortcut. Choose a different key combination.");
-    const other = target === "recording" ? this.desktop.meeting : this.desktop.recording;
-    if (other?.chord === normalized) {
-      throw new Error("Recording and meeting shortcuts must be different.");
+    if (target === "pasteLast" && !isPasteLastShortcutAllowed(normalized)) {
+      throw new Error("Include a modifier key. Cmd+V is reserved for Paste.");
+    }
+    const { recording, meeting, pasteLast } = this.desktop;
+    if ([recording, meeting, pasteLast].some((other) => other !== binding && other?.chord === normalized)) {
+      throw new Error("Shortcuts must be different.");
     }
     binding.setKey(normalized);
     return this.getState();
@@ -179,7 +216,10 @@ export class DesktopControlsService {
 
   setGlobalShortcut(enabled: boolean): DesktopControls {
     if (!this.desktop) throw new Error("Desktop controls are not ready.");
-    if (!enabled) this.desktop.meeting?.setEnabled(false);
+    if (!enabled) {
+      this.desktop.pasteLast?.setEnabled(false);
+      this.desktop.meeting?.setEnabled(false);
+    }
     this.desktop.recording.setEnabled(enabled);
     return this.getState();
   }
@@ -190,8 +230,15 @@ export class DesktopControlsService {
     return this.getState();
   }
 
+  setPasteLastShortcut(enabled: boolean): DesktopControls {
+    if (!this.desktop) throw new Error("Desktop controls are not ready.");
+    if (!enabled || this.desktop.recording.enabled) this.desktop.pasteLast?.setEnabled(enabled);
+    return this.getState();
+  }
+
   dispose(): void {
     this.desktop?.window.dispose();
+    this.desktop?.pasteLast?.dispose();
     this.desktop?.meeting?.dispose();
     this.desktop?.recording.dispose();
     this.desktop = undefined;

@@ -167,7 +167,7 @@ export function SettingsPanel({
     !desktop.pending &&
     Boolean(desktop.accelerator) &&
     (!desktop.shortcutAvailable ||
-      (!setup && desktop.meetingShortcutAvailable === false) ||
+      (!setup && (desktop.meetingShortcutAvailable === false || desktop.pasteLastShortcutAvailable === false)) ||
       Boolean(desktop.error?.toLowerCase().includes("shortcut")));
   const dirty = saved !== config;
   const microphone = useMicrophonePermission(Boolean(platform));
@@ -680,6 +680,20 @@ export function SettingsPanel({
             disabled={disabled}
           />
         </SettingRow>
+        {platform === "darwin" && desktop.pasteLastAccelerator && (
+          <SettingRow
+            id="paste-last-shortcut"
+            label="Paste last dictation"
+            hint={desktop.shortcutEnabled
+              ? "Paste the last dictation within 5 minutes."
+              : "Requires the global shortcut."}
+            checked={Boolean(desktop.pasteLastShortcutEnabled)}
+            disabled={disabled || (!desktop.pasteLastShortcutEnabled && !desktop.shortcutEnabled)}
+            onChange={desktop.setPasteLastShortcut}
+          >
+            <ShortcutEditor desktop={desktop} target="pasteLast" mac={mac} disabled={disabled} />
+          </SettingRow>
+        )}
       </div>
       {permissionHelp}
       {!preview && !saved && speechLoading}

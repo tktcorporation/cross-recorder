@@ -1,6 +1,7 @@
 import type { DictationPreferences } from "./dictationPreferences.js";
 import type { FloatingState } from "./floating.js";
 import type { PermissionKind, PermissionReport } from "./permissions.js";
+import type { ShortcutTarget } from "./shortcuts.js";
 import type { RPCSchema } from "electrobun/main";
 import type {
   AudioDevice,
@@ -43,7 +44,7 @@ export type CrossRecorderRPC = {
         response: DesktopControls;
       };
       setShortcutKey: {
-        params: { target: "recording" | "meeting"; accelerator: string };
+        params: { target: ShortcutTarget; accelerator: string };
         response: DesktopControls;
       };
       setGlobalShortcut: {
@@ -51,6 +52,10 @@ export type CrossRecorderRPC = {
         response: DesktopControls;
       };
       setMeetingShortcut: {
+        params: { enabled: boolean };
+        response: DesktopControls;
+      };
+      setPasteLastShortcut: {
         params: { enabled: boolean };
         response: DesktopControls;
       };

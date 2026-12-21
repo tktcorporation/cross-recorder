@@ -15,7 +15,7 @@ export type Verification = "passed" | "failed";
 type Inputs = {
   verification?: Verification;
   platform: string;
-  desktop: Pick<DesktopControls, "pending" | "shortcutEnabled" | "shortcutAvailable" | "accelerator" | "meetingShortcutAvailable" | "meetingShortcutEnabled">;
+  desktop: Pick<DesktopControls, "pending" | "shortcutEnabled" | "shortcutAvailable" | "accelerator" | "meetingShortcutAvailable" | "meetingShortcutEnabled" | "pasteLastShortcutAvailable" | "pasteLastShortcutEnabled">;
   microphone: PermissionState | null;
   permissions?: PermissionReport;
   appleSpeech?: boolean;
@@ -74,6 +74,9 @@ export function permissionRows({
     rows.push(shortcut("Global shortcut", desktop.shortcutAvailable, desktop.shortcutEnabled));
     if (desktop.meetingShortcutEnabled || desktop.meetingShortcutAvailable === false) {
       rows.push(shortcut("Meeting shortcut", desktop.meetingShortcutAvailable !== false, Boolean(desktop.meetingShortcutEnabled)));
+    }
+    if (mac && (desktop.pasteLastShortcutEnabled || desktop.pasteLastShortcutAvailable === false)) {
+      rows.push(shortcut("Paste last dictation", desktop.pasteLastShortcutAvailable !== false, Boolean(desktop.pasteLastShortcutEnabled)));
     }
   }
 

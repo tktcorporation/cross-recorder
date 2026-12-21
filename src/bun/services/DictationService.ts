@@ -39,13 +39,14 @@ async function prepareAccessibility(signal: AbortSignal): Promise<string | undef
   return code === 0 ? output : undefined;
 }
 
-function openHostTarget(requestedPid?: number): Target | null {
+function openHostTarget(requestedPid?: number, pasteLast = false): Target | null {
   const helper = hostHelperPath();
   if (!helper) return null;
   const command = process.platform === "linux" ? ["/usr/bin/python3", helper] : [helper];
   if (process.platform === "darwin" && requestedPid !== undefined) {
     command.push(`--accessibility-requested=${requestedPid}`);
   }
+  if (pasteLast) command.push("--paste-last");
   const child = Bun.spawn(command, {
     stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
   });
@@ -130,10 +131,11 @@ type Session = {
   target: Target | null;
   preparation?: AbortController;
   requestedPid?: number;
-  expiry: ReturnType<typeof setTimeout>;
+  recordingId?: string;
+  expiry?: ReturnType<typeof setTimeout>;
   timer?: ReturnType<typeof setTimeout>;
   unavailable?: string;
-  phase: "binding" | "recording" | "transcribing" | "inserting";
+  phase: "binding" | "recording" | "transcribing" | "preparing" | "inserting";
   writeStartDeadline: number;
 };
 
@@ -150,6 +152,13 @@ const unsafeForAutomaticInsertion = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 export class DictationService {
   private current: Session | null = null;
+  private last?: {
+    token: string;
+    recordingId: string;
+    text: string;
+    deadline: number;
+    expiry: ReturnType<typeof setTimeout>;
+  };
 
   constructor(
     private readonly open = openHostTarget,
@@ -159,8 +168,10 @@ export class DictationService {
     private readonly prepare = open === openHostTarget ? prepareAccessibility : undefined,
   ) {}
 
-  private openTarget(requestedPid?: number): Target | null {
-    const opened = Effect.runSyncExit(Effect.sync(() => this.open(requestedPid)));
+  private openTarget(requestedPid?: number, pasteLast = false): Target | null {
+    const opened = Effect.runSyncExit(Effect.sync(() =>
+      pasteLast ? this.open(undefined, true) : this.open(requestedPid),
+    ));
     return opened._tag === "Success" ? opened.value : null;
   }
 
@@ -168,6 +179,7 @@ export class DictationService {
   // Startup settles even if focus capture fails or is deferred until after
   // transcription on Mac. Recording can proceed without an insertion target.
   begin(shortcutAt = performance.now()): { token: string; startupSettled: Promise<void> } {
+    this.clearLast();
     this.discardCurrentSession();
     const token = crypto.randomUUID();
     const deadline = shortcutAt + BIND_TIMEOUT_MS;
@@ -238,6 +250,8 @@ export class DictationService {
   }
 
   discard(token: string): void {
+    // Cancellation can arrive while the Library is saving the result.
+    if (this.last?.token === token) this.clearLast();
     if (this.current?.token === token) this.discardCurrentSession();
   }
 
@@ -249,6 +263,36 @@ export class DictationService {
     clearTimeout(session.expiry);
     clearTimeout(session.timer);
     this.closeTarget(session);
+  }
+
+  clearLast(): void {
+    if (!this.last) return;
+    clearTimeout(this.last.expiry);
+    this.last = undefined;
+    // A fresh dictation always clears last before it starts. The only
+    // session that can coexist with a cached result is its explicit paste.
+    this.discardCurrentSession();
+  }
+
+  forgetRecording(recordingId: string): void {
+    if (this.last?.recordingId === recordingId) this.clearLast();
+    if (this.current?.recordingId === recordingId) this.discardCurrentSession();
+  }
+
+  pasteLast(): void {
+    const last = this.last;
+    if (this.platform !== "darwin" || this.current || !last) return;
+    if (Date.now() >= last.deadline) return this.clearLast();
+    const session: Session = {
+      token: crypto.randomUUID(),
+      target: null,
+      phase: "preparing",
+      writeStartDeadline: last.deadline,
+    };
+    this.current = session;
+    // No second Library entry, renderer notification or clipboard copy.
+    // The helper may already have sent the paste or observed a newer copy.
+    this.startInsertion(session, last.text, last.text, () => this.discard(session.token), true);
   }
 
   // True means the session accepted the request. Only notify reports its outcome.
@@ -263,10 +307,21 @@ export class DictationService {
     const session = this.current;
     if (!session || session.token !== token || session.phase !== "recording") return false;
     session.phase = "transcribing";
+    session.recordingId = recordingId;
 
     const complete: Complete = (result) => {
       if (this.current !== session) return;
       this.discardCurrentSession();
+      // Only validated, formatted text reaches the preparation phase.
+      if (this.platform === "darwin" && result.status !== "error" &&
+          (session.phase === "preparing" || session.phase === "inserting") &&
+          !(result.status === "copy" && result.reason === "expired")) {
+        this.last = {
+          token, recordingId, text: result.text,
+          deadline: Date.now() + WRITE_START_WINDOW_MS,
+          expiry: setTimeout(() => this.discard(token), WRITE_START_WINDOW_MS),
+        };
+      }
       // RPC status "copy" requests manual insertion. Omit copiedToClipboard
       // unless an automatic clipboard write was actually attempted.
       const feedback: DictationResult = { token, recordingId, ...result };
@@ -334,11 +389,17 @@ export class DictationService {
     if (Date.now() >= session.writeStartDeadline) return requireManualInsertion("expired");
     clearTimeout(session.timer);
 
+    session.phase = "preparing";
+    this.startInsertion(session, text, raw, complete);
+  }
+
+  private startInsertion(session: Session, text: string, raw: string, complete: Complete, pasteLast = false): void {
+    const requireManualInsertion = (reason: string) => complete({ status: "copy", text, raw, reason });
     const write = () => this.writeToTarget(session, text, raw, complete, requireManualInsertion);
     if (this.platform === "darwin") {
       const deadline = performance.now() + Math.min(MAC_BIND_TIMEOUT_MS, session.writeStartDeadline - Date.now());
       session.preparation?.abort();
-      session.target = this.openTarget(session.requestedPid);
+      session.target = this.openTarget(session.requestedPid, pasteLast);
       if (session.target?.bindingStatus) {
         void this.bind(session, session.target.bindingStatus, deadline).then(write);
         return;
@@ -355,7 +416,7 @@ export class DictationService {
     requireManualInsertion: (reason: string) => void,
   ): void {
     // A cancellation, replacement or expiry can arrive during the Mac handshake.
-    if (this.current !== session || session.phase !== "transcribing") return;
+    if (this.current !== session || session.phase !== "preparing") return;
     if (Date.now() >= session.writeStartDeadline) return requireManualInsertion("expired");
     const target = session.target;
     if (!target) return requireManualInsertion(session.unavailable ?? "unsupported");

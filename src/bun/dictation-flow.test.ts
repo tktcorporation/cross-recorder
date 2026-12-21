@@ -1,7 +1,8 @@
 import { afterAll, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
+import * as RecordingManager from "./services/RecordingManager.js";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
-import { canPromoteMeeting, desktopControls, disposeDictation, onRecordingShortcut, rpc } from "./rpc.js";
+import { canPromoteMeeting, desktopControls, disposeDictation, onPasteLastShortcut, onRecordingShortcut, rpc } from "./rpc.js";
 
 const fixture = await vi.hoisted(async () => {
   const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -44,7 +45,7 @@ afterAll(() => {
   fs.rmSync(fixture.home, { force: true, recursive: true });
 });
 
-it("reports one external Mac paste after transcription without copying again", async (context) => {
+it("preserves the Mac paste result and Paste Last after failed deletes until deletion succeeds", async (context) => {
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(req) {
@@ -76,10 +77,20 @@ it("reports one external Mac paste after transcription without copying again", a
   await request.finalizeRecording({ sessionId, config, totalChunks: { mic: 1, system: 0 } });
   await expect(request.finishDictation({ ...finish, recordingId: "other" })).rejects.toThrow("current dictation");
   expect(fixture.lookup).not.toHaveBeenCalled();
+  const insertion = Promise.withResolvers<string>();
+  fixture.insert.mockImplementationOnce(() => insertion.promise);
+  const failure = RecordingManager.deleteRecording("missing");
+  const deletion = vi.spyOn(RecordingManager, "deleteRecording")
+    .mockReturnValueOnce(failure)
+    .mockReturnValueOnce(failure);
+  context.onTestFinished(() => deletion.mockRestore());
   await request.finishDictation({
     ...finish, preferences: { cleanup: true, replacements: [{ from: "東京", to: "Tokyo" }] },
   });
   await expect(request.finishDictation(finish)).rejects.toThrow("current dictation");
+  await vi.waitFor(() => expect(fixture.insert).toHaveBeenCalledOnce());
+  await expect(request.deleteRecording({ recordingId: sessionId })).rejects.toThrow();
+  insertion.resolve("paste-sent");
   await vi.waitFor(() => expect(fixture.result).toHaveBeenCalledOnce());
   expect(fixture.library).toHaveBeenCalledExactlyOnceWith({
     recordingId: sessionId, result: { status: "done", trackKind: "mic", text: "えっと、明日 は 東京 に 行く 。" },
@@ -91,6 +102,16 @@ it("reports one external Mac paste after transcription without copying again", a
     ...finish, status: "paste-sent", text: "明日はTokyoに行く。", raw: "えっと、明日 は 東京 に 行く 。",
   });
   expect((await request.getRecordings({}))[0]?.transcripts?.mic).toBe("えっと、明日 は 東京 に 行く 。");
+  await expect(request.deleteRecording({ recordingId: sessionId })).rejects.toThrow();
+  onPasteLastShortcut();
+  await vi.waitFor(() => expect(fixture.insert).toHaveBeenCalledTimes(2));
+  expect(fixture.insert).toHaveBeenLastCalledWith("明日はTokyoに行く。");
+  expect(fixture.library).toHaveBeenCalledOnce();
+  expect(fixture.result).toHaveBeenCalledOnce();
+  expect(fixture.clipboardWriteText).not.toHaveBeenCalled();
+  await request.deleteRecording({ recordingId: sessionId });
+  onPasteLastShortcut();
+  expect(fixture.lookup).toHaveBeenCalledTimes(2);
 });
 
 it("keeps the original WAV and meeting notes but revokes insertion even without a discard notification", async () => {

@@ -1,28 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { shortcutFromEvent } from "@shared/shortcuts.js";
+import { shortcutFromEvent, type ShortcutTarget } from "@shared/shortcuts.js";
 import type { DesktopControls as Snapshot } from "@shared/types.js";
 import { useRpc } from "./useRpc.js";
 
 type Change =
   | { type: "load" }
-  | { type: "key"; target: "recording" | "meeting"; accelerator: string }
-  | { type: "shortcut" | "meeting"; enabled: boolean };
+  | { type: "key"; target: ShortcutTarget; accelerator: string }
+  | { type: "shortcut" | "meeting" | "pasteLast"; enabled: boolean };
 
 function sendChange(request: ReturnType<typeof useRpc>["request"], change: Change) {
   switch (change.type) {
     case "load": return request.getDesktopControls();
     case "key": return request.setShortcutKey(change.target, change.accelerator);
     case "meeting": return request.setMeetingShortcut(change.enabled);
+    case "pasteLast": return request.setPasteLastShortcut(change.enabled);
     case "shortcut": return request.setGlobalShortcut(change.enabled);
   }
 }
 
 function getWarning(change: Change, snapshot: Snapshot): string | null {
-  if (change.type === "meeting" && Boolean(snapshot.meetingShortcutEnabled) !== change.enabled) {
+  if (change.type === "meeting" || change.type === "pasteLast") {
+    const meeting = change.type === "meeting";
+    const enabled = meeting ? snapshot.meetingShortcutEnabled : snapshot.pasteLastShortcutEnabled;
+    if (Boolean(enabled) === change.enabled) return null;
+    const name = meeting ? "Meeting" : "Paste last dictation";
     if (!snapshot.shortcutEnabled) return "Enable the global shortcut first.";
     return change.enabled
-      ? "Meeting shortcut unavailable. Check for conflicts and try again."
-      : "Could not disable the meeting shortcut. Try again.";
+      ? `${name} shortcut unavailable. Check for conflicts and try again.`
+      : `Could not disable the ${name.toLowerCase()} shortcut. Try again.`;
   }
   if (change.type === "shortcut" && snapshot.shortcutEnabled !== change.enabled) {
     return change.enabled
@@ -43,7 +48,7 @@ export function useDesktopControls() {
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef<Promise<Snapshot> | null>(null);
 
-  // Every response describes both controls. Serialize changes to prevent a
+  // Every response describes all controls. Serialize changes to prevent a
   // delayed reply from restoring stale shortcut settings.
   const apply = useCallback((change: Change) => {
     if (inFlight.current) return;
@@ -79,15 +84,16 @@ export function useDesktopControls() {
     const preventReload = (event: KeyboardEvent) => {
       const chord = shortcutFromEvent(event, mac);
       if (chord && (chord === controls.accelerator ||
-        (controls.meetingShortcutEnabled && chord === controls.meetingAccelerator))) {
+        (controls.meetingShortcutEnabled && chord === controls.meetingAccelerator) ||
+        (controls.pasteLastShortcutEnabled && chord === controls.pasteLastAccelerator))) {
         event.preventDefault();
       }
     };
     window.addEventListener("keydown", preventReload, true);
     return () => window.removeEventListener("keydown", preventReload, true);
-  }, [controls.shortcutEnabled, controls.accelerator, controls.meetingShortcutEnabled, controls.meetingAccelerator]);
+  }, [controls]);
 
-  const setShortcutKey = useCallback((target: "recording" | "meeting", accelerator: string) => {
+  const setShortcutKey = useCallback((target: ShortcutTarget, accelerator: string) => {
     apply({ type: "key", target, accelerator });
   }, [apply]);
 
@@ -99,7 +105,11 @@ export function useDesktopControls() {
     apply({ type: "meeting", enabled });
   }, [apply]);
 
-  return { ...controls, pending, error, setGlobalShortcut, setMeetingShortcut, setShortcutKey };
+  const setPasteLastShortcut = useCallback((enabled: boolean) => {
+    apply({ type: "pasteLast", enabled });
+  }, [apply]);
+
+  return { ...controls, pending, error, setGlobalShortcut, setMeetingShortcut, setPasteLastShortcut, setShortcutKey };
 }
 
 export type DesktopControls = ReturnType<typeof useDesktopControls>;

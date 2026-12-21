@@ -1,5 +1,14 @@
 export const DEFAULT_RECORDING = "CommandOrControl+Shift+R";
 export const DEFAULT_MEETING = "CommandOrControl+Alt+Shift+M";
+export const DEFAULT_PASTE_LAST = "CommandOrControl+Alt+Shift+P";
+
+export type ShortcutTarget = "recording" | "meeting" | "pasteLast";
+
+// The macOS helper waits for modifier release before sending Cmd+V.
+// A bare function key can keep repeating while the helper pastes.
+export function isPasteLastShortcutAllowed(normalized: string): boolean {
+  return normalized.includes("+") && normalized !== "CommandOrControl+V";
+}
 
 // Electrobun's accelerator_parser.h defines the modifier names. The macOS
 // global_shortcuts.h table supports F1–F20, Windows and X11 support F1–F24.

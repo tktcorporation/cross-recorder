@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_MEETING, DEFAULT_RECORDING, formatShortcut, normalizeShortcut, shortcutFromEvent,
+  DEFAULT_MEETING, DEFAULT_PASTE_LAST, DEFAULT_RECORDING, formatShortcut, normalizeShortcut, shortcutFromEvent,
 } from "./shortcuts.js";
 
 const plain = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
@@ -9,6 +9,7 @@ describe("global shortcut accelerators", () => {
   it("normalizes native aliases and modifier order to stable persisted strings", () => {
     expect(normalizeShortcut(" shift + CMDORCTRL + r ")).toBe(DEFAULT_RECORDING);
     expect(normalizeShortcut("option+shift+command+m")).toBe(DEFAULT_MEETING);
+    expect(normalizeShortcut("option+shift+command+p")).toBe(DEFAULT_PASTE_LAST);
     expect(normalizeShortcut("Ctrl+Alt+Space")).toBe("Control+Alt+Space");
     expect(normalizeShortcut("ctrl+alt+space", false)).toBe("CommandOrControl+Alt+Space");
     expect(normalizeShortcut("cmd+ctrl+k", false)).toBeNull();
@@ -49,6 +50,7 @@ describe("global shortcut accelerators", () => {
 
   it("displays platform labels without modifying the saved accelerator", () => {
     expect(formatShortcut(DEFAULT_MEETING, true)).toBe("Cmd+Option+Shift+M");
+    expect(formatShortcut(DEFAULT_PASTE_LAST, true)).toBe("Cmd+Option+Shift+P");
     expect(formatShortcut(DEFAULT_MEETING, false)).toBe("Ctrl+Alt+Shift+M");
     expect(formatShortcut("Control+Space", true)).toBe("Ctrl+Space");
     expect(formatShortcut("F12", false)).toBe("F12");

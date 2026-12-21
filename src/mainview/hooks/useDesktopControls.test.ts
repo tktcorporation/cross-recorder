@@ -6,7 +6,6 @@ import { useDesktopControls } from "./useDesktopControls.js";
 const fixture = vi.hoisted(() => ({
   request: {
     getDesktopControls: vi.fn(),
-    setCompactMode: vi.fn(),
     setGlobalShortcut: vi.fn(),
     setMeetingShortcut: vi.fn(),
     setShortcutKey: vi.fn(),
@@ -33,7 +32,6 @@ const initial: DesktopControls = {
   accelerator: "CommandOrControl+Shift+R",
   shortcutEnabled: false,
   shortcutAvailable: true,
-  compact: false,
 };
 
 describe("desktop controls", () => {
@@ -49,19 +47,13 @@ describe("desktop controls", () => {
     vi.restoreAllMocks();
   });
 
-  it("serializes changes and reports the actual window mode after a rejected resize", async () => {
+  it("ignores shortcut changes while loading the initial controls", async () => {
     const controls = useDesktopControls();
     for (const effect of fixture.effects) effect();
-    await vi.waitFor(() => expect(fixture.setPending).toHaveBeenLastCalledWith(false));
-    fixture.request.setCompactMode.mockResolvedValue(initial);
-    controls.setCompactMode(true);
     controls.setGlobalShortcut(true);
     expect(fixture.request.setGlobalShortcut).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(fixture.setError).toHaveBeenLastCalledWith(
-      "Floating controls could not open. Try again.",
-    ));
+    await vi.waitFor(() => expect(fixture.setPending).toHaveBeenLastCalledWith(false));
     expect(fixture.setControls).toHaveBeenLastCalledWith(initial);
-    expect(fixture.setPending).toHaveBeenLastCalledWith(false);
   });
 
   it("supports retry after a shortcut conflict and clears the previous warning", async () => {
@@ -153,14 +145,10 @@ describe("desktop controls", () => {
     await request.setShortcutKey?.({ target: "recording", accelerator: initial.accelerator });
   });
 
-  it("emulates compact mode in Vite without claiming an OS shortcut", async () => {
+  it("does not claim an OS shortcut in Vite", async () => {
     const { request } = Electroview.defineRPC();
-    await request.setCompactMode?.({ enabled: true });
-    expect(await request.getDesktopControls?.({})).toMatchObject({ compact: true });
     expect(await request.setGlobalShortcut?.({ enabled: true })).toMatchObject({
-      shortcutAvailable: false, shortcutEnabled: false, compact: true,
+      shortcutAvailable: false, shortcutEnabled: false,
     });
-    await request.setCompactMode?.({ enabled: false });
-    expect(await request.getDesktopControls?.({})).toMatchObject({ compact: false });
   });
 });

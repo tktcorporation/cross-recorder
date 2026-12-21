@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { useRecorderSetup } from "../components/settings/useSetupStatus.js";
 import { useFloatingRecorder } from "../hooks/useFloatingRecorder.js";
-import { FloatingBar } from "../floating/FloatingBar.js";
 import "../components/recording/recorder.css";
 import {
   MeetingMode,
@@ -76,15 +75,9 @@ export function RecordingView({
   );
   const {
     recordingState, sessionState, startRecording, stopRecording,
-    saveDictationAudioOnly, saveDictationAndSwitchToNewMeeting,
+    saveDictationAudioOnly,
   } = useRecording();
-  const { state, onAction } = useFloatingRecorder({
-    desktop,
-    startRecording,
-    stopRecording,
-    saveDictationAndSwitchToNewMeeting,
-    onOpenRecording,
-  });
+  const state = useFloatingRecorder();
 
   const clock = useRecordingStore((s) => formatClock(s.elapsedMs));
   const recordings = useRecordingStore((s) => s.recordings);
@@ -102,7 +95,7 @@ export function RecordingView({
   const systemAnalyser = useRecordingStore((s) => s.systemAnalyser);
   const nativeSystemLevel = useRecordingStore((s) => s.nativeSystemLevel);
 
-  const showMeters = visible && !desktop.compact;
+  const showMeters = visible;
   const nativeMicLevel = useRecordingStore((s) => showMeters ? s.nativeMicLevel : 0);
   const webMicLevel = useAudioLevel(showMeters ? micAnalyser : null);
   const micLevel = micAnalyser ? webMicLevel : nativeMicLevel;
@@ -173,7 +166,7 @@ export function RecordingView({
       if (event.repeat || event.isComposing || event.defaultPrevented) return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
         return;
-      if (!visible || desktop.compact) return;
+      if (!visible) return;
       if (document.activeElement !== document.body) return;
       if (recordButtonDisabledRef.current) return;
 
@@ -183,11 +176,7 @@ export function RecordingView({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visible, desktop.compact]);
-
-  if (desktop.compact && preview) {
-    return <FloatingBar state={state} onAction={onAction} />;
-  }
+  }, [visible]);
 
   const showSystemHint = meetingReady && micEnabled && !systemAudioEnabled;
   const statusLabel = () => {

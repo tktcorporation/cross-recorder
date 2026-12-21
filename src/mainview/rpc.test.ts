@@ -29,7 +29,7 @@ describe("native RPC window events", () => {
       constructor(public type: string, public options: { detail: object }) {}
       get detail() { return this.options.detail; }
     });
-    messages.floatingAction({ action: "mark" });
+    messages.showRecorder({});
     messages.promoteMeeting({});
     messages.toggleRecording({});
     messages.nativeMicLevel({ sessionId: "current-session", level: 0.7 });
@@ -40,7 +40,7 @@ describe("native RPC window events", () => {
     messages.nativeSystemAudioReceiveState({ sessionId: "current-session", status: "receiving" });
     messages.nativeSystemAudioLevel({ sessionId: "old-session", level: 0.8 });
     expect(transport.dispatchEvent.mock.calls.map(([event]) => ({ type: event.type, detail: event.detail }))).toEqual([
-      { type: "floating-action", detail: { action: "mark" } },
+      { type: "show-recorder", detail: {} },
       { type: "promote-meeting", detail: {} },
       { type: "toggle-recording", detail: {} },
       { type: "native-mic-level", detail: { sessionId: "current-session", level: 0.7 } },

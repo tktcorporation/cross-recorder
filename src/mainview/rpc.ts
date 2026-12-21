@@ -9,8 +9,8 @@ const rpc = Electroview.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {},
     messages: {
-      floatingAction: (detail) => {
-        window.dispatchEvent(new CustomEvent("floating-action", { detail }));
+      showRecorder: (detail) => {
+        window.dispatchEvent(new CustomEvent("show-recorder", { detail }));
       },
       dictationResult: (detail) => {
         window.dispatchEvent(new CustomEvent("dictation-result", { detail }));

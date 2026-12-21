@@ -291,8 +291,6 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         desktopControls.setGlobalShortcut(enabled),
       setMeetingShortcut: async ({ enabled }: { enabled: boolean }) =>
         desktopControls.setMeetingShortcut(enabled),
-      setCompactMode: async ({ enabled }: { enabled: boolean }) =>
-        desktopControls.setCompactMode(enabled),
 
       getPlatform: async () => {
         return {

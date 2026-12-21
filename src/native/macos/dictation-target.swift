@@ -305,16 +305,15 @@ func resolveFocusedTarget(
         return .success(field)
     }
 
-    // 25, 50, 100, then 120 ms intervals cover the debounce. Reserve time in
-    // the 3 s handshake for startup, window focus checks and eligibility.
-    let deadline = ProcessInfo.processInfo.systemUptime + 2.4
+    // Allow transient AX replies to settle without waiting for Electron's
+    // two-second debounce. An unidentified field can still receive Command-V.
+    let deadline = ProcessInfo.processInfo.systemUptime + 0.5
     var delay = 0.025
-    var busyRetries = 0
     var lastAppBusyAttempt: Int?
     var activePolls = 0
     var requested = preparedPID == app.pid
     var roleRead = requested
-    let retries = 21
+    let retries = 3
     for attempt in 0...retries {
         guard foreground() == app else { return .failure(.changed) }
         var timeout: FocusFailure = .busy
@@ -424,16 +423,14 @@ func resolveFocusedTarget(
             let reason = error as? FocusFailure ?? .unavailable
             timeout = reason
             guard reason == .busy || reason == .appBusy, binding, attempt < retries,
-                  recorder ? busyRetries < 3 : (busyRetries < 6 || electron(app)),
                   ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(reason) }
             // A busy first read can precede Electron setup. Never wait without
             // a known window, even when the foreground PID has stayed the same.
             if let failure = pinWindow() { return .failure(failure) }
-            busyRetries += 1
         }
         guard ProcessInfo.processInfo.systemUptime + delay < deadline else { return .failure(timeout) }
         wait(delay)
-        delay = min(0.12, delay * 2)
+        delay *= 2
     }
     return .failure(.busy)
 }
@@ -461,18 +458,19 @@ func reportsEnabledField(role: String, status: AXError, enabled: Bool?) -> Bool 
 
 enum WriteMethod: Equatable {
     case selectedText
-    case paste
     case shortcut
 }
 
-func writeMethod(status: AXError, writable: Bool, explicitlyEnabled: Bool,
+func writeMethod(in app: ForegroundApplication, status: AXError, writable: Bool, explicitlyEnabled: Bool,
                  sameProcess: Bool, electron: @autoclosure () -> Bool,
                  editable: @autoclosure () -> Bool = false) -> WriteMethod? {
     guard status == .success else { return nil }
-    if writable { return .selectedText }
-    guard explicitlyEnabled, sameProcess else { return nil }
-    if electron() { return .paste }
-    return editable() ? .shortcut : nil
+    if app.bundleIdentifier == "dev.crossrecorder.app" {
+        return writable && sameProcess ? .selectedText : nil
+    }
+    if writable { return .shortcut }
+    guard explicitlyEnabled, sameProcess, electron() || editable() else { return nil }
+    return .shortcut
 }
 
 // Optional attributes may be absent. Transport errors and malformed replies
@@ -512,7 +510,7 @@ func eligibility(_ target: Target, in app: ForegroundApplication) -> Result<Writ
     guard attribute(element, kAXFocusedAttribute) as? Bool == true else { return .failure(.focused) }
     var writable = DarwinBoolean(false)
     let status = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &writable)
-    guard let method = writeMethod(status: status, writable: writable.boolValue,
+    guard let method = writeMethod(in: app, status: status, writable: writable.boolValue,
                                    explicitlyEnabled: enabledStatus == .success,
                                    sameProcess: target.pid == app.pid, electron: isElectron(app),
                                    editable: permitsPaste(element, requireExplicit: true)) else {
@@ -520,86 +518,15 @@ func eligibility(_ target: Target, in app: ForegroundApplication) -> Result<Writ
     }
     guard unprotectedField(read: { key in
         // AppKit may omit an ordinary text area's optional subrole.
-        try checkedAttribute(element, key, allowNoValue: method == .selectedText && key == kAXSubroleAttribute)
+        try checkedAttribute(element, key, allowNoValue: writable.boolValue && key == kAXSubroleAttribute)
     }) else { return .failure(.protectedField) }
-    if method == .paste && !permitsPaste(element) { return .failure(.writeAccess) }
+    if method == .shortcut && !permitsPaste(element) { return .failure(.writeAccess) }
     return .success(method)
 }
 
 func belongsTo(_ element: AXUIElement, _ pid: pid_t) -> Bool {
     var owner: pid_t = 0
     return AXUIElementGetPid(element, &owner) == .success && owner == pid
-}
-
-func menuChildren(_ element: AXUIElement, limit: Int) -> [AXUIElement]? {
-    var count = 0
-    guard AXUIElementGetAttributeValueCount(element, kAXChildrenAttribute as CFString, &count) == .success,
-          count > 0, count <= limit,
-          let items = attribute(element, kAXChildrenAttribute) as? [AXUIElement],
-          items.count == count else { return nil }
-    return items
-}
-
-func isPasteTitle(_ title: String?) -> Bool {
-    guard let title else { return false }
-    return ["Paste", "ペースト", "貼り付け"].contains(title)
-}
-
-func isPasteCommand(title: String?, key: String?, modifiers: Int?, enabled: Bool?) -> Bool {
-    // AXMenuItemCmdModifiers encodes Command implicitly. Any nonzero bit
-    // adds another modifier or removes Command.
-    guard isPasteTitle(title) else { return false }
-    return enabled == true && (key == "V" || key == "v") && modifiers == 0
-}
-
-func validPasteItem(_ item: AXUIElement, in app: ForegroundApplication) -> Bool {
-    belongsTo(item, app.pid) && attribute(item, kAXRoleAttribute) as? String == kAXMenuItemRole &&
-        isPasteCommand(title: attribute(item, kAXTitleAttribute) as? String,
-                       key: attribute(item, kAXMenuItemCmdCharAttribute) as? String,
-                       modifiers: attribute(item, kAXMenuItemCmdModifiersAttribute) as? Int,
-                       enabled: attribute(item, kAXEnabledAttribute) as? Bool)
-}
-
-func hasNoMenuBar(_ app: ForegroundApplication) -> Bool {
-    do {
-        return try checkedAttribute(AXUIElementCreateApplication(app.pid), kAXMenuBarAttribute, allowNoValue: true) == nil
-    } catch {
-        return false
-    }
-}
-
-func pasteItem(_ app: ForegroundApplication) -> AXUIElement? {
-    guard let barValue = attribute(AXUIElementCreateApplication(app.pid), kAXMenuBarAttribute),
-          CFGetTypeID(barValue) == AXUIElementGetTypeID() else { return nil }
-    let bar = barValue as! AXUIElement
-    guard belongsTo(bar, app.pid), let entries = menuChildren(bar, limit: 32) else { return nil }
-    let edit = entries.filter {
-        let title = attribute($0, kAXTitleAttribute) as? String
-        return title == "Edit" || title == "編集"
-    }
-    guard edit.count == 1, belongsTo(edit[0], app.pid),
-          let menus = menuChildren(edit[0], limit: 1), belongsTo(menus[0], app.pid),
-          attribute(menus[0], kAXRoleAttribute) as? String == kAXMenuRole,
-          let items = menuChildren(menus[0], limit: 96) else { return nil }
-    let matches = items.filter { isPasteTitle(attribute($0, kAXTitleAttribute) as? String) }
-    guard matches.count == 1, validPasteItem(matches[0], in: app) else { return nil }
-    return matches[0]
-}
-
-// There is no retry after AXPress. A delayed or ambiguous result is reported
-// as failed so the user can check the field before pasting manually.
-func pasteOnce(_ text: String, at caret: Int, prepare: () -> Int?, owns: (Int) -> Bool,
-               position: () -> Int?, press: () -> AXError, wait: () -> Void) -> Bool {
-    let (expected, overflow) = caret.addingReportingOverflow(text.utf16.count)
-    guard !overflow, expected > caret, let count = prepare(),
-          position() == caret, owns(count), press() == .success else { return false }
-    for _ in 0..<8 {
-        wait()
-        guard let current = position(), owns(count) else { return false }
-        if current == expected { return true }
-        if current != caret { return false }
-    }
-    return false
 }
 
 // The fallback is only for absent focus or a plain container. A concrete
@@ -682,17 +609,112 @@ func canPostPaste() -> Bool {
     return true
 }
 
-func putPlainText(_ text: String) -> Int? {
-    let board = NSPasteboard.general
-    let count = board.declareTypes([.string], owner: nil)
-    guard board.changeCount == count, board.setString(text, forType: .string) else { return nil }
-    return count
+// The first request can also come from a clipboard manager. It is a timing
+// hint only and never confirms insertion.
+private final class PasteTextProvider: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
+    private let text: String
+    private let lock = NSLock()
+    private var supplied = false
+
+    init(_ text: String) { self.text = text }
+
+    var wasRead: Bool { lock.withLock { supplied } }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                    provideDataForType type: NSPasteboard.PasteboardType) {
+        if item.setString(text, forType: type) {
+            lock.withLock { supplied = true }
+        }
+    }
 }
 
-func ownsPlainText(_ text: String, _ count: Int) -> Bool {
-    let board = NSPasteboard.general
-    return board.changeCount == count && board.string(forType: .string)?.utf8.elementsEqual(text.utf8) == true
-        && board.changeCount == count
+struct TemporaryPaste {
+    let owns: () -> Bool
+    let finish: (Bool) -> Void
+
+    static func prepare(_ text: String, on board: NSPasteboard = .general,
+                        validate: () throws -> Void,
+                        wait: @escaping (TimeInterval) -> Void = {
+                            RunLoop.current.run(until: Date(timeIntervalSinceNow: $0))
+                        }) rethrows -> TemporaryPaste? {
+        let original = board.changeCount
+        guard let items = board.pasteboardItems, items.count <= 256 else { return nil }
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        guard items.allSatisfy({ !$0.types.isEmpty && !$0.types.contains(concealed) }) else { return nil }
+
+        // Reading a promised representation may invoke its owner. Materialize
+        // every type before taking ownership, then check for intervening copies.
+        var remaining = 16 * 1024 * 1024
+        var saved: [NSPasteboardItem] = []
+        for item in items {
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                guard let data = item.data(forType: type), data.count <= remaining,
+                      copy.setData(data, forType: type) else { return nil }
+                remaining -= data.count
+            }
+            saved.append(copy)
+        }
+
+        let provider = PasteTextProvider(text)
+        let temporary = NSPasteboardItem()
+        let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+        let token = Data(UUID().uuidString.utf8)
+        guard temporary.setDataProvider(provider, forTypes: [.string]),
+              temporary.setData(token, forType: transient),
+              board.changeCount == original else { return nil }
+        // AX calls can stall until the host kills the helper. Keep the original
+        // clipboard intact throughout those calls, even after snapshotting.
+        do {
+            try validate()
+        } catch {
+            // A newer copy also vetoes the host's automatic copy fallback.
+            guard board.changeCount == original else { return nil }
+            throw error
+        }
+        guard board.changeCount == original else { return nil }
+        let cleared = board.clearContents()
+        func restore(_ generation: Int) {
+            guard board.changeCount == generation else { return }
+            let empty = board.clearContents()
+            guard !saved.isEmpty, board.changeCount == empty else { return }
+            _ = board.writeObjects(saved)
+        }
+        guard board.changeCount == cleared, board.writeObjects([temporary]) else {
+            restore(cleared)
+            return nil
+        }
+        let generation = board.changeCount
+        func owns() -> Bool {
+            // Reading .string here would satisfy the promise ourselves.
+            board.changeCount == generation && board.data(forType: transient) == token &&
+                board.changeCount == generation
+        }
+        guard owns() else {
+            restore(cleared)
+            return nil
+        }
+        return TemporaryPaste(owns: owns, finish: { posted in
+            if posted {
+                // Pump AppKit callbacks while the target handles Command-V.
+                // Allow at least 400 ms, including a grace period after the read.
+                for tick in 1...30 {
+                    guard board.changeCount == generation else { return }
+                    wait(0.05)
+                    if tick >= 5 && provider.wasRead { break }
+                }
+                guard owns() else { return }
+                guard provider.wasRead else {
+                    // A slow target may still paste. Leave real text on the board
+                    // before the helper exits and its provider disappears.
+                    _ = board.string(forType: .string)
+                    return
+                }
+                wait(0.15)
+            }
+            if owns() { restore(generation) }
+        })
+    }
 }
 
 // Check the Command layer, including layouts such as Dvorak-QWERTY ⌘.
@@ -729,13 +751,25 @@ func currentPasteKey() -> CGKeyCode? {
     }
 }
 
+// The helper handles one request. Keep signal handling free of AppKit calls.
+private var pasteCancelled: sig_atomic_t = 0
+
+enum PasteRejection: String, Error {
+    case focus = "focus-changed"
+    case permission
+    case layout = "unsupported-write"
+    case cancelled = "pasteboard-changed"
+}
+
 // Build the entire chord before touching the clipboard. Once dispatch starts
 // always release both keys on the same PID. Posting offers no receipt.
 func shortcutPaste(_ text: String, in app: ForegroundApplication,
-                   validate: () -> Bool, foreground: () -> ForegroundApplication? = foregroundApplication,
-                   authorized: () -> Bool = canPostPaste, prepare: (String) -> Int? = putPlainText,
-                   owns: (String, Int) -> Bool = ownsPlainText,
-                   resolveKey: () -> CGKeyCode? = currentPasteKey,
+                   validate: @escaping () -> Bool, foreground: @escaping () -> ForegroundApplication? = foregroundApplication,
+                   authorized: @escaping () -> Bool = canPostPaste,
+                   prepare: (String, () throws -> Void) throws -> TemporaryPaste? = {
+                       try TemporaryPaste.prepare($0, validate: $1)
+                   },
+                   resolveKey: @escaping () -> CGKeyCode? = currentPasteKey,
                    post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) -> String {
     guard app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app", foreground() == app else {
         return "focus-changed"
@@ -752,44 +786,35 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
     up.flags = .maskCommand
     release.flags = []
     guard validate(), foreground() == app else { return "focus-changed" }
-    guard let count = prepare(text) else { return "unsupported-write" }
-    guard validate() else { return "focus-changed" }
-    guard authorized() else { return "permission" }
-    guard resolveKey() == key else { return "unsupported-write" }
-    guard owns(text, count), foreground() == app else { return "focus-changed" }
+    // Cancellation during the last AX reads must still run clipboard cleanup.
+    pasteCancelled = 0
+    let previous = signal(SIGTERM) { _ in pasteCancelled = 1 }
+    defer { signal(SIGTERM, previous) }
+    let paste: TemporaryPaste
+    do {
+        guard let prepared = try prepare(text, {
+            guard validate(), foreground() == app else { throw PasteRejection.focus }
+            guard authorized() else { throw PasteRejection.permission }
+            guard resolveKey() == key else { throw PasteRejection.layout }
+            guard pasteCancelled == 0 else { throw PasteRejection.cancelled }
+        }) else { return "pasteboard-unavailable" }
+        paste = prepared
+    } catch let rejection as PasteRejection {
+        return rejection.rawValue
+    } catch {
+        return "pasteboard-unavailable"
+    }
+    var sent = false
+    defer { paste.finish(sent) }
+    let stillFront = foreground() == app
+    guard paste.owns() else { return "pasteboard-changed" }
+    guard stillFront else { return "focus-changed" }
+    // Once committed, finish the chord and cleanup even if the host cancels.
+    signal(SIGTERM, SIG_IGN)
+    guard pasteCancelled == 0 else { return "pasteboard-changed" }
     for event in [command, down, up, release] { post(event, app.pid) }
+    sent = true
     return "paste-sent"
-}
-
-func paste(_ text: String, at caret: Int, target: Target, in app: ForegroundApplication) -> String {
-    func position() -> Int? {
-        guard AXIsProcessTrusted(), case .success(let current) = focusedTarget(in: app, binding: false),
-              current.matches(target),
-              case .success(.paste) = eligibility(current, in: app),
-              let location = emptyCaret(current.element), foregroundApplication() == app else { return nil }
-        return location
-    }
-    guard let item = pasteItem(app) else {
-        guard permitsPaste(target.element, requireExplicit: true),
-              hasNoMenuBar(app) else { return "unsupported-write" }
-        return shortcutPaste(text, in: app, validate: {
-            position() == caret && permitsPaste(target.element, requireExplicit: true)
-        })
-    }
-    guard position() == caret else { return "focus-changed" }
-    var attempted = false
-    let confirmed = pasteOnce(text, at: caret, prepare: {
-        guard let count = putPlainText(text), validPasteItem(item, in: app) else { return nil }
-        return count
-    }, owns: { count in
-        ownsPlainText(text, count)
-    }, position: position, press: {
-        guard foregroundApplication() == app else { return .failure }
-        attempted = true
-        return AXUIElementPerformAction(item, kAXPressAction as CFString)
-    }, wait: { Thread.sleep(forTimeInterval: 0.025) })
-    if confirmed { return "inserted" }
-    return attempted ? "failed" : "unsupported-write"
 }
 
 #if !DICTATION_TARGET_TEST
@@ -864,13 +889,14 @@ guard let (target, method, caret) = bound else {
 }
 if method == .shortcut {
     print(shortcutPaste(text, in: originalApp, validate: {
-        if let pinned = snapshot.window {
-            do { try WindowFocus().check(pinned, pid: originalApp.pid, field: target) }
-            catch { return false }
-        }
         guard case .success(let current) = focusedTarget(in: originalApp, binding: false),
               current.matches(target), case .success(.shortcut) = eligibility(current, in: originalApp)
         else { return false }
+        if let pinned = snapshot.window {
+            // focusedTarget confirms a renderer with both system and app focus.
+            do { try WindowFocus().check(pinned, pid: originalApp.pid, field: target, appConfirmation: current) }
+            catch { return false }
+        }
         return emptyCaret(current.element) == caret
     }))
     exit(0)
@@ -888,12 +914,7 @@ guard position == caret,
       foregroundApplication() == originalApp
 else { print("focus-changed"); exit(0) }
 
-if method == .paste {
-    print(paste(text, at: caret, target: target, in: originalApp))
-    exit(0)
-}
-
-// AXSelectedText replaces the selection directly, with no synthetic keystrokes.
+// Only the recorder’s own Practice field uses AXSelectedText directly.
 // Even a permission error after an attempted write must not trigger local insertion.
 switch AXUIElementSetAttributeValue(target.element, kAXSelectedTextAttribute as CFString,
                                    text as CFString) {

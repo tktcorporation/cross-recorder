@@ -237,7 +237,7 @@ it("treats unknown handshake output as a timeout and omits unattempted clipboard
   });
 });
 
-it.each(["unknown-helper-status", "paste-sent"])("rejects %s from the Linux insertion helper", async (status) => {
+it.each(["unknown-helper-status", "paste-sent", "pasteboard-changed", "pasteboard-unavailable"])("rejects %s from the Linux insertion helper", async (status) => {
   const { done, notify } = setup(status);
   done("hello");
   await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(
@@ -321,12 +321,13 @@ function macFixture(
   }, "darwin", prepare);
   const notify = vi.fn();
   const copy = vi.fn(() => true);
+  const library = vi.fn();
   const job = service.begin(performance.now() - shortcutDelay);
   expect(open).not.toHaveBeenCalled();
-  expect(service.requestTranscriptionAndInsertion(job.token, "clip", notify, undefined, undefined, copy)).toBe(true);
+  expect(service.requestTranscriptionAndInsertion(job.token, "clip", notify, library, undefined, copy)).toBe(true);
   expect(open).not.toHaveBeenCalled();
   return {
-    open, notify, cancel, insert, copy, startupSettled: job.startupSettled,
+    open, notify, cancel, insert, copy, library, startupSettled: job.startupSettled,
     focus: (field: string) => { focus = field; },
     done: (text = "hello") => recognize({ status: "done", trackKind: "mic", text }),
     ready: (status = "ready") => acknowledge(status),
@@ -433,7 +434,7 @@ it.each(["discard", "timeout", "expired"])("macOS ignores a late focus acknowled
   await vi.advanceTimersByTimeAsync(3_001);
   mac.ready();
   await vi.advanceTimersByTimeAsync(0);
-  expect(mac.cancel).toHaveBeenCalledOnce();
+  expect(mac.cancel).toHaveBeenCalledExactlyOnceWith("SIGKILL");
   expect(mac.insert).not.toHaveBeenCalled();
   if (reason === "discard") {
     expect(mac.notify).not.toHaveBeenCalled();
@@ -473,8 +474,37 @@ it("macOS accepts paste-sent only after a write and does not copy or insert agai
   expect(mac.insert).toHaveBeenCalledExactlyOnceWith("B", "こんにちは");
   expect(mac.copy).not.toHaveBeenCalled();
   expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    status: "paste-sent", text: "こんにちは", raw: "えっと、 こんにちは", copiedToClipboard: true,
+    status: "paste-sent", text: "こんにちは", raw: "えっと、 こんにちは",
   }));
+  expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+});
+
+it.each(["pasteboard-changed", "pasteboard-unavailable", "failed"])(
+  "macOS preserves the clipboard and Library transcript on %s",
+  async (reason) => {
+    const mac = macFixture("B");
+    mac.insert.mockResolvedValueOnce(reason);
+    const raw = "えっと、 こんにちは";
+    mac.done(raw);
+    mac.ready();
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(mac.insert).toHaveBeenCalledExactlyOnceWith("B", "こんにちは");
+    expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: raw });
+    expect(mac.copy).not.toHaveBeenCalled();
+    expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      status: "copy", reason, text: "こんにちは", raw,
+    }));
+    expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+  },
+);
+
+it("macOS still copies once for a known field rejection before pasting", async () => {
+  const mac = macFixture("B");
+  mac.insert.mockResolvedValueOnce("focus-changed");
+  mac.done();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.copy).toHaveBeenCalledExactlyOnceWith("hello");
 });
 
 it("rejects paste-sent during the Mac focus handshake", async () => {
@@ -486,12 +516,20 @@ it("rejects paste-sent during the Mac focus handshake", async () => {
   expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "bind-timeout" }));
 });
 
-it("macOS distinguishes an unconfirmed write from a lookup timeout", async () => {
+it.each(["discard", "timeout"])("allows Mac pasteboard cleanup after %s and ignores a late paste-sent", async (action) => {
   const mac = macFixture("B");
-  mac.insert.mockImplementationOnce(() => new Promise<string>(() => {}));
+  const pending = Promise.withResolvers<string>();
+  mac.insert.mockReturnValueOnce(pending.promise);
   mac.done();
   mac.ready();
-  await vi.advanceTimersByTimeAsync(5_001);
+  await vi.advanceTimersByTimeAsync(0);
+  if (action === "discard") mac.discard();
+  else await vi.advanceTimersByTimeAsync(5_001);
+  expect(mac.cancel).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+  pending.resolve("paste-sent");
+  await vi.advanceTimersByTimeAsync(0);
   expect(mac.insert).toHaveBeenCalledOnce();
-  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+  expect(mac.copy).not.toHaveBeenCalled();
+  if (action === "discard") expect(mac.notify).not.toHaveBeenCalled();
+  else expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
 });

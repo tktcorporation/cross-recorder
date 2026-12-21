@@ -124,7 +124,7 @@ describe("session dictation history", () => {
   });
 
   it.each([
-    "failed", "timeout", "unsupported-write", "unsupported-protected", "unsafe-text",
+    "pasteboard-changed", "pasteboard-unavailable", "failed", "timeout", "unsupported-write", "unsupported-protected", "unsafe-text",
     "focus-changed", "expired", "cancelled", "unsupported", "bind-failed", "unknown", undefined,
   ])("keeps manual recovery for %s", async (reason) => {
     library().setPlatform("darwin");
@@ -151,7 +151,7 @@ describe("session dictation history", () => {
 
   it("keeps the formatted text in Library without repeating a sent paste in Practice", async () => {
     library().setPlatform("darwin");
-    const result = { ...await start("practice"), status: "paste-sent" as const, copiedToClipboard: true };
+    const result = { ...await start("practice"), status: "paste-sent" as const };
     const insert = vi.fn(() => true);
     state().bindPracticeField(insert);
     state().receive(result);

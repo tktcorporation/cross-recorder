@@ -168,11 +168,11 @@ expect(prep.prepare() == nil && prep.enables == 0, "Skip already active accessib
 prep.active = false
 prep.preparedPID = prep.prepare()
 expect(prep.preparedPID == front.pid && prep.enables == 1, "Report only a successful request")
-prep.system = Array(repeating: (.noValue, nil), count: 19)
+prep.system = Array(repeating: (.noValue, nil), count: 3)
 prep.system.append((.success, field))
-prep.local = Array(repeating: (.noValue, nil), count: 19)
+prep.local = Array(repeating: (.noValue, nil), count: 3)
 let preparedReads = prep.roleReads
-expect(prep.resolve()?.pid == front.pid && prep.enables == 1 && prep.elapsed > 2 && prep.roleReads == preparedReads,
+expect(prep.resolve()?.pid == front.pid && prep.enables == 1 && prep.waits == 3 && prep.roleReads == preparedReads,
        "Allow a prepared request to finish without resetting Electron's debounce")
 prep.enableStatus = .failure
 expect(prep.prepare() == nil, "Never report a failed request as prepared")
@@ -397,12 +397,12 @@ for system: FocusRead in [(.cannotComplete, nil), (.noValue, nil), (.success, we
            insertion.waits == 0 && insertion.enables == 0,
            "Never use a window-only field or wait for busy app focus during insertion")
 }
-let persistent = busyProbe((.cannotComplete, nil), count: 22)
+let persistent = busyProbe((.cannotComplete, nil), count: 4)
 persistent.direct = field.element
 expect(persistent.resolve() == nil && persistent.failure == .appBusy &&
-       persistent.waits == 21 && persistent.enables == 1,
+       persistent.waits == 3 && persistent.enables == 1,
        "Report persistent app focus failure without repeating setup or using window focus")
-let lastBusy = busyProbe((.cannotComplete, nil), count: 21)
+let lastBusy = busyProbe((.cannotComplete, nil), count: 3)
 lastBusy.system.append((.cannotComplete, nil))
 lastBusy.local.append((.noValue, nil))
 expect(lastBusy.resolve() == nil && lastBusy.failure == .busy,
@@ -429,20 +429,20 @@ let switchedWhileBusy = busyProbe((.cannotComplete, nil), count: 2)
 switchedWhileBusy.afterLocal = { if switchedWhileBusy.waits == 1 { switchedWhileBusy.current = other } }
 expect(switchedWhileBusy.resolve() == nil && switchedWhileBusy.failure == .changed && switchedWhileBusy.enables == 0,
        "Stop on a foreground switch before setup after a busy app read")
-let delayed = busyProbe((.cannotComplete, nil), count: 19)
+let delayed = busyProbe((.cannotComplete, nil), count: 3)
 delayed.preparedPID = front.pid
 delayed.system.append((.cannotComplete, nil))
 delayed.local.append((.success, field))
-expect(delayed.resolve()?.pid == front.pid && delayed.elapsed > 2 && delayed.enables == 0,
-       "Allow Electron to publish app focus late while system focus stays busy")
-let busy = busyProbe((.noValue, nil), count: 22)
-expect(busy.resolve() == nil && busy.failure == .busy && busy.waits == 21 && busy.enables == 1 &&
-       busy.elapsed < 2.4, "Keep persistent busy replies within the Electron startup budget")
-let nativeBusy = busyProbe((.cannotComplete, nil), count: 7)
+expect(delayed.resolve()?.pid == front.pid && delayed.waits == 3 && delayed.enables == 0,
+       "Allow Electron to publish app focus after transient failures while system focus stays busy")
+let busy = busyProbe((.noValue, nil), count: 4)
+expect(busy.resolve() == nil && busy.failure == .busy && busy.waits == 3 && busy.enables == 1 &&
+       busy.elapsed < 0.2, "Keep persistent busy replies within the Electron startup budget")
+let nativeBusy = busyProbe((.cannotComplete, nil), count: 4)
 nativeBusy.electron = false
-expect(nativeBusy.resolve() == nil && nativeBusy.failure == .appBusy && nativeBusy.enables == 0 && nativeBusy.waits == 6 &&
-       nativeBusy.elapsed < 0.6 && nativeBusy.roleReads == [front.pid], "Read the app role just once across retries")
-let preparedBusy = busyProbe((.success, webArea), count: 4)
+expect(nativeBusy.resolve() == nil && nativeBusy.failure == .appBusy && nativeBusy.enables == 0 && nativeBusy.waits == 3 &&
+       nativeBusy.elapsed < 0.2 && nativeBusy.roleReads == [front.pid], "Read the app role just once across retries")
+let preparedBusy = busyProbe((.success, webArea), count: 3)
 preparedBusy.preparedPID = front.pid
 preparedBusy.system.append((.success, field))
 expect(preparedBusy.resolve()?.matches(field) == true && preparedBusy.enables == 0,
@@ -461,10 +461,10 @@ failed.enableStatus = .failure
 expect(failed.resolve() == nil && failed.failure == .access && failed.waits == 0, "Stop if enable fails")
 let exhausted = FocusProbe()
 exhausted.preparedPID = other.pid
-exhausted.system = Array(repeating: (.noValue, nil), count: 22)
+exhausted.system = Array(repeating: (.noValue, nil), count: 4)
 exhausted.local = exhausted.system
 expect(exhausted.resolve() == nil && exhausted.failure == .missing && exhausted.enables == 1 &&
-       exhausted.elapsed > 2 && exhausted.elapsed < 2.4, "Bound retries and ignore preparation for another PID")
+       exhausted.waits == 3 && exhausted.elapsed < 0.2, "Bound retries and ignore preparation for another PID")
 let switched = FocusProbe()
 switched.system = [(.success, field)]
 switched.afterSystem = { switched.current = other }
@@ -608,19 +608,31 @@ for reply: FocusRead in [(.apiDisabled, nil), (.cannotComplete, field), (.succes
     expect(!recheck(pinned, reply), "Stop on denied, malformed or foreign replies after stdin")
 }
 
-func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, clipboard: Int? = 42,
+func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, clipboard: Bool = true,
                    changeOwner: Bool = false, switchApp: Bool = false, loseFocus: Bool = false,
-                   key: CGKeyCode? = 9, switchLayout: Bool = false, expected: String) {
+                   key: CGKeyCode? = 9, switchLayout: Bool = false, cancel: Bool = false, expected: String) {
     var current = app
     var prepares = 0
     var events: [CGEvent] = []
-    let result = shortcutPaste("a🌊", in: app, validate: { !loseFocus || prepares == 0 },
-        foreground: { current }, authorized: { allowed }, prepare: { text in
+    var finishes: [Bool] = []
+    var activated = false
+    let result = shortcutPaste("a🌊", in: app, validate: {
+            expect(!activated, "Never query AX while holding the clipboard")
+            if cancel && prepares > 0 { raise(SIGTERM) }
+            return !loseFocus || prepares == 0
+        },
+        foreground: { current }, authorized: { allowed }, prepare: { text, validate in
             expect(text == "a🌊", "Keep clipboard text unchanged")
             prepares += 1
+            guard clipboard else { return nil }
+            try validate()
+            activated = true
             if switchApp { current = other }
-            return clipboard
-        }, owns: { text, generation in text == "a🌊" && generation == 42 && !changeOwner },
+            return TemporaryPaste(owns: { !changeOwner }, finish: { sent in
+                expect(events.count == (sent ? 4 : 0), "Release both keys before restoring the clipboard")
+                finishes.append(sent)
+            })
+        },
         resolveKey: { switchLayout && prepares > 0 ? 47 : key },
         post: { event, pid in
             expect(pid == front.pid, "Address only the original process")
@@ -629,6 +641,7 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
     expect(result == expected && prepares <= 1, "Report dispatch separately from confirmed insertion")
     if !allowed || app != front || key == nil { expect(prepares == 0, "Reject before clipboard access") }
     if expected == "paste-sent" {
+        expect(prepares == 1 && finishes == [true], "Complete one temporary paste")
         expect(events.map { $0.getIntegerValueField(.keyboardEventKeycode) } == [55, Int64(key!), Int64(key!), 55],
                "Post one Command-V chord without Return")
         expect(events[1].type == .keyDown && events[2].type == .keyUp &&
@@ -636,6 +649,7 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
                "Hold Command for V down and up, then release")
     } else {
         expect(events.isEmpty, "Never send a partial shortcut")
+        expect(finishes == (activated ? [false] : []), "Clean up every prepared paste")
     }
 }
 expect(pasteKey { _ in 0x76 } == 9, "Prefer the standard V key when it translates to v")
@@ -649,62 +663,38 @@ checkShortcut(switchLayout: true, expected: "unsupported-write")
 checkShortcut(app: own, expected: "focus-changed")
 checkShortcut(app: ForegroundApplication(pid: 0, bundleIdentifier: "invalid"), expected: "focus-changed")
 checkShortcut(allowed: false, expected: "permission")
-checkShortcut(clipboard: nil, expected: "unsupported-write")
-checkShortcut(changeOwner: true, expected: "focus-changed")
+checkShortcut(cancel: true, expected: "pasteboard-changed")
+checkShortcut(clipboard: false, expected: "pasteboard-unavailable")
+checkShortcut(changeOwner: true, expected: "pasteboard-changed")
 checkShortcut(switchApp: true, expected: "focus-changed")
 checkShortcut(loseFocus: true, expected: "focus-changed")
-expect(writeMethod(status: .success, writable: false, explicitlyEnabled: true,
+checkShortcut(changeOwner: true, switchApp: true, expected: "pasteboard-changed")
+expect(writeMethod(in: front, status: .success, writable: false, explicitlyEnabled: true,
                    sameProcess: true, electron: false, editable: true) == .shortcut,
        "Allow a non-settable control that explicitly supports editing")
 
-expect(writeMethod(status: .success, writable: true, explicitlyEnabled: true,
-                   sameProcess: true, electron: true) == .selectedText, "Direct writes always take priority")
-expect(writeMethod(status: .success, writable: false, explicitlyEnabled: true,
-                   sameProcess: true, electron: true) == .paste, "Electron reports a non-settable field")
+for electron in [false, true] {
+    for sameProcess in [false, true] {
+        expect(writeMethod(in: front, status: .success, writable: true, explicitlyEnabled: true,
+                           sameProcess: sameProcess, electron: electron) == .shortcut,
+               "A verified writable external field always receives Command-V")
+    }
+}
+expect(writeMethod(in: own, status: .success, writable: true, explicitlyEnabled: true,
+                   sameProcess: true, electron: false) == .selectedText, "Write directly in Practice")
+expect(writeMethod(in: own, status: .success, writable: false, explicitlyEnabled: true,
+                   sameProcess: true, electron: true, editable: true) == nil, "Never send Command-V to Practice")
+expect(writeMethod(in: front, status: .success, writable: false, explicitlyEnabled: true,
+                   sameProcess: true, electron: true) == .shortcut, "Electron reports a non-settable field")
 for status: AXError in [.attributeUnsupported, .cannotComplete, .noValue, .apiDisabled, .failure] {
-    expect(writeMethod(status: status, writable: false, explicitlyEnabled: true,
+    expect(writeMethod(in: front, status: status, writable: false, explicitlyEnabled: true,
                        sameProcess: true, electron: true) == nil, "AX errors never enable paste")
 }
 for missing in 0..<3 {
-    expect(writeMethod(status: .success, writable: false, explicitlyEnabled: missing != 0,
+    expect(writeMethod(in: front, status: .success, writable: false, explicitlyEnabled: missing != 0,
                        sameProcess: missing != 1, electron: missing != 2) == nil,
            "Require enabled, same-process Electron field")
 }
-for title in ["Paste", "ペースト", "貼り付け"] {
-    expect(isPasteCommand(title: title, key: "v", modifiers: 0, enabled: true), "Localized Paste")
-}
-for modifiers: Int? in [1, 2, 4, 8, nil] {
-    expect(!isPasteCommand(title: "Paste", key: "V", modifiers: modifiers, enabled: true),
-           "Reject modified shortcuts and missing modifiers")
-}
-expect(!isPasteCommand(title: "Run", key: "V", modifiers: 0, enabled: true), "Reject custom Command-V")
-expect(!isPasteCommand(title: "Paste", key: "X", modifiers: 0, enabled: true), "Reject other keys")
-expect(!isPasteCommand(title: "Paste", key: "V", modifiers: 0, enabled: false), "Reject disabled Paste")
-
-func checkPaste(_ positions: [Int?], clipboard: [Bool], action: AXError = .success,
-                presses: Int, success: Bool) {
-    var reads = positions
-    var checks = clipboard
-    var attempts = 0
-    let result = pasteOnce("a🌊", at: 10, prepare: { 42 }, owns: { count in
-        count == 42 && checks.removeFirst()
-    }, position: { reads.removeFirst() }, press: {
-        attempts += 1
-        return action
-    }, wait: {})
-    expect(result == success && attempts == presses, "Only confirm one exact UTF-16 caret advance")
-}
-checkPaste([10, 10, 13], clipboard: [true, true, true], presses: 1, success: true)
-checkPaste([nil], clipboard: [], presses: 0, success: false)
-checkPaste([11], clipboard: [], presses: 0, success: false)
-checkPaste([10], clipboard: [false], presses: 0, success: false)
-checkPaste([10], clipboard: [true], action: .cannotComplete, presses: 1, success: false)
-checkPaste([10, 13], clipboard: [true, false], presses: 1, success: false)
-checkPaste([10, nil], clipboard: [true], presses: 1, success: false)
-checkPaste([10, 12], clipboard: [true, true], presses: 1, success: false)
-checkPaste(Array(repeating: 10, count: 9), clipboard: Array(repeating: true, count: 9),
-           presses: 1, success: false)
-
 // An in-process AppKit control needs no windows, focus, or Accessibility grant.
 // Writable selected text is the positive capability signal, not AXEnabled.
 let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
@@ -713,5 +703,81 @@ editor.isEditable = true
 expect(editor.isAccessibilitySelectorAllowed(selector), "Editable AppKit text view must permit selected text writes")
 editor.isEditable = false
 expect(!editor.isAccessibilitySelectorAllowed(selector), "Read-only AppKit text view must reject selected text writes")
+func checkTemporaryPaste() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    let text = "a🌊"
+    let empty = TemporaryPaste.prepare(text, on: board, validate: {}, wait: { _ in })
+    expect(empty?.owns() == true, "Prepare on an empty pasteboard")
+    empty?.finish(false)
+    expect(board.pasteboardItems?.isEmpty == true, "Restore an empty pasteboard")
+
+    let rich = NSPasteboardItem()
+    let rtf = Data("{\\rtf1 original}".utf8)
+    let file = NSPasteboardItem()
+    let url = "file:///tmp/example"
+    expect(rich.setString("original", forType: .string) && rich.setData(rtf, forType: .rtf) &&
+           file.setString(url, forType: .fileURL) && board.writeObjects([rich, file]), "Seed multiple items")
+    let original = board.changeCount
+    do {
+        _ = try TemporaryPaste.prepare(text, on: board, validate: {
+            expect(board.changeCount == original, "Validate while the original clipboard is still live")
+            throw PasteRejection.focus
+        })
+        fatalError("Propagate a failed focus check")
+    } catch PasteRejection.focus {
+        expect(board.changeCount == original, "Rejected focus must not replace the original clipboard")
+    } catch { fatalError("Unexpected paste rejection") }
+    var elapsed: TimeInterval = 0
+    var read: String?
+    let paste = TemporaryPaste.prepare(text, on: board, validate: {}) { delay in
+        elapsed += delay
+        if elapsed >= 0.7 && read == nil { read = board.string(forType: .string) }
+    }
+    expect(paste?.owns() == true && elapsed == 0, "Keep temporary text available through dispatch")
+    paste?.finish(true)
+    let restored = board.pasteboardItems ?? []
+    expect(read == text && elapsed >= 0.8 && elapsed < 1 && restored.count == 2 &&
+           restored[0].string(forType: .string) == "original" &&
+           restored[0].data(forType: .rtf) == rtf && restored[1].string(forType: .fileURL) == url,
+           "Restore all representations in item order after a delayed read")
+
+    elapsed = 0
+    let slow = TemporaryPaste.prepare(text, on: board, validate: {}) { elapsed += $0 }
+    slow?.finish(true)
+    expect(abs(elapsed - 1.5) < 0.001 && board.string(forType: .string) == text,
+           "Leave the transcript available if no reader arrives before timeout")
+    board.clearContents()
+    expect(board.setString("prior", forType: .string), "Seed text before a competing copy")
+    for replacement in ["new copy", text] {
+        var generation = -1
+        let interrupted = TemporaryPaste.prepare(text, on: board, validate: {}) { _ in
+            board.clearContents()
+            expect(board.setString(replacement, forType: .string), "Simulate user copy")
+            generation = board.changeCount
+        }
+        interrupted?.finish(true)
+        expect(board.changeCount == generation && board.string(forType: .string) == replacement &&
+               interrupted?.owns() == false, "Preserve a new copy even when its text matches")
+    }
+
+    do {
+        let raced = try TemporaryPaste.prepare(text, on: board, validate: {
+            board.clearContents()
+            expect(board.setString("new", forType: .string), "Copy while validating focus")
+            throw PasteRejection.focus
+        })
+        expect(raced == nil && board.string(forType: .string) == "new", "Preserve copies made during validation")
+    } catch { fatalError("A newer copy must veto the host's automatic copy fallback") }
+    board.clearContents()
+    let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    expect(board.setData(Data(), forType: concealed), "Seed concealed content")
+    let generation = board.changeCount
+    expect(TemporaryPaste.prepare(text, on: board, validate: {}, wait: { _ in }) == nil && board.changeCount == generation,
+           "Leave concealed content untouched")
+}
+checkTemporaryPaste()
+
 print("macOS dictation target eligibility checks passed")
 #endif

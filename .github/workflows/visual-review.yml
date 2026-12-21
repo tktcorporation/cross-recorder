@@ -50,17 +50,21 @@ jobs:
           pnpm --dir visual test:e2e
           pnpm --dir visual test:compare
 
-      - name: Build and capture the exact head
-        run: |
-          pnpm --dir visual build
-          pnpm --dir visual capture storybook-static "$RUNNER_TEMP/visual-head" "$HEAD_SHA"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: visual-baseline
           persist-credentials: false
+
+      - name: Build and capture the exact head
+        run: |
+          pnpm --dir visual build
+          proof=()
+          if [ -n "$BASE_SHA" ] && [ ! -f visual-baseline/visual/package.json ]; then
+            proof+=(--verify-comparator)
+          fi
+          pnpm --dir visual capture storybook-static "$RUNNER_TEMP/visual-head" "$HEAD_SHA" "${proof[@]}"
 
       - name: Build and capture the pull request base
         if: github.event_name == 'pull_request'
@@ -81,6 +85,16 @@ jobs:
             before="$RUNNER_TEMP/visual-base"
           fi
           pnpm --dir visual compare "$before" "$RUNNER_TEMP/visual-head" "$RUNNER_TEMP/visual-report" "${BASE_SHA:-local}"
+
+      - name: Verify the comparator when introducing the catalog
+        if: github.event_name == 'pull_request'
+        run: |
+          proof="$RUNNER_TEMP/visual-head/proof"
+          if [ -d "$proof" ]; then
+            GITHUB_STEP_SUMMARY= pnpm --dir visual compare "$proof/before" "$proof/after" "$RUNNER_TEMP/visual-report/comparison-proof"
+            jq -e '.counts.changed == 1' "$RUNNER_TEMP/visual-report/comparison-proof/report.json"
+            printf '\nOpen `comparison-proof/index.html` in the artifact to see one intentional screenshot-only border change. This tests the comparator separately from the PR baseline.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload Before, After and full report
         id: report

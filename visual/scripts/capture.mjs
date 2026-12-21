@@ -1,14 +1,16 @@
 import { once } from "node:events";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
 
-const [sitePath, outputPath, commit = "local"] = process.argv.slice(2);
+const [sitePath, outputPath, commit = "local", proofFlag] = process.argv.slice(2);
 if (!sitePath || !outputPath) {
-  throw new Error("Usage: pnpm capture <storybook-static> <new output directory> [commit]");
+  throw new Error("Usage: pnpm capture <storybook-static> <new output directory> [commit] [--verify-comparator]");
 }
 
+if (proofFlag && proofFlag !== "--verify-comparator") throw new Error(`Unknown capture option: ${proofFlag}`);
+const proofStory = "recorder-floating-bar--recording";
 const root = resolve(sitePath);
 const output = resolve(outputPath);
 const indexPath = join(root, "index.json");
@@ -48,6 +50,9 @@ let browser;
 
 try {
   await mkdir(output);
+  if (proofFlag && !stories.some(({ id }) => id === proofStory)) {
+    throw new Error(`Comparison proof needs ${proofStory}`);
+  }
   browser = await chromium.launch({ executablePath: process.env.VISUAL_CHROMIUM });
   for (const { id, tags } of stories) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error(`Unsupported story ID: ${id}`);
@@ -88,7 +93,24 @@ try {
         await document.fonts.ready;
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       });
-      await page.screenshot({ path: join(output, id + ".png"), animations: "disabled", caret: "hide" });
+      const options = { animations: "disabled", caret: "hide" };
+      const screenshot = join(output, id + ".png");
+      await page.screenshot({ ...options, path: screenshot });
+      if (proofFlag && id === proofStory) {
+        // Reuse the real screenshot and change only a temporary border for the first PR's proof.
+        const before = join(output, "proof", "before");
+        const after = join(output, "proof", "after");
+        for (const directory of [before, after]) {
+          await mkdir(directory, { recursive: true });
+          await writeFile(join(directory, "manifest.json"), JSON.stringify({ commit, seconds: 0, stories: [id] }));
+        }
+        await copyFile(screenshot, join(before, id + ".png"));
+        await page.screenshot({
+          ...options,
+          path: join(after, id + ".png"),
+          style: ".fb-pill[data-phase=recording] { border-color: #ff684f !important; }",
+        });
+      }
       if (errors.length) throw new Error(`${id}: ${errors.join(", ")}`);
       console.log(id);
     } finally {

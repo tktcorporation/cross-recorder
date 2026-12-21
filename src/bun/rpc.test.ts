@@ -75,7 +75,7 @@ vi.mock("./services/RecordingManager.js", () => ({
 vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn() }));
 vi.mock("./services/UpdateService.js", () => ({}));
 
-import { rpc, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
+import { rpc, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
 import { dictation, DictationService } from "./services/DictationService.js";
 import { startTranscription } from "./services/TranscriptionService.js";
 import { withPlatform } from "./services/testHelpers/platformMock.js";
@@ -240,6 +240,24 @@ describe("RPC WAV track limit notifications", () => {
     });
     expect(mocks.writeChunkSync).toHaveBeenCalledExactlyOnceWith("background", "mic", Buffer.from("head"));
     expect(mocks.resetReceipt).not.toHaveBeenCalled();
+  });
+
+  it("offers native and WebAudio levels to the meeting meter", async ({ onTestFinished }) => {
+    const sample = vi.fn();
+    setFloatingPublisher({ publish: vi.fn(), publishLevel: (id, track, read) => sample(id, track, read()) });
+    onTestFinished(() => setFloatingPublisher(undefined));
+    await requests.startRecordingSession(mixed);
+    const [mic, system] = mocks.startCapture.mock.calls;
+    if (!mic || !system) throw new Error("Expected both native tracks");
+    mic[3](0.6);
+    system[3](0.2);
+    mocks.writeChunk.mockReturnValueOnce(Effect.succeed({ success: true, chunkSizeBytes: 4, limitReached: false }));
+    await requests.saveRecordingChunk({
+      sessionId: "browser", trackKind: "mic", chunkIndex: 0, pcmData: Buffer.from([0, 32, 0, 32]).toString("base64"),
+    });
+    expect(sample.mock.calls).toEqual([
+      ["background", "mic", 0.6], ["background", "system", 0.2], ["browser", "mic", 0.5],
+    ]);
   });
 
   it("routes microphone PCM, levels and failures independently of the system track", async () => {

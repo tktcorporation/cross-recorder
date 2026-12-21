@@ -1,6 +1,16 @@
 import { BrowserView, BrowserWindow, Screen } from "electrobun/main";
 import { Effect } from "effect";
-import { shouldShowFloatingBar, type FloatingRPC, type FloatingState } from "../../shared/floating.js";
+import { shouldShowFloatingBar, type FloatingRPC, type FloatingState, type FloatingUpdate } from "../../shared/floating.js";
+import type { TrackKind } from "../../shared/types.js";
+
+// System levels and WebAudio chunks are typically ~100 ms apart.
+const LEVEL_TTL_MS = 250;
+type MeetingMeter = {
+  sessionId: string;
+  startedAt: number;
+  samples: Partial<Record<TrackKind, { level: number; at: number }>>;
+  clock: ReturnType<typeof setInterval>;
+};
 
 type Owner = Pick<BrowserWindow, "hide" | "show" | "showInactive" | "minimize" | "isMinimized" | "unminimize"> & {
   readonly webview?: { executeJavascript: (js: string) => void };
@@ -32,6 +42,7 @@ function initialFrame() {
 // without losing either the audio streams or the current meeting.
 export class FloatingWindow {
   private panel?: Panel;
+  private meter?: MeetingMeter;
   private mode: "auto" | "suppressed" | "disposed" = "auto";
   private ownerHidden = false;
   private shortcutTimer?: ReturnType<typeof setTimeout>;
@@ -61,7 +72,7 @@ export class FloatingWindow {
               panel.ready = true;
               this.run(() => this.syncVisibility());
             }
-            return this.state;
+            return this.presentation();
           },
         },
         messages: {},
@@ -130,7 +141,37 @@ export class FloatingWindow {
     this.ownerHidden = false;
   }
 
-  publish(state: FloatingState) {
+  publishLevel(sessionId: string, track: TrackKind, read: () => number) {
+    const meter = this.meter;
+    if (!meter || meter.sessionId !== sessionId || !this.state[track] || !this.shouldShow()) return;
+    // A broken panel must never interrupt native capture or a chunk write.
+    this.run(() => {
+      meter.samples[track] = { level: read(), at: performance.now() };
+      if (this.panel?.ready) this.panel.send(this.presentation());
+    });
+  }
+
+  private presentation(): FloatingState {
+    const meter = this.meter;
+    if (!meter) return this.state;
+    const now = performance.now();
+    const level = (track: TrackKind) => {
+      const sample = meter.samples[track];
+      return sample && now - sample.at < LEVEL_TTL_MS ? sample.level : 0;
+    };
+    return {
+      ...this.state,
+      level: Math.max(level("mic"), level("system")),
+      elapsedMs: Math.floor(now - meter.startedAt),
+    };
+  }
+
+  private stopMeter() {
+    clearInterval(this.meter?.clock);
+    this.meter = undefined;
+  }
+
+  publish({ meetingSessionId, ...state }: FloatingUpdate) {
     if (this.mode === "disposed") return;
     // Starting again can replace a saved/error notice before its idle timeout.
     const newCapture = (state.phase === "starting" || state.phase === "recording") &&
@@ -142,6 +183,21 @@ export class FloatingWindow {
     if (state.phase !== "starting" && state.phase !== "idle" && (state.phase === "recording" || changed)) {
       this.clearShortcutTimer();
     }
+    if (state.mode !== "meeting" || state.phase !== "recording" || !meetingSessionId) {
+      this.stopMeter();
+    } else if (this.meter?.sessionId !== meetingSessionId) {
+      this.stopMeter();
+      this.meter = {
+        sessionId: meetingSessionId, startedAt: performance.now() - state.elapsedMs, samples: {},
+        // Keep the clock running through gaps in both inputs.
+        clock: setInterval(() => {
+          if (this.shouldShow() && this.panel?.ready) this.run(() => this.panel?.send(this.presentation()));
+        }, 1000),
+      };
+    } else {
+      if (!state.mic || state.audioIssue === "mic-gap") delete this.meter.samples.mic;
+      if (!state.system || state.audioIssue === "system-gap") delete this.meter.samples.system;
+    }
     this.state = state;
     this.run(() => this.updatePanel());
   }
@@ -149,7 +205,7 @@ export class FloatingWindow {
   private updatePanel() {
     if (!this.shouldShow() && !this.panel?.visible) return;
     if (!this.panel) this.create();
-    if (this.panel?.ready) this.panel.send(this.state);
+    if (this.panel?.ready) this.panel.send(this.presentation());
     this.syncVisibility();
   }
 
@@ -214,6 +270,7 @@ export class FloatingWindow {
 
   dispose() {
     this.clearShortcutTimer();
+    this.stopMeter();
     this.mode = "disposed";
     this.detach();
   }

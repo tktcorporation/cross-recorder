@@ -93,14 +93,20 @@ export function useFloatingRecorder() {
     // Meter samples share the revision of the current session or notice.
     let revision = Date.now();
 
+    let meetingSessionId: string | undefined;
     function publish(meterOnly = false) {
       clearTimeout(tick);
       const next = snapshot(notice, revision);
       const recorder = useRecordingStore.getState();
+      const session = recorder.sessionState;
+      // Bun receives both native RMS and WebAudio PCM even when the owner's
+      // sampling timer is throttled. Keep lifecycle and warnings here.
+      meetingSessionId = next.mode === "meeting" && (session.type === "recording" || session.type === "degraded")
+        ? session.sessionId : undefined;
       if (next.phase === "recording") {
         lastIssue = next.audioIssue === "mic-gap" || next.audioIssue === "mic-resumed"
           ? "interrupted" : next.audioIssue;
-        if (recorder.platform !== "browser-preview") {
+        if (!meetingSessionId && recorder.platform !== "browser-preview") {
           const { micAnalyser, systemAnalyser, nativeMicLevel, nativeSystemLevel } = recorder;
           next.level = Math.max(
             next.mic ? (micAnalyser ? meter(micAnalyser) : nativeMicLevel) : 0,
@@ -114,7 +120,7 @@ export function useFloatingRecorder() {
       }
       // Only the desktop indicator needs meter samples.
       if (!meterOnly) setState(next);
-      if (recorder.platform !== "browser-preview") rpc.send.floatingState(next);
+      if (recorder.platform !== "browser-preview") rpc.send.floatingState(meetingSessionId ? { ...next, meetingSessionId } : next);
     }
 
     function show(next?: Notice) {
@@ -169,7 +175,7 @@ export function useFloatingRecorder() {
                  next.nativeMicReceiveState !== prev.nativeMicReceiveState ||
                  next.nativeSystemReceiveState !== prev.nativeSystemReceiveState ||
                  next.recordingLimitTracks !== prev.recordingLimitTracks) publish();
-      else if ((session.type === "recording" || session.type === "degraded") &&
+      else if (!meetingSessionId && (session.type === "recording" || session.type === "degraded") &&
                session.activeTracks.includes("mic") && !next.micAnalyser &&
                next.nativeMicLevel !== prev.nativeMicLevel) publish(true);
     });

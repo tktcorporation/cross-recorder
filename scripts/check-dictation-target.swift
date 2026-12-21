@@ -773,7 +773,12 @@ do {
     var count = 5
     let clipboard = ClipboardGeneration(count: { count })
     expect(clipboard.rejection("focus-busy") == "focus-busy", "Preserve the field error with no copy")
+    expect(clipboard.bindingStatus(for: .shortcut) == "ready", "Allow binding with no copy")
     count += 1
+    for method: WriteMethod? in [nil, .shortcut, .terminalShortcut] {
+        expect(clipboard.bindingStatus(for: method) == "pasteboard-changed", "Veto fallback before sending ready")
+    }
+    expect(clipboard.bindingStatus(for: .selectedText) == "ready", "Practice writes directly")
     expect(clipboard.rejection("focus-busy") == "pasteboard-changed", "Protect a copy during field lookup")
 }
 

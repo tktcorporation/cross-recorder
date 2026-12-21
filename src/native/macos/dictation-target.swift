@@ -868,6 +868,11 @@ struct ClipboardGeneration {
 
     var unchanged: Bool { count() == initial }
 
+    // The host can expire the request after binding, before sending text.
+    func bindingStatus(for method: WriteMethod?) -> String {
+        method == .selectedText || unchanged ? "ready" : "pasteboard-changed"
+    }
+
     func rejection(_ reason: String) -> String {
         unchanged ? reason : "pasteboard-changed"
     }
@@ -1026,7 +1031,9 @@ if pasteLast && bound?.1 == .selectedText && (!waitForPasteRelease() || foregrou
     reject("focus-changed")
 }
 // FileHandle writes directly to the pipe without buffered stdio.
-FileHandle.standardOutput.write(Data("ready\n".utf8))
+let bindingStatus = clipboard.bindingStatus(for: bound?.1)
+FileHandle.standardOutput.write(Data("\(bindingStatus)\n".utf8))
+guard bindingStatus == "ready" else { exit(0) }
 let input = FileHandle.standardInput.readDataToEndOfFile()
 if input.isEmpty { exit(0) }
 guard AXIsProcessTrusted() else { reject("permission") }

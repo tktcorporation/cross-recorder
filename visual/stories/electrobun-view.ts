@@ -61,8 +61,8 @@ const requests: RequestFixtures = {
     return controls;
   },
   async setShortcutKey({ target, accelerator }) {
-    if (target !== "pasteLast") throw unsupported("shortcut", target);
-    controls = { ...controls, pasteLastAccelerator: accelerator };
+    const field = target === "recording" ? "accelerator" : target === "meeting" ? "meetingAccelerator" : "pasteLastAccelerator";
+    controls = { ...controls, [field]: accelerator };
     return controls;
   },
   async getTranscriptionConfig() {

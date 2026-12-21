@@ -6,6 +6,7 @@ import {
   DEFAULT_RECORDING,
   formatShortcut,
   isPasteLastShortcutAllowed,
+  isReservedPasteShortcut,
   shortcutFromEvent,
 } from "@shared/shortcuts.js";
 import type { DesktopControls } from "../../hooks/useDesktopControls.js";
@@ -128,12 +129,12 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
               return;
             if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
             const accelerator = shortcutFromEvent(event, mac);
+            if (accelerator && isReservedPasteShortcut(accelerator, mac)) {
+              setMessage("Cmd+V is reserved for Paste. Choose a different shortcut.");
+              return;
+            }
             if (target === "pasteLast" && (!accelerator || !isPasteLastShortcutAllowed(accelerator))) {
-              setMessage(
-                accelerator === "CommandOrControl+V"
-                  ? "Cmd+V is reserved for Paste. Choose a different shortcut."
-                  : "Hold Cmd, Ctrl or Option with a letter, number, Space or F1–F20.",
-              );
+              setMessage("Hold Cmd, Ctrl or Option with a letter, number, Space or F1–F20.");
               return;
             }
             if (!accelerator) {

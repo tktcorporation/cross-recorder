@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DesktopControlsService } from "./DesktopControls.js";
+import { withPlatform } from "./testHelpers/platformMock.js";
 
 let directory: string;
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "recorder-controls-")); });
@@ -239,6 +240,77 @@ describe("paste last dictation shortcut", () => {
     expect(() => service.setPasteLastShortcut(true)).toThrow();
     expect(shortcut.unregister).toHaveBeenCalledExactlyOnceWith(defaultKey);
     expect(service.getState().pasteLastShortcutEnabled).toBe(false);
+  });
+});
+
+describe("system Paste shortcut", () => {
+  it("rejects Cmd+V aliases for every active Mac binding without changing registrations", () => {
+    withPlatform("darwin", () => {
+      const { service, shortcut } = launch(true, true);
+      service.setGlobalShortcut(true);
+      service.setMeetingShortcut(true);
+      const previous = service.setPasteLastShortcut(true);
+      shortcut.register.mockClear();
+      for (const target of ["recording", "meeting", "pasteLast"] as const) {
+        for (const key of ["Cmd+V", " command + v ", "CmdOrCtrl+V", "CommandOrControl+V"]) {
+          expect(() => service.setShortcutKey(target, key)).toThrow("reserved");
+        }
+      }
+      expect(service.getState()).toEqual(previous);
+      expect(shortcut.register).not.toHaveBeenCalled();
+      expect(shortcut.unregister).not.toHaveBeenCalled();
+      expect(service.setShortcutKey("recording", "Ctrl+V").accelerator).toBe("Control+V");
+      expect(service.setShortcutKey("meeting", "Cmd+Shift+V").meetingAccelerator).toBe("CommandOrControl+Shift+V");
+    });
+  });
+
+  it.each([
+    ["shortcut.key", "shortcutAvailable", 0],
+    ["meeting-shortcut.enabled.key", "meetingShortcutAvailable", 1],
+  ] as const)("leaves a saved Mac Paste binding in %s off until explicit repair", (file, availability, calls) => {
+    withPlatform("darwin", () => {
+      const first = launch();
+      first.service.setGlobalShortcut(true);
+      const previous = first.service.setMeetingShortcut(true);
+      first.service.dispose();
+      writeFileSync(join(directory, "settings", file), " command + v ");
+      const next = launch();
+      expect(next.shortcut.register).toHaveBeenCalledTimes(calls);
+      expect(next.service.getState()[availability]).toBe(false);
+      next.service.setGlobalShortcut(false);
+      next.service.setGlobalShortcut(true);
+      expect(next.service.setMeetingShortcut(true)).toEqual(previous);
+      next.service.dispose();
+      expect(launch().service.getState()).toEqual(previous);
+    });
+  });
+
+  it("persists an explicitly chosen replacement after disabling recording on Mac", () => {
+    withPlatform("darwin", () => {
+      const first = launch();
+      first.service.setGlobalShortcut(true);
+      first.service.setMeetingShortcut(true);
+      first.service.dispose();
+      writeFileSync(join(directory, "settings", "meeting-shortcut.enabled.key"), "Cmd+V");
+      const next = launch();
+      next.service.setGlobalShortcut(false);
+      next.service.setGlobalShortcut(true);
+      next.service.setShortcutKey("meeting", "Alt+F8");
+      next.service.dispose();
+      expect(launch().service.getState()).toMatchObject({
+        meetingShortcutEnabled: false, meetingShortcutAvailable: true, meetingAccelerator: "Alt+F8",
+      });
+    });
+  });
+
+  it.each(["linux", "win32"] as const)("keeps Ctrl+V configurable on %s", (platform) => {
+    withPlatform(platform, () => {
+      const { service } = launch();
+      service.setShortcutKey("recording", "Ctrl+V");
+      service.setGlobalShortcut(true);
+      service.dispose();
+      expect(launch().shortcut.register).toHaveBeenCalledExactlyOnceWith("CommandOrControl+V", expect.any(Function));
+    });
   });
 });
 

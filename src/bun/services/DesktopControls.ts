@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { APP_DATA_DIR } from "../../shared/constants.js";
 import {
   DEFAULT_RECORDING, DEFAULT_MEETING, DEFAULT_PASTE_LAST,
-  isPasteLastShortcutAllowed, normalizeShortcut, type ShortcutTarget,
+  isPasteLastShortcutAllowed, isReservedPasteShortcut, normalizeShortcut, type ShortcutTarget,
 } from "../../shared/shortcuts.js";
 import type { DesktopControls } from "../../shared/types.js";
 import type { FloatingWindow } from "./FloatingWindow.js";
@@ -18,6 +18,7 @@ type Shortcut = Pick<typeof GlobalShortcut, "register" | "unregister">;
 class ShortcutBinding {
   enabled = false;
   available = true;
+  private invalidSavedKey = false;
 
   constructor(
     private readonly shortcut: Shortcut,
@@ -29,6 +30,11 @@ class ShortcutBinding {
 
   restore(): void {
     if (fs.existsSync(this.preference)) this.register();
+  }
+
+  markInvalid(): void {
+    this.invalidSavedKey = true;
+    this.available = false;
   }
 
   private claim(chord: string): boolean {
@@ -76,6 +82,7 @@ class ShortcutBinding {
       throw error;
     }
     this.chord = next;
+    this.invalidSavedKey = false;
     this.available = true;
   }
 
@@ -86,7 +93,9 @@ class ShortcutBinding {
         throw new Error("Could not release the keyboard shortcut.");
       }
       this.deactivate();
-      this.available = true;
+      // Turning off recording also disables its dependent shortcuts, but
+      // their invalid saved keys still need repair on the next opt-in.
+      this.available = !this.invalidSavedKey;
       return;
     }
     if (this.enabled) return;
@@ -94,11 +103,15 @@ class ShortcutBinding {
     this.register();
     if (!this.enabled) return;
     try {
-      if (repairKey) this.saveKey(this.chord);
+      if (repairKey) {
+        this.saveKey(this.chord);
+        this.invalidSavedKey = false;
+      }
       fs.mkdirSync(dirname(this.preference), { recursive: true });
       fs.writeFileSync(this.preference, "", { mode: 0o600, flag: "a" });
     } catch (error) {
       this.dispose();
+      this.available = !this.invalidSavedKey;
       throw error;
     }
   }
@@ -121,7 +134,8 @@ function normalizeKey(input: string): string | null {
 
 function loadKey(preference: string, fallback: string): string | null {
   try {
-    return normalizeKey(fs.readFileSync(preference + ".key", "utf8").trim());
+    const key = normalizeKey(fs.readFileSync(preference + ".key", "utf8").trim());
+    return key && isReservedPasteShortcut(key, process.platform === "darwin") ? null : key;
   } catch (error) {
     if (!(error instanceof Error) || !("code" in error)) throw error;
     // Only legacy opt-ins without a saved key can safely use the default.
@@ -180,10 +194,10 @@ export class DesktopControlsService {
     this.desktop = { window, recording, meeting, pasteLast };
     // Never register an unrequested default if a saved key became invalid.
     if (recordingKey) recording.restore();
-    else recording.available = false;
-    if (meeting && !validMeeting) meeting.available = false;
+    else recording.markInvalid();
+    if (meeting && !validMeeting) meeting.markInvalid();
     else if (recording.enabled) meeting?.restore();
-    if (pasteLast && !validPasteLast) pasteLast.available = false;
+    if (pasteLast && !validPasteLast) pasteLast.markInvalid();
     else if (recording.enabled) pasteLast?.restore();
   }
 
@@ -211,6 +225,9 @@ export class DesktopControlsService {
     if (!binding) throw new Error("This shortcut is unavailable.");
     const normalized = typeof accelerator === "string" && normalizeKey(accelerator);
     if (!normalized) throw new Error("Invalid shortcut. Choose a different key combination.");
+    if (isReservedPasteShortcut(normalized, process.platform === "darwin")) {
+      throw new Error("Cmd+V is reserved for Paste.");
+    }
     if (target === "pasteLast" && !isPasteLastShortcutAllowed(normalized)) {
       throw new Error("Include a modifier key. Cmd+V is reserved for Paste.");
     }

@@ -4,10 +4,15 @@ export const DEFAULT_PASTE_LAST = "CommandOrControl+Alt+Shift+P";
 
 export type ShortcutTarget = "recording" | "meeting" | "pasteLast";
 
+// Any global binding for Cmd+V would intercept the paste helper's keystroke.
+export function isReservedPasteShortcut(normalized: string, mac: boolean): boolean {
+  return mac && normalized === "CommandOrControl+V";
+}
+
 // The macOS helper waits for modifier release before sending Cmd+V.
 // A bare function key can keep repeating while the helper pastes.
 export function isPasteLastShortcutAllowed(normalized: string): boolean {
-  return normalized.includes("+") && normalized !== "CommandOrControl+V";
+  return normalized.includes("+") && !isReservedPasteShortcut(normalized, true);
 }
 
 // Electrobun's accelerator_parser.h defines the modifier names. The macOS

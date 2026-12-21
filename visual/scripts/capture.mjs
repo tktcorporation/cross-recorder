@@ -93,7 +93,8 @@ try {
       });
       await page.evaluate(async () => {
         await document.fonts.ready;
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.dataset.visualKeepFocus !== "true") active.blur();
       });
       const options = { animations: "disabled", caret: "hide" };
       const screenshot = join(output, id + ".png");

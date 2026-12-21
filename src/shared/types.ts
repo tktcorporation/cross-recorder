@@ -18,6 +18,9 @@ export type DesktopControls = {
   meetingShortcutEnabled?: boolean;
   meetingShortcutAvailable?: boolean;
   meetingAccelerator?: string;
+  pasteLastShortcutEnabled?: boolean;
+  pasteLastShortcutAvailable?: boolean;
+  pasteLastAccelerator?: string;
 };
 
 export type NativeMicrophone = { label: string | null; deviceId?: string };

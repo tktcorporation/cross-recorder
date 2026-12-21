@@ -1,3 +1,4 @@
+import type { ShortcutTarget } from "@shared/shortcuts.js";
 import type { PermissionKind } from "@shared/permissions.js";
 import { useMemo } from "react";
 import { rpc } from "../rpc.js";
@@ -26,7 +27,8 @@ export function useRpc() {
       discardDictation: (params: { token: string }) => rpc.request.discardDictation(params),
       getDesktopControls: () => rpc.request.getDesktopControls({}),
       setMeetingShortcut: (enabled: boolean) => rpc.request.setMeetingShortcut({ enabled }),
-      setShortcutKey: (target: "recording" | "meeting", accelerator: string) =>
+      setPasteLastShortcut: (enabled: boolean) => rpc.request.setPasteLastShortcut({ enabled }),
+      setShortcutKey: (target: ShortcutTarget, accelerator: string) =>
         rpc.request.setShortcutKey({ target, accelerator }),
       setGlobalShortcut: (enabled: boolean) => rpc.request.setGlobalShortcut({ enabled }),
       getPlatform: (params: Parameters<typeof rpc.request.getPlatform>[0]) =>

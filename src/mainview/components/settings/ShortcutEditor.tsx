@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   DEFAULT_MEETING,
+  DEFAULT_PASTE_LAST,
+  type ShortcutTarget,
   DEFAULT_RECORDING,
   formatShortcut,
   shortcutFromEvent,
@@ -11,25 +13,35 @@ import { cn } from "@/lib/utils.js";
 
 type Props = {
   desktop: DesktopControls;
-  target: "recording" | "meeting";
+  target: ShortcutTarget;
   mac: boolean;
   disabled: boolean;
 };
+
+const defaults = {
+  recording: DEFAULT_RECORDING,
+  meeting: DEFAULT_MEETING,
+  pasteLast: DEFAULT_PASTE_LAST,
+};
+
+function duplicateMessage(target: ShortcutTarget) {
+  const action = target === "meeting" ? "meetings" : target === "pasteLast" ? "pasting the last dictation" : "recording";
+  return `Already used for ${action}. Choose a different shortcut.`;
+}
 
 export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
   const [listening, setListening] = useState(false);
   const [message, setMessage] = useState("");
   const pendingKey = useRef<{ code: string; accelerator: string } | null>(null);
-  const recording = desktop.accelerator || DEFAULT_RECORDING;
-  const meeting = desktop.meetingAccelerator || DEFAULT_MEETING;
-  const current = target === "recording" ? recording : meeting;
-  const other = target === "recording" ? meeting : recording;
-  const defaultKey =
-    target === "recording" ? DEFAULT_RECORDING : DEFAULT_MEETING;
+  const keys = {
+    recording: desktop.accelerator || DEFAULT_RECORDING,
+    meeting: desktop.meetingAccelerator || DEFAULT_MEETING,
+    pasteLast: desktop.pasteLastAccelerator,
+  };
+  const label = target === "pasteLast" ? "paste last dictation" : target;
+  const defaultKey = defaults[target];
+  const current = keys[target] || defaultKey;
   const description = `${target}-key-help`;
-  const duplicateMessage = `Already used for ${
-    target === "recording" ? "meetings" : "recording"
-  }. Choose a different shortcut.`;
 
   function cancel() {
     pendingKey.current = null;
@@ -39,8 +51,11 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
 
   function apply(accelerator: string) {
     pendingKey.current = null;
-    if (accelerator === other) {
-      setMessage(duplicateMessage);
+    const other = (Object.keys(keys) as ShortcutTarget[]).find(
+      (action) => action !== target && keys[action] === accelerator,
+    );
+    if (other) {
+      setMessage(duplicateMessage(other));
       return;
     }
     cancel();
@@ -63,7 +78,7 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
       setMessage(
         command === target
           ? "Already assigned. Press Esc to cancel."
-          : duplicateMessage,
+          : duplicateMessage(command),
       );
     };
     window.addEventListener("toggle-recording", intercept, true);
@@ -74,17 +89,17 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
       window.removeEventListener("promote-meeting", intercept, true);
       window.removeEventListener("blur", cancel);
     };
-  }, [listening, disabled, target, duplicateMessage]);
+  }, [listening, disabled, target]);
 
   return (
     <div className="w-fit max-w-full @2xs:max-w-[9rem] @lg:max-w-[16rem]">
       <div className="flex flex-wrap items-center justify-end gap-1">
         <button
           type="button"
-          aria-label={`Change ${target} shortcut`}
+          aria-label={`Change ${label} shortcut`}
           aria-pressed={listening}
           aria-describedby={listening ? description : `${target}-current-key ${description}`}
-          title={`Change ${target} shortcut`}
+          title={`Change ${label} shortcut`}
           disabled={disabled}
           className={cn(
             "flex min-h-8 min-w-0 items-center justify-between gap-3 rounded-md border bg-surface px-2.5 py-1.5 text-xs outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
@@ -151,7 +166,7 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
             size="sm"
             variant="ghost"
             className="px-2 text-xs text-muted-foreground"
-            aria-label={`Reset ${target} shortcut`}
+            aria-label={`Reset ${label} shortcut`}
             title={`Reset to ${formatShortcut(defaultKey, mac)}`}
             onClick={() => apply(defaultKey)}
             disabled={disabled}

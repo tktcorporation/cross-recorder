@@ -71,9 +71,15 @@ export function onRecordingShortcut() {
   rpc.send.toggleRecording({});
 }
 
+export function onPasteLastShortcut() {
+  if (pending || opening.size || FileService.hasActiveRecording()) return;
+  dictation.pasteLast();
+}
+
 export function disposeDictation() {
   pending = undefined;
   shortcutAt = -Infinity;
+  dictation.clearLast();
   dictation.discardCurrentSession();
 }
 
@@ -285,12 +291,14 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         return { success: true };
       },
       getDesktopControls: async () => desktopControls.getState(),
-      setShortcutKey: async ({ target, accelerator }: { target: "recording" | "meeting"; accelerator: string }) =>
+      setShortcutKey: async ({ target, accelerator }: { target: "recording" | "meeting" | "pasteLast"; accelerator: string }) =>
         desktopControls.setShortcutKey(target, accelerator),
       setGlobalShortcut: async ({ enabled }: { enabled: boolean }) =>
         desktopControls.setGlobalShortcut(enabled),
       setMeetingShortcut: async ({ enabled }: { enabled: boolean }) =>
         desktopControls.setMeetingShortcut(enabled),
+      setPasteLastShortcut: async ({ enabled }: { enabled: boolean }) =>
+        desktopControls.setPasteLastShortcut(enabled),
 
       getPlatform: async () => {
         return {
@@ -314,6 +322,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
 
       startRecordingSession: async (params: StartRequest) => {
         const { sessionId, tracks, config } = params;
+        dictation.clearLast();
         if (params.nativeMic && (!config.micEnabled ||
             !tracks.some((track) => track.trackKind === "mic" && track.channels === 1))) {
           throw new Error("Native microphone capture requires a mono microphone track.");
@@ -403,6 +412,11 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       deleteRecording: async (params: { recordingId: string }) => {
+        if (pending?.sessionId === params.recordingId) {
+          dictation.discard(pending.token);
+          pending = undefined;
+        }
+        dictation.forgetRecording(params.recordingId);
         return runRequest(
           RecordingManager.deleteRecording(params.recordingId),
         );

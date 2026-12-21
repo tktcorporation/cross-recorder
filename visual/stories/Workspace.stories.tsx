@@ -49,6 +49,34 @@ export const Settings: Story = {
   },
 };
 
+export const PasteLastDictationShortcut: Story = {
+  parameters: Settings.parameters,
+  beforeEach() {
+    resetRpc([], "desktop");
+    useDictationStore.setState({ enabled: true });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    const toggle = await canvas.findByRole("switch", { name: "Paste last dictation" });
+    const editor = canvas.getByRole("button", { name: "Change paste last dictation shortcut" });
+    await expect(toggle).not.toBeChecked();
+    await expect(editor).toHaveTextContent("Cmd+Option+Shift+P");
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Meta>}{Shift>}r{/Shift}{/Meta}");
+    await expect(canvas.getByText(/Already used for recording/)).toBeVisible();
+    await userEvent.keyboard("{Alt>}p{/Alt}");
+    await waitFor(() => expect(editor).toHaveTextContent("Option+P"));
+    await expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    await userEvent.click(canvas.getByRole("button", { name: "Reset paste last dictation shortcut" }));
+    await waitFor(() => expect(editor).toHaveTextContent("Cmd+Option+Shift+P"));
+    await expect(toggle).toBeChecked();
+    const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
+    await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
+  },
+};
+
 // The floating window now hides during processing and after a successful stop.
 export const Processing: Story = {
   play: async ({ canvas, userEvent }) => {

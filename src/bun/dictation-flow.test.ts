@@ -1,7 +1,7 @@
 import { afterAll, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
-import { canPromoteMeeting, desktopControls, disposeDictation, onRecordingShortcut, rpc } from "./rpc.js";
+import { canPromoteMeeting, desktopControls, disposeDictation, onPasteLastShortcut, onRecordingShortcut, rpc } from "./rpc.js";
 
 const fixture = await vi.hoisted(async () => {
   const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -91,6 +91,15 @@ it("reports one external Mac paste after transcription without copying again", a
     ...finish, status: "paste-sent", text: "明日はTokyoに行く。", raw: "えっと、明日 は 東京 に 行く 。",
   });
   expect((await request.getRecordings({}))[0]?.transcripts?.mic).toBe("えっと、明日 は 東京 に 行く 。");
+  onPasteLastShortcut();
+  await vi.waitFor(() => expect(fixture.insert).toHaveBeenCalledTimes(2));
+  expect(fixture.insert).toHaveBeenLastCalledWith("明日はTokyoに行く。");
+  expect(fixture.library).toHaveBeenCalledOnce();
+  expect(fixture.result).toHaveBeenCalledOnce();
+  expect(fixture.clipboardWriteText).not.toHaveBeenCalled();
+  await request.deleteRecording({ recordingId: sessionId });
+  onPasteLastShortcut();
+  expect(fixture.lookup).toHaveBeenCalledTimes(2);
 });
 
 it("keeps the original WAV and meeting notes but revokes insertion even without a discard notification", async () => {

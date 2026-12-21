@@ -1,7 +1,8 @@
 import "./browser-sandbox";
 import type { FloatingRPC } from "@shared/floating.js";
 import type { CrossRecorderRPC } from "@shared/rpc-schema.js";
-import type { RecordingMetadata } from "@shared/types.js";
+import { DEFAULT_PASTE_LAST } from "@shared/shortcuts.js";
+import type { DesktopControls, RecordingMetadata } from "@shared/types.js";
 import { createWavHeader } from "../../src/mainview/audio/WavEncoder";
 import { bytesToBase64 } from "../../src/mainview/audio/AudioExporter";
 import { desktop, overlay } from "./fixtures";
@@ -17,9 +18,14 @@ let recordings: RecordingMetadata[] = [];
 export const unexpectedRpc: string[] = [];
 
 let desktopLibrary = false;
+let controls: DesktopControls = desktop;
 
 export function resetRpc(history: RecordingMetadata[] = [], mode: "browser" | "desktop" = "browser") {
   desktopLibrary = mode === "desktop";
+  controls = desktopLibrary ? {
+    ...desktop, shortcutAvailable: true, shortcutEnabled: true,
+    pasteLastAccelerator: DEFAULT_PASTE_LAST, pasteLastShortcutAvailable: true, pasteLastShortcutEnabled: false,
+  } : desktop;
   recordings = structuredClone(history);
   unexpectedRpc.length = 0;
 }
@@ -45,7 +51,19 @@ const requests: RequestFixtures = {
     return { platform: "browser-preview", nativeSystemAudioAvailable: false };
   },
   async getDesktopControls() {
-    return { ...desktop, shortcutAvailable: desktopLibrary, shortcutEnabled: desktopLibrary };
+    return controls;
+  },
+  async getPermissionStatus() {
+    return { microphone: "granted", accessibility: "granted", speech: "granted", screen: "granted" };
+  },
+  async setPasteLastShortcut({ enabled }) {
+    controls = { ...controls, pasteLastShortcutEnabled: enabled };
+    return controls;
+  },
+  async setShortcutKey({ target, accelerator }) {
+    if (target !== "pasteLast") throw unsupported("shortcut", target);
+    controls = { ...controls, pasteLastAccelerator: accelerator };
+    return controls;
   },
   async getTranscriptionConfig() {
     return { apiKey: "", apiBaseUrl: "", model: "", language: "en", nativeAvailable: true, useNative: true };

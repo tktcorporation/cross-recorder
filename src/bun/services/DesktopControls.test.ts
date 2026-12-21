@@ -8,7 +8,7 @@ let directory: string;
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "recorder-controls-")); });
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-function launch(registers = true) {
+function launch(registers = true, supportsPaste = false) {
   const window = {
     dispose: vi.fn(),
   };
@@ -19,8 +19,9 @@ function launch(registers = true) {
   };
   const service = new DesktopControlsService(join(directory, "settings", "shortcut"));
   const promote = vi.fn();
-  service.attach(window, shortcut, toggle, promote);
-  return { service, window, shortcut, toggle, promote };
+  const pasteLast = vi.fn();
+  service.attach(window, shortcut, toggle, promote, supportsPaste ? pasteLast : undefined);
+  return { service, window, shortcut, toggle, promote, pasteLast };
 }
 
 describe("global recording shortcut", () => {
@@ -127,6 +128,96 @@ describe("meeting shortcut", () => {
     });
     expect(service.setMeetingShortcut(true).meetingShortcutEnabled).toBe(true);
     expect(shortcut.unregister).not.toHaveBeenCalled();
+  });
+});
+
+describe("paste last dictation shortcut", () => {
+  const defaultKey = "CommandOrControl+Alt+Shift+P";
+
+  it("requires a supported action and a separate opt-in after recording", () => {
+    const unsupported = launch();
+    expect(unsupported.service.getState().pasteLastAccelerator).toBeUndefined();
+    expect(() => unsupported.service.setShortcutKey("pasteLast", "F8")).toThrow("unavailable");
+    const { service, shortcut, toggle, promote, pasteLast } = launch(true, true);
+    expect(service.setPasteLastShortcut(true).pasteLastShortcutEnabled).toBe(false);
+    expect(service.setGlobalShortcut(true).pasteLastShortcutEnabled).toBe(false);
+    expect(shortcut.register).toHaveBeenCalledOnce();
+    expect(service.setPasteLastShortcut(true)).toMatchObject({
+      pasteLastShortcutEnabled: true, pasteLastAccelerator: defaultKey,
+    });
+    const callback = shortcut.register.mock.calls[1]?.[1];
+    callback?.();
+    callback?.();
+    expect(pasteLast).toHaveBeenCalledOnce();
+    expect(toggle).not.toHaveBeenCalled();
+    expect(promote).not.toHaveBeenCalled();
+    service.setPasteLastShortcut(false);
+    expect(shortcut.unregister).toHaveBeenCalledExactlyOnceWith(defaultKey);
+    expect(service.getState().shortcutEnabled).toBe(true);
+  });
+
+  it("restores a custom binding, ignores stale events and clears opt-in with global controls", () => {
+    const first = launch(true, true);
+    first.service.setGlobalShortcut(true);
+    first.service.setPasteLastShortcut(true);
+    first.service.setShortcutKey("pasteLast", "F8");
+    first.shortcut.register.mock.calls[1]?.[1]();
+    expect(first.pasteLast).not.toHaveBeenCalled();
+    first.service.dispose();
+    first.shortcut.register.mock.calls[2]?.[1]();
+    expect(first.pasteLast).not.toHaveBeenCalled();
+    expect(first.shortcut.unregister).toHaveBeenCalledWith("F8");
+    const next = launch(true, true);
+    expect(next.shortcut.register).toHaveBeenLastCalledWith("F8", expect.any(Function));
+    expect(next.service.setGlobalShortcut(false).pasteLastShortcutEnabled).toBe(false);
+    expect(next.shortcut.unregister).toHaveBeenCalledWith("F8");
+    const last = launch(true, true);
+    expect(last.service.setGlobalShortcut(true)).toMatchObject({
+      pasteLastAccelerator: "F8", pasteLastShortcutEnabled: false,
+    });
+    expect(last.shortcut.register).toHaveBeenCalledOnce();
+  });
+
+  it("rejects duplicate keys in either direction and reserves Cmd+V for native paste", () => {
+    const { service, shortcut } = launch(true, true);
+    expect(() => service.setShortcutKey("pasteLast", "Cmd+V")).toThrow("reserved");
+    expect(() => service.setShortcutKey("pasteLast", "Cmd+Shift+R")).toThrow("different");
+    expect(() => service.setShortcutKey("pasteLast", "Cmd+Option+Shift+M")).toThrow("different");
+    expect(() => service.setShortcutKey("recording", defaultKey)).toThrow("different");
+    expect(() => service.setShortcutKey("meeting", defaultKey)).toThrow("different");
+    expect(shortcut.register).not.toHaveBeenCalled();
+  });
+
+  it("does not restore a conflicting saved key or claim a fallback automatically", () => {
+    const first = launch(true, true);
+    first.service.setGlobalShortcut(true);
+    first.service.setPasteLastShortcut(true);
+    first.service.dispose();
+    writeFileSync(join(directory, "settings", "paste-last-shortcut.enabled.key"), "Cmd+Shift+R");
+    const next = launch(true, true);
+    expect(next.service.getState()).toMatchObject({
+      shortcutEnabled: true, pasteLastShortcutAvailable: false, pasteLastShortcutEnabled: false,
+    });
+    expect(next.shortcut.register).toHaveBeenCalledOnce();
+    expect(next.service.setPasteLastShortcut(true).pasteLastShortcutEnabled).toBe(true);
+    next.service.dispose();
+    expect(launch(true, true).service.getState().pasteLastShortcutEnabled).toBe(true);
+  });
+
+  it("isolates OS conflicts and releases a new registration on persistence failure", () => {
+    const { service, shortcut } = launch(true, true);
+    service.setGlobalShortcut(true);
+    service.setMeetingShortcut(true);
+    shortcut.register.mockReturnValueOnce(false);
+    expect(service.setPasteLastShortcut(true)).toMatchObject({
+      shortcutEnabled: true, meetingShortcutEnabled: true,
+      pasteLastShortcutEnabled: false, pasteLastShortcutAvailable: false,
+    });
+    expect(shortcut.unregister).not.toHaveBeenCalled();
+    mkdirSync(join(directory, "settings", "paste-last-shortcut.enabled.key"));
+    expect(() => service.setPasteLastShortcut(true)).toThrow();
+    expect(shortcut.unregister).toHaveBeenCalledExactlyOnceWith(defaultKey);
+    expect(service.getState().pasteLastShortcutEnabled).toBe(false);
   });
 });
 

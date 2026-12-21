@@ -52,7 +52,12 @@ const requests: PreviewHandlers = {
     return previewControls();
   },
 
+  async setPasteLastShortcut() {
+    return previewControls();
+  },
+
   async setShortcutKey({ target, accelerator }) {
+    if (target === "pasteLast") return previewControls();
     const chord = normalizeShortcut(accelerator, globalThis.navigator?.platform?.startsWith("Mac") ?? false);
     if (!chord) throw new Error("Invalid shortcut. Choose a different key combination.");
     if (chord === shortcuts[target === "meeting" ? "recording" : "meeting"]) {

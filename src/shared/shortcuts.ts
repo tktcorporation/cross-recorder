@@ -1,5 +1,8 @@
 export const DEFAULT_RECORDING = "CommandOrControl+Shift+R";
 export const DEFAULT_MEETING = "CommandOrControl+Alt+Shift+M";
+export const DEFAULT_PASTE_LAST = "CommandOrControl+Alt+Shift+P";
+
+export type ShortcutTarget = "recording" | "meeting" | "pasteLast";
 
 // Electrobun's accelerator_parser.h defines the modifier names. The macOS
 // global_shortcuts.h table supports F1–F20, Windows and X11 support F1–F24.

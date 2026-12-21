@@ -234,6 +234,20 @@ it.each(["mic", "system"] as const)("offers local dictionary corrections only fo
 });
 
 
+it("names expanded recording actions and keeps file details in the folder tooltip", () => {
+  const entry = libraryEntry({ ...recording, fileSizeBytes: 1024 });
+  const card = renderToStaticMarkup(createElement(RecordingCard, {
+    entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
+  }));
+  for (const label of ["Play", "Export as WAV", "Export as MP3", "Delete recording"]) {
+    expect(card).toContain(`aria-label="${label}"`);
+    expect(card).toContain(`title="${label}"`);
+  }
+  expect(card).toContain('aria-label="Open recording folder"');
+  expect(card).toContain(`title="Open recording folder · ${recording.fileName} · 1.0 KB"`);
+  expect(card).not.toContain(`>${recording.fileName}`);
+});
+
 it("keeps expired meetings and formatted dictation searchable and copyable", () => {
   const row: RecordingMetadata = { ...recording,
     audioStorage: "expired", fileSizeBytes: 0,
@@ -248,8 +262,10 @@ it("keeps expired meetings and formatted dictation searchable and copyable", () 
   const card = renderToStaticMarkup(createElement(RecordingCard, {
     entry, query: "", isExpanded: true, onToggleExpand: vi.fn(),
   }));
-  expect(card).toContain("Audio expired");
-  expect(card).toContain("Audio retention ended. Transcripts and notes are still available.");
+  expect(card.match(/Audio expired/g)).toHaveLength(1);
+  expect(card).toContain("Transcripts and notes are still available.");
+  expect(card).not.toContain("Export as");
+  expect(card).toContain('aria-label="Open recording folder"');
   const dictation = libraryEntry({ ...recording, audioStorage: "expired", formattedDictation: "Exact formatted text." });
   expect(dictation.formatted).toBe("Exact formatted text.");
   expect(dictation.copy?.()).toContain("Exact formatted text.");

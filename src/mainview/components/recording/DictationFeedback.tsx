@@ -37,11 +37,11 @@ function ResultHeader({ result, label }: { result: DictationResult; label: strin
   const feedback = useDictationStore((s) => s.manualCopy);
   const copyResult = useDictationStore((s) => s.copyResult);
   const copying = feedback === "pending";
-  const compact = feedback === "copied" || (!feedback && copiedToClipboard === true);
+  const copied = feedback === "copied" || (!feedback && copiedToClipboard === true);
   const uncertain = reason === "failed" || reason === "timeout";
   const copyStatus = copying ? "Copying…"
     : status === "paste-sent" && !feedback ? null
-    : compact ? "Copied"
+    : copied ? "Copied"
     : feedback === "failed" || copiedToClipboard === false ? "Copy failed"
     : null;
   const heading = status === "copy"
@@ -49,10 +49,21 @@ function ResultHeader({ result, label }: { result: DictationResult; label: strin
     : [status === "inserted" ? "Text inserted" : status === "paste-sent" ? "Paste sent" : "Dictation failed", copyStatus]
         .filter(Boolean).join(" · ");
 
+  // A sent paste is not confirmed insertion. Keep that distinction visible.
+  const inserted = status === "inserted" && !copyStatus;
+  const compact = copied || inserted || (status === "paste-sent" && !feedback);
+
   return (
     <div className="flex flex-wrap items-center gap-1">
       <h3 className="mr-auto text-sm font-medium">
-        <span role="status">{heading}</span>
+        {inserted && (
+          <span title={heading} aria-hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="size-4 text-playback">
+              <path d="m4 12 5 5 11-11" />
+            </svg>
+          </span>
+        )}
+        <span className={inserted ? "sr-only" : undefined} role="status">{heading}</span>
       </h3>
       {text && (
         <Button
@@ -112,7 +123,7 @@ export function DictationFeedback({
       aria-label="Dictation result"
       className={library
         ? "mb-6 rounded-xl border border-border bg-surface px-4 py-3"
-        : "w-full py-2"}
+        : "w-full"}
     >
       <ResultHeader key={result.recordingId} result={result} label={library ? "Copy all" : "Copy text"} />
       {status === "copy" && reason && reasons[reason] && (
@@ -152,7 +163,7 @@ export function DictationFeedback({
         </div>
       )}
       {text && (
-        <div className="mt-2 border-t border-border">
+        <div className="border-t border-border">
           <SelectableText key={result.recordingId} text={text} label="Dictated text" />
         </div>
       )}

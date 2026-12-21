@@ -34,7 +34,12 @@ function renderCurrent(library: boolean) {
 describe("Library dictation recovery", () => {
   it("keeps successful insertions in the recorder without duplicating history", () => {
     expect(render("inserted")).toBe("");
-    expect(render("inserted", undefined, false)).toContain("Text inserted");
+    const output = render("inserted", undefined, false);
+    expect(output).toContain('title="Text inserted"');
+    expect(output).toContain('class="sr-only" role="status">Text inserted</span>');
+    expect(output).toContain('aria-label="Copy text"');
+    expect(output).not.toContain(">Copy text</button>");
+    expect(output).toContain("明日の予定を確認。");
   });
 
   it("reports a sent paste without claiming insertion or requesting a second paste", () => {

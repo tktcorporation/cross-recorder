@@ -14,8 +14,8 @@ type Panel = {
 };
 
 function initialFrame() {
-  const width = 312;
-  const height = 68;
+  const width = 244;
+  const height = 54;
   const area = Screen.getPrimaryDisplay().workArea;
   if (area.width < width || area.height < height) return { width, height };
   return {

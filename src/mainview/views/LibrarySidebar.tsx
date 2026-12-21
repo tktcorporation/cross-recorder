@@ -257,11 +257,6 @@ export function LibrarySidebar({
           <p className="text-lg font-medium tracking-tight">
             {attention ?? activity ?? "No recordings yet"}
           </p>
-          {setupAction && !setupAction.action && mic && (
-            <p className="mt-1 text-sm text-muted-foreground">
-              Dictate in another app with <kbd className="font-sans text-foreground">{formatShortcut(desktop.accelerator, platform === "darwin")}</kbd>.
-            </p>
-          )}
           <Button className="mt-5 rounded-full px-5" onClick={onRecorder}>
             <MicIcon className="size-4" />
             {activity ? "Show controls" : "Open recorder"}
@@ -294,7 +289,7 @@ export function LibrarySidebar({
                 type="search"
                 aria-keyshortcuts="Control+f Meta+f"
                 aria-label="Search library"
-                placeholder="Search text, notes or date"
+                placeholder="Search library"
                 className="h-9 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-hidden placeholder:text-muted-foreground"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}

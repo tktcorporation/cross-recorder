@@ -277,10 +277,29 @@ describe("system Paste shortcut", () => {
       const next = launch();
       expect(next.shortcut.register).toHaveBeenCalledTimes(calls);
       expect(next.service.getState()[availability]).toBe(false);
+      next.service.setGlobalShortcut(false);
       next.service.setGlobalShortcut(true);
       expect(next.service.setMeetingShortcut(true)).toEqual(previous);
       next.service.dispose();
       expect(launch().service.getState()).toEqual(previous);
+    });
+  });
+
+  it("persists an explicitly chosen replacement after disabling recording on Mac", () => {
+    withPlatform("darwin", () => {
+      const first = launch();
+      first.service.setGlobalShortcut(true);
+      first.service.setMeetingShortcut(true);
+      first.service.dispose();
+      writeFileSync(join(directory, "settings", "meeting-shortcut.enabled.key"), "Cmd+V");
+      const next = launch();
+      next.service.setGlobalShortcut(false);
+      next.service.setGlobalShortcut(true);
+      next.service.setShortcutKey("meeting", "Alt+F8");
+      next.service.dispose();
+      expect(launch().service.getState()).toMatchObject({
+        meetingShortcutEnabled: false, meetingShortcutAvailable: true, meetingAccelerator: "Alt+F8",
+      });
     });
   });
 

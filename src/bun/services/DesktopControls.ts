@@ -18,6 +18,7 @@ type Shortcut = Pick<typeof GlobalShortcut, "register" | "unregister">;
 class ShortcutBinding {
   enabled = false;
   available = true;
+  private invalidSavedKey = false;
 
   constructor(
     private readonly shortcut: Shortcut,
@@ -29,6 +30,11 @@ class ShortcutBinding {
 
   restore(): void {
     if (fs.existsSync(this.preference)) this.register();
+  }
+
+  markInvalid(): void {
+    this.invalidSavedKey = true;
+    this.available = false;
   }
 
   private claim(chord: string): boolean {
@@ -76,6 +82,7 @@ class ShortcutBinding {
       throw error;
     }
     this.chord = next;
+    this.invalidSavedKey = false;
     this.available = true;
   }
 
@@ -86,7 +93,9 @@ class ShortcutBinding {
         throw new Error("Could not release the keyboard shortcut.");
       }
       this.deactivate();
-      this.available = true;
+      // Turning off recording also disables its dependent shortcuts, but
+      // their invalid saved keys still need repair on the next opt-in.
+      this.available = !this.invalidSavedKey;
       return;
     }
     if (this.enabled) return;
@@ -94,11 +103,15 @@ class ShortcutBinding {
     this.register();
     if (!this.enabled) return;
     try {
-      if (repairKey) this.saveKey(this.chord);
+      if (repairKey) {
+        this.saveKey(this.chord);
+        this.invalidSavedKey = false;
+      }
       fs.mkdirSync(dirname(this.preference), { recursive: true });
       fs.writeFileSync(this.preference, "", { mode: 0o600, flag: "a" });
     } catch (error) {
       this.dispose();
+      this.available = !this.invalidSavedKey;
       throw error;
     }
   }
@@ -181,10 +194,10 @@ export class DesktopControlsService {
     this.desktop = { window, recording, meeting, pasteLast };
     // Never register an unrequested default if a saved key became invalid.
     if (recordingKey) recording.restore();
-    else recording.available = false;
-    if (meeting && !validMeeting) meeting.available = false;
+    else recording.markInvalid();
+    if (meeting && !validMeeting) meeting.markInvalid();
     else if (recording.enabled) meeting?.restore();
-    if (pasteLast && !validPasteLast) pasteLast.available = false;
+    if (pasteLast && !validPasteLast) pasteLast.markInvalid();
     else if (recording.enabled) pasteLast?.restore();
   }
 

@@ -17,11 +17,12 @@ function launch(registers = true, supportsPaste = false) {
     register: vi.fn<(_: string, callback: () => void) => boolean>().mockReturnValue(registers),
     unregister: vi.fn(() => true),
   };
-  const service = new DesktopControlsService(join(directory, "settings", "shortcut"));
+  const revoke = vi.fn();
+  const service = new DesktopControlsService(join(directory, "settings", "shortcut"), revoke);
   const promote = vi.fn();
   const pasteLast = vi.fn();
   service.attach(window, shortcut, toggle, promote, supportsPaste ? pasteLast : undefined);
-  return { service, window, shortcut, toggle, promote, pasteLast };
+  return { service, window, shortcut, toggle, promote, pasteLast, revoke };
 }
 
 describe("global recording shortcut", () => {
@@ -154,6 +155,25 @@ describe("paste last dictation shortcut", () => {
     service.setPasteLastShortcut(false);
     expect(shortcut.unregister).toHaveBeenCalledExactlyOnceWith(defaultKey);
     expect(service.getState().shortcutEnabled).toBe(true);
+  });
+
+  it("revokes only on actual disable, even when global shutdown later fails", () => {
+    const { service, shortcut, revoke } = launch(true, true);
+    service.setGlobalShortcut(true);
+    service.setPasteLastShortcut(true);
+    shortcut.register.mockReturnValueOnce(false);
+    expect(() => service.setShortcutKey("pasteLast", "Alt+F8")).toThrow("unavailable");
+    shortcut.unregister.mockReturnValueOnce(false);
+    expect(() => service.setPasteLastShortcut(false)).toThrow("release");
+    expect(service.getState().pasteLastShortcutEnabled).toBe(true);
+    expect(revoke).not.toHaveBeenCalled();
+    service.setPasteLastShortcut(false);
+    expect(revoke).toHaveBeenCalledOnce();
+    service.setPasteLastShortcut(true);
+    shortcut.unregister.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    expect(() => service.setGlobalShortcut(false)).toThrow("release");
+    expect(service.getState().pasteLastShortcutEnabled).toBe(false);
+    expect(revoke).toHaveBeenCalledTimes(2);
   });
 
   it("restores a custom binding, ignores stale events and clears opt-in with global controls", () => {

@@ -300,6 +300,7 @@ function macFixture(
   initialFocus: string | null = null,
   shortcutDelay = 350,
   prepare?: (signal: AbortSignal) => Promise<string | undefined>,
+  retainForPasteLast = false,
 ) {
   vi.useFakeTimers();
   let focus = initialFocus;
@@ -322,7 +323,7 @@ function macFixture(
   const notify = vi.fn();
   const copy = vi.fn(() => true);
   const library = vi.fn();
-  const job = service.begin(performance.now() - shortcutDelay);
+  const job = service.begin(performance.now() - shortcutDelay, retainForPasteLast);
   expect(open).not.toHaveBeenCalled();
   expect(service.requestTranscriptionAndInsertion(job.token, "clip", notify, library, undefined, copy)).toBe(true);
   expect(open).not.toHaveBeenCalled();
@@ -535,8 +536,21 @@ it.each(["discard", "timeout"])("allows Mac pasteboard cleanup after %s and igno
   else expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
 });
 
+it.each(["off", "revoked"])("finishes the original Mac insertion without retaining speech when Paste Last is %s", async (mode) => {
+  const mac = macFixture("A", 0, undefined, mode === "revoked");
+  mac.done();
+  if (mode === "revoked") mac.service.revokePasteLast();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", "hello");
+  expect(mac.library).toHaveBeenCalledOnce();
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "inserted" }));
+  mac.service.pasteLast();
+  expect(mac.open).toHaveBeenCalledOnce();
+});
+
 it("pastes the completed formatting once into a fresh Mac target without repeating recognition or feedback", async () => {
-  const mac = macFixture("A");
+  const mac = macFixture("A", 0, undefined, true);
   mac.service.pasteLast();
   expect(mac.open).not.toHaveBeenCalled();
   mac.done("えっと、 こんにちは");
@@ -558,7 +572,7 @@ it("pastes the completed formatting once into a fresh Mac target without repeati
 });
 
 it.each(["unsafe", "empty", "expired", "discarded", "deleted"])("excludes %s speech from Paste Last", async (reason) => {
-  const mac = macFixture("A", reason === "expired" ? 300_000 : 0);
+  const mac = macFixture("A", reason === "expired" ? 300_000 : 0, undefined, true);
   if (reason === "discarded") mac.discard();
   if (reason === "deleted") mac.service.forgetRecording("clip");
   mac.done(reason === "unsafe" ? "hi\n" : reason === "empty" ? "えっと" : "hi");
@@ -567,13 +581,14 @@ it.each(["unsafe", "empty", "expired", "discarded", "deleted"])("excludes %s spe
   expect(mac.open).not.toHaveBeenCalled();
 });
 
-it.each(["delete", "discard", "replace", "expire", "timeout", "protected"])("revokes a Mac paste during binding on %s", async (reason) => {
-  const mac = macFixture("A");
+it.each(["disable", "delete", "discard", "replace", "expire", "timeout", "protected"])("revokes a Mac paste during binding on %s", async (reason) => {
+  const mac = macFixture("A", 0, undefined, true);
   mac.done();
   mac.ready();
   await vi.advanceTimersByTimeAsync(0);
   if (reason === "expire") vi.advanceTimersByTime(299_999);
   mac.service.pasteLast();
+  if (reason === "disable") mac.service.revokePasteLast();
   if (reason === "delete") mac.service.forgetRecording("clip");
   if (reason === "discard") mac.discard();
   if (reason === "replace") mac.service.begin();

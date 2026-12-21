@@ -72,6 +72,8 @@ Use different keys for the two actions. If the operating system rejects a replac
 
 On macOS, **⌘V** is reserved for Paste. If you previously assigned it to recording or meeting mode, choose another shortcut in **Settings** and enable it again.
 
+If a modifier key is held when Cross Recorder is ready to paste, it waits up to about 0.75 seconds for release. If you keep holding the key or copy something during that wait, the app skips the paste and preserves the clipboard. Your text is available in **Library**.
+
 The receiving app handles ⌘V like a manual paste. If macOS cannot identify the field, the app may replace selected text, paste outside a text field or ignore the command.
 
 Standard text fields and editable web controls can receive ⌘V even when macOS does not expose a writable selection or a cursor position. In Terminal and Ghostty, leave the prompt focused. Cross Recorder never presses Return. It skips automatic paste in external apps when macOS reports Secure Keyboard Entry. Some password prompts do not signal secure input, so avoid dictating secrets.
@@ -91,6 +93,8 @@ For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_di
 ### Longer dictations
 
 On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio and keeps separate utterances returned for each section. On macOS 13 or later, if Apple returns word timings and substantial audio appears to be missing from the beginning or end of a section, the app tries that section once more in two smaller parts. This check cannot detect every omission. If a section fails, the app keeps your recording in **Library** so you can retry. Select the recording and choose **Transcribe** or **Transcribe again** on the microphone track. The [two-minute Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
+
+For **meetings**, Apple Speech handles the microphone and system audio separately. When it reports no speech in a section of at least 16 seconds, on-device recognition retries that section once in two shorter parts. If some speech was recognized, the transcript marks unresolved sections with approximate time ranges, such as `[00:40–01:20 Unrecognized]`. These ranges identify what to replay. They do not prove that the audio was silent. A partial result never replaces an existing transcript for that source. The original audio stays available for retry. If nothing was recognized on a track, the app still reports an error for that track.
 
 ## Personal dictionary
 

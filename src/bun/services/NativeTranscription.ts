@@ -11,7 +11,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
-import { transcribeWav, type SpeechResult } from "./SpeechChunks.js";
+import { NoSpeechError, transcribeMeetingWav, transcribeWav, type SpeechResult } from "./SpeechChunks.js";
 
 /** ネイティブ文字起こしバイナリの名前 */
 const BINARY_NAME = "transcribe-audio";
@@ -195,6 +195,21 @@ export async function transcribe(
   audioFilePath: string,
   language: string,
 ): Promise<string> {
+  return transcribeAudio(audioFilePath, language, transcribeWav);
+}
+
+export async function transcribeMeeting(
+  audioFilePath: string,
+  language: string,
+): Promise<{ text: string; incomplete: boolean }> {
+  return transcribeAudio(audioFilePath, language, transcribeMeetingWav);
+}
+
+async function transcribeAudio<T>(
+  audioFilePath: string,
+  language: string,
+  processWave: (wave: string, locale: string, recognize: (file: string) => Promise<SpeechResult>) => Promise<T>,
+): Promise<T> {
   const binaryPath = findBinaryPath();
   if (!binaryPath) {
     throw new Error("Native transcription binary not found");
@@ -204,7 +219,7 @@ export async function transcribe(
   // SFSpeechRecognizer は BCP 47 ロケールを期待する
   const bcp47Language = toBcp47(language);
 
-  const recognizeWave = (wave: string) => transcribeWav(wave, bcp47Language, (file) =>
+  const recognizeWave = (wave: string) => processWave(wave, bcp47Language, (file) =>
     recognizeFile(binaryPath, file, bcp47Language),
   );
   return path.extname(audioFilePath) === COMPACT_AUDIO_EXT
@@ -229,6 +244,8 @@ async function recognizeFile(binaryPath: string, file: string, language: string)
   // stderr からエラーを確認。ネイティブバイナリは非 JSON の情報ログも
   // stderr に書きうるため、パース失敗行は無条件でスキップする。
   let result: SpeechResult = stdout.trim();
+  let noSpeech: NoSpeechError | undefined;
+  let completed = false;
   for (const rawLine of stderr.trim().split("\n")) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -241,13 +258,22 @@ async function recognizeFile(binaryPath: string, file: string, language: string)
     }
     if (!msg || typeof msg !== "object") continue;
     const status = msg as Record<string, unknown>;
-    if (typeof status.error === "string") throw new Error(status.error);
+    if (typeof status.error === "string") {
+      if (status.reason !== "no-speech" || typeof status.onDevice !== "boolean" ||
+          proc.exitCode !== 1 || stdout !== "" || noSpeech) {
+        throw new Error(status.error);
+      }
+      // A later error or completion must still fail this request.
+      noSpeech = new NoSpeechError(status.error, status.onDevice);
+    }
+    if (status.status === "completed") completed = true;
     if (status.status === "completed" && typeof status.firstWord === "number" &&
         typeof status.lastWordEnd === "number") {
       result = { text: stdout.trim(), firstWord: status.firstWord, lastWordEnd: status.lastWordEnd };
     }
   }
 
+  if (noSpeech && !completed) throw noSpeech;
   if (proc.exitCode !== 0) {
     throw new Error(
       `Native transcription failed (exit code: ${proc.exitCode})`,

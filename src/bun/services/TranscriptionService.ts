@@ -195,15 +195,22 @@ export function transcribe(
     const apiReady = !!config.apiKey;
 
     let text: string;
+    let incomplete = false;
 
     if (nativeReady) {
       // macOS ネイティブ (Speech.framework) で文字起こし
-      text = yield* Effect.tryPromise({
-        try: () =>
-          NativeTranscription.transcribe(track.filePath, config.language),
+      const recognition = yield* Effect.tryPromise({
+        try: async () => recording.meeting
+          ? NativeTranscription.transcribeMeeting(track.filePath, config.language)
+          : {
+              text: await NativeTranscription.transcribe(track.filePath, config.language),
+              incomplete: false,
+            },
         catch: (error) =>
           new TranscriptionError({ reason: String(error) }),
       });
+      text = recognition.text;
+      incomplete = recognition.incomplete;
     } else if (wantsNative && options.allowNativeFallback === false) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "Macの音声認識を利用できません。アプリを再インストールするか、設定でWhisper APIを選択してください。音声は送信していません。",
@@ -235,6 +242,19 @@ export function transcribe(
     // 結果を .txt ファイルに保存
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);
+    const transcripts = transcriptTexts(recording);
+    if (incomplete) {
+      // The text file may have survived a failed metadata update.
+      const previous = transcripts[trackKind]?.trim() || (yield* Effect.try({
+        try: () => fs.existsSync(txtPath) && fs.readFileSync(txtPath, "utf8").trim(),
+        catch: (error) => new FileReadError({ path: txtPath, reason: String(error) }),
+      }));
+      if (previous) {
+        return yield* Effect.fail(new TranscriptionError({
+          reason: "一部の区間を認識できなかったため、以前の文字起こしを残しました。音声を確認して再試行してください。",
+        }));
+      }
+    }
     yield* Effect.tryPromise({
       try: async () => {
         fs.writeFileSync(txtPath, text, "utf-8");
@@ -250,10 +270,11 @@ export function transcribe(
     };
 
     // メタデータを更新
-    delete pendingTranscripts[trackKind];
+    // A displayed transcript with gaps still needs its audio for a retry.
+    if (!incomplete) delete pendingTranscripts[trackKind];
     yield* RecordingManager.updateRecording(recording.id, {
       transcription: result,
-      transcripts: { ...transcriptTexts(recording), [trackKind]: text },
+      transcripts: { ...transcripts, [trackKind]: text },
       ...(protectedAudio ? {
         pendingTranscripts,
         lastTranscriptAt: new Date().toISOString(),

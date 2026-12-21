@@ -86,6 +86,15 @@ final class FileTranscript {
     }
 }
 
+func recognitionFailure(_ error: NSError, onDevice: Bool) -> [String: Any] {
+    var status: [String: Any] = ["error": "Transcription failed: \(error.localizedDescription)"]
+    if error.domain == "kAFAssistantErrorDomain" && error.code == 1110 {
+        status["reason"] = "no-speech"
+        status["onDevice"] = onDevice
+    }
+    return status
+}
+
 #if !SPEECH_TEST
 import Speech
 
@@ -205,6 +214,7 @@ func transcribeFile(filePath: String, language: String) {
         request.addsPunctuation = true
     }
 
+    let onDevice = request.requiresOnDeviceRecognition
     writeStatus(["status": "started"])
 
     let resultSemaphore = DispatchSemaphore(value: 0)
@@ -219,7 +229,7 @@ func transcribeFile(filePath: String, language: String) {
     let task = recognizer.recognitionTask(with: request) { result, error in
         guard !transcript.finished else { return }
         if let error = error {
-            writeStatus(["error": "Transcription failed: \(error.localizedDescription)"])
+            writeStatus(recognitionFailure(error as NSError, onDevice: onDevice))
             exit(1)
         }
 

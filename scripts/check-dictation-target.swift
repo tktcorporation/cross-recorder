@@ -773,7 +773,12 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
                    changeOwner: Bool = false, switchApp: Bool = false, loseFocus: Bool = false,
                    key: CGKeyCode? = 9, switchLayout: Bool = false, cancel: Bool = false,
                    secure: Bool = false, secureDuringPrepare: Bool = false, secureAfterPrepare: Bool = false,
-                   modifiersHeld: Bool = false, rejection: TargetFailure? = nil, expected: String) {
+                   releaseAfter: Int = 0, copyWhileWaiting: Bool = false, switchWhileWaiting: Bool = false,
+                   loseFocusWhileWaiting: Bool = false, secureWhileWaiting: Bool = false,
+                   pressDuringPrepare: Bool = false, pressAfterPrepare: Bool = false,
+                   rejection: TargetFailure? = nil, expected: String) {
+    var pauses = 0
+    var generation = 1
     var current = app
     var prepares = 0
     var events: [CGEvent] = []
@@ -783,11 +788,24 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
             expect(!activated, "Never query AX while holding the clipboard")
             if cancel && prepares > 0 { raise(SIGTERM) }
             if let rejection, prepares > 0 { throw rejection }
+            if loseFocusWhileWaiting && pauses > 0 { return false }
             return !loseFocus || prepares == 0
         },
         foreground: { current }, authorized: { allowed },
-        secureInput: { secure || (secureDuringPrepare && prepares > 0) || (secureAfterPrepare && activated) },
-        modifiersReleased: { !modifiersHeld },
+        secureInput: {
+            secure || (secureWhileWaiting && pauses > 0) ||
+                (secureDuringPrepare && prepares > 0) || (secureAfterPrepare && activated)
+        },
+        modifiersReleased: {
+            pauses >= releaseAfter && !(pressDuringPrepare && prepares > 0) && !(pressAfterPrepare && activated)
+        },
+        pause: {
+            expect(prepares == 0, "Wait before preparing the clipboard")
+            pauses += 1
+            if copyWhileWaiting { generation += 1 }
+            if switchWhileWaiting { current = other }
+        },
+        changeCount: { generation },
         prepare: { text, validate in
             expect(text == "a🌊", "Keep clipboard text unchanged")
             prepares += 1
@@ -806,9 +824,13 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
             events.append(event)
         })
     expect(result == expected && prepares <= 1, "Report dispatch separately from confirmed insertion")
-    if !allowed || app == own || app.pid <= 0 || key == nil || secure {
+    expect(pauses == min(releaseAfter, 75), "Stop polling immediately on release or after 750 ms")
+    if !allowed || app == own || app.pid <= 0 || key == nil || secure || releaseAfter > 75 ||
+        copyWhileWaiting || switchWhileWaiting || loseFocusWhileWaiting || secureWhileWaiting {
         expect(prepares == 0, "Reject before clipboard access")
     }
+    if pressDuringPrepare { expect(!activated, "Reject held modifiers before replacing clipboard contents") }
+    if pressAfterPrepare { expect(activated && finishes == [false], "Restore the clipboard without posting") }
     if secureDuringPrepare { expect(!activated, "Recheck secure input before replacing clipboard contents") }
     if expected == "paste-sent" {
         expect(prepares == 1 && finishes == [true], "Complete one temporary paste")
@@ -822,11 +844,17 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
         expect(finishes == (activated ? [false] : []), "Clean up every prepared paste")
     }
 }
-var releasePolls = 0
-expect(waitForPasteRelease(released: { releasePolls == 3 }, pause: { releasePolls += 1 }),
-       "Wait until shortcut modifiers are released")
-expect(!waitForPasteRelease(released: { false }, pause: {}), "Bound the wait for held modifiers")
-checkShortcut(modifiersHeld: true, expected: "unsupported-write")
+checkShortcut(releaseAfter: 3, expected: "paste-sent")
+checkShortcut(releaseAfter: 75, expected: "paste-sent")
+checkShortcut(releaseAfter: 76, expected: "pasteboard-unavailable")
+checkShortcut(releaseAfter: 76, copyWhileWaiting: true, expected: "pasteboard-changed")
+checkShortcut(releaseAfter: 1, copyWhileWaiting: true, expected: "pasteboard-changed")
+checkShortcut(releaseAfter: 1, switchWhileWaiting: true, expected: "focus-changed")
+checkShortcut(releaseAfter: 1, copyWhileWaiting: true, switchWhileWaiting: true, expected: "pasteboard-changed")
+checkShortcut(releaseAfter: 1, loseFocusWhileWaiting: true, expected: "focus-changed")
+checkShortcut(releaseAfter: 1, secureWhileWaiting: true, expected: "unsupported-protected")
+checkShortcut(releaseAfter: 1, pressDuringPrepare: true, expected: "pasteboard-unavailable")
+checkShortcut(releaseAfter: 1, pressAfterPrepare: true, expected: "pasteboard-unavailable")
 expect(pasteKey { _ in 0x76 } == 9, "Prefer the standard V key when it translates to v")
 let dvorak = pasteKey { $0 == 47 ? 0x56 : 0x6B }
 expect(dvorak == 47, "Find V on Dvorak when Command plus key 9 would type K")

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
-import { transcribeWav } from "./SpeechChunks.js";
+import { NoSpeechError, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
 
 let dir: string;
 let file: string;
@@ -180,4 +180,88 @@ it("allows long quiet bookends, a short loud transient, and absent or invalid ti
     expect(await transcribeWav(file, "en", recognizeUntimed)).toBe("here");
     expect(recognizeUntimed).toHaveBeenCalledOnce();
   }
+});
+
+it.each([1, 2])("recovers a meeting chunk once at a pause with %i channel(s)", async channels => {
+  const second = rate * channels * 2;
+  const samples = Buffer.alloc(120 * second, 7);
+  samples.fill(0, 59 * second, 60 * second);
+  const original = writeRecording(samples, channels);
+  const accepted: Buffer[] = [];
+  const paths: string[] = [];
+  const result = await transcribeMeetingWav(file, "ja-JP", async part => {
+    paths.push(part);
+    const pcm = fs.readFileSync(part).subarray(44);
+    expect(pcm.length).toBeLessThanOrEqual(45 * second);
+    if (paths.length === 2) throw new NoSpeechError("No speech", true);
+    accepted.push(pcm);
+    return ["冒頭", "中", "盤", "結論"][accepted.length - 1] ?? "";
+  });
+  expect(result).toEqual({ text: "冒頭中盤結論", incomplete: false });
+  expect(accepted[1]?.at(-1)).toBe(0);
+  expect(Buffer.concat(accepted).equals(samples)).toBe(true);
+  expect(paths).toHaveLength(5);
+  for (const path of paths) expect(fs.existsSync(path)).toBe(false);
+  expect(fs.readFileSync(file).equals(original)).toBe(true);
+});
+
+it.each([
+  ["ja", true, "前[00:40–01:20 未認識]後"],
+  ["en-US", false, "前 [00:40–01:20 Unrecognized] 後"],
+] as const)("marks only the missing meeting range in %s", async (language, onDevice, text) => {
+  writeRecording(Buffer.alloc(120 * rate * 2, 5));
+  const paths: string[] = [];
+  const calls = onDevice ? 5 : 3;
+  const result = await transcribeMeetingWav(file, language, async part => {
+    paths.push(part);
+    if (paths.length === 1) return "前";
+    if (paths.length === calls) return "後";
+    throw new NoSpeechError("No speech", onDevice);
+  });
+  expect(result).toEqual({ text, incomplete: true });
+  expect(paths).toHaveLength(calls);
+  for (const path of paths) expect(fs.existsSync(path)).toBe(false);
+});
+
+it("keeps a recovered half in order and never splits the failed half again", async () => {
+  writeRecording(Buffer.alloc(120 * rate * 2, 5));
+  const recognize = vi.fn(async () => "again")
+    .mockResolvedValueOnce("first")
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true))
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true));
+  expect(await transcribeMeetingWav(file, "en", recognize)).toEqual({
+    text: "first [00:40–01:00 Unrecognized] again again", incomplete: true,
+  });
+  expect(recognize).toHaveBeenCalledTimes(5);
+});
+
+it("rejects gaps alone, skips silence and keeps strict recognition fail-fast", async () => {
+  const error = new NoSpeechError("No speech", true);
+  const recognize = vi.fn(async () => { throw error; });
+  writeRecording(Buffer.alloc(120 * rate * 2));
+  await expect(transcribeMeetingWav(file, "ja", recognize)).rejects.toThrow(/No speech/);
+  expect(recognize).not.toHaveBeenCalled();
+  writeRecording(Buffer.alloc(8 * rate * 2, 5));
+  await expect(transcribeMeetingWav(file, "ja", recognize)).rejects.toBe(error);
+  expect(recognize).toHaveBeenCalledOnce();
+  writeRecording(Buffer.alloc(120 * rate * 2, 5));
+  await expect(transcribeWav(file, "ja", recognize)).rejects.toBe(error);
+  expect(recognize).toHaveBeenCalledTimes(2);
+  await expect(transcribeMeetingWav(file, "ja", recognize)).rejects.toBe(error);
+  expect(recognize).toHaveBeenCalledTimes(11);
+});
+
+it.each(["empty", "error", "incomplete"])("aborts on %s during a meeting retry", async failure => {
+  writeRecording(Buffer.alloc(120 * rate * 2, 5));
+  const paths: string[] = [];
+  await expect(transcribeMeetingWav(file, "en", async part => {
+    paths.push(part);
+    if (paths.length === 1) return "first";
+    if (paths.length === 2) throw new NoSpeechError("No speech", true);
+    if (failure === "empty") return " ";
+    if (failure === "error") throw new Error("No speech");
+    return { text: "partial", firstWord: 0, lastWordEnd: 2 };
+  })).rejects.toThrow(failure === "incomplete" ? /Incomplete/ : /No speech/);
+  expect(paths).toHaveLength(3);
+  for (const path of paths) expect(fs.existsSync(path)).toBe(false);
 });

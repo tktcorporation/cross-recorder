@@ -1,5 +1,19 @@
 # cross-recorder
 
+## 0.17.5
+
+### Patch Changes
+
+- [#128](https://github.com/tktcorporation/cross-recorder/pull/128) [`2f22bc3`](https://github.com/tktcorporation/cross-recorder/commit/2f22bc3e7fe8ca61f7ebacf8cb8c6c9f5b8c37e2) Thanks [@tktcorporation](https://github.com/tktcorporation)! - フローティングバーを波形と経過時間が中心の小さな表示に変更しました。録音はショートカットまたは録音画面で操作でき、停止するとバーが自動で消えます。録音画面とライブラリの重複する説明も減らしました。
+
+- [#126](https://github.com/tktcorporation/cross-recorder/pull/126) [`a38ab3b`](https://github.com/tktcorporation/cross-recorder/commit/a38ab3bb3e58825171677eef33ba137581b63da2) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の音声入力では、文字起こしが終わった時点で前面にある外部アプリに ⌘V を一度送ります。入力欄を特定できない場合も貼り付けを試みます。クリップボードの読み取りを検知した後、元の内容を復元します。途中で新しくコピーした内容はそのまま残します。
+
+- [#125](https://github.com/tktcorporation/cross-recorder/pull/125) [`6edbc22`](https://github.com/tktcorporation/cross-recorder/commit/6edbc22a36a7419984cb7fe0b4070c1b88006809) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の音声入力で、入力欄の問い合わせに一時的に応答がない場合も、前面アプリとウィンドウから入力先を確認できれば自動挿入を続けます。確認できない場合は従来どおり自動でコピーします。
+  
+  ブラウザの入力欄が別プロセスにある場合の確認を修正しました。Mac の練習欄では、OS が書き込み前に入力先を確認できなかった場合も、カーソルが同じ位置にあれば練習欄に直接入力できます。
+
+- [#123](https://github.com/tktcorporation/cross-recorder/pull/123) [`f401607`](https://github.com/tktcorporation/cross-recorder/commit/f4016070ff8f09d5117fcb159e999046a1e1d446) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力の初期設定と練習画面の説明を短くし、権限ごとに設定を開ける歯車を配置しました。ライブラリでは本文の重複を減らし、会議の文字起こし対象を一つのメニューにまとめました。
+
 ## 0.17.4
 
 ### Patch Changes

@@ -72,6 +72,8 @@ Use different keys for the two actions. If the operating system rejects a replac
 
 On macOS, **⌘V** is reserved for Paste. If you previously assigned it to recording or meeting mode, choose another shortcut in **Settings** and enable it again.
 
+If a modifier key is held when Cross Recorder is ready to paste, it waits up to about 0.75 seconds for release. If you keep holding the key or copy something during that wait, the app skips the paste and preserves the clipboard. Your text is available in **Library**.
+
 The receiving app handles ⌘V like a manual paste. If macOS cannot identify the field, the app may replace selected text, paste outside a text field or ignore the command.
 
 Standard text fields and editable web controls can receive ⌘V even when macOS does not expose a writable selection or a cursor position. In Terminal and Ghostty, leave the prompt focused. Cross Recorder never presses Return. It skips automatic paste in external apps when macOS reports Secure Keyboard Entry. Some password prompts do not signal secure input, so avoid dictating secrets.

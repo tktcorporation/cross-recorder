@@ -5,7 +5,6 @@ import type { DesktopControls, DictationResult, RecordingMetadata } from "@share
 export const fixedTime = "2026-01-20T12:00:00Z";
 
 export const desktop = {
-  compact: false,
   accelerator: DEFAULT_RECORDING,
   meetingAccelerator: DEFAULT_MEETING,
   shortcutAvailable: false,
@@ -18,8 +17,6 @@ export const overlay = {
   elapsedMs: 42_000,
   level: 0.6,
   revision: 1,
-  canStart: true,
-  noteCount: 0,
   mic: true,
   system: false,
 } satisfies FloatingState;

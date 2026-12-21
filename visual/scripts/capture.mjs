@@ -56,7 +56,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.VISUAL_CHROMIUM });
   for (const { id, tags } of stories) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error(`Unsupported story ID: ${id}`);
-    const viewport = tags.includes("floating") ? { width: 340, height: 80 }
+    const viewport = tags.includes("floating") ? { width: 168, height: 44 }
       : tags.includes("feedback") ? { width: 680, height: 240 }
       : { width: 960, height: 760 };
     const context = await browser.newContext({

@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect } from "storybook/test";
 import App from "../../src/mainview/App";
+import { useDictationStore } from "../../src/mainview/stores/dictationStore";
+import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { resetRpc } from "./electrobun-view";
 import { expiredRecording, recording } from "./fixtures";
 
@@ -31,7 +33,7 @@ export const LibraryExpiredAudio: Story = {
   play: async ({ canvas, userEvent }) => {
     const row = await canvas.findByRole("button", { name: /sample agenda/ });
     await userEvent.click(row);
-    await expect(await canvas.findByText(/Audio retention ended/)).toBeVisible();
+    await expect(await canvas.findByText(/Audio expired. Transcripts and notes are still available/)).toBeVisible();
   },
 };
 
@@ -41,5 +43,25 @@ export const Settings: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
     await expect(await canvas.findByText(/Shortcuts and dictation require the desktop app/)).toBeVisible();
+  },
+};
+
+// The floating window now hides during processing and after a successful stop.
+export const Processing: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: /^Recorder$/ }));
+    useDictationStore.setState({ phase: "transcribing" });
+    await expect(await canvas.findByText("Transcribing…")).toBeVisible();
+  },
+};
+
+export const Saved: Story = {
+  beforeEach() { resetRpc([recording]); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: /^Recorder$/ }));
+    const { setSessionState } = useRecordingStore.getState();
+    setSessionState({ type: "stopping", sessionId: recording.id });
+    setSessionState({ type: "idle" });
+    await expect(await canvas.findByText("Saved for this session only")).toBeVisible();
   },
 };

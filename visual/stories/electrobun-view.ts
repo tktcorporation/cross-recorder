@@ -1,7 +1,7 @@
 import "./browser-sandbox";
 import type { FloatingRPC } from "@shared/floating.js";
 import type { CrossRecorderRPC } from "@shared/rpc-schema.js";
-import type { DesktopControls, RecordingMetadata } from "@shared/types.js";
+import type { RecordingMetadata } from "@shared/types.js";
 import { desktop, overlay } from "./fixtures";
 
 type Requests = CrossRecorderRPC["bun"]["requests"] & FloatingRPC["bun"]["requests"];
@@ -11,12 +11,10 @@ type RequestFixtures = {
 type Messages = CrossRecorderRPC["bun"]["messages"] & FloatingRPC["bun"]["messages"];
 type MessageFixtures = { [K in keyof Messages]?: (params: Messages[K]) => void };
 
-let controls: DesktopControls = { ...desktop };
 let recordings: RecordingMetadata[] = [];
 export const unexpectedRpc: string[] = [];
 
 export function resetRpc(history: RecordingMetadata[] = []) {
-  controls = { ...desktop };
   recordings = structuredClone(history);
   unexpectedRpc.length = 0;
 }
@@ -26,11 +24,7 @@ const requests: RequestFixtures = {
     return { platform: "browser-preview", nativeSystemAudioAvailable: false };
   },
   async getDesktopControls() {
-    return controls;
-  },
-  async setCompactMode({ enabled }) {
-    controls = { ...controls, compact: enabled };
-    return controls;
+    return { ...desktop };
   },
   async getRecordings() {
     return structuredClone(recordings);
@@ -48,7 +42,6 @@ const requests: RequestFixtures = {
 
 const messages: MessageFixtures = {
   floatingState: () => {},
-  action: () => {},
 };
 
 function unsupported(kind: string, method: PropertyKey) {

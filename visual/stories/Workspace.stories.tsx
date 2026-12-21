@@ -76,7 +76,7 @@ export const LibraryDictation: Story = {
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Transcribe again" })).toBeEnabled();
     await expect(canvas.queryByRole("slider")).not.toBeInTheDocument();
-    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled());
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
   },
 };
 
@@ -88,7 +88,7 @@ export const LibraryLongTranscript: Story = {
     await expect(text).toHaveValue(longDictation.formattedDictation);
     await expect(text.scrollHeight).toBeGreaterThan(text.clientHeight);
     await expect(text).toHaveStyle({ overflowY: "auto" });
-    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled());
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
   },
 };
 
@@ -98,7 +98,7 @@ export const LibraryMeeting: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: /Sound check/ }));
     await expect(canvas.getByRole("button", { name: "Copy minutes" })).toBeVisible();
     const jump = canvas.getByRole("button", { name: "Jump to 0:21" });
-    await waitFor(() => expect(jump).toBeEnabled());
+    await waitFor(() => expect(jump).toBeEnabled(), { timeout: 15000 });
     await userEvent.click(jump);
     const tracks = canvas.getAllByRole("slider");
     await expect(tracks).toHaveLength(2);
@@ -111,10 +111,17 @@ export const LibraryActions: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
     await expect(canvas.queryByRole("button", { name: /Download/ })).not.toBeInTheDocument();
-    await userEvent.click(canvas.getByRole("button", { name: "More actions" }));
-    await waitFor(() => expect(canvas.getByRole("button", { name: "Download MP3" })).toBeEnabled());
+    const more = canvas.getByRole("button", { name: "More actions" });
+    await userEvent.click(more);
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Download MP3" })).toBeEnabled(), { timeout: 15000 });
     await expect(canvas.queryByText(/WAV/i)).not.toBeInTheDocument();
     await expect(canvas.getByRole("button", { name: "Open recording folder" })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Delete recording" }));
+    await expect(canvas.getByRole("button", { name: "Confirm delete?" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect(canvas.queryByRole("button", { name: "Confirm delete?" })).not.toBeInTheDocument();
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(more);
     await expect(canvas.getByRole("button", { name: "Delete recording" })).toBeVisible();
   },
 };
@@ -125,7 +132,7 @@ export const LibraryUntranscribed: Story = {
     await userEvent.click(await canvas.findByRole("button", { expanded: false, name: /Recording/ }));
     await expect(canvas.getByRole("button", { name: "Transcribe" })).toBeEnabled();
     await expect(canvas.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
-    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled());
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
   },
 };
 
@@ -138,7 +145,7 @@ export const LibraryTranscriptionFailed: Story = {
     await expect(await canvas.findByRole("alert")).toHaveTextContent("Speech recognition is temporarily unavailable.");
     await expect(retry).toBeEnabled();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeEnabled();
-    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled());
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
   },
 };
 

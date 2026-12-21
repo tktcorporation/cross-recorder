@@ -3,7 +3,7 @@ import { searchDetails } from "./search.js";
 import { Highlights } from "./Highlights.js";
 import { ChevronDownIcon, MicIcon, SpeakerIcon } from "../ui/icons.js";
 import { cn } from "@/lib/utils.js";
-import { formatDurationMs, formatFileSize } from "@/lib/format.js";
+import { formatDurationMs } from "@/lib/format.js";
 import { ExpandedPlayer } from "./ExpandedPlayer.js";
 import { CopyText } from "./CopyText.js";
 import type { LibraryEntry } from "./library.js";
@@ -143,13 +143,6 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
               <CopyText dictation label="Copy formatted" text={formatted} />
             </details>
           )}
-          <p
-            className="mt-3 truncate select-text text-xs text-muted-foreground"
-            title={recording.fileName}
-          >
-            {recording.fileName} · {recording.audioStorage === "expired" || recording.audioStorage === "expiring"
-              ? "Audio expired" : formatFileSize(recording.fileSizeBytes)}
-          </p>
         </div>
       )}
     </div>

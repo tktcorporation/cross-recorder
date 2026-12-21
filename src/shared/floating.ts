@@ -9,23 +9,38 @@ export type FloatingState = {
   mode: "recorder" | "dictation" | "meeting";
   elapsedMs: number;
   level: number;
-  canStart: boolean;
-  needsPicker?: boolean;
   audioIssue?: "mic-gap" | "mic-resumed" | "system-gap" | "mic-stopped" | "system-stopped" | "mic-limit" | "system-limit" | "both-limit" | "interrupted" | "no-input" | "mic-disabled" | "share-required";
   revision: number;
-  noteCount: number;
   mic: boolean;
   system: boolean;
 };
-export type FloatingAction = "start" | "stop" | "meeting" | "mark" | "expand" | "cancel" | "minutes" | "dismiss" | "copy";
-export type FloatingCommand = { action: FloatingAction; revision?: number };
 export type FloatingRPC = {
   bun: RPCSchema<{
     requests: { ready: { params: Record<string, never>; response: FloatingState } };
-    messages: { action: FloatingCommand };
+    messages: {};
   }>;
   webview: RPCSchema<{
     requests: {};
     messages: { state: FloatingState };
   }>;
 };
+
+export function shouldShowFloatingBar(state: FloatingState): boolean {
+  switch (state.phase) {
+    case "starting":
+    case "recording":
+    case "error":
+    case "copy":
+    case "retry":
+      return true;
+    case "saved":
+      return state.audioIssue !== undefined;
+    case "saving":
+    case "transcribing":
+    case "idle":
+    case "inserted":
+    case "paste-sent":
+    case "local-saved":
+      return false;
+  }
+}

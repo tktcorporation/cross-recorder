@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { useRecorderSetup } from "../components/settings/useSetupStatus.js";
 import { useFloatingRecorder } from "../hooks/useFloatingRecorder.js";
-import { FloatingBar } from "../floating/FloatingBar.js";
 import "../components/recording/recorder.css";
 import {
   MeetingMode,
@@ -76,15 +75,9 @@ export function RecordingView({
   );
   const {
     recordingState, sessionState, startRecording, stopRecording,
-    saveDictationAudioOnly, saveDictationAndSwitchToNewMeeting,
+    saveDictationAudioOnly,
   } = useRecording();
-  const { state, onAction } = useFloatingRecorder({
-    desktop,
-    startRecording,
-    stopRecording,
-    saveDictationAndSwitchToNewMeeting,
-    onOpenRecording,
-  });
+  const state = useFloatingRecorder();
 
   const clock = useRecordingStore((s) => formatClock(s.elapsedMs));
   const recordings = useRecordingStore((s) => s.recordings);
@@ -102,7 +95,7 @@ export function RecordingView({
   const systemAnalyser = useRecordingStore((s) => s.systemAnalyser);
   const nativeSystemLevel = useRecordingStore((s) => s.nativeSystemLevel);
 
-  const showMeters = visible && !desktop.compact;
+  const showMeters = visible;
   const nativeMicLevel = useRecordingStore((s) => showMeters ? s.nativeMicLevel : 0);
   const webMicLevel = useAudioLevel(showMeters ? micAnalyser : null);
   const micLevel = micAnalyser ? webMicLevel : nativeMicLevel;
@@ -173,7 +166,7 @@ export function RecordingView({
       if (event.repeat || event.isComposing || event.defaultPrevented) return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
         return;
-      if (!visible || desktop.compact) return;
+      if (!visible) return;
       if (document.activeElement !== document.body) return;
       if (recordButtonDisabledRef.current) return;
 
@@ -183,24 +176,18 @@ export function RecordingView({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visible, desktop.compact]);
-
-  if (desktop.compact && preview) {
-    return <FloatingBar state={state} onAction={onAction} />;
-  }
+  }, [visible]);
 
   const showSystemHint = meetingReady && micEnabled && !systemAudioEnabled;
-  const activeSources = !isRecording
-    ? null
-    : sessionState.activeTracks.length === 2
-    ? "Mic + system"
-    : sessionState.activeTracks.includes("mic")
-    ? "Mic only"
-    : "System only";
-
   const statusLabel = () => {
     if (transcribing) return "Transcribing…";
-    if (meetingLive) return `Meeting · ${activeSources} · No text insertion`;
+    if (meetingLive) {
+      if (sessionState.type === "degraded")
+        return sessionState.activeTracks.includes("mic")
+          ? "Meeting · Mic only · No text insertion"
+          : "Meeting · System only · No text insertion";
+      return "Meeting · No text insertion";
+    }
     if (dictating && isAcquiring) return "Connecting microphone…";
     if (dictating && micInterrupted)
       return nativeMicReceiveState === "gap"
@@ -254,7 +241,10 @@ export function RecordingView({
   const globalToggle =
     desktop.shortcutEnabled &&
     (!dictationEnabled || meetingReady || isRecording);
-  const shortcut = globalToggle ? accelerator : "Space";
+  const routineSave =
+    sessionState.type === "idle" && hasResult && !noSourceSelected && !preview && !recordingError && !transcribing &&
+    state.phase !== "local-saved" && !currentResult;
+  const localRecording = dictationEnabled && !preview && !meetingReady && sessionState.type === "idle";
   const dictationHint = mac
     ? "Text goes into the field that’s active when transcription finishes."
     : "Focus a text field in another app first";
@@ -282,7 +272,7 @@ export function RecordingView({
         )}
       </div>
 
-      <div className="capture-time">
+      <div className={routineSave ? "sr-only" : "capture-time"}>
         <p role="timer" aria-label="Duration">
           {duration.split(":").map((part, index) => (
             <span key={index}>
@@ -295,6 +285,7 @@ export function RecordingView({
           role="status"
           className={cn(
             "capture-status",
+            sessionState.type === "recording" && !dictating && !meetingLive && "sr-only",
             isRecording && "is-live",
             (sessionState.type === "degraded" || micInterrupted) && "text-amber-300",
           )}
@@ -306,7 +297,7 @@ export function RecordingView({
       {transcribing ? (
         <p className="text-sm text-muted-foreground">
           {mac
-            ? "Focus the field you want to use before transcription finishes."
+            ? "Focus the destination field."
             : "Keep the original text field active."}
         </p>
       ) : savedMeeting && lastRecording ? (
@@ -381,24 +372,17 @@ export function RecordingView({
               )}
               <RecordButton
                 meetingReady={meetingReady}
+                localRecording={localRecording}
                 phase={sessionState.type}
                 disabled={recordButtonDisabled}
                 onClick={handleRecordClick}
               />
             </div>
             <div className="capture-hints">
-              {!recordButtonDisabled && (
+              {!recordButtonDisabled && globalToggle && (
                 <p className="capture-shortcut">
-                  {isAcquiring
-                    ? "Cancel"
-                    : isRecording
-                    ? (dictating && !micInterrupted ? "Stop & transcribe" : "Stop")
-                    : meetingReady
-                    ? "Start meeting"
-                    : dictationEnabled && !preview
-                    ? "Record locally"
-                    : "Record"}
-                  <Keycaps shortcut={shortcut} />
+                  {dictating && !micInterrupted && isRecording && "Stop & transcribe"}
+                  <Keycaps shortcut={accelerator} />
                 </p>
               )}
               {dictating && !micInterrupted && sessionState.type === "recording" && (
@@ -429,9 +413,9 @@ export function RecordingView({
                 (!setup.action ? (
                   <p className="capture-shortcut">
                     <span title={dictationHint}>
-                      {micEnabled ? "Dictate in other apps" : "Enable mic to dictate"}
+                      {micEnabled ? "Dictate" : "Enable mic to dictate"}
                       <span className="sr-only">
-                        {mac ? `. ${dictationHint}` : " in a focused text field"}
+                        {micEnabled && " in other apps"}{mac ? `. ${dictationHint}` : " in a focused text field"}
                       </span>
                     </span>
                     {micEnabled && <Keycaps shortcut={accelerator} />}
@@ -513,7 +497,7 @@ export function RecordingView({
             role="status"
             className="text-center text-xs text-muted-foreground"
           >
-            Mic only · Turn on{" "}
+            Turn on{" "}
             <span className="text-foreground">system audio</span> for calls
           </p>
         )}

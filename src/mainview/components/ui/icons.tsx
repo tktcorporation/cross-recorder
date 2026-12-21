@@ -141,15 +141,6 @@ export function ChevronDownIcon(props: IconProps) {
   );
 }
 
-export function CompactIcon(props: IconProps) {
-  return (
-    <Base {...props}>
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <rect x="11" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none" />
-    </Base>
-  );
-}
-
 export function ExpandIcon(props: IconProps) {
   return (
     <Base {...props}>

@@ -29,8 +29,7 @@ type StopIntent =
   | { type: "automatic" }
   | { type: "stop-recording" }
   | { type: "insert-dictation" }
-  | { type: "save-dictation-only" }
-  | { type: "save-then-prepare-meeting"; revealRecorder: () => void };
+  | { type: "save-dictation-only" };
 
 function savedMeetingMatches(snapshot: MeetingNotes, saved: MeetingNotes | undefined) {
   return saved?.startedAtMs === snapshot.startedAtMs &&
@@ -323,21 +322,6 @@ export function useRecording() {
     }
   }
 
-  function prepareNewMeeting(revealRecorder: () => void) {
-    // A processor can warn about a missing tail but still return usable metadata.
-    if (useRecordingStore.getState().recordingError) return;
-    // FINALIZED has restored the voice profile. Select the new sources only now.
-    useMeetingStore.getState().selectNextRecordingMode("meeting");
-    if (!useMeetingStore.getState().armed) return;
-    const { systemAudioEnabled, nativeSystemAudioAvailable, platform } = useRecordingStore.getState();
-    if (systemAudioEnabled && !nativeSystemAudioAvailable && platform !== "browser-preview") {
-      // A relayed click cannot open a share picker. Wait for Start in Recorder.
-      revealRecorder();
-    } else {
-      startWithSources("background");
-    }
-  }
-
   async function finalizeRecording(intent: StopIntent) {
     const session = sessionRef.current;
     if (!session) return;
@@ -365,7 +349,6 @@ export function useRecording() {
               if (sessionRef.current === session && dictation.phase === "recording") dictation.finish(metadata.id);
               break;
             case "save-dictation-only":
-            case "save-then-prepare-meeting":
               savedDictationId = metadata.id;
               break;
             case "automatic":
@@ -384,11 +367,7 @@ export function useRecording() {
       if (meeting && !notesSaved) useMeetingStore.getState().keepUnsavedMeeting(meeting);
     }
     if (!savedDictationId || sessionRef.current !== session || session.getState().type !== "idle") return;
-    if (intent.type === "save-then-prepare-meeting") {
-      prepareNewMeeting(intent.revealRecorder);
-    } else {
-      window.dispatchEvent(new CustomEvent("dictation-audio-saved", { detail: { recordingId: savedDictationId } }));
-    }
+    window.dispatchEvent(new CustomEvent("dictation-audio-saved", { detail: { recordingId: savedDictationId } }));
   }
 
   // Handle side effects for state transitions
@@ -578,8 +557,8 @@ export function useRecording() {
     sessionRef.current?.dispatch({ type: "START", requestedTracks: tracks });
   }, [setRecordingError]);
 
-  const startRecording = useCallback((origin?: "floating") => {
-    startWithSources(origin === "floating" ? "background" : "foreground");
+  const startRecording = useCallback(() => {
+    startWithSources("foreground");
   }, [startWithSources]);
 
   const stopRecording = useCallback(() => {
@@ -598,13 +577,6 @@ export function useRecording() {
     const session = sessionRef.current;
     if (session?.getState().type !== "recording" || useDictationStore.getState().phase !== "recording") return;
     stopIntent.current = { type: "save-dictation-only" };
-    session.dispatch({ type: "STOP" });
-  }, []);
-
-  const saveDictationAndSwitchToNewMeeting = useCallback((revealRecorder: () => void) => {
-    const session = sessionRef.current;
-    if (session?.getState().type !== "recording" || useDictationStore.getState().phase !== "recording") return;
-    stopIntent.current = { type: "save-then-prepare-meeting", revealRecorder };
     session.dispatch({ type: "STOP" });
   }, []);
 
@@ -660,6 +632,6 @@ export function useRecording() {
 
   return {
     recordingState, sessionState, startRecording, stopRecording,
-    saveDictationAudioOnly, saveDictationAndSwitchToNewMeeting,
+    saveDictationAudioOnly,
   };
 }

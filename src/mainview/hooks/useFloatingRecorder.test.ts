@@ -17,25 +17,12 @@ vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useEffect: (effect: () => () => void) => { fixture.dispose = effect(); },
   useState: (initialize: () => FloatingState) => [initialize(), fixture.render],
-  useRef: (current: unknown) => ({ current }),
-  useCallback: (callback: unknown) => callback,
 }));
 
 const recorder = useRecordingStore.getState;
 const meeting = useMeetingStore.getState;
 const latest = () => fixture.render.mock.lastCall?.[0];
 const live = { type: "recording", sessionId: "clip", activeTracks: ["mic"], startTime: 1 } as const;
-const options = {
-  startRecording: vi.fn(),
-  saveDictationAndSwitchToNewMeeting: vi.fn(),
-  stopRecording: vi.fn(),
-  onOpenRecording: vi.fn(),
-  desktop: {
-    compact: true, pending: false, error: null, shortcutEnabled: false,
-    shortcutAvailable: true, accelerator: "",
-    setCompactMode: vi.fn(), setGlobalShortcut: vi.fn(), setMeetingShortcut: vi.fn(), setShortcutKey: vi.fn(),
-  },
-};
 
 describe("floating recorder", () => {
   beforeEach(() => {
@@ -43,7 +30,6 @@ describe("floating recorder", () => {
     vi.clearAllMocks();
     vi.stubGlobal("window", new EventTarget());
     recorder().setPlatform("darwin");
-    options.desktop.pending = false;
   });
   afterEach(() => {
     fixture.dispose?.();
@@ -55,7 +41,7 @@ describe("floating recorder", () => {
   });
 
   it("forwards a native mic attack before the next timer, then stays quiet after stop", () => {
-    useFloatingRecorder(options);
+    useFloatingRecorder();
     recorder().setSessionState({ ...live, activeTracks: ["mic"] });
     const revision = latest()?.revision;
     fixture.send.mockClear();
@@ -73,7 +59,7 @@ describe("floating recorder", () => {
   });
 
   it.each(["success", "failure", "missing", "cancelled"])("checks local finalization before feedback (%s)", (outcome) => {
-    useFloatingRecorder(options);
+    useFloatingRecorder();
     const confirm = (recordingId: string) => window.dispatchEvent(
       new CustomEvent("dictation-audio-saved", { detail: { recordingId } }),
     );
@@ -101,112 +87,49 @@ describe("floating recorder", () => {
     }
   });
 
-  it("starts from the bar without expanding and meters the native mic", () => {
-    const { onAction } = useFloatingRecorder(options);
-    onAction("start");
-    expect(options.startRecording).toHaveBeenCalledExactlyOnceWith("floating");
-    expect(options.desktop.setCompactMode).not.toHaveBeenCalled();
-    recorder().setNativeMicLevel(0.52);
-    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
-    expect(latest()?.level).toBe(0.52);
-  });
-
-  it("starts a fresh meeting when the floating meeting button is pressed during dictation", () => {
-    useFloatingRecorder(options);
-    useDictationStore.setState({ phase: "recording" });
-    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
-    window.dispatchEvent(new CustomEvent("floating-action", {
-      detail: { action: "meeting", revision: latest()?.revision },
-    }));
-    expect(options.saveDictationAndSwitchToNewMeeting).toHaveBeenCalledExactlyOnceWith(expect.any(Function));
-    expect(meeting().meeting).toBeNull();
-  });
-
-  it("gates delayed window actions on the current session and unsubscribes on unmount", () => {
-    const { onAction } = useFloatingRecorder(options);
-    const start = () => window.dispatchEvent(new CustomEvent("floating-action", { detail: { action: "start", revision: latest()?.revision } }));
-    expect(fixture.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ phase: "idle", canStart: true }));
-    recorder().setMicEnabled(false);
-    start();
-    expect(options.startRecording).not.toHaveBeenCalled();
-    recorder().setMicEnabled(true);
-    start();
+  it("publishes acquisition and cancellation, and unsubscribes on unmount", () => {
+    useFloatingRecorder();
+    expect(latest()?.phase).toBe("idle");
     recorder().setSessionState({ type: "acquiring", requestedTracks: ["mic"] });
-    expect(latest()?.phase).toBe("starting");
-    start();
-    onAction("stop");
+    expect(latest()).toMatchObject({ phase: "starting", mic: true, system: false });
     recorder().setSessionState({ type: "cancelling" });
-    onAction("stop");
-    expect(options.stopRecording).toHaveBeenCalledOnce();
+    expect(latest()?.phase).toBe("saving");
     recorder().setSessionState({ type: "idle" });
+    expect(latest()?.phase).toBe("idle");
     fixture.dispose?.();
-    start();
-    onAction("start");
-    expect(options.startRecording).toHaveBeenCalledOnce();
-  });
-
-  it("opens the visible owner for system audio selection without starting a hidden Windows capture", () => {
-    recorder().setPlatform("win32");
-    recorder().setSystemAudioEnabled(true);
-    const show = vi.fn();
-    window.addEventListener("show-recorder", show);
-    const { onAction } = useFloatingRecorder(options);
-    expect(latest()).toMatchObject({ phase: "idle", canStart: true, needsPicker: true });
-    onAction("meeting");
-    recorder().setSystemAudioEnabled(true);
-    onAction("start");
-    expect(options.desktop.setCompactMode).toHaveBeenCalledExactlyOnceWith(false);
-    expect(show).toHaveBeenCalledOnce();
-    expect(options.startRecording).not.toHaveBeenCalled();
-    expect(meeting().armed).toBe(true);
-    recorder().setNativeSystemAudioAvailable(true);
-    expect(latest()?.needsPicker).toBe(false);
-    onAction("start");
-    expect(options.startRecording).toHaveBeenCalledOnce();
+    fixture.send.mockClear();
+    window.dispatchEvent(new Event("shortcut-retry"));
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    expect(fixture.send).not.toHaveBeenCalled();
   });
 
   it.each([
     [NO_SOURCES_ERROR, "no-input"],
     [DICTATION_MIC_ERROR, "mic-disabled"],
     [PICKER_REQUIRED_ERROR, "share-required"],
-  ] as const)("repeats the setup cue and opens the recorder for %s", (message, audioIssue) => {
+  ] as const)("repeats and expires the setup cue for %s", (message, audioIssue) => {
     recorder().setPlatform("win32");
     recorder().setMicEnabled(false);
     recorder().setSystemAudioEnabled(audioIssue === "share-required");
-    const show = vi.fn();
-    window.addEventListener("show-recorder", show);
-    const { onAction } = useFloatingRecorder(options);
+    useFloatingRecorder();
     recorder().setRecordingError("private failure");
     expect(latest()?.phase).toBe("idle");
     recorder().setRecordingError(message);
-    expect(latest()).toMatchObject({ phase: "error", audioIssue, canStart: false });
+    expect(latest()).toMatchObject({ phase: "error", audioIssue });
     vi.advanceTimersByTime(6000);
     expect(latest()?.phase).toBe("idle");
     recorder().setRecordingError(null);
     recorder().setRecordingError(message);
     expect(latest()).toMatchObject({ phase: "error", audioIssue });
-    onAction("expand");
-    expect(show).toHaveBeenCalledOnce();
-    expect(options.desktop.setCompactMode).toHaveBeenCalledExactlyOnceWith(false);
-    expect(options.startRecording).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(6000);
     expect(latest()?.phase).toBe("idle");
     const sent = JSON.stringify(fixture.send.mock.calls);
     expect(sent).not.toContain(message);
     expect(sent).not.toContain("private failure");
   });
 
-  it("can start a browser preview system capture directly in the same window", () => {
-    recorder().setPlatform("browser-preview");
-    recorder().setSystemAudioEnabled(true);
-    const { onAction } = useFloatingRecorder(options);
-    expect(latest()?.needsPicker).toBe(false);
-    onAction("start");
-    expect(options.startRecording).toHaveBeenCalledOnce();
-    expect(options.desktop.setCompactMode).not.toHaveBeenCalled();
-  });
-
-  it("warns on missing microphone packets, including after they resume, without losing stop controls", () => {
-    const { onAction } = useFloatingRecorder(options);
+  it("warns on missing microphone packets, including after they resume", () => {
+    useFloatingRecorder();
     useDictationStore.setState({ phase: "recording" });
     recorder().setSessionState({ ...live, activeTracks: ["mic"] });
     recorder().setNativeMicReceiveState("receiving");
@@ -218,8 +141,6 @@ describe("floating recorder", () => {
     expect(latest()).toMatchObject({ audioIssue: "mic-gap", level: 0, revision, phase: "recording" });
     recorder().setNativeMicReceiveState("receiving");
     expect(latest()).toMatchObject({ audioIssue: "mic-resumed", revision, phase: "recording" });
-    onAction("stop");
-    expect(options.stopRecording).toHaveBeenCalledOnce();
     recorder().setSessionState({ type: "stopping", sessionId: "clip" });
     useDictationStore.setState({ phase: "idle" });
     recorder().setSessionState({ type: "idle" });
@@ -229,16 +150,14 @@ describe("floating recorder", () => {
     expect(latest()?.audioIssue).toBeUndefined();
   });
 
-  it("prioritizes lost tracks and limits over mic warnings and keeps meeting bookmarks usable", () => {
-    const { onAction } = useFloatingRecorder(options);
+  it("prioritizes lost tracks and limits over mic warnings", () => {
+    useFloatingRecorder();
     recorder().setSessionState({ ...live, activeTracks: ["system"] });
     recorder().setNativeMicReceiveState("gap");
     expect(latest()?.audioIssue).toBeUndefined();
     recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
-    onAction("meeting");
+    meeting().continueRecordingAsMeeting();
     expect(latest()).toMatchObject({ mode: "meeting", audioIssue: "mic-gap" });
-    onAction("mark");
-    expect(latest()?.noteCount).toBe(1);
     recorder().setNativeMicReceiveState("receiving");
     recorder().setNativeSystemReceiveState("gap");
     expect(latest()?.audioIssue).toBe("system-gap");
@@ -250,7 +169,7 @@ describe("floating recorder", () => {
   });
 
   it("warns only during live capture for missing audio, lost tracks or track limits", () => {
-    useFloatingRecorder(options);
+    useFloatingRecorder();
     recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
     expect(latest()?.audioIssue).toBeUndefined();
     recorder().setNativeSystemReceiveState("gap");
@@ -267,9 +186,9 @@ describe("floating recorder", () => {
   });
 
   it("distinguishes mic loss from a file limit and never reports interrupted minutes as complete", () => {
-    const { onAction } = useFloatingRecorder(options);
+    useFloatingRecorder();
     recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
-    onAction("meeting");
+    meeting().continueRecordingAsMeeting();
     recorder().setSessionState({ ...live, type: "degraded", activeTracks: ["system"], lostTracks: ["mic"] });
     expect(latest()).toMatchObject({ audioIssue: "mic-stopped", mic: false, system: true });
     recorder().addRecordingLimitTrack("mic");
@@ -283,64 +202,24 @@ describe("floating recorder", () => {
     recorder().setSessionState({ type: "idle" });
     meeting().clearMeetingAndRestoreVoice();
     expect(latest()).toMatchObject({ phase: "saved", audioIssue: "mic-limit" });
-    onAction("minutes");
-    expect(options.onOpenRecording).toHaveBeenCalledWith("clip");
+    vi.advanceTimersByTime(6000);
+    expect(latest()?.phase).toBe("idle");
   });
 
-  it("keeps the current controls valid over meter ticks but rejects commands in transit from older captures", () => {
-    useFloatingRecorder(options);
-    const send = (action: string, revision?: number) =>
-      window.dispatchEvent(new CustomEvent("floating-action", { detail: { action, revision } }));
+  it("does not let an earlier dictation result hide the current meeting", () => {
+    useFloatingRecorder();
     recorder().setSessionState({ ...live, activeTracks: ["mic"] });
-    send("meeting", latest()?.revision);
-    const previous = latest()?.revision;
-    vi.advanceTimersByTime(500);
-    send("mark", previous);
-    send("mark", previous);
-    expect(latest()).toMatchObject({ noteCount: 2, mode: "meeting", system: false, mic: true });
-    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
-    recorder().setSessionState({ type: "idle" });
-    meeting().clearMeetingAndRestoreVoice();
-    recorder().setSessionState({ ...live, sessionId: "new", activeTracks: ["mic"] });
-    send("meeting", latest()?.revision);
-    send("stop", previous);
-    send("mark", previous);
-    send("expand", previous);
-    expect(options.stopRecording).not.toHaveBeenCalled();
-    expect(options.desktop.setCompactMode).not.toHaveBeenCalled();
-    expect(latest()?.noteCount).toBe(0);
-    send("stop", latest()?.revision);
-    expect(options.stopRecording).toHaveBeenCalledOnce();
-    send("expand");
-    expect(options.desktop.setCompactMode).toHaveBeenCalledWith(false);
-  });
-
-  it("does not let an earlier dictation result hide the current meeting or its marks", () => {
-    const { onAction } = useFloatingRecorder(options);
-    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
-    onAction("meeting");
+    meeting().continueRecordingAsMeeting();
     useDictationStore.setState({
       result: { token: "private", recordingId: "previous", status: "inserted", text: "old" },
     });
-    onAction("mark");
-    expect(latest()).toMatchObject({ mode: "meeting", phase: "recording", noteCount: 1 });
-  });
-
-  it("rejects a delayed copy click even if the next dictation also needs copying", () => {
-    useFloatingRecorder(options);
-    const result = { token: "private", recordingId: "first", status: "copy", text: "old" } as const;
-    useDictationStore.setState({ result });
-    const revision = latest()?.revision;
-    useDictationStore.setState({ result: { ...result, text: "new", recordingId: "second" } });
-    window.dispatchEvent(new CustomEvent("floating-action", { detail: { action: "copy", revision } }));
-    expect(fixture.copy).not.toHaveBeenCalled();
-    expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/private|first|second|old|new/);
+    expect(latest()).toMatchObject({ mode: "meeting", phase: "recording" });
   });
 
   it("samples the active source without animation frames and stops sampling on cleanup", () => {
     const read = vi.fn((data: Uint8Array) => data.fill(160));
     recorder().setMicAnalyser({ fftSize: 128, getByteTimeDomainData: read } as unknown as AnalyserNode);
-    useFloatingRecorder(options);
+    useFloatingRecorder();
     recorder().setSessionState({ ...live, activeTracks: ["mic"] });
     fixture.send.mockClear();
     for (let n = 0; n < 100; n++) recorder().setNativeSystemLevel(1);
@@ -356,19 +235,20 @@ describe("floating recorder", () => {
     expect(fixture.send).not.toHaveBeenCalled();
   });
 
-  it("arms or promotes meetings, preserves a draft while marking, and opens the matching minutes", () => {
-    const { onAction } = useFloatingRecorder(options);
-    onAction("meeting");
+  it("publishes meeting mode and saved duration without forwarding note changes", () => {
+    useFloatingRecorder();
+    meeting().selectNextRecordingMode("meeting");
     expect(latest()?.mode).toBe("meeting");
-    onAction("meeting");
+    meeting().selectNextRecordingMode("voice");
     recorder().setSessionState({ ...live, activeTracks: ["mic"] });
-    onAction("meeting");
+    meeting().continueRecordingAsMeeting();
+    fixture.send.mockClear();
     meeting().setDraft("Private notes");
     recorder().updateStatus(520, 123);
-    onAction("mark");
+    meeting().mark();
     expect(meeting().draft).toBe("Private notes");
     expect(meeting().meeting?.notes).toEqual([{ atMs: 520, text: "Bookmark" }]);
-    expect(latest()?.noteCount).toBe(1);
+    expect(fixture.send).not.toHaveBeenCalled();
     recorder().setSessionState({ type: "stopping", sessionId: "clip" });
     recorder().addRecording({
       id: "clip", durationMs: 1400, meeting: meeting().snapshot() ?? undefined, tracks: [],
@@ -378,28 +258,16 @@ describe("floating recorder", () => {
     recorder().setSessionState({ type: "idle" });
     meeting().clearMeetingAndRestoreVoice();
     window.dispatchEvent(new Event("shortcut-retry"));
-    expect(latest()).toMatchObject({ phase: "saved", mode: "meeting", elapsedMs: 1400, noteCount: 2 });
+    expect(latest()).toMatchObject({ phase: "saved", mode: "meeting", elapsedMs: 1400 });
     expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/clip|private|bookmark/i);
-    const show = vi.fn();
-    window.addEventListener("show-recorder", show);
-    onAction("minutes");
-    expect(show).toHaveBeenCalledOnce();
-    expect(options.onOpenRecording).toHaveBeenCalledExactlyOnceWith("clip");
-    expect(options.desktop.setCompactMode).toHaveBeenCalledExactlyOnceWith(false);
+    vi.advanceTimersByTime(6000);
     expect(latest()?.phase).toBe("idle");
-    onAction("minutes");
-    expect(options.onOpenRecording).toHaveBeenCalledOnce();
   });
 
-  it("cancels pending insertion and exposes neither target nor text while showing copy feedback", () => {
-    const { onAction } = useFloatingRecorder(options);
-    const cancel = vi.fn();
-    useDictationStore.setState({ phase: "transcribing", cancel });
+  it("publishes transcription status and exposes neither target nor text while showing copy feedback", () => {
+    useFloatingRecorder();
+    useDictationStore.setState({ phase: "transcribing" });
     expect(latest()).toMatchObject({ phase: "transcribing", mode: "dictation" });
-    onAction("start");
-    onAction("cancel");
-    expect(options.startRecording).not.toHaveBeenCalled();
-    expect(cancel).toHaveBeenCalledOnce();
     useDictationStore.setState({
       phase: "idle", result: { token: "secret", recordingId: "clip", status: "copy", text: "sensitive" },
     });
@@ -410,7 +278,7 @@ describe("floating recorder", () => {
   });
 
   it.each(["inserted", "paste-sent"] as const)("shows %s briefly and clears the notice on the next recording", (status) => {
-    useFloatingRecorder(options);
+    useFloatingRecorder();
     const inserted = { token: "secret", recordingId: "clip", status, text: "sensitive" } as const;
     useDictationStore.setState({ result: inserted });
     vi.advanceTimersByTime(1399);
@@ -425,7 +293,7 @@ describe("floating recorder", () => {
   });
 
   it.each(["timeout", "failed", "focus-changed"])("flags uncertain insertion after %s without exposing the reason", (reason) => {
-    useFloatingRecorder(options);
+    useFloatingRecorder();
     useDictationStore.setState({
       result: { token: "secret", recordingId: "clip", status: "copy", text: "sensitive", reason },
     });
@@ -436,7 +304,7 @@ describe("floating recorder", () => {
   });
 
   it("prompts for another shortcut only while idle or after success and never retries automatically", () => {
-    useFloatingRecorder(options);
+    useFloatingRecorder();
     const retry = () => window.dispatchEvent(new Event("shortcut-retry"));
     retry();
     expect(latest()?.phase).toBe("retry");
@@ -453,60 +321,33 @@ describe("floating recorder", () => {
     recorder().setSessionState({ type: "error", message: "private" });
     retry();
     expect(latest()?.phase).toBe("error");
-    expect(options.startRecording).not.toHaveBeenCalled();
-  });
-
-  it("copies only on request and allows retry after RPC failure", async () => {
-    const { onAction } = useFloatingRecorder(options);
-    fixture.copy.mockRejectedValueOnce(new Error("private")).mockResolvedValueOnce({ success: true });
-    onAction("copy");
-    useDictationStore.setState({
-      result: { token: "secret", recordingId: "clip", status: "copy", text: "sensitive" },
-    });
-    expect(fixture.copy).not.toHaveBeenCalled();
-    onAction("copy");
-    onAction("copy");
-    expect(fixture.copy).toHaveBeenCalledExactlyOnceWith({ text: "sensitive" });
-    expect(latest()?.copyStatus).toBe("pending");
-    await vi.advanceTimersByTimeAsync(0);
-    expect(latest()?.copyStatus).toBe("failed");
-    onAction("copy");
-    await vi.advanceTimersByTimeAsync(0);
-    expect(latest()?.copyStatus).toBe("copied");
-    vi.advanceTimersByTime(1400);
-    onAction("copy");
-    expect(fixture.copy).toHaveBeenCalledTimes(2);
-    expect(latest()?.phase).toBe("idle");
-    expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/secret|clip|sensitive|private/);
   });
 
   it("shows successful automatic copy without sending the transcript or copying again", () => {
-    const { onAction } = useFloatingRecorder(options);
+    useFloatingRecorder();
     useDictationStore.setState({
       result: { token: "private", recordingId: "clip", status: "copy", text: "secret", copiedToClipboard: true },
     });
     expect(latest()).toMatchObject({ phase: "copy", copyStatus: "copied" });
-    onAction("copy");
+    vi.advanceTimersByTime(1400);
+    expect(latest()?.phase).toBe("idle");
     expect(fixture.copy).not.toHaveBeenCalled();
     expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/secret|clip|private/);
   });
 
-  it("reports a failed automatic copy and leaves manual retry available", async () => {
-    const { onAction } = useFloatingRecorder(options);
-    fixture.copy.mockResolvedValueOnce({ success: true });
+  it("expires a failed automatic copy without retrying", () => {
+    useFloatingRecorder();
     useDictationStore.setState({
       result: { token: "private", recordingId: "clip", status: "copy", text: "secret", copiedToClipboard: false },
     });
     expect(latest()).toMatchObject({ phase: "copy", copyStatus: "failed" });
     expect(fixture.copy).not.toHaveBeenCalled();
-    onAction("copy");
-    await vi.advanceTimersByTimeAsync(0);
-    expect(fixture.copy).toHaveBeenCalledExactlyOnceWith({ text: "secret" });
-    expect(latest()).toMatchObject({ phase: "copy", copyStatus: "copied" });
+    vi.advanceTimersByTime(6000);
+    expect(latest()?.phase).toBe("idle");
   });
 
   it("reflects Library retries only while the copy notice is active", async () => {
-    useFloatingRecorder(options);
+    useFloatingRecorder();
     const result = { token: "private", recordingId: "clip", status: "copy", text: "secret", copiedToClipboard: false } as const;
     useDictationStore.setState({ result });
     const { copyResult } = useDictationStore.getState();
@@ -522,20 +363,22 @@ describe("floating recorder", () => {
   });
 
   it("never restores stale copy feedback after a new session", async () => {
-    const { onAction } = useFloatingRecorder(options);
+    useFloatingRecorder();
     fixture.copy.mockResolvedValueOnce({ success: true });
-    useDictationStore.setState({
-      result: { token: "secret", recordingId: "clip", status: "copy", text: "sensitive" },
-    });
-    onAction("copy");
+    const result = { token: "secret", recordingId: "clip", status: "copy", text: "sensitive" } as const;
+    useDictationStore.setState({ result });
+    const pending = useDictationStore.getState().copyResult(result, { copyDictationText: fixture.copy });
     recorder().setSessionState({ ...live, activeTracks: ["mic"] });
-    await vi.advanceTimersByTimeAsync(0);
+    const revision = latest()?.revision;
+    await pending;
+    vi.advanceTimersByTime(6000);
+    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ phase: "recording", revision });
     expect(latest()?.phase).toBe("recording");
     expect(latest()?.copyStatus).toBeUndefined();
   });
 
   it("keeps a failed connection visible after dictation cleanup, without exposing the error message", () => {
-    useFloatingRecorder(options);
+    useFloatingRecorder();
     useDictationStore.setState({ phase: "recording" });
     recorder().setSessionState({ type: "acquiring", requestedTracks: ["mic"] });
     recorder().setSessionState({ type: "error", message: "private details" });
@@ -546,28 +389,18 @@ describe("floating recorder", () => {
     expect(latest()?.phase).toBe("idle");
   });
 
-  it("publishes active recording controls when platform detection fails", () => {
+  it("publishes active recording status when platform detection fails", () => {
     recorder().setPlatform("");
-    const { onAction } = useFloatingRecorder(options);
+    useFloatingRecorder();
     recorder().setSessionState({ ...live, activeTracks: ["mic"] });
     expect(fixture.send).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "recording" }));
-    onAction("stop");
-    expect(options.stopRecording).toHaveBeenCalledOnce();
   });
 
-  it("keeps preview local, ignores expand while pending, and dismisses transient failures", () => {
+  it("keeps preview local without polling the meter", () => {
     recorder().setPlatform("browser-preview");
-    const { onAction } = useFloatingRecorder(options);
-    recorder().setSessionState({ type: "error", message: "Failed" });
-    expect(latest()?.phase).toBe("error");
-    onAction("dismiss");
-    expect(latest()?.phase).toBe("idle");
-    options.desktop.pending = true;
-    onAction("expand");
-    expect(options.desktop.setCompactMode).not.toHaveBeenCalled();
-    options.desktop.pending = false;
-    onAction("expand");
-    expect(options.desktop.setCompactMode).toHaveBeenCalledExactlyOnceWith(false);
+    useFloatingRecorder();
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    expect(vi.getTimerCount()).toBe(0);
     expect(fixture.send).not.toHaveBeenCalled();
   });
 });

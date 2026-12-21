@@ -6,22 +6,18 @@ import { useRpc } from "./useRpc.js";
 type Change =
   | { type: "load" }
   | { type: "key"; target: "recording" | "meeting"; accelerator: string }
-  | { type: "compact" | "shortcut" | "meeting"; enabled: boolean };
+  | { type: "shortcut" | "meeting"; enabled: boolean };
 
 function sendChange(request: ReturnType<typeof useRpc>["request"], change: Change) {
   switch (change.type) {
     case "load": return request.getDesktopControls();
     case "key": return request.setShortcutKey(change.target, change.accelerator);
-    case "compact": return request.setCompactMode(change.enabled);
     case "meeting": return request.setMeetingShortcut(change.enabled);
     case "shortcut": return request.setGlobalShortcut(change.enabled);
   }
 }
 
 function getWarning(change: Change, snapshot: Snapshot): string | null {
-  if (change.type === "compact" && snapshot.compact !== change.enabled) {
-    return "Floating controls could not open. Try again.";
-  }
   if (change.type === "meeting" && Boolean(snapshot.meetingShortcutEnabled) !== change.enabled) {
     if (!snapshot.shortcutEnabled) return "Enable the global shortcut first.";
     return change.enabled
@@ -39,7 +35,6 @@ function getWarning(change: Change, snapshot: Snapshot): string | null {
 export function useDesktopControls() {
   const { request } = useRpc();
   const [controls, setControls] = useState<Snapshot>({
-    compact: false,
     shortcutEnabled: false,
     shortcutAvailable: false,
     accelerator: "",
@@ -49,7 +44,7 @@ export function useDesktopControls() {
   const inFlight = useRef<Promise<Snapshot> | null>(null);
 
   // Every response describes both controls. Serialize changes to prevent a
-  // delayed reply from restoring a stale shortcut or window mode.
+  // delayed reply from restoring stale shortcut settings.
   const apply = useCallback((change: Change) => {
     if (inFlight.current) return;
     setPending(true);
@@ -96,9 +91,6 @@ export function useDesktopControls() {
     apply({ type: "key", target, accelerator });
   }, [apply]);
 
-  const setCompactMode = useCallback((enabled: boolean) => {
-    apply({ type: "compact", enabled });
-  }, [apply]);
   const setGlobalShortcut = useCallback((enabled: boolean) => {
     apply({ type: "shortcut", enabled });
   }, [apply]);
@@ -107,7 +99,7 @@ export function useDesktopControls() {
     apply({ type: "meeting", enabled });
   }, [apply]);
 
-  return { ...controls, pending, error, setCompactMode, setGlobalShortcut, setMeetingShortcut, setShortcutKey };
+  return { ...controls, pending, error, setGlobalShortcut, setMeetingShortcut, setShortcutKey };
 }
 
 export type DesktopControls = ReturnType<typeof useDesktopControls>;

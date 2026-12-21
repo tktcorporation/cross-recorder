@@ -1,5 +1,5 @@
 import type { DictationPreferences } from "./dictationPreferences.js";
-import type { FloatingCommand, FloatingState } from "./floating.js";
+import type { FloatingState } from "./floating.js";
 import type { PermissionKind, PermissionReport } from "./permissions.js";
 import type { RPCSchema } from "electrobun/main";
 import type {
@@ -51,10 +51,6 @@ export type CrossRecorderRPC = {
         response: DesktopControls;
       };
       setMeetingShortcut: {
-        params: { enabled: boolean };
-        response: DesktopControls;
-      };
-      setCompactMode: {
         params: { enabled: boolean };
         response: DesktopControls;
       };
@@ -201,7 +197,7 @@ export type CrossRecorderRPC = {
   webview: RPCSchema<{
     requests: Record<string, never>;
     messages: {
-      floatingAction: FloatingCommand;
+      showRecorder: Record<string, never>;
       dictationResult: DictationResult;
       promoteMeeting: Record<string, never>;
       toggleRecording: Record<string, never>;

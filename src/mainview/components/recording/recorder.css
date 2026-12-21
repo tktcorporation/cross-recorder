@@ -5,10 +5,10 @@
   grid-template-columns: minmax(0, 1fr) 240px;
   align-items: center;
   column-gap: 32px;
-  row-gap: 12px;
+  row-gap: 8px;
   width: min(calc(100% - 40px), 704px);
   margin: 20px auto 0;
-  padding: 20px 24px;
+  padding: 14px 20px;
   background: hsl(var(--surface));
   border: 1px solid hsl(var(--border));
   border-radius: 18px;
@@ -123,13 +123,14 @@
 .capture-status.is-live:not(.text-amber-300) {
   color: hsl(var(--signal));
 }
-.capture-status.is-live::before {
+.capture-stage[data-live="true"] [role="timer"]::before {
+  align-self: center;
   content: "";
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin: 0 8px 2px 0;
-  background: currentColor;
+  margin-right: 8px;
+  background: hsl(var(--signal));
   border-radius: 50%;
 }
 .audio-trace {
@@ -144,7 +145,7 @@
   flex-direction: column;
   align-items: center;
   width: 100%;
-  gap: 10px;
+  gap: 6px;
 }
 .capture-control {
   position: relative;
@@ -337,8 +338,8 @@
 @media (max-width: 720px) {
   .capture-stage {
     grid-template-columns: minmax(0, 1fr);
-    padding: 16px;
-    gap: 12px;
+    padding: 12px;
+    gap: 8px;
   }
   .capture-stage > :is(.capture-action, .capture-mode-row, .capture-inputs, .capture-time) {
     grid-column: 1;
@@ -371,4 +372,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .audio-trace { display: none; }
+  .capture-stage .animate-spin { animation: none; }
+  .capture-button:enabled:is(:hover, :active) { transform: none; }
+  .capture-button, .capture-modes button { transition: none; }
 }

@@ -14,7 +14,6 @@ export type DesktopControls = {
   shortcutEnabled: boolean;
   /** False if the OS refused registration. The user can retry. */
   shortcutAvailable: boolean;
-  compact: boolean;
   accelerator: string;
   meetingShortcutEnabled?: boolean;
   meetingShortcutAvailable?: boolean;

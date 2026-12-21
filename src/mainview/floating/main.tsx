@@ -22,9 +22,9 @@ const rpc = Electroview.defineRPC<FloatingRPC>({
 new Electroview({ rpc });
 
 function render(state: FloatingState) {
-  root.render(<FloatingBar state={state} onAction={(action) => rpc.send.action({ action, revision: state.revision })} />);
+  root.render(<FloatingBar state={state} />);
 }
 
 void rpc.request.ready({}).then((state) => {
   if (!receivedUpdate) render(state);
-}).catch(() => rpc.send.action({ action: "expand" }));
+}).catch((error) => console.error("Could not load floating recorder state", error));

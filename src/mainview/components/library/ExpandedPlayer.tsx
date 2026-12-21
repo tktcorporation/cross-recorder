@@ -22,6 +22,7 @@ import {
 } from "../ui/icons.js";
 import {
   channelsLabel,
+  formatFileSize,
   formatPlaybackTime,
   trackKindLabel,
 } from "@/lib/format.js";
@@ -236,7 +237,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
       {/* 波形表示 */}
       {audioExpired ? (
         <p className="text-xs text-muted-foreground" role="status">
-          Audio retention ended. Transcripts and notes are still available.
+          Audio expired. Transcripts and notes are still available.
         </p>
       ) : isLoading ? (
         <div className="flex items-center justify-center py-6">
@@ -281,6 +282,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
             onClick={playPause}
             disabled={playbackDisabled}
             className="size-9 shrink-0 rounded-full bg-playback text-playback-foreground hover:bg-playback/90"
+            title={isPlaying ? "Pause" : "Play"}
             aria-label={isPlaying ? "Pause" : "Play"}
           >
             {isPlaying ? (
@@ -368,62 +370,52 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
                   </Button>
                 </div>
               )}
+              {!audioExpired && (["wav", "mp3"] as const).map((format) => (
+                <Button
+                  key={format}
+                  variant="ghost"
+                  size="sm"
+                  title={`Export as ${format.toUpperCase()}`}
+                  aria-label={exportingFormat === format ? `Exporting ${format.toUpperCase()}…` : `Export as ${format.toUpperCase()}`}
+                  onClick={() => {
+                    resetDeleteConfirm();
+                    handleExport(format);
+                  }}
+                  disabled={isLoading || audioBuffers.length === 0 || exportingFormat !== null}
+                  className="px-1 sm:px-2"
+                >
+                  <DownloadIcon className="size-4" />
+                  {exportingFormat === format ? "Exporting…" : format.toUpperCase()}
+                </Button>
+              ))}
               <Button
                 variant="ghost"
-                size="sm"
-                onClick={() => {
-                  resetDeleteConfirm();
-                  handleExport("wav");
-                }}
-                disabled={
-                  audioExpired || isLoading || audioBuffers.length === 0 || exportingFormat !== null
-                }
-                className="px-1 text-xs sm:px-2"
-              >
-                <DownloadIcon className="h-3.5 w-3.5" />
-                {exportingFormat === "wav" ? "Exporting..." : "WAV"}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  resetDeleteConfirm();
-                  handleExport("mp3");
-                }}
-                disabled={
-                  audioExpired || isLoading || audioBuffers.length === 0 || exportingFormat !== null
-                }
-                className="px-1 text-xs sm:px-2"
-              >
-                <DownloadIcon className="h-3.5 w-3.5" />
-                {exportingFormat === "mp3" ? "Exporting..." : "MP3"}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
+                size="icon"
+                aria-label="Open recording folder"
+                title={`Open recording folder · ${recording.fileName}${audioExpired ? "" : " · " + formatFileSize(recording.fileSizeBytes)}`}
                 onClick={() => {
                   resetDeleteConfirm();
                   handleOpenFolder();
                 }}
-                className="px-1 text-xs sm:px-2"
               >
-                <FolderIcon className="h-3.5 w-3.5" />
-                Folder
+                <FolderIcon className="size-4" />
               </Button>
             </>
           )}
           <Button
             variant="ghost"
-            size="sm"
+            size={confirmingDelete ? "sm" : "icon"}
+            title={confirmingDelete ? "Confirm delete?" : "Delete recording"}
+            aria-label={confirmingDelete ? "Confirm delete?" : "Delete recording"}
             onClick={handleDeleteClick}
             className={
               confirmingDelete
                 ? "bg-destructive/10 px-2 text-xs text-destructive"
-                : "px-1 text-xs sm:px-2 hover:bg-destructive/10 hover:text-destructive"
+                : "hover:bg-destructive/10 hover:text-destructive"
             }
           >
-            <TrashIcon className="h-3.5 w-3.5" />
-            {confirmingDelete ? "Confirm delete?" : "Delete"}
+            <TrashIcon className="size-4" />
+            {confirmingDelete && "Confirm delete?"}
           </Button>
         </div>
       </div>
@@ -484,8 +476,8 @@ function Transcript({ source, text, formatted, retry }: {
         </h4>
         {text && text !== retry && !(retry && text === formatted) && (
           <CopyText
-            compact={text === formatted}
-            label={text === formatted ? "Copy formatted" : dictation ? "Copy latest transcript" : "Copy"}
+            compact
+            label={text === formatted ? "Copy formatted" : dictation ? "Copy latest transcript" : `Copy ${trackKindLabel(source).toLowerCase()} transcript`}
             dictation={dictation}
             text={text}
           />

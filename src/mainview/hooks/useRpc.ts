@@ -25,7 +25,6 @@ export function useRpc() {
       finishDictation: (params: Parameters<typeof rpc.request.finishDictation>[0]) => rpc.request.finishDictation(params),
       discardDictation: (params: { token: string }) => rpc.request.discardDictation(params),
       getDesktopControls: () => rpc.request.getDesktopControls({}),
-      setCompactMode: (enabled: boolean) => rpc.request.setCompactMode({ enabled }),
       setMeetingShortcut: (enabled: boolean) => rpc.request.setMeetingShortcut({ enabled }),
       setShortcutKey: (target: "recording" | "meeting", accelerator: string) =>
         rpc.request.setShortcutKey({ target, accelerator }),

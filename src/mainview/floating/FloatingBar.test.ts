@@ -45,7 +45,23 @@ it.each([
   expect(html).not.toMatch(/copied|paste/i);
 });
 
-it.each(["idle", "saving", "transcribing", "inserted", "paste-sent", "local-saved", "saved"] as const)(
+it.each([
+  ["saving", undefined, "Saving…"],
+  ["transcribing", undefined, "Transcribing…"],
+  ["copy", "pending", "Copying…"],
+] as const)("shows only a ring and announces %s during dictation", (phase, copyStatus, label) => {
+  const html = render({ phase, copyStatus });
+  expect(html).toContain(`role="status" class="fb-sr">${label}</span>`);
+  expect(html).toContain('class="fb-progress"');
+  expect(html).not.toMatch(/canvas|timer|title=|button|tabindex/i);
+});
+
+it.each(["recorder", "meeting"] as const)("hides during %s processing", (mode) => {
+  expect(render({ mode, phase: "saving" })).toBe("");
+  expect(render({ mode, phase: "transcribing" })).toBe("");
+});
+
+it.each(["idle", "inserted", "paste-sent", "local-saved", "saved"] as const)(
   "renders nothing during %s", (phase) => {
     expect(render({ phase })).toBe("");
   },

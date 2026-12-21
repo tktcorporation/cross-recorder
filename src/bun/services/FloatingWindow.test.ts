@@ -77,13 +77,13 @@ it("prewarms a hidden, borderless panel and shows it without activating the owne
   floating.dispose();
 });
 
-it.each(["recorder", "dictation", "meeting"] as const)("hides immediately on stop in %s mode", (mode) => {
+it.each(["recorder", "meeting"] as const)("hides immediately on stop in %s mode", (mode) => {
   const { floating, owner, ready } = setup();
   ready();
   floating.background(true);
   floating.publish({ ...recording, mode });
   floating.watchShortcut();
-  floating.publish({ ...recording, mode, phase: mode === "dictation" ? "transcribing" : "saving" });
+  floating.publish({ ...recording, mode, phase: "saving" });
   expect(native.panel.hide).toHaveBeenCalledOnce();
   for (const phase of ["saved", "inserted", "paste-sent", "local-saved", "idle"] as const) {
     floating.publish({ ...recording, mode, phase });
@@ -97,26 +97,46 @@ it.each(["recorder", "dictation", "meeting"] as const)("hides immediately on sto
   floating.dispose();
 });
 
+it("keeps dictation visible through processing and copy, then hides on idle", () => {
+  const { floating, owner, ready } = setup();
+  ready();
+  floating.background(true);
+  floating.publish(recording);
+  floating.watchShortcut();
+  floating.publish({ ...recording, phase: "saving" });
+  floating.publish({ ...recording, phase: "transcribing" });
+  vi.advanceTimersByTime(6000);
+  floating.publish({ ...recording, phase: "copy", copyStatus: "pending" });
+  floating.publish({ ...recording, phase: "copy", copyStatus: "copied" });
+  expect(native.panel.hide).not.toHaveBeenCalled();
+  expect(native.panel.showInactive).toHaveBeenCalledOnce();
+  expect(owner.show).not.toHaveBeenCalled();
+  expect(owner.showInactive).not.toHaveBeenCalled();
+  floating.publish({ ...recording, phase: "idle" });
+  expect(native.panel.hide).toHaveBeenCalledOnce();
+  floating.dispose();
+});
+
 it.each(["error", "copy", "retry", "saved"] as const)("shows a %s warning after stop without taking focus", (phase) => {
   const { floating, owner, ready } = setup();
   ready();
   floating.background(true);
   floating.publish(recording);
   floating.publish({ ...recording, phase: "saving" });
-  expect(native.panel.hide).toHaveBeenCalledOnce();
   floating.publish({ ...recording, phase, audioIssue: phase === "saved" ? "mic-gap" : undefined });
-  expect(native.panel.showInactive).toHaveBeenCalledTimes(2);
+  expect(native.panel.hide).not.toHaveBeenCalled();
+  expect(native.panel.showInactive).toHaveBeenCalledOnce();
   expect(owner.show).not.toHaveBeenCalled();
   expect(owner.showInactive).not.toHaveBeenCalled();
   floating.dispose();
 });
 
-it("stays hidden when the panel finishes loading after stop", () => {
+it.each(["dictation", "recorder", "meeting"] as const)("applies %s visibility when the panel finishes loading after stop", (mode) => {
   const { floating, ready } = setup();
-  floating.publish(recording);
-  floating.publish({ ...recording, phase: "saving" });
+  floating.publish({ ...recording, mode });
+  floating.publish({ ...recording, mode, phase: "saving" });
   expect(ready().phase).toBe("saving");
-  expect(native.panel.showInactive).not.toHaveBeenCalled();
+  expect(native.panel.showInactive).toHaveBeenCalledTimes(mode === "dictation" ? 1 : 0);
   floating.dispose();
 });
 

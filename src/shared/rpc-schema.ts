@@ -1,3 +1,4 @@
+import type { DictationCue } from "./dictationCue.js";
 import type { DictationPreferences } from "./dictationPreferences.js";
 import type { FloatingState } from "./floating.js";
 import type { PermissionKind, PermissionReport } from "./permissions.js";
@@ -196,6 +197,7 @@ export type CrossRecorderRPC = {
       quitApp: Record<string, never>;
       keepRecordingAudioAvailable: { recordingId: string };
       floatingState: FloatingState;
+      dictationCue: { cue: DictationCue };
       logFromRenderer: { level: string; message: string };
     };
   }>;

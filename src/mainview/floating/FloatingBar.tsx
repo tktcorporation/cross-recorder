@@ -78,10 +78,15 @@ export function FloatingBar({ state }: { state: FloatingState }) {
   const issue = audioIssue && issueLabels[audioIssue];
   const partial = live && mode === "dictation" && (audioIssue === "mic-gap" || audioIssue === "mic-resumed");
   const warning = issue || phase === "error" || state.copyStatus === "failed";
+  const processing = !warning && mode === "dictation" && (
+    phase === "saving" || phase === "transcribing" || (phase === "copy" && state.copyStatus === "pending")
+  );
   const status = partial ? "Partial audio · No paste"
     : issue ? issue
     : phase === "error" ? "Error · Check Library"
     : phase === "retry" ? "Press shortcut again"
+    : phase === "saving" ? "Saving…"
+    : phase === "transcribing" ? "Transcribing…"
     : phase === "copy" ? copyNotice(state)
     : phase === "starting" ? "Connecting…"
     : mode === "dictation" ? "Dictating" : "Recording";
@@ -97,12 +102,18 @@ export function FloatingBar({ state }: { state: FloatingState }) {
     <div className="fb-frame">
       <div className="fb-pill electrobun-webkit-app-region-drag" role="group"
         aria-label="Floating recorder" data-live={live && !issue || undefined}
-        title={detail}>
+        title={processing ? undefined : detail}>
         <span role={warning ? "alert" : "status"}
-          className={live && !issue ? "fb-sr" : warning ? "fb-warning" : undefined}>
+          className={warning ? "fb-warning" : live || processing ? "fb-sr" : undefined}>
           {status}
           {live && input && <span className="fb-sr"> · {input}</span>}
         </span>
+        {processing && (
+          <svg className="fb-progress" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" opacity="0.22" />
+            <circle cx="10" cy="10" r="8" strokeDasharray="19 32" strokeLinecap="round" />
+          </svg>
+        )}
         {live && !issue && <LiveBar state={state} clock={timer} />}
         {live && <span className="fb-sr" role="timer">{timer}</span>}
       </div>

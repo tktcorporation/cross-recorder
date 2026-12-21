@@ -25,6 +25,35 @@ export const Recording: Story = {
   },
 };
 
+const dictation = { ...overlay, mode: "dictation", level: 0 } as const;
+
+function expectProgress(label: string): Story["play"] {
+  return async ({ canvas }) => {
+    const bar = canvas.getByRole("group", { name: "Floating recorder" });
+    await expect(bar.querySelector(".fb-progress")).toBeVisible();
+    await expect(canvas.getByRole("status")).toHaveTextContent(label);
+    await expect(canvas.queryByRole("timer")).not.toBeInTheDocument();
+  };
+}
+
+// All three phases share the same ring. Capture it once during transcription.
+export const DictationSaving: Story = {
+  tags: ["!visual"],
+  args: { state: { ...dictation, phase: "saving" } },
+  play: expectProgress("Saving…"),
+};
+
+export const DictationTranscribing: Story = {
+  args: { state: { ...dictation, phase: "transcribing" } },
+  play: expectProgress("Transcribing…"),
+};
+
+export const DictationCopying: Story = {
+  tags: ["!visual"],
+  args: { state: { ...dictation, phase: "copy", copyStatus: "pending" } },
+  play: expectProgress("Copying…"),
+};
+
 export const ErrorState: Story = {
   name: "Error",
   args: { state: { ...overlay, phase: "error" } },

@@ -91,6 +91,7 @@ const requests: RequestFixtures = {
 };
 
 const messages: MessageFixtures = {
+  dictationCue: () => {},
   floatingState: () => {},
   keepRecordingAudioAvailable: () => {},
 };

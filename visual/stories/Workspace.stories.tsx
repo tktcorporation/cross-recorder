@@ -115,7 +115,6 @@ export const PasteLastDictationShortcut: Story = {
   },
 };
 
-// The floating window now hides during processing and after a successful stop.
 export const Processing: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: /^Recorder$/ }));

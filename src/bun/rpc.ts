@@ -21,6 +21,7 @@ import * as UpdateService from "./services/UpdateService.js";
 import { NativeSystemAudioCapture } from "./services/NativeSystemAudioCapture.js";
 import { DesktopControlsService } from "./services/DesktopControls.js";
 import { createMacAudioStorage, resolvePlaybackPath } from "./services/AudioStorage.js";
+import { playDictationCue } from "./services/DictationCue.js";
 import { dictation } from "./services/DictationService.js";
 
 const playbackLeases = new Map<string, number>();
@@ -512,6 +513,11 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         playbackLeases.set(recordingId, now + LIBRARY_LEASE_MS);
       },
       floatingState: (state: FloatingState) => publishFloatingState?.(state),
+      dictationCue: (message) => {
+        if (process.platform === "darwin" && (message?.cue === "start" || message?.cue === "complete")) {
+          playDictationCue(message.cue);
+        }
+      },
       logFromRenderer: (payload: { level: string; message: string }) => {
         console.log(`[renderer:${payload.level}]`, payload.message);
       },

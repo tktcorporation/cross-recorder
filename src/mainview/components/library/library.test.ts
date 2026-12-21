@@ -242,7 +242,10 @@ it("names expanded recording actions and keeps file details in the folder toolti
   }));
   expect(card).toContain('aria-label="Play"');
   expect(card).toContain('aria-label="More actions"');
-  const [main, overflow] = card.split('popover="auto"');
+  const [main, overflow] = card.split('hidden="" role="group" aria-label="More recording actions"');
+  expect(main).toContain('aria-expanded="false"');
+  expect(main).toContain('aria-controls=');
+  expect(overflow).toBeDefined();
   for (const label of ["Download MP3", "Open recording folder", "Delete recording"]) {
     expect(main).not.toContain(label);
     expect(overflow).toContain(label);

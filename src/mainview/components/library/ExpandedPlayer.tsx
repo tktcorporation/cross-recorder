@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatMeetingMinutes } from "@shared/meetingMinutes.js";
 import { transcriptTexts } from "@shared/transcripts.js";
 import { useRpc } from "../../hooks/useRpc.js";
@@ -101,6 +101,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
   const actionsId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLDivElement>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const multipleSources = !dictation && sources.length > 1;
   const [selection, setSelection] = useState<TrackKind | "all" | undefined>(() => {
     if (multipleSources) return "all";
@@ -154,10 +155,58 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
     return () => clearConfirmTimeout();
   }, [clearConfirmTimeout]);
 
+  const closeActions = useCallback((restoreFocus = true) => {
+    clearConfirmTimeout();
+    setConfirmingDelete(false);
+    setActionsOpen(false);
+    if (restoreFocus) trigger.current?.focus({ preventScroll: true });
+  }, [clearConfirmTimeout]);
+
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const panel = actions.current;
+    if (!actionsOpen || !button || !panel) return;
+
+    // Keep the disclosure next to its trigger when the library scrolls.
+    const position = () => {
+      const rect = button.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom;
+      const above = rect.top > below;
+      panel.style.right = Math.max(4, window.innerWidth - rect.right) + "px";
+      panel.style.top = above ? "auto" : rect.bottom + "px";
+      panel.style.bottom = above ? window.innerHeight - rect.top + "px" : "auto";
+      panel.style.maxHeight = Math.max(0, (above ? rect.top : below) - 4) + "px";
+    };
+    const dismissOutside = ({ target }: Event) => {
+      if (target instanceof Node && !button.contains(target) && !panel.contains(target)) {
+        closeActions(false);
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      closeActions();
+    };
+    position();
+    button.focus({ preventScroll: true });
+    document.addEventListener("pointerdown", dismissOutside, true);
+    document.addEventListener("focusin", dismissOutside, true);
+    document.addEventListener("keydown", escape);
+    document.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside, true);
+      document.removeEventListener("focusin", dismissOutside, true);
+      document.removeEventListener("keydown", escape);
+      document.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+    };
+  }, [actionsOpen, closeActions]);
+
   const audioExpired = recording.audioStorage === "expiring" || recording.audioStorage === "expired";
   async function handleExport() {
     if (audioExpired || !audioBuffers.length || exporting) return;
-    actions.current?.hidePopover();
+    closeActions();
     setExporting(true);
     setExportResult(null);
     try {
@@ -176,7 +225,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
   }
 
   const handleOpenFolder = async () => {
-    actions.current?.hidePopover();
+    closeActions();
     await request.openFileLocation({ filePath: recording.filePath });
   };
 
@@ -203,9 +252,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
       return;
     }
 
-    clearConfirmTimeout();
-    setConfirmingDelete(false);
-    actions.current?.hidePopover();
+    closeActions();
     // 再生周りの破棄は削除 RPC が成功してから行う。先に破棄すると、RPC が
     // 失敗したときに録音がカードに残ったまま再生できない状態になる。
     request
@@ -383,7 +430,9 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
             aria-label="More actions"
             title="More actions"
             ref={trigger}
-            popoverTarget={actionsId}
+            aria-controls={actionsId}
+            aria-expanded={actionsOpen}
+            onClick={() => actionsOpen ? closeActions() : setActionsOpen(true)}
           >
             <svg aria-hidden viewBox="0 0 24 24" fill="currentColor" className="size-5">
               <circle cx="5" cy="12" r="2" />
@@ -394,25 +443,10 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
           <div
             ref={actions}
             id={actionsId}
-            popover="auto"
+            hidden={!actionsOpen}
             role="group"
             aria-label="More recording actions"
-            onBeforeToggle={(event) => {
-              if (event.newState === "closed") {
-                resetDeleteConfirm();
-                return;
-              }
-              // Top-layer popovers escape the library scroller, even near the window edge.
-              const rect = trigger.current?.getBoundingClientRect();
-              if (!rect) return;
-              const above = rect.top > window.innerHeight - rect.bottom;
-              const style = event.currentTarget.style;
-              style.right = Math.max(4, window.innerWidth - rect.right) + "px";
-              style.top = above ? "auto" : rect.bottom + "px";
-              style.bottom = above ? window.innerHeight - rect.top + "px" : "auto";
-              style.maxHeight = (above ? rect.top : window.innerHeight - rect.bottom) - 4 + "px";
-            }}
-            className="inset-auto m-0 w-52 max-w-[95vw] overflow-y-auto rounded-lg border border-border bg-card p-1 text-foreground shadow-xl"
+            className="fixed z-50 m-0 w-52 max-w-[95vw] overflow-y-auto rounded-lg border border-border bg-card p-1 text-foreground shadow-xl"
           >
             {!preview && !audioExpired && (
               <Button

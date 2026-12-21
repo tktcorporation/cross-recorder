@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect } from "storybook/test";
+import { expect, waitFor } from "storybook/test";
 import App from "../../src/mainview/App";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
@@ -43,6 +43,9 @@ export const Settings: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
     await expect(await canvas.findByText(/Shortcuts and dictation require the desktop app/)).toBeVisible();
+    // The version control fades in after its RPC resolves; axe needs its final contrast.
+    const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
+    await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
   },
 };
 

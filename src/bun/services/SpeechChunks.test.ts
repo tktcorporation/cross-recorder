@@ -15,8 +15,8 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-function writeRecording(samples: Buffer, channels = 1) {
-  const header = createWavHeader({ sampleRate: rate, channels, bitDepth: 16, dataSize: samples.length });
+function writeRecording(samples: Buffer, channels = 1, sampleRate = rate) {
+  const header = createWavHeader({ sampleRate, channels, bitDepth: 16, dataSize: samples.length });
   const audio = Buffer.concat([Buffer.from(header), samples]);
   fs.writeFileSync(file, audio);
   return audio;
@@ -251,7 +251,41 @@ it("rejects gaps alone, skips silence and keeps strict recognition fail-fast", a
   expect(recognize).toHaveBeenCalledTimes(11);
 });
 
-it.each(["empty", "error", "incomplete"])("aborts on %s during a meeting retry", async failure => {
+it("keeps an hour of meeting audio in order after a partial retry at 520s", async () => {
+  // One sample per 200 ms analysis window keeps the fixture small and the cuts exact.
+  const sampleRate = 5;
+  const second = sampleRate * 2;
+  const samples = Buffer.alloc(3600 * second, 5);
+  writeRecording(samples, 1, sampleRate);
+  let offset = 0;
+  const recognize = vi.fn(async (part: string) => {
+    const length = (fs.statSync(part).size - 44) / second;
+    const start = offset;
+    if (start === 520 && length === 40) return { text: "discard", firstWord: 30, lastWordEnd: 39 };
+    offset += length;
+    if (start === 520) return { text: "middle", firstWord: 9, lastWordEnd: 11 };
+    return String(start);
+  });
+  const result = await transcribeMeetingWav(file, "en", recognize);
+  const expected = Array.from({ length: 90 }, (_, i) => String(i * 40));
+  expected[13] = "[08:40–08:49 Unrecognized] middle [08:51–09:00 Unrecognized] 540";
+  expect(result).toEqual({ text: expected.join(" "), incomplete: true });
+  expect(offset).toBe(3600);
+  expect(recognize).toHaveBeenCalledTimes(92);
+});
+
+it("merges adjacent missing meeting edges after a no-speech retry", async () => {
+  writeRecording(Buffer.alloc(40 * rate * 2, 5));
+  const recognize = vi.fn(async () => ({ text: "後", firstWord: 10, lastWordEnd: 18 }))
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true))
+    .mockResolvedValueOnce({ text: "前", firstWord: 1, lastWordEnd: 4 });
+  expect(await transcribeMeetingWav(file, "ja", recognize)).toEqual({
+    text: "前[00:04–00:30 未認識]後", incomplete: true,
+  });
+  expect(recognize).toHaveBeenCalledTimes(3);
+});
+
+it.each(["empty", "error"])("aborts on %s during a meeting retry", async failure => {
   writeRecording(Buffer.alloc(120 * rate * 2, 5));
   const paths: string[] = [];
   await expect(transcribeMeetingWav(file, "en", async part => {
@@ -259,9 +293,8 @@ it.each(["empty", "error", "incomplete"])("aborts on %s during a meeting retry",
     if (paths.length === 1) return "first";
     if (paths.length === 2) throw new NoSpeechError("No speech", true);
     if (failure === "empty") return " ";
-    if (failure === "error") throw new Error("No speech");
-    return { text: "partial", firstWord: 0, lastWordEnd: 2 };
-  })).rejects.toThrow(failure === "incomplete" ? /Incomplete/ : /No speech/);
+    throw new Error("No speech");
+  })).rejects.toThrow(/No speech/);
   expect(paths).toHaveLength(3);
   for (const path of paths) expect(fs.existsSync(path)).toBe(false);
 });

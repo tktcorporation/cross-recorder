@@ -17,5 +17,6 @@ export default defineConfig({
     command: "vite --config tests/renderer.vite.ts",
     url: baseURL,
     reuseExistingServer: false,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
   },
 });

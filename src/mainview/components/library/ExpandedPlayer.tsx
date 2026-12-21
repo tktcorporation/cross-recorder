@@ -9,7 +9,6 @@ import { CopyText } from "./CopyText.js";
 import { SelectableText } from "../SelectableText.js";
 import { MeetingMinutes } from "./MeetingMinutes.js";
 import { WaveformTrack, SKIP_SECONDS } from "../WaveformTrack.js";
-import { bytesToBase64, exportTracks } from "../../audio/AudioExporter.js";
 import { Button } from "../ui/button.js";
 import { PlayIcon, PauseIcon, DownloadIcon, FolderIcon, TrashIcon } from "../ui/icons.js";
 import { channelsLabel, formatFileSize, formatPlaybackTime, trackKindLabel } from "@/lib/format.js";
@@ -78,7 +77,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
     duration,
     progress,
     tracks,
-    audioBuffers,
+    failed,
     waveforms,
     playPause,
     seek,
@@ -86,7 +85,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
     rate,
     changeRate,
     dispose,
-  } = useTrackPlayback(recording);
+  } = useTrackPlayback(recording, preview);
 
   const { transcription } = recording;
   const transcribe = useRecordingStore((s) => s.transcribe);
@@ -204,24 +203,37 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
   }, [actionsOpen, closeActions]);
 
   const audioExpired = recording.audioStorage === "expiring" || recording.audioStorage === "expired";
-  async function handleExport() {
-    if (audioExpired || !audioBuffers.length || exporting) return;
-    closeActions();
-    setExporting(true);
-    setExportResult(null);
-    try {
-      const bytes = await exportTracks(audioBuffers, "mp3");
-      const { filePath } = await request.exportRecording({
-        fileName: recording.fileName,
-        format: "mp3",
-        data: bytesToBase64(bytes),
-      });
-      setExportResult({ ok: true, filePath });
-    } catch (err) {
-      setExportResult({ ok: false, error: String(err) });
-    } finally {
+  useEffect(() => {
+    if (!exporting) return;
+    let cancelled = false;
+
+    const download = async () => {
+      const job = await request.startMp3({ recordingId: recording.id });
+      while (!cancelled) {
+        const result = await request.mp3Status(job);
+        if (cancelled) return;
+        if (result) {
+          setExportResult({ ok: true, filePath: result.filePath });
+          setExporting(false);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    };
+
+    void download().catch(() => {
+      if (cancelled) return;
+      setExportResult({ ok: false, error: "Could not save the MP3. Try again." });
       setExporting(false);
-    }
+    });
+    return () => { cancelled = true; };
+  }, [exporting, recording.id, request]);
+
+  function handleExport() {
+    if (audioExpired || preview || exporting) return;
+    closeActions();
+    setExportResult(null);
+    setExporting(true);
   }
 
   const handleOpenFolder = async () => {
@@ -454,7 +466,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
                 size="sm"
                 className="w-full justify-start text-foreground"
                 onClick={handleExport}
-                disabled={playbackDisabled || exporting}
+                disabled={exporting}
               >
                 <DownloadIcon className="size-4" /> Download MP3
               </Button>
@@ -479,6 +491,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
               variant="ghost"
               size="sm"
               className="w-full justify-start text-destructive hover:bg-destructive/10 hover:text-destructive"
+              disabled={exporting}
               onClick={handleDeleteClick}
             >
               <TrashIcon className="size-4" />
@@ -496,12 +509,12 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
         <p role="alert" className="wrap-anywhere text-xs text-destructive">
           Playback unavailable: {loadError}
         </p>
-      ) : (
-        isLoading && (
-          <span role="status" className="sr-only">
-            Loading audio…
-          </span>
-        )
+      ) : isLoading ? (
+        <span role="status" className="text-xs text-muted-foreground">Loading audio…</span>
+      ) : failed.length > 0 && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {failed.map(trackKindLabel).join(", ")} audio unavailable.
+        </p>
       )}
       {transcription?.status === "error" && !transcription.trackKind && (
         <p role="alert" className="wrap-anywhere text-xs text-destructive">

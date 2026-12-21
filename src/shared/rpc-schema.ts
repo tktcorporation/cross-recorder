@@ -1,3 +1,4 @@
+import type { PlaybackInfo } from "./libraryAudio.js";
 import type { DictationCue } from "./dictationCue.js";
 import type { DictationPreferences } from "./dictationPreferences.js";
 import type { FloatingUpdate } from "./floating.js";
@@ -140,6 +141,31 @@ export type CrossRecorderRPC = {
       openFileLocation: {
         params: { filePath: string };
         response: void;
+      };
+      openPlayback: {
+        params: { recordingId: string };
+        response: { id: string };
+      };
+      playbackStatus: {
+        params: { id: string };
+        response: PlaybackInfo | null;
+      };
+      /** Up to two seconds of interleaved PCM16LE, base64 encoded. */
+      readPlayback: {
+        params: { id: string; trackKind: TrackKind; startFrame: number };
+        response: { data: string };
+      };
+      closePlayback: {
+        params: { id: string };
+        response: void;
+      };
+      startMp3: {
+        params: { recordingId: string };
+        response: { id: string };
+      };
+      mp3Status: {
+        params: { id: string };
+        response: { filePath: string } | null;
       };
       getPlaybackData: {
         params: { filePath: string };

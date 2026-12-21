@@ -164,6 +164,10 @@ export const LibraryMeeting: Story = {
     await expect(canvas.getByRole("button", { name: "Copy minutes" })).toBeVisible();
     const jump = canvas.getByRole("button", { name: "Jump to 0:21" });
     await waitFor(() => expect(jump).toBeEnabled(), { timeout: 15000 });
+    await userEvent.click(canvas.getByRole("button", { name: "Play" }));
+    await expect(await canvas.findByRole("button", { name: "Pause" })).toBeEnabled();
+    await userEvent.click(canvas.getByRole("button", { name: "Pause" }));
+    await expect(canvas.queryByText(/Playback unavailable/)).not.toBeInTheDocument();
     await userEvent.click(jump);
     const tracks = canvas.getAllByRole("slider");
     await expect(tracks).toHaveLength(2);
@@ -221,5 +225,69 @@ export const CopyDictation: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
     await userEvent.click(canvas.getByRole("button", { name: "Copy" }));
     await expect(await canvas.findByRole("button", { name: "Copied" })).toBeVisible();
+  },
+};
+
+export const LibraryLongRecording: Story = {
+  beforeEach() { resetRpc([{ ...meeting, durationMs: 7_200_000 }], "desktop", "missing-system"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /Sound check/ }));
+    await expect(await canvas.findByText("System audio unavailable.")).toBeVisible();
+    const track = canvas.getByRole("slider");
+    track.focus();
+    await userEvent.keyboard("{End}{ArrowLeft}");
+    await expect(track).toHaveAttribute("aria-valuetext", "1:59:55 of 2:00:00");
+    await userEvent.click(canvas.getByRole("button", { name: "Play" }));
+    await expect(await canvas.findByRole("button", { name: "Pause" })).toBeEnabled();
+    await userEvent.click(canvas.getByRole("button", { name: "Pause" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Jump to 0:21" }));
+    await expect(track).toHaveAttribute("aria-valuetext", "0:21 of 2:00:00");
+  },
+};
+
+export const LibraryAudioLoading: Story = {
+  beforeEach() { resetRpc([shortDictation], "desktop", "loading"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
+    await expect(canvas.getByText("Loading audio…")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Play" })).toBeDisabled();
+    await userEvent.click(canvas.getByRole("button", { name: "More actions" }));
+    await expect(canvas.getByRole("button", { name: "Download MP3" })).toBeEnabled();
+  },
+};
+
+export const LibraryPlaybackUnavailable: Story = {
+  beforeEach() { resetRpc([shortDictation], "desktop", "unavailable"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
+    await expect(await canvas.findByText(/Playback unavailable/)).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "More actions" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Download MP3" }));
+    await expect(await canvas.findByText("Exported to /fixture/rehearsal.mp3")).toBeVisible();
+  },
+};
+
+export const LibraryExporting: Story = {
+  beforeEach() { resetRpc([shortDictation], "desktop", "exporting"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
+    const more = canvas.getByRole("button", { name: "More actions" });
+    await userEvent.click(more);
+    await userEvent.click(canvas.getByRole("button", { name: "Download MP3" }));
+    await expect(await canvas.findByText("Exporting MP3…")).toBeVisible();
+    await userEvent.click(more);
+    await expect(canvas.getByRole("button", { name: "Download MP3" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: "Delete recording" })).toBeDisabled();
+  },
+};
+
+export const LibraryExportFailed: Story = {
+  beforeEach() { resetRpc([shortDictation], "desktop", "export-error"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
+    await userEvent.click(canvas.getByRole("button", { name: "More actions" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Download MP3" }));
+    await expect(await canvas.findByText(/Export failed/)).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled();
   },
 };

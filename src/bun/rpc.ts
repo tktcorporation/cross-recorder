@@ -25,7 +25,11 @@ import { DesktopControlsService } from "./services/DesktopControls.js";
 import { createMacAudioStorage, resolvePlaybackPath } from "./services/AudioStorage.js";
 import { playDictationCue } from "./services/DictationCue.js";
 import { dictation } from "./services/DictationService.js";
+import { LibrarySessions } from "./services/LibrarySessions.js";
+import { openLibraryAudio } from "./services/LibraryAudio.js";
+import { exportLibraryMp3 } from "./services/LibraryMp3.js";
 
+const library = new LibrarySessions(openLibraryAudio, exportLibraryMp3);
 const playbackLeases = new Map<string, number>();
 const LIBRARY_LEASE_MS = 3 * 60_000;
 
@@ -38,7 +42,7 @@ function holdsPlaybackLease(id: string) {
 }
 
 const audioStorage = process.platform === "darwin" ? createMacAudioStorage(
-  (id) => TranscriptionService.isTranscribing(id),
+  (id) => TranscriptionService.isTranscribing(id) || library.busy(id),
   (recording) => rpc.send.recordingStorageUpdated({
     id: recording.id,
     audioStorage: recording.audioStorage,
@@ -114,6 +118,8 @@ async function stopNativeTracks(sessionId?: string, flush = false) {
 
 export function disposeNativeTracks() {
   clearInterval(retentionCheck);
+  library.dispose();
+  playbackLeases.clear();
   for (const controller of opening.values()) controller.abort();
   incompleteAudio.clear();
   void stopNativeTracks().catch((error) => console.error("[RPC] Native shutdown failed:", error));
@@ -423,6 +429,9 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       deleteRecording: async (params: { recordingId: string }) => {
+        if (library.activeExport(params.recordingId)) {
+          throw new Error("Wait for the MP3 export to finish before deleting this recording.");
+        }
         // A failed delete leaves the Library waiting for the dictation result.
         const deleted = await runRequest(RecordingManager.deleteRecording(params.recordingId));
         if (pending?.sessionId === params.recordingId) {
@@ -436,6 +445,14 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       openFileLocation: async (params: { filePath: string }) => {
         return runRequest(FileService.openFileLocation(params.filePath));
       },
+
+      openPlayback: async ({ recordingId }: { recordingId: string }) => library.openPlayback(recordingId),
+      playbackStatus: async ({ id }: { id: string }) => library.playbackStatus(id),
+      readPlayback: ({ id, trackKind, startFrame }: CrossRecorderRPC["bun"]["requests"]["readPlayback"]["params"]) =>
+        library.readPlayback(id, trackKind, startFrame),
+      closePlayback: async ({ id }: { id: string }) => library.release(id),
+      startMp3: async ({ recordingId }: { recordingId: string }) => library.startMp3(recordingId),
+      mp3Status: async ({ id }: { id: string }) => library.mp3Status(id),
 
       getPlaybackData: async (params: { filePath: string }) => {
         return runRequest(FileService.getPlaybackData(audioStorage ? resolvePlaybackPath(params.filePath) : params.filePath));

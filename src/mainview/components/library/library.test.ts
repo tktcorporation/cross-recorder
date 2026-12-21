@@ -246,6 +246,9 @@ it("names expanded recording actions and keeps file details in the folder toolti
   expect(main).toContain('aria-expanded="false"');
   expect(main).toContain('aria-controls=');
   expect(overflow).toBeDefined();
+  // A desktop download is available even before the player finishes loading.
+  expect(card).toContain("Loading audio");
+  expect(overflow?.split("</button>")[0]).not.toMatch(/ disabled=/);
   for (const label of ["Download MP3", "Open recording folder", "Delete recording"]) {
     expect(main).not.toContain(label);
     expect(overflow).toContain(label);

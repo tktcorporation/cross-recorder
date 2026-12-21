@@ -52,6 +52,18 @@ export function useRpc() {
         rpc.request.openFileLocation(params),
       keepRecordingAudioAvailable: (recordingId: string) =>
         rpc.send.keepRecordingAudioAvailable({ recordingId }),
+      openPlayback: (params: Parameters<typeof rpc.request.openPlayback>[0]) =>
+        rpc.request.openPlayback(params),
+      playbackStatus: (params: Parameters<typeof rpc.request.playbackStatus>[0]) =>
+        rpc.request.playbackStatus(params),
+      readPlayback: (params: Parameters<typeof rpc.request.readPlayback>[0]) =>
+        rpc.request.readPlayback(params),
+      closePlayback: (params: Parameters<typeof rpc.request.closePlayback>[0]) =>
+        rpc.request.closePlayback(params),
+      startMp3: (params: Parameters<typeof rpc.request.startMp3>[0]) =>
+        rpc.request.startMp3(params),
+      mp3Status: (params: Parameters<typeof rpc.request.mp3Status>[0]) =>
+        rpc.request.mp3Status(params),
       getPlaybackData: (params: Parameters<typeof rpc.request.getPlaybackData>[0]) =>
         rpc.request.getPlaybackData(params),
       exportRecording: (params: Parameters<typeof rpc.request.exportRecording>[0]) =>

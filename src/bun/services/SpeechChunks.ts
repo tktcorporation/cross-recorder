@@ -29,15 +29,15 @@ function meanSquare(pcm: Buffer, start: number, end: number) {
 // Apple can return a final result for only the last phrase. A long gap alone
 // is normal. Require at least two seconds of audio within 6 dB of the words,
 // above a -50 dBFS floor. Exclude a margin for imprecise word timestamps.
-function missingEdge(pcm: Buffer, result: SpeechResult, rate: number, frame: number) {
-  if (typeof result === "string") return false;
+function missingEdges(pcm: Buffer, result: SpeechResult, rate: number, frame: number) {
+  if (typeof result === "string") return;
   const { firstWord, lastWordEnd } = result;
   const duration = pcm.length / (rate * frame);
-  if (!(firstWord >= 0 && lastWordEnd > firstWord && lastWordEnd <= duration + 0.5)) return false;
-  if (firstWord < 8 && duration - lastWordEnd < 8) return false;
+  if (!(firstWord >= 0 && lastWordEnd > firstWord && lastWordEnd <= duration + 0.5)) return;
+  if (firstWord < 8 && duration - lastWordEnd < 8) return;
   const start = Math.floor(firstWord * rate) * frame;
   const end = Math.min(pcm.length, Math.ceil(lastWordEnd * rate) * frame);
-  if (start >= end) return false;
+  if (start >= end) return;
   const threshold = Math.max(104 ** 2, meanSquare(pcm, start, end) / 4);
   const window = Math.max(1, Math.floor(rate / 5)) * frame;
   function sustained(from: number, to: number) {
@@ -48,8 +48,9 @@ function missingEdge(pcm: Buffer, result: SpeechResult, rate: number, frame: num
     }
     return false;
   }
-  return (firstWord >= 8 && sustained(0, start - 2 * window)) ||
-    (duration - lastWordEnd >= 8 && sustained(end + 2 * window, pcm.length));
+  const prefixEnd = firstWord >= 8 && sustained(0, start - 2 * window) ? start : undefined;
+  const suffixStart = duration - lastWordEnd >= 8 && sustained(end + 2 * window, pcm.length) ? end : undefined;
+  if (prefixEnd !== undefined || suffixStart !== undefined) return { prefixEnd, suffixStart };
 }
 
 // Search 200 ms windows around a balanced cut, leaving room on both sides.
@@ -107,6 +108,12 @@ async function transcribe(
     const results: (string | { start: number; end: number })[] = [];
     let firstGap: NoSpeechError | undefined;
 
+    function addGap(start: number, end: number) {
+      const previous = results.at(-1);
+      if (typeof previous === "object" && previous.end === start) previous.end = end;
+      else results.push({ start, end });
+    }
+
     async function processPart(pcm: Buffer, offset: number, retry: boolean): Promise<"split" | void> {
       if (nearSilence(pcm)) return;
       let part = file;
@@ -125,10 +132,7 @@ async function transcribe(
         // audio to a remote recognizer on a no-speech response.
         if (!retry && error.onDevice && pcm.length >= 16 * second) return "split";
         firstGap ??= error;
-        const previous = results.at(-1);
-        const end = offset + pcm.length;
-        if (typeof previous === "object" && previous.end === offset) previous.end = end;
-        else results.push({ start: offset, end });
+        addGap(offset, offset + pcm.length);
         return;
       } finally {
         if (part !== file) await unlink(part);
@@ -136,13 +140,19 @@ async function transcribe(
       const text = (typeof result === "string" ? result : result.text).trim();
       const at = Math.floor(offset / (rate * frame));
       if (!text) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
-      if (!missingEdge(pcm, result, rate, frame)) {
+      const edges = missingEdges(pcm, result, rate, frame);
+      if (!edges) {
         results.push(text);
         return;
       }
       // Replace the suspect result entirely. Never append its tail twice.
-      if (retry) throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
-      return "split";
+      if (!retry) return "split";
+      if (mode === "strict") throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
+
+      // Keep the retry's words and mark only the suspect edges on the meeting timeline.
+      if (edges.prefixEnd !== undefined) addGap(offset, offset + edges.prefixEnd);
+      results.push(text);
+      if (edges.suffixStart !== undefined) addGap(offset + edges.suffixStart, offset + pcm.length);
     }
 
     let offset = 0;
@@ -166,7 +176,7 @@ async function transcribe(
     const text = results.map(part => typeof part === "string" ? part :
       `[${timestamp(part.start / second)}–${timestamp(part.end / second)} ${label}]`
     ).join(/^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ");
-    return { text, incomplete: firstGap !== undefined };
+    return { text, incomplete: results.some(part => typeof part === "object") };
   } finally {
     await Promise.all([input.close(), dir && rm(dir, { recursive: true, force: true })]);
   }

@@ -26,7 +26,7 @@ async function run<A, E>(effect: Effect.Effect<A, E>) {
   return exit.value;
 }
 
-it("retranscribes all two minutes from Library and preserves the last good result on a failed retry", async (context) => {
+it("recovers the middle phrase in dictation and Library and preserves the full text if a retry fails", async (context) => {
   const platform = pinPlatform("darwin");
   const cwd = process.cwd();
   context.onTestFinished(() => {
@@ -36,13 +36,21 @@ it("retranscribes all two minutes from Library and preserves the last good resul
   process.chdir(home);
   const bin = join(home, "build", "native");
   fs.mkdirSync(bin, { recursive: true });
-  // Simulate a recognizer that retains only the last phrase in a long request.
+  // The recognizer loses the start of a two-minute request and reports no speech
+  // for the middle chunk until it is split into shorter requests.
   // Each phrase is identifiable from the PCM, independent of call order and filenames.
   fs.writeFileSync(join(bin, "transcribe-audio"), `#!/usr/bin/env bun
 const pcm = Buffer.from(await Bun.file(process.argv[2]).arrayBuffer()).subarray(44);
 const phrases = ["東京駅。", "図書館。", "青い空。"].filter((_, i) => pcm.includes(i + 1));
-if (await Bun.file("fail-middle").exists() && pcm.includes(2)) process.exit(1);
-console.log(pcm.length > 60 * 32000 ? phrases.at(-1) : phrases.join(""));
+const seconds = pcm.length / 32000;
+if (phrases.length === 1 && pcm.includes(2)) {
+  if (seconds > 30) {
+    console.error(JSON.stringify({ error: "No speech detected", reason: "no-speech", onDevice: true }));
+    process.exit(1);
+  }
+  if (await Bun.file("fail-middle").exists()) process.exit(1);
+}
+console.log(seconds > 60 ? phrases.at(-1) : phrases.join(""));
 `, { mode: 0o755 });
 
   const id = "two-minutes";

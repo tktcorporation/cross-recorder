@@ -182,22 +182,29 @@ it("allows long quiet bookends, a short loud transient, and absent or invalid ti
   }
 });
 
-it.each([1, 2])("recovers a meeting chunk once at a pause with %i channel(s)", async channels => {
+it.each([
+  ["meeting", 1], ["meeting", 2], ["dictation", 1], ["dictation", 2],
+] as const)("recovers a %s chunk once at a pause with %i channel(s)", async (mode, channels) => {
   const second = rate * channels * 2;
   const samples = Buffer.alloc(120 * second, 7);
   samples.fill(0, 59 * second, 60 * second);
+  samples.fill(9, 60 * second);
   const original = writeRecording(samples, channels);
   const accepted: Buffer[] = [];
   const paths: string[] = [];
-  const result = await transcribeMeetingWav(file, "ja-JP", async part => {
+  const recognize = async (part: string) => {
     paths.push(part);
     const pcm = fs.readFileSync(part).subarray(44);
     expect(pcm.length).toBeLessThanOrEqual(45 * second);
     if (paths.length === 2) throw new NoSpeechError("No speech", true);
     accepted.push(pcm);
-    return ["冒頭", "中", "盤", "結論"][accepted.length - 1] ?? "";
-  });
-  expect(result).toEqual({ text: "冒頭中盤結論", incomplete: false });
+    return ["冒頭", "はい", "はい", "結論"][accepted.length - 1] ?? "";
+  };
+  if (mode === "meeting") {
+    expect(await transcribeMeetingWav(file, "ja-JP", recognize)).toEqual({ text: "冒頭はいはい結論", incomplete: false });
+  } else {
+    expect(await transcribeWav(file, "ja-JP", recognize)).toBe("冒頭はいはい結論");
+  }
   expect(accepted[1]?.at(-1)).toBe(0);
   expect(Buffer.concat(accepted).equals(samples)).toBe(true);
   expect(paths).toHaveLength(5);
@@ -235,7 +242,29 @@ it("keeps a recovered half in order and never splits the failed half again", asy
   expect(recognize).toHaveBeenCalledTimes(5);
 });
 
-it("rejects gaps alone, skips silence and keeps strict recognition fail-fast", async () => {
+it("rejects dictation if the second half still has no speech", async () => {
+  writeRecording(Buffer.alloc(120 * rate * 2, 5));
+  const error = new NoSpeechError("Missing second half", true);
+  const recognize = vi.fn(async () => "unexpected")
+    .mockResolvedValueOnce("first")
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true))
+    .mockResolvedValueOnce("recovered")
+    .mockRejectedValueOnce(error);
+  await expect(transcribeWav(file, "en", recognize)).rejects.toBe(error);
+  expect(recognize).toHaveBeenCalledTimes(4);
+});
+
+it.each([
+  [15, true], [40, false],
+] as const)("does not resubmit %i seconds of dictation with onDevice=%s", async (seconds, onDevice) => {
+  writeRecording(Buffer.alloc(seconds * rate * 2, 5));
+  const error = new NoSpeechError("No speech", onDevice);
+  const recognize = vi.fn(async () => { throw error; });
+  await expect(transcribeWav(file, "en", recognize)).rejects.toBe(error);
+  expect(recognize).toHaveBeenCalledOnce();
+});
+
+it("rejects meeting gaps alone and skips silence", async () => {
   const error = new NoSpeechError("No speech", true);
   const recognize = vi.fn(async () => { throw error; });
   writeRecording(Buffer.alloc(120 * rate * 2));
@@ -245,10 +274,8 @@ it("rejects gaps alone, skips silence and keeps strict recognition fail-fast", a
   await expect(transcribeMeetingWav(file, "ja", recognize)).rejects.toBe(error);
   expect(recognize).toHaveBeenCalledOnce();
   writeRecording(Buffer.alloc(120 * rate * 2, 5));
-  await expect(transcribeWav(file, "ja", recognize)).rejects.toBe(error);
-  expect(recognize).toHaveBeenCalledTimes(2);
   await expect(transcribeMeetingWav(file, "ja", recognize)).rejects.toBe(error);
-  expect(recognize).toHaveBeenCalledTimes(11);
+  expect(recognize).toHaveBeenCalledTimes(10);
 });
 
 it("keeps an hour of meeting audio in order after a partial retry at 520s", async () => {

@@ -32,7 +32,7 @@ let renderer = Target(element: AXUIElementCreateApplication(other.pid), pid: oth
 typealias FieldReply = (AXError, CFTypeRef?)
 func fieldResult(writable: Bool = true, electron: Bool = false,
                  replies: [String: FieldReply] = [:]) -> Result<WriteMethod, TargetFailure> {
-    fieldWriteMethod(in: front, status: .success, writable: writable, explicitlyEnabled: true,
+    fieldWriteMethod(in: front, role: kAXTextAreaRole, status: .success, writable: writable, explicitlyEnabled: true,
                      sameProcess: true, electron: electron,
                      read: { replies[$0] ?? (.attributeUnsupported, nil) })
 }
@@ -40,7 +40,7 @@ func fieldResult(writable: Bool = true, electron: Bool = false,
 // password fields with the secure subrole even when AXProtectedContent is absent.
 func chromeRendererResult(subrole: FieldReply) -> Result<WriteMethod, TargetFailure> {
     let chrome = ForegroundApplication(pid: front.pid, bundleIdentifier: "com.google.Chrome")
-    return fieldWriteMethod(in: chrome, status: .success, writable: true, explicitlyEnabled: true,
+    return fieldWriteMethod(in: chrome, role: kAXTextFieldRole, status: .success, writable: true, explicitlyEnabled: true,
                             sameProcess: renderer.pid == chrome.pid, electron: false) { key in
         switch key {
         case kAXSubroleAttribute: return subrole
@@ -620,6 +620,42 @@ for role in ["AXWebArea", kAXGroupRole] {
 }
 var selection = CFRange(location: 3, length: 1)
 let selectedRange = AXValueCreate(.cfRange, &selection)!
+func point(_ replies: [String: FieldReply], method: WriteMethod = .terminalShortcut) -> InsertionPoint? {
+    insertionPoint(for: method) { replies[$0] ?? (.attributeUnsupported, nil) }
+}
+func emptyRange(_ location: Int) -> AXValue {
+    var range = CFRange(location: location, length: 0)
+    return AXValueCreate(.cfRange, &range)!
+}
+let singular = kAXSelectedTextRangeAttribute
+let plural = kAXSelectedTextRangesAttribute
+let zero = emptyRange(0)
+expect(point([:]) == .terminal && point([:], method: .shortcut) == nil, "Only terminals can omit a caret")
+expect(point([singular: (.noValue, nil), plural: (.success, [] as NSArray),
+              kAXSelectedTextAttribute: (.success, "" as CFString)]) == .terminal, "Allow empty selection")
+for location in [0, 42, NSNotFound] {
+    let attributes: [String: FieldReply] = [singular: (.success, emptyRange(location))]
+    expect(point(attributes) == .terminal, "Output may advance the terminal cursor")
+    expect(point(attributes, method: .shortcut) == (location == NSNotFound ? nil : .caret(location)),
+           "Editors must retain the exact caret")
+}
+for attributes: [String: FieldReply] in [
+    [singular: (.success, selectedRange)],
+    [singular: (.success, zero), plural: (.success, [selectedRange] as NSArray)],
+    [singular: (.success, zero), plural: (.success, [zero, zero] as NSArray)],
+    [singular: (.success, zero), plural: (.success, [emptyRange(1)] as NSArray)],
+    [singular: (.success, zero), kAXSelectedTextAttribute: (.success, "offscreen" as CFString)],
+    [singular: (.success, emptyRange(-1))]
+] {
+    expect(point(attributes) == nil, "Reject selections and inconsistent terminal ranges")
+}
+for key in [singular, plural, kAXSelectedTextAttribute] {
+    for reply: FieldReply in [(.cannotComplete, nil), (.success, nil), (.success, kCFBooleanTrue),
+                              (.noValue, zero), (.attributeUnsupported, zero)] {
+        expect(point([key: reply]) == nil, "Reject failed or malformed selection reads")
+    }
+}
+
 let unsafeAttributes: [(String, CFTypeRef)] = [
     (kAXRoleAttribute, kAXButtonRole as CFString), (kAXRoleAttribute, kAXTextAreaRole as CFString),
     (kAXEnabledAttribute, kCFBooleanFalse), (kAXEnabledAttribute, "true" as CFString),
@@ -668,6 +704,7 @@ for reply: FocusRead in [(.apiDisabled, nil), (.cannotComplete, field), (.succes
 func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, clipboard: Bool = true,
                    changeOwner: Bool = false, switchApp: Bool = false, loseFocus: Bool = false,
                    key: CGKeyCode? = 9, switchLayout: Bool = false, cancel: Bool = false,
+                   secure: Bool = false, secureAfterPrepare: Bool = false,
                    rejection: TargetFailure? = nil, expected: String) {
     var current = app
     var prepares = 0
@@ -680,7 +717,8 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
             if let rejection, prepares > 0 { throw rejection }
             return !loseFocus || prepares == 0
         },
-        foreground: { current }, authorized: { allowed }, prepare: { text, validate in
+        foreground: { current }, authorized: { allowed },
+        secureInput: { secure || (secureAfterPrepare && activated) }, prepare: { text, validate in
             expect(text == "a🌊", "Keep clipboard text unchanged")
             prepares += 1
             guard clipboard else { return nil }
@@ -698,7 +736,9 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
             events.append(event)
         })
     expect(result == expected && prepares <= 1, "Report dispatch separately from confirmed insertion")
-    if !allowed || app != front || key == nil { expect(prepares == 0, "Reject before clipboard access") }
+    if !allowed || app == own || app.pid <= 0 || key == nil || (app.isTerminal && secure) {
+        expect(prepares == 0, "Reject before clipboard access")
+    }
     if expected == "paste-sent" {
         expect(prepares == 1 && finishes == [true], "Complete one temporary paste")
         expect(events.map { $0.getIntegerValueField(.keyboardEventKeycode) } == [55, Int64(key!), Int64(key!), 55],
@@ -715,6 +755,42 @@ expect(pasteKey { _ in 0x76 } == 9, "Prefer the standard V key when it translate
 let dvorak = pasteKey { $0 == 47 ? 0x56 : 0x6B }
 expect(dvorak == 47, "Find V on Dvorak when Command plus key 9 would type K")
 expect(pasteKey { $0 == 36 ? 0x76 : nil } == nil, "Never dispatch Return even on a custom layout")
+for identifier in ["com.apple.Terminal", "com.mitchellh.ghostty"] {
+    let terminal = ForegroundApplication(pid: front.pid, bundleIdentifier: identifier)
+    func consoleResult(role: String = kAXTextAreaRole, status: AXError = .success,
+                       sameProcess: Bool = true, enabledReported: Bool = true,
+                       replies: [String: FieldReply] = [:]) -> Result<WriteMethod, TargetFailure> {
+        fieldWriteMethod(in: terminal, role: role, status: status, writable: false,
+                         explicitlyEnabled: enabledReported, sameProcess: sameProcess, electron: false) {
+            replies[$0] ?? (.attributeUnsupported, nil)
+        }
+    }
+    let readOnly: [String: FieldReply] = ["AXEditable": (.success, kCFBooleanFalse)]
+    expect(consoleResult(replies: readOnly) == .success(.terminalShortcut), "Paste into a terminal transcript")
+    expect(consoleResult(status: .attributeUnsupported, enabledReported: false) == .success(.terminalShortcut),
+           "Console may omit enabled, editability and write support")
+    expect(consoleResult(replies: absentFlags) == .success(.terminalShortcut), "Allow absent optional flags")
+    expect(consoleResult(role: kAXTextFieldRole, replies: readOnly) == .failure(.writeAccess),
+           "Do not relax terminal search fields")
+    expect(consoleResult(sameProcess: false) == .failure(.writeAccess), "Require the terminal process")
+    expect(consoleResult(replies: ["AXProtectedContent": (.success, kCFBooleanTrue)]) == .failure(.protectedField),
+           "Block a protected terminal")
+    expect(consoleResult(replies: [kAXSubroleAttribute: (.success, "AXSecureTextField" as CFString)]) ==
+           .failure(.protectedField), "Block a secure subrole")
+    for status: AXError in [.cannotComplete, .apiDisabled, .noValue, .failure] {
+        expect(consoleResult(status: status) == .failure(.writeAccess), "Reject failed write checks")
+    }
+    for reply: FieldReply in [(.cannotComplete, nil), (.success, nil), (.success, "false" as CFString)] {
+        expect(consoleResult(replies: ["AXEditable": reply]) == .failure(.writeAccess), "Require valid flags")
+    }
+    checkShortcut(app: terminal, expected: "paste-sent")
+    checkShortcut(app: terminal, secure: true, expected: "unsupported-protected")
+    checkShortcut(app: terminal, secureAfterPrepare: true, expected: "unsupported-protected")
+    checkShortcut(app: terminal, switchApp: true, expected: "focus-changed")
+    checkShortcut(app: terminal, loseFocus: true, expected: "focus-changed")
+}
+expect(!ForegroundApplication(pid: front.pid, bundleIdentifier: "com.mitchellh.ghostty.debug").isTerminal,
+       "Use exact terminal identifiers")
 checkShortcut(expected: "paste-sent")
 checkShortcut(key: dvorak, expected: "paste-sent")
 checkShortcut(key: nil, expected: "unsupported-write")

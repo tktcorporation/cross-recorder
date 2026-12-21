@@ -72,6 +72,8 @@ Use different keys for the two actions. If the operating system rejects a replac
 
 The receiving app handles ⌘V like a manual paste. If macOS cannot identify the field, the app may replace selected text, paste outside a text field or ignore the command.
 
+In Terminal and Ghostty, leave the prompt focused. Cross Recorder sends ⌘V once and never presses Return. It skips automatic paste when macOS reports Secure Keyboard Entry. Some password prompts do not signal secure input, so avoid dictating secrets.
+
 Cross Recorder temporarily puts the transcript on the clipboard. After a clipboard read, it restores the previous contents unless you copied something else. A clipboard manager can also trigger a read. If no read is detected in time, the transcript stays available for manual paste. If Cross Recorder cannot safely save the original clipboard, it skips the shortcut and leaves the clipboard alone. You can recover the transcript from **Library**.
 
 If Cross Recorder detects a change of app or window, a protected field or a selection, it skips automatic input and copies the text. A dictation started more than five minutes ago also falls back to copy. If copying fails, use **Copy text** or **Copy all**. **Cancel insertion** stops pending input. Recognition may still finish. Original transcripts remain in Library until you delete the recording. See [audio retention on macOS](#on-disk-audio-size-macos).

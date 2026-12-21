@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import { MeetingWave } from "./meetingWave.js";
+import { CaptureWave } from "./captureWave.js";
 
-it("propagates an attack and a slower release between uneven meeting updates", () => {
-  const wave = new MeetingWave();
+it("propagates an attack and a slower release between uneven capture updates", () => {
+  const wave = new CaptureWave();
   const bars = Array<number>(7).fill(0);
   expect(wave.advance(0, bars)).toBe(false);
   wave.push(10, 1);
@@ -25,7 +25,7 @@ it("propagates an attack and a slower release between uneven meeting updates", (
 });
 
 it("decays stale input even after a long gap in animation frames", () => {
-  const wave = new MeetingWave();
+  const wave = new CaptureWave();
   const bars = Array<number>(7).fill(0);
   wave.push(0, 0.8);
   wave.push(135, 0.8);

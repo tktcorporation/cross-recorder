@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FloatingState } from "@shared/floating.js";
+import type { FloatingState, FloatingUpdate } from "@shared/floating.js";
 import { DICTATION_MIC_ERROR, NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, useRecordingStore } from "../stores/recordingStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
 import { useDictationStore } from "../stores/dictationStore.js";
@@ -10,7 +10,7 @@ const fixture = vi.hoisted(() => ({
   copy: vi.fn<(params: {text: string}) => Promise<{success: boolean}>>(),
   nativeCue: vi.fn(),
   localCue: vi.fn(),
-  send: vi.fn<(state: FloatingState) => void>(),
+  send: vi.fn<(state: FloatingUpdate) => void>(),
   render: vi.fn<(state: FloatingState) => void>(),
 }));
 
@@ -298,20 +298,53 @@ describe("floating recorder", () => {
     expect(fixture.send).not.toHaveBeenCalled();
   });
 
-  it("hands the meter to Bun on promotion and still sends meeting warnings", () => {
+  it("keeps dictation on the same capture meter through promotion without owner polling", async () => {
+    useFloatingRecorder();
+    useDictationStore.setState({ enabled: true });
+    useDictationStore.getState().begin({
+      beginDictation: vi.fn().mockResolvedValue({ token: "target" }), finishDictation: vi.fn(), discardDictation: vi.fn(),
+    });
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ mode: "dictation", meterSessionId: "clip", level: 0 });
+    expect(latest()).not.toHaveProperty("meterSessionId");
+    expect(vi.getTimerCount()).toBe(0);
+    fixture.send.mockClear();
+    recorder().setNativeMicLevel(0.8);
+    vi.advanceTimersByTime(1000);
+    expect(fixture.send).not.toHaveBeenCalled();
+    meeting().continueRecordingAsMeeting();
+    await Promise.resolve();
+    expect(fixture.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      mode: "meeting", meterSessionId: "clip", level: 0,
+    }));
+    expect(fixture.nativeCue).toHaveBeenCalledExactlyOnceWith({ cue: "start" });
+  });
+
+  it("resumes owner sampling if dictation is cancelled without promotion", async () => {
+    useFloatingRecorder();
+    useDictationStore.setState({ phase: "recording" });
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    useDictationStore.setState({ phase: "idle" });
+    await Promise.resolve();
+    recorder().setNativeMicLevel(0.6);
+    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ mode: "recorder", level: 0.6 });
+    expect(fixture.send.mock.lastCall?.[0]).not.toHaveProperty("meterSessionId");
+  });
+
+  it("hands the standalone recorder meter to Bun on promotion and still sends meeting warnings", () => {
     useFloatingRecorder();
     recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
     recorder().setNativeMicLevel(0.3);
     expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ level: 0.3 });
     meeting().continueRecordingAsMeeting();
-    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ meetingSessionId: "clip", level: 0 });
+    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ meterSessionId: "clip", level: 0 });
     fixture.send.mockClear();
     recorder().setNativeMicLevel(0.8);
     vi.advanceTimersByTime(2000);
     expect(fixture.send).not.toHaveBeenCalled();
     recorder().setNativeSystemReceiveState("gap");
     expect(fixture.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      meetingSessionId: "clip", audioIssue: "system-gap",
+      meterSessionId: "clip", audioIssue: "system-gap",
     }));
   });
 

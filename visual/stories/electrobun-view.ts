@@ -2,6 +2,8 @@ import "./browser-sandbox";
 import type { FloatingRPC } from "@shared/floating.js";
 import type { CrossRecorderRPC } from "@shared/rpc-schema.js";
 import type { RecordingMetadata } from "@shared/types.js";
+import { createWavHeader } from "../../src/mainview/audio/WavEncoder";
+import { bytesToBase64 } from "../../src/mainview/audio/AudioExporter";
 import { desktop, overlay } from "./fixtures";
 
 type Requests = CrossRecorderRPC["bun"]["requests"] & FloatingRPC["bun"]["requests"];
@@ -14,17 +16,47 @@ type MessageFixtures = { [K in keyof Messages]?: (params: Messages[K]) => void }
 let recordings: RecordingMetadata[] = [];
 export const unexpectedRpc: string[] = [];
 
-export function resetRpc(history: RecordingMetadata[] = []) {
+let desktopLibrary = false;
+
+export function resetRpc(history: RecordingMetadata[] = [], mode: "browser" | "desktop" = "browser") {
+  desktopLibrary = mode === "desktop";
   recordings = structuredClone(history);
   unexpectedRpc.length = 0;
 }
 
+// Give the real decoder and waveform renderer deterministic, synthetic PCM.
+function sampleAudio(durationMs: number, system: boolean) {
+  const sampleRate = 8000;
+  const dataSize = durationMs * sampleRate / 1000 * 2;
+  const wav = new Uint8Array(44 + dataSize);
+  wav.set(new Uint8Array(createWavHeader({ channels: 1, bitDepth: 16, sampleRate, dataSize })));
+  const samples = new Int16Array(wav.buffer, 44);
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / sampleRate;
+    const envelope = Math.sin(t * 2.4 + (system ? 1.5 : 0)) * Math.cos(t * 7);
+    samples[i] = 12000 * envelope * Math.sin(t * 440 * Math.PI);
+  }
+  return { data: bytesToBase64(wav), mimeType: "audio/wav" };
+}
+
 const requests: RequestFixtures = {
   async getPlatform() {
+    if (desktopLibrary) return { platform: "darwin", nativeSystemAudioAvailable: true };
     return { platform: "browser-preview", nativeSystemAudioAvailable: false };
   },
   async getDesktopControls() {
-    return { ...desktop };
+    return { ...desktop, shortcutAvailable: desktopLibrary, shortcutEnabled: desktopLibrary };
+  },
+  async getTranscriptionConfig() {
+    return { apiKey: "", apiBaseUrl: "", model: "", language: "en", nativeAvailable: true, useNative: true };
+  },
+  async getPlaybackData({ filePath }) {
+    const item = recordings.find((entry) => entry.tracks.some((track) => track.filePath === filePath));
+    if (!item) throw new Error("Missing synthetic track");
+    return sampleAudio(item.durationMs, filePath.endsWith("system.wav"));
+  },
+  async transcribeRecording({ trackKind }) {
+    return { status: "error", trackKind, error: "Speech recognition is temporarily unavailable." };
   },
   async getRecordings() {
     return structuredClone(recordings);
@@ -33,7 +65,7 @@ const requests: RequestFixtures = {
     return { version: "0.0.0-fixture", channel: "dev" };
   },
   async copyDictationText() {
-    return { success: false };
+    return { success: desktopLibrary };
   },
   async ready() {
     return { ...overlay };
@@ -42,6 +74,7 @@ const requests: RequestFixtures = {
 
 const messages: MessageFixtures = {
   floatingState: () => {},
+  keepRecordingAudioAvailable: () => {},
 };
 
 function unsupported(kind: string, method: PropertyKey) {

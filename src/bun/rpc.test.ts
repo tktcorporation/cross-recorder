@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   requestAccessibilityAccess: vi.fn(),
   hasActiveRecording: vi.fn(),
   startSession: vi.fn(),
+  saveExport: vi.fn(),
   writeChunk: vi.fn(),
   writeChunkSync: vi.fn(),
   cancelSession: vi.fn(),
@@ -50,6 +51,7 @@ vi.mock("./services/PermissionStatus.js", () => ({ requestAccessibilityAccess: m
 vi.mock("./services/FileService.js", () => ({
   hasActiveRecording: mocks.hasActiveRecording,
   startSession: mocks.startSession,
+  saveExport: mocks.saveExport,
   writeChunk: mocks.writeChunk,
   writeChunkSync: mocks.writeChunkSync,
   cancelSession: mocks.cancelSession,
@@ -82,6 +84,13 @@ type RequestHandlers = {
   [K in keyof BunRequests]: (params: BunRequests[K]["params"]) => Promise<BunRequests[K]["response"]>;
 };
 const requests = (rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
+
+it("rejects a legacy WAV request before saving a download", async () => {
+  // @ts-expect-error Simulate an earlier renderer at the RPC boundary.
+  await expect(requests.exportRecording({ fileName: "clip", format: "wav", data: "UklGRg==" }))
+    .rejects.toThrow("Only MP3");
+  expect(mocks.saveExport).not.toHaveBeenCalled();
+});
 
 it("dispatches quit from the main window without waiting for a shutdown reply", () => {
   const { messages } = (rpc as unknown as {

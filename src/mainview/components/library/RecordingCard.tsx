@@ -23,8 +23,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
   const { meeting, transcription, tracks } = recording;
   const systemOnly = tracks?.length === 1 && tracks[0]?.trackKind === "system";
 
-  // Switching tracks can hide the latest mic retry while it remains the copy target.
-  const showFullText = isExpanded && Boolean(formatted) && !(retry && tracks && tracks.length > 1);
+  const showFullText = isExpanded && Boolean(formatted || meeting?.notes.length || entry.transcripts.length);
   const typeLabel = meeting ? "Meeting" : formatted ? "Dictation" : systemOnly ? "System audio" : "Recording";
 
   return (
@@ -38,7 +37,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
         type="button"
         className={cn(
           "flex min-w-0 items-center gap-3 rounded-lg py-3 text-left focus-visible:outline-2 focus-visible:outline-ring sm:gap-4",
-          isExpanded && !retry && "col-span-2",
+          isExpanded && "col-span-2",
         )}
         onClick={() => {
           setJumpQuery(null);
@@ -80,8 +79,8 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
             <span>{time}</span>
             <span>·</span>
             <span>{formatDurationMs(recording.durationMs)}</span>
-            {transcription?.status === "transcribing" && <span>Transcribing…</span>}
-            {transcription?.status === "error" && (
+            {!isExpanded && transcription?.status === "transcribing" && <span>Transcribing…</span>}
+            {!isExpanded && transcription?.status === "error" && (
               <span className="text-destructive">Transcription failed</span>
             )}
           </span>
@@ -93,13 +92,13 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
           )}
         />
       </button>
-      {formatted && (!isExpanded || retry) && (
+      {formatted && !isExpanded && (
         <CopyText compact dictation label={retry ? "Copy latest transcript" : "Copy formatted"} text={retry ?? formatted} />
       )}
       {!formatted && !isExpanded && copy && (
         <CopyText compact label={meeting ? "Copy minutes" : "Copy transcript"} text={copy} />
       )}
-      {(!isExpanded || search.transcript) && search.snippet && (
+      {(!isExpanded || (!formatted && search.transcript)) && search.snippet && (
         <div className="col-span-2 -mt-1 flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 pb-4 pl-8 text-[13px] leading-5 text-muted-foreground sm:pl-9">
           {moment ? (
             <button
@@ -123,7 +122,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
         </div>
       )}
       {isExpanded && (
-        <div className="col-span-2 border-t border-border p-2 sm:p-4">
+        <div className="col-span-2 min-w-0 px-1 pb-3 sm:px-2">
           <ExpandedPlayer
             formatted={formatted}
             retry={retry}
@@ -132,17 +131,6 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
             initialJump={jumpQuery === query}
             onJumpHandled={() => setJumpQuery(null)}
           />
-          {retry && formatted && formatted !== retry && (
-            <details className="mt-3 text-sm" open={Boolean(search.formatted)}>
-              <summary className="cursor-pointer text-xs text-muted-foreground">
-                Earlier formatted text{recording.formattedDictation ? "" : " · This session only"}
-              </summary>
-              <p tabIndex={0} className="mt-2 max-h-40 select-text overflow-y-auto whitespace-pre-wrap wrap-anywhere">
-                {formatted}
-              </p>
-              <CopyText dictation label="Copy formatted" text={formatted} />
-            </details>
-          )}
         </div>
       )}
     </div>

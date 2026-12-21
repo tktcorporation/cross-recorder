@@ -140,7 +140,7 @@ export type CrossRecorderRPC = {
         response: { data: string; mimeType: string };
       };
       /**
-       * ミックスダウン済みの音声 (base64) を ~/Downloads に書き出す。
+       * ミックスダウン済みの MP3 (base64) を ~/Downloads に書き出す。
        * 複数トラックの結合・エンコードはフロントエンド (Web Audio + lamejs) で行う。
        */
       exportRecording: {

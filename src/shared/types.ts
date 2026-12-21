@@ -48,11 +48,8 @@ export type RecordingTrackLimit = {
   reason: "wav-size-limit";
 };
 
-/**
- * エクスポート時の出力フォーマット。
- * 複数トラックを1本にミックスダウンした上で、wav (無圧縮) か mp3 (圧縮) で書き出す。
- */
-export type ExportFormat = "wav" | "mp3";
+/** 複数トラックをミックスしたダウンロード用の音声形式。 */
+export type ExportFormat = "mp3";
 
 /** Local file identity stored to resume only the verified transaction after a crash. */
 export type AudioFileIdentity = {

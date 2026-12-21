@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { encodeWav, encodeMp3, bytesToBase64, type PcmSource } from "./AudioExporter.js";
+import { exportTracks, encodeMp3, bytesToBase64, type PcmSource } from "./AudioExporter.js";
 
 /** テスト用の PCM 音源を生成する (AudioBuffer 非依存)。 */
 function makeSource(channels: Float32Array[], sampleRate = 48000): PcmSource {
@@ -11,46 +11,10 @@ function makeSource(channels: Float32Array[], sampleRate = 48000): PcmSource {
   };
 }
 
-function readString(view: DataView, offset: number, length: number): string {
-  let str = "";
-  for (let i = 0; i < length; i++) str += String.fromCharCode(view.getUint8(offset + i));
-  return str;
-}
-
-describe("encodeWav", () => {
-  it("produces a valid 44-byte RIFF/WAVE header followed by PCM data", () => {
-    const source = makeSource([new Float32Array([0, 0.5, -0.5, 1])], 48000);
-    const wav = encodeWav(source);
-    const view = new DataView(wav.buffer);
-
-    expect(readString(view, 0, 4)).toBe("RIFF");
-    expect(readString(view, 8, 4)).toBe("WAVE");
-    expect(readString(view, 36, 4)).toBe("data");
-    // mono, 4 samples, 16bit => 8 bytes data + 44 header
-    expect(wav.byteLength).toBe(44 + 4 * 2);
-    expect(view.getUint16(22, true)).toBe(1); // channels
-    expect(view.getUint32(24, true)).toBe(48000); // sampleRate
-  });
-
-  it("interleaves stereo samples L,R,L,R", () => {
-    const left = new Float32Array([1, 0]);
-    const right = new Float32Array([0, -1]);
-    const wav = encodeWav(makeSource([left, right]));
-    const view = new DataView(wav.buffer);
-
-    // first frame: L=1 (0x7fff), R=0
-    expect(view.getInt16(44, true)).toBe(0x7fff);
-    expect(view.getInt16(46, true)).toBe(0);
-    // second frame: L=0, R=-1 (-0x8000)
-    expect(view.getInt16(48, true)).toBe(0);
-    expect(view.getInt16(50, true)).toBe(-0x8000);
-  });
-
-  it("clamps out-of-range samples to 16bit limits", () => {
-    const wav = encodeWav(makeSource([new Float32Array([2, -2])]));
-    const view = new DataView(wav.buffer);
-    expect(view.getInt16(44, true)).toBe(0x7fff);
-    expect(view.getInt16(46, true)).toBe(-0x8000);
+describe("exportTracks", () => {
+  it("rejects legacy WAV downloads before mixing", async () => {
+    // @ts-expect-error Older clients could request WAV.
+    await expect(exportTracks([], "wav")).rejects.toThrow("Only MP3");
   });
 });
 

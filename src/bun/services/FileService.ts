@@ -464,14 +464,17 @@ export function saveExport(
   format: ExportFormat,
   buffer: Buffer,
 ) {
+  // lamejs emits raw MPEG Layer III frames. Reject mislabeled WAV data as well.
+  if (format !== "mp3" || buffer.length < 4 || (buffer.readUInt16BE(0) & 0xffe6) !== 0xffe2) {
+    return Effect.fail(new FileWriteError({ path: downloadsDir, reason: "Expected an MP3 download" }));
+  }
   return Effect.tryPromise({
     try: async () => {
       fs.mkdirSync(downloadsDir, { recursive: true });
-      const ext = format === "mp3" ? "mp3" : "wav";
       const filePath = resolveUniquePath(
         downloadsDir,
         sanitizeBaseName(baseName),
-        ext,
+        format,
       );
       fs.writeFileSync(filePath, buffer);
       return { filePath };

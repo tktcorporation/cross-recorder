@@ -24,6 +24,7 @@ class ShortcutBinding {
     public chord: string,
     private readonly preference: string,
     private readonly action: () => void,
+    private readonly onDisabled?: () => void,
   ) {}
 
   restore(): void {
@@ -84,7 +85,7 @@ class ShortcutBinding {
       if (this.enabled && !this.shortcut.unregister(this.chord)) {
         throw new Error("Could not release the keyboard shortcut.");
       }
-      this.enabled = false;
+      this.deactivate();
       this.available = true;
       return;
     }
@@ -104,7 +105,13 @@ class ShortcutBinding {
 
   dispose(): void {
     if (this.enabled) this.shortcut.unregister(this.chord);
+    this.deactivate();
+  }
+
+  private deactivate(): void {
+    if (!this.enabled) return;
     this.enabled = false;
+    this.onDisabled?.();
   }
 }
 
@@ -132,6 +139,7 @@ export class DesktopControlsService {
 
   constructor(
     private readonly preference = join(homedir(), APP_DATA_DIR, "global-shortcut.enabled"),
+    private readonly onPasteLastDisabled?: () => void,
   ) {}
 
   attach(
@@ -167,7 +175,7 @@ export class DesktopControlsService {
         const repeat = now - lastPress < 500;
         lastPress = now;
         if (recording.enabled && !repeat) onPasteLast();
-      });
+      }, this.onPasteLastDisabled);
     }
     this.desktop = { window, recording, meeting, pasteLast };
     // Never register an unrequested default if a saved key became invalid.

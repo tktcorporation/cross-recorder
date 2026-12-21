@@ -132,6 +132,7 @@ type Session = {
   preparation?: AbortController;
   requestedPid?: number;
   recordingId?: string;
+  retainForPasteLast?: boolean;
   expiry?: ReturnType<typeof setTimeout>;
   timer?: ReturnType<typeof setTimeout>;
   unavailable?: string;
@@ -178,7 +179,7 @@ export class DictationService {
   // shortcutAt is the keypress time in performance.now() milliseconds.
   // Startup settles even if focus capture fails or is deferred until after
   // transcription on Mac. Recording can proceed without an insertion target.
-  begin(shortcutAt = performance.now()): { token: string; startupSettled: Promise<void> } {
+  begin(shortcutAt = performance.now(), retainForPasteLast = false): { token: string; startupSettled: Promise<void> } {
     this.clearLast();
     this.discardCurrentSession();
     const token = crypto.randomUUID();
@@ -189,6 +190,7 @@ export class DictationService {
     const session: Session = {
       token,
       target,
+      retainForPasteLast,
       unavailable: late ? "timeout" : undefined,
       phase: target?.bindingStatus ? "binding" : "recording",
       // Recheck wall time before writing even if the expiry timer runs late.
@@ -265,6 +267,12 @@ export class DictationService {
     this.closeTarget(session);
   }
 
+  revokePasteLast(): void {
+    // An ordinary dictation still owns its original target and Library delivery.
+    if (this.current) this.current.retainForPasteLast = false;
+    this.clearLast();
+  }
+
   clearLast(): void {
     if (!this.last) return;
     clearTimeout(this.last.expiry);
@@ -313,7 +321,7 @@ export class DictationService {
       if (this.current !== session) return;
       this.discardCurrentSession();
       // Only validated, formatted text reaches the preparation phase.
-      if (this.platform === "darwin" && result.status !== "error" &&
+      if (session.retainForPasteLast && this.platform === "darwin" && result.status !== "error" &&
           (session.phase === "preparing" || session.phase === "inserting") &&
           !(result.status === "copy" && result.reason === "expired")) {
         this.last = {

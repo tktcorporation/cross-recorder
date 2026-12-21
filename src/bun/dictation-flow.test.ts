@@ -45,7 +45,8 @@ afterAll(() => {
   fs.rmSync(fixture.home, { force: true, recursive: true });
 });
 
-it("preserves the Mac paste result and Paste Last after failed deletes until deletion succeeds", async (context) => {
+it.for(["enabled", "off at keypress", "global disabled", "paste disabled"])("keeps Mac insertion and respects Paste Last opt-in (%s) across failed deletes", async (mode, context) => {
+  vi.clearAllMocks();
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(req) {
@@ -55,14 +56,17 @@ it("preserves the Mac paste result and Paste Last after failed deletes until del
     },
   });
   context.onTestFinished(() => server.stop(true));
-  vi.spyOn(desktopControls, "getState").mockReturnValue({
-    shortcutEnabled: true, shortcutAvailable: true, accelerator: "CommandOrControl+Shift+R",
-  });
+  desktopControls.attach({ dispose: vi.fn() }, { register: () => true, unregister: () => true },
+    onRecordingShortcut, undefined, onPasteLastShortcut);
+  context.onTestFinished(() => desktopControls.dispose());
+  await request.setGlobalShortcut({ enabled: true });
+  await request.setPasteLastShortcut({ enabled: mode !== "off at keypress" });
   await request.setTranscriptionConfig({
     apiBaseUrl: server.url.href, apiKey: "fixture", language: "ja", model: "whisper-1", useNative: false,
   });
   await expect(request.beginDictation({})).rejects.toThrow("shortcut");
   onRecordingShortcut();
+  if (mode === "off at keypress") await request.setPasteLastShortcut({ enabled: true });
   const { token } = await request.beginDictation({});
   await expect(request.beginDictation({})).rejects.toThrow("shortcut");
   const config = {
@@ -90,6 +94,11 @@ it("preserves the Mac paste result and Paste Last after failed deletes until del
   await expect(request.finishDictation(finish)).rejects.toThrow("current dictation");
   await vi.waitFor(() => expect(fixture.insert).toHaveBeenCalledOnce());
   await expect(request.deleteRecording({ recordingId: sessionId })).rejects.toThrow();
+  if (mode === "global disabled") {
+    await request.setGlobalShortcut({ enabled: false });
+    await request.setGlobalShortcut({ enabled: true });
+    await request.setPasteLastShortcut({ enabled: true });
+  }
   insertion.resolve("paste-sent");
   await vi.waitFor(() => expect(fixture.result).toHaveBeenCalledOnce());
   expect(fixture.library).toHaveBeenCalledExactlyOnceWith({
@@ -103,7 +112,16 @@ it("preserves the Mac paste result and Paste Last after failed deletes until del
   });
   expect((await request.getRecordings({}))[0]?.transcripts?.mic).toBe("えっと、明日 は 東京 に 行く 。");
   await expect(request.deleteRecording({ recordingId: sessionId })).rejects.toThrow();
+  if (mode === "paste disabled") {
+    await request.setPasteLastShortcut({ enabled: false });
+    await request.setPasteLastShortcut({ enabled: true });
+  }
   onPasteLastShortcut();
+  if (mode !== "enabled") {
+    expect(fixture.lookup).toHaveBeenCalledOnce();
+    await request.deleteRecording({ recordingId: sessionId });
+    return;
+  }
   await vi.waitFor(() => expect(fixture.insert).toHaveBeenCalledTimes(2));
   expect(fixture.insert).toHaveBeenLastCalledWith("明日はTokyoに行く。");
   expect(fixture.library).toHaveBeenCalledOnce();

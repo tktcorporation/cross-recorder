@@ -60,6 +60,7 @@ function copyDictationText(text: string): boolean {
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 let shortcutAt = -Infinity;
+let retainForPasteLast = false;
 let pending: { token: string; startupSettled?: Promise<void>; sessionId?: string; saved?: boolean } | undefined;
 
 export function canPromoteMeeting(): boolean {
@@ -68,6 +69,7 @@ export function canPromoteMeeting(): boolean {
 
 export function onRecordingShortcut() {
   shortcutAt = performance.now();
+  retainForPasteLast = desktopControls.getState().pasteLastShortcutEnabled === true;
   rpc.send.toggleRecording({});
 }
 
@@ -88,7 +90,11 @@ export function setFloatingPublisher(publish: (state: FloatingState) => void) {
   publishFloatingState = publish;
 }
 
-export const desktopControls = new DesktopControlsService();
+export const desktopControls = new DesktopControlsService(undefined, () => {
+  // The renderer may still be responding to a keypress from before opt-out.
+  retainForPasteLast = false;
+  dictation.revokePasteLast();
+});
 const nativeCaptures = {
   system: new NativeSystemAudioCapture(),
   mic: new NativeSystemAudioCapture(),
@@ -243,7 +249,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         }
         const pressedAt = shortcutAt;
         shortcutAt = -Infinity;
-        const { token, startupSettled } = dictation.begin(pressedAt);
+        const { token, startupSettled } = dictation.begin(pressedAt, retainForPasteLast);
         pending = { token, startupSettled };
         // Only the native mic can defer its permission prompt independently
         // of hardware startup. WebView prompts must still wait here.

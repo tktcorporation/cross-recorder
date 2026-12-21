@@ -7,7 +7,7 @@ const staleMs = 220;
 
 type Sample = { at: number; from: number; target: number };
 
-export class MeetingWave {
+export class CaptureWave {
   private samples: Sample[] = [];
 
   private levelAt(time: number) {

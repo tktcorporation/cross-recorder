@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { DictationCue } from "@shared/dictationCue.js";
 import { playDictationCue } from "../audio/DictationCue.js";
-import type { FloatingState } from "@shared/floating.js";
+import { usesCaptureMeter, type FloatingState } from "@shared/floating.js";
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
@@ -93,7 +93,7 @@ export function useFloatingRecorder() {
     // Meter samples share the revision of the current session or notice.
     let revision = Date.now();
 
-    let meetingSessionId: string | undefined;
+    let meterSessionId: string | undefined;
     function publish(meterOnly = false) {
       clearTimeout(tick);
       const next = snapshot(notice, revision);
@@ -101,12 +101,12 @@ export function useFloatingRecorder() {
       const session = recorder.sessionState;
       // Bun receives both native RMS and WebAudio PCM even when the owner's
       // sampling timer is throttled. Keep lifecycle and warnings here.
-      meetingSessionId = next.mode === "meeting" && (session.type === "recording" || session.type === "degraded")
+      meterSessionId = usesCaptureMeter(next.mode) && (session.type === "recording" || session.type === "degraded")
         ? session.sessionId : undefined;
       if (next.phase === "recording") {
         lastIssue = next.audioIssue === "mic-gap" || next.audioIssue === "mic-resumed"
           ? "interrupted" : next.audioIssue;
-        if (!meetingSessionId && recorder.platform !== "browser-preview") {
+        if (!meterSessionId && recorder.platform !== "browser-preview") {
           const { micAnalyser, systemAnalyser, nativeMicLevel, nativeSystemLevel } = recorder;
           next.level = Math.max(
             next.mic ? (micAnalyser ? meter(micAnalyser) : nativeMicLevel) : 0,
@@ -120,7 +120,7 @@ export function useFloatingRecorder() {
       }
       // Only the desktop indicator needs meter samples.
       if (!meterOnly) setState(next);
-      if (recorder.platform !== "browser-preview") rpc.send.floatingState(meetingSessionId ? { ...next, meetingSessionId } : next);
+      if (recorder.platform !== "browser-preview") rpc.send.floatingState(meterSessionId ? { ...next, meterSessionId } : next);
     }
 
     function show(next?: Notice) {
@@ -175,7 +175,7 @@ export function useFloatingRecorder() {
                  next.nativeMicReceiveState !== prev.nativeMicReceiveState ||
                  next.nativeSystemReceiveState !== prev.nativeSystemReceiveState ||
                  next.recordingLimitTracks !== prev.recordingLimitTracks) publish();
-      else if (!meetingSessionId && (session.type === "recording" || session.type === "degraded") &&
+      else if (!meterSessionId && (session.type === "recording" || session.type === "degraded") &&
                session.activeTracks.includes("mic") && !next.micAnalyser &&
                next.nativeMicLevel !== prev.nativeMicLevel) publish(true);
     });
@@ -207,6 +207,15 @@ export function useFloatingRecorder() {
         // The session publishes its error before revoking the dictation
         // target. Releasing the target must not dismiss that failure.
         if (notice?.phase === "error" && prev.phase === "recording" && next.phase === "idle") return;
+        // Promotion cancels dictation synchronously before setting the meeting.
+        // Only switch back to owner sampling if capture stays in recorder mode.
+        if (prev.phase === "recording" && next.phase === "idle" && meterSessionId) {
+          const id = meterSessionId;
+          queueMicrotask(() => {
+            if (meterSessionId === id && snapshot().mode === "recorder") show();
+          });
+          return;
+        }
         show();
       }
     });
@@ -229,6 +238,7 @@ export function useFloatingRecorder() {
     window.addEventListener("shortcut-retry", promptRetry);
     publish();
     return () => {
+      meterSessionId = undefined;
       unsubscribeRecording();
       unsubscribeMeeting();
       unsubscribeDictation();

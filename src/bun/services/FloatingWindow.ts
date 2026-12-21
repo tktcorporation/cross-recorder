@@ -1,11 +1,11 @@
 import { BrowserView, BrowserWindow, Screen } from "electrobun/main";
 import { Effect } from "effect";
-import { shouldShowFloatingBar, type FloatingRPC, type FloatingState, type FloatingUpdate } from "../../shared/floating.js";
+import { shouldShowFloatingBar, usesCaptureMeter, type FloatingRPC, type FloatingState, type FloatingUpdate } from "../../shared/floating.js";
 import type { TrackKind } from "../../shared/types.js";
 
 // System levels and WebAudio chunks are typically ~100 ms apart.
 const LEVEL_TTL_MS = 250;
-type MeetingMeter = {
+type CaptureMeter = {
   sessionId: string;
   startedAt: number;
   samples: Partial<Record<TrackKind, { level: number; at: number }>>;
@@ -42,7 +42,7 @@ function initialFrame() {
 // without losing either the audio streams or the current meeting.
 export class FloatingWindow {
   private panel?: Panel;
-  private meter?: MeetingMeter;
+  private meter?: CaptureMeter;
   private mode: "auto" | "suppressed" | "disposed" = "auto";
   private ownerHidden = false;
   private shortcutTimer?: ReturnType<typeof setTimeout>;
@@ -171,7 +171,7 @@ export class FloatingWindow {
     this.meter = undefined;
   }
 
-  publish({ meetingSessionId, ...state }: FloatingUpdate) {
+  publish({ meterSessionId, ...state }: FloatingUpdate) {
     if (this.mode === "disposed") return;
     // Starting again can replace a saved/error notice before its idle timeout.
     const newCapture = (state.phase === "starting" || state.phase === "recording") &&
@@ -183,12 +183,12 @@ export class FloatingWindow {
     if (state.phase !== "starting" && state.phase !== "idle" && (state.phase === "recording" || changed)) {
       this.clearShortcutTimer();
     }
-    if (state.mode !== "meeting" || state.phase !== "recording" || !meetingSessionId) {
+    if (!usesCaptureMeter(state.mode) || state.phase !== "recording" || !meterSessionId) {
       this.stopMeter();
-    } else if (this.meter?.sessionId !== meetingSessionId) {
+    } else if (this.meter?.sessionId !== meterSessionId) {
       this.stopMeter();
       this.meter = {
-        sessionId: meetingSessionId, startedAt: performance.now() - state.elapsedMs, samples: {},
+        sessionId: meterSessionId, startedAt: performance.now() - state.elapsedMs, samples: {},
         // Keep the clock running through gaps in both inputs.
         clock: setInterval(() => {
           if (this.shouldShow() && this.panel?.ready) this.run(() => this.panel?.send(this.presentation()));

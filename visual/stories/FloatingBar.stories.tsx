@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect } from "storybook/test";
+import { expect, waitFor } from "storybook/test";
 import { FloatingBar } from "../../src/mainview/floating/FloatingBar";
 import { overlay } from "./fixtures";
 
@@ -43,6 +43,33 @@ export const MeetingAudio: Story = {
 };
 
 const dictation = { ...overlay, mode: "dictation", level: 0 } as const;
+
+export const DictationRecording: Story = {
+  args: { state: dictation },
+  play: async ({ canvas }) => {
+    const bar = canvas.getByRole("group", { name: "Floating recorder" });
+    await expect(bar.querySelector("canvas")).toBeVisible();
+    await expect(canvas.getByRole("status")).toHaveTextContent("Dictating · Microphone");
+    await expect(canvas.getByRole("timer")).toHaveTextContent("00:42");
+  },
+};
+
+export const DictationAudio: Story = {
+  tags: ["!visual"],
+  args: { state: { ...dictation, level: overlay.level } },
+  play: async ({ mount, args }) => {
+    const silent = await mount(<FloatingBar state={dictation} />);
+    const snapshot = silent.getByRole("group").querySelector("canvas")?.toDataURL();
+    const live = await mount(<FloatingBar {...args} />);
+    const wave = live.getByRole("group").querySelector("canvas");
+    await expect(wave).toBeVisible();
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    // One sample animates outward, then fades without another recorder update.
+    await waitFor(() => expect(wave?.toDataURL()).not.toBe(snapshot));
+    await waitFor(() => expect(wave?.toDataURL()).toBe(snapshot), { timeout: 2000 });
+  },
+};
 
 function expectProgress(label: string): Story["play"] {
   return async ({ canvas }) => {

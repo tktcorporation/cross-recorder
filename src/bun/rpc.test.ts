@@ -242,7 +242,7 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.resetReceipt).not.toHaveBeenCalled();
   });
 
-  it("offers native and WebAudio levels to the meeting meter", async ({ onTestFinished }) => {
+  it("offers native and WebAudio levels to the capture meter", async ({ onTestFinished }) => {
     const sample = vi.fn();
     setFloatingPublisher({ publish: vi.fn(), publishLevel: (id, track, read) => sample(id, track, read()) });
     onTestFinished(() => setFloatingPublisher(undefined));

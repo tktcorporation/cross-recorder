@@ -143,12 +143,12 @@ it.each([1, 2])("redraws the complete live surface on consecutive samples at %ix
   expect(ctx.fillText.mock.calls.map(([clock]) => clock)).toEqual(["00:16", "00:16"]);
 });
 
-it("keeps the dot and clock when reduced motion hides the compact meeting waveform", () => {
+it.each(["meeting", "dictation"] as const)("keeps the dot and clock when reduced motion hides the compact %s waveform", (mode) => {
   const ctx = drawingContext();
   const context = ctx as unknown as CanvasRenderingContext2D;
-  paintLiveBar(context, 2, "meeting", "100:00:00", [1], false);
+  paintLiveBar(context, 2, mode, "100:00:00", [1], false);
   expect(ctx.moveTo).toHaveBeenCalledTimes(7);
-  paintLiveBar(context, 2, "meeting", "100:00:01", [1], true);
+  paintLiveBar(context, 2, mode, "100:00:01", [1], true);
   expect(ctx.moveTo).toHaveBeenCalledTimes(7);
   expect(ctx.arc).toHaveBeenCalledTimes(2);
   expect(ctx.fillText.mock.calls.at(-1)?.[0]).toBe("100:00:01");

@@ -1,8 +1,8 @@
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
-import { shouldShowFloatingBar, type FloatingState } from "@shared/floating.js";
+import { shouldShowFloatingBar, usesCaptureMeter, type FloatingState } from "@shared/floating.js";
 import { formatClock } from "../lib/format.js";
 import { paintLiveBar } from "./paintLiveBar.js";
-import { MeetingWave } from "./meetingWave.js";
+import { CaptureWave } from "./captureWave.js";
 import "./FloatingBar.css";
 
 const issueLabels = {
@@ -24,11 +24,11 @@ function LiveBar({ state, clock }: { state: FloatingState; clock: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const history = useRef(Array<number>(7).fill(0));
   const motion = useRef<MediaQueryList | null>(null);
-  const wave = useRef(new MeetingWave());
+  const wave = useRef(new CaptureWave());
   const frame = useRef<number | null>(null);
   const repaint = useEffectEvent(() => {
     const reducedMotion = Boolean(motion.current?.matches);
-    if (state.mode === "meeting") {
+    if (usesCaptureMeter(state.mode)) {
       const active = wave.current.advance(performance.now(), history.current);
       if (document.hidden || reducedMotion || !active) {
         if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -60,11 +60,11 @@ function LiveBar({ state, clock }: { state: FloatingState; clock: string }) {
     };
   }, []);
 
-  // Only recorder updates supply new samples.
+  // Animation frames interpolate between incoming level samples.
   useLayoutEffect(() => {
     const { level } = state;
     const amplitude = Number.isFinite(level) ? Math.sqrt(Math.min(1, Math.max(0, level))) : 0;
-    if (state.mode === "meeting") {
+    if (usesCaptureMeter(state.mode)) {
       wave.current.push(performance.now(), amplitude);
     } else {
       history.current.pop();
@@ -138,7 +138,7 @@ export function FloatingBar({ state }: { state: FloatingState }) {
             <circle cx="10" cy="10" r="8" strokeDasharray="19 32" strokeLinecap="round" />
           </svg>
         )}
-        {live && !issue && <LiveBar key={mode} state={state} clock={timer} />}
+        {live && !issue && <LiveBar key={usesCaptureMeter(mode) ? "capture" : "recorder"} state={state} clock={timer} />}
         {live && <span className="fb-sr" role="timer">{timer}</span>}
       </div>
     </div>

@@ -15,7 +15,11 @@ export type FloatingState = {
   system: boolean;
 };
 // Only the owner-to-Bun message identifies the recording supplying the meter.
-export type FloatingUpdate = FloatingState & { meetingSessionId?: string };
+export type FloatingUpdate = FloatingState & { meterSessionId?: string };
+
+export function usesCaptureMeter(mode: FloatingState["mode"]): boolean {
+  return mode === "meeting" || mode === "dictation";
+}
 
 export type FloatingRPC = {
   bun: RPCSchema<{

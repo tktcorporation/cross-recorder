@@ -294,7 +294,37 @@ it.each(["idle", "starting", "error", "recording"] as const)(
   },
 );
 
-const meeting = { ...recording, mode: "meeting", meetingSessionId: "private", system: true } as const;
+const meeting = { ...recording, mode: "meeting", meterSessionId: "private", system: true } as const;
+
+it("drives dictation levels and time without owner updates and stops on saving", () => {
+  const { floating, ready } = setup();
+  const dictation = { ...recording, level: 0, meterSessionId: "private" };
+  floating.publish(dictation);
+  floating.publishLevel("private", "mic", () => 0.7);
+  expect(ready()).toEqual({ ...recording, level: 0.7 });
+  vi.advanceTimersByTime(1000);
+  expect(native.send).toHaveBeenLastCalledWith({ ...recording, level: 0, elapsedMs: 2200 });
+  floating.publishLevel("private", "mic", () => 0.6);
+  expect(native.send).toHaveBeenLastCalledWith({ ...recording, level: 0.6, elapsedMs: 2200 });
+  floating.publish({ ...dictation, audioIssue: "mic-gap" });
+  expect(ready()).toEqual({ ...recording, level: 0, elapsedMs: 2200, audioIssue: "mic-gap" });
+  floating.publish({ ...dictation, phase: "saving" });
+  native.send.mockClear();
+  floating.publishLevel("private", "mic", () => 1);
+  vi.advanceTimersByTime(2000);
+  expect(native.send).not.toHaveBeenCalled();
+  floating.dispose();
+});
+
+it("preserves fresh audio and elapsed time when dictation becomes a meeting", () => {
+  const { floating, ready } = setup();
+  floating.publish({ ...recording, meterSessionId: "private" });
+  floating.publishLevel("private", "mic", () => 0.7);
+  vi.advanceTimersByTime(100);
+  floating.publish({ ...meeting, system: false });
+  expect(ready()).toEqual({ ...recording, mode: "meeting", level: 0.7, elapsedMs: 1300 });
+  floating.dispose();
+});
 
 it("mixes fresh meeting samples and advances the clock without owner updates", () => {
   const { floating, ready } = setup();
@@ -326,7 +356,7 @@ it("ignores dropped tracks, previous sessions, suppressed panels and late sample
   expect(native.send).toHaveBeenLastCalledWith(expect.objectContaining({ level: 0 }));
   floating.publishLevel("private", "system", read);
   floating.publishLevel("private", "mic", () => 1);
-  floating.publish({ ...meeting, meetingSessionId: "new" });
+  floating.publish({ ...meeting, meterSessionId: "new" });
   expect(native.send).toHaveBeenLastCalledWith(expect.objectContaining({ level: 0 }));
   floating.publishLevel("private", "mic", read);
   floating.reopen();

@@ -20,6 +20,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
 import * as NativeTranscription from "./NativeTranscription.js";
+import { NoSpeechError } from "./SpeechChunks.js";
 import { withPlatform } from "./testHelpers/platformMock.js";
 
 const BINARY_NAME = "transcribe-audio";
@@ -132,6 +133,53 @@ fi
     await expect(
       NativeTranscription.transcribe("audio.wav", "ja"),
     ).rejects.toThrow("speech recognition unavailable");
+  });
+
+  it.each([false, true])("preserves the helper's onDevice=%s on a strict no-speech failure", async (onDevice) => {
+    writeStub(`#!/usr/bin/env bash
+echo '{"status":"started"}' >&2
+echo '{"error":"音声なし","reason":"no-speech","onDevice":${onDevice}}' >&2
+exit 1
+`);
+    const result = NativeTranscription.transcribe("audio.wav", "ja");
+    await expect(result).rejects.toBeInstanceOf(NoSpeechError);
+    await expect(result).rejects.toMatchObject({ message: "音声なし", onDevice });
+  });
+
+  const silent = '{"error":"No speech detected","reason":"no-speech","onDevice":true}';
+  it.each([
+    ['{"error":"No speech detected"}', "", 1],
+    ['{"error":"No speech detected","reason":"no-speech","onDevice":"true"}', "", 1],
+    [silent, "partial", 1],
+    [silent, "", 3],
+    [silent, "", 0],
+    [`${silent}\n{"error":"unavailable"}`, "", 1],
+    [`${silent}\n{"status":"completed"}`, "", 1],
+  ])("rejects ambiguous helper output (%s, %s, exit %i)", async (stderr, stdout, code) => {
+    writeStub(`#!/usr/bin/env bash
+echo '${stderr}' >&2
+printf '%s' '${stdout}'
+exit ${code}
+`);
+    const result = NativeTranscription.transcribeMeeting("audio.wav", "en");
+    await expect(result).rejects.toBeInstanceOf(Error);
+    await expect(result).rejects.not.toBeInstanceOf(NoSpeechError);
+  });
+
+  it("retains later meeting speech without retrying a server request", async () => {
+    const dataSize = 80 * 16000 * 2;
+    const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+    writeStub(`#!/usr/bin/env bash
+if [ ! -f first ]; then
+  touch first
+  echo '{"error":"音声なし","reason":"no-speech","onDevice":false}' >&2
+  exit 1
+fi
+echo 結論
+`);
+    await expect(NativeTranscription.transcribeMeeting("audio.wav", "ja"))
+      .resolves.toEqual({ text: "[00:00–00:40 未認識]結論", incomplete: true });
   });
 
   it("returns the trimmed stdout on success even when stderr is empty", async () => {

@@ -1,6 +1,6 @@
 {
   "name": "cross-recorder",
-  "version": "0.17.4",
+  "version": "0.17.5",
   "description": "Cross-platform desktop audio recorder built with Electrobun",
   "private": true,
   "type": "module",

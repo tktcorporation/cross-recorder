@@ -1,5 +1,5 @@
 import AppKit
-import Carbon.HIToolbox
+import Carbon
 import ApplicationServices
 import Foundation
 
@@ -21,32 +21,53 @@ func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
     return value
 }
 
-func caretLocation(_ value: CFTypeRef) -> Int? {
+func caretLocation(_ value: CFTypeRef, allowNotFound: Bool = false) -> Int? {
     guard CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
     let axValue = value as! AXValue
     var range = CFRange(location: 0, length: 0)
     guard AXValueGetType(axValue) == .cfRange,
           AXValueGetValue(axValue, .cfRange, &range),
-          range.location >= 0, range.location < NSNotFound, range.length == 0 else { return nil }
+          range.location >= 0, allowNotFound || range.location < NSNotFound, range.length == 0 else { return nil }
     return range.location
 }
 
-func emptyCaret(_ element: AXUIElement) -> Int? {
-    // The singular range alone can hide additional selections in editors.
-    // Single-selection controls may not implement the plural attribute.
-    var ranges: CFTypeRef?
-    var single: Int?
-    switch AXUIElementCopyAttributeValue(element, kAXSelectedTextRangesAttribute as CFString, &ranges) {
-    case .success:
-        guard let values = ranges as? [AnyObject], values.count == 1,
-              let position = caretLocation(values[0]) else { return nil }
-        single = position
-    case .attributeUnsupported: break
-    default: return nil
+enum InsertionPoint: Equatable {
+    case caret(Int)
+    case unknown
+    case terminal
+}
+
+// A terminal reports screen coordinates that can move as output arrives.
+// Check both selection attributes on every pass, even without a stable caret.
+func insertionPoint(for method: WriteMethod, read: (String) -> (AXError, CFTypeRef?)) -> InsertionPoint? {
+    let terminal = method == .terminalShortcut
+    let shortcut = method != .selectedText
+    do {
+        var position: Int?
+        if let ranges = try decodeAttribute(read(kAXSelectedTextRangesAttribute), allowNoValue: shortcut) {
+            guard let values = ranges as? [AnyObject], values.count <= 1 else { return nil }
+            if let first = values.first {
+                guard let caret = caretLocation(first, allowNotFound: terminal) else { return nil }
+                position = caret
+            } else if !shortcut { return nil }
+        }
+        if let value = try decodeAttribute(read(kAXSelectedTextRangeAttribute), allowNoValue: shortcut) {
+            guard let caret = caretLocation(value, allowNotFound: terminal),
+                  position == nil || position == caret else { return nil }
+            position = caret
+        } else if !shortcut { return nil }
+
+        // Some editors expose selected text without ranges. A terminal can
+        // also report an empty range for a selection outside the viewport.
+        if shortcut,
+           let text = try decodeAttribute(read(kAXSelectedTextAttribute), allowNoValue: true) {
+            guard (text as? String)?.isEmpty == true else { return nil }
+        }
+        if terminal { return .terminal }
+        return position.map(InsertionPoint.caret) ?? .unknown
+    } catch {
+        return nil
     }
-    guard let value = attribute(element, kAXSelectedTextRangeAttribute),
-          let position = caretLocation(value), single == nil || single == position else { return nil }
-    return position
 }
 
 enum TargetFailure: String, Error {
@@ -61,6 +82,10 @@ enum TargetFailure: String, Error {
 struct ForegroundApplication: Equatable {
     let pid: pid_t
     let bundleIdentifier: String
+
+    var isTerminal: Bool {
+        bundleIdentifier == "com.apple.Terminal" || bundleIdentifier == "com.mitchellh.ghostty"
+    }
 }
 
 func foregroundApplication() -> ForegroundApplication? {
@@ -135,18 +160,7 @@ func prepareAccessibility(trusted: Bool, foreground: () -> ForegroundApplication
 func isWebContainer(_ target: Target) -> Bool {
     let element = target.element
     guard attribute(element, kAXRoleAttribute) as? String == "AXWebArea" else { return false }
-    for key in ["AXEditable", "AXProtectedContent"] {
-        var value: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(element, key as CFString, &value) {
-        case .success:
-            guard value as? Bool == false else { return false }
-        case .attributeUnsupported: break
-        default: return false
-        }
-    }
-    var writable = DarwinBoolean(false)
-    let status = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &writable)
-    return status == .attributeUnsupported || (status == .success && !writable.boolValue)
+    return isPlainContainer(element, allowNestedFocus: true)
 }
 
 enum FocusFailure: String, Error {
@@ -203,7 +217,9 @@ func decodeAttribute(_ reply: (AXError, CFTypeRef?), allowNoValue: Bool) throws 
 
 // Only follow explicit AXFocusedUIElement links. Never enumerate the window's contents.
 struct WindowFocus {
-    var read: (AXUIElement, String) throws -> CFTypeRef? = { try checkedAttribute($0, $1) }
+    var read: (AXUIElement, String) throws -> CFTypeRef? = {
+        try checkedAttribute($0, $1, allowNoValue: $1 == kAXWindowAttribute)
+    }
     var owned: (AXUIElement, pid_t) -> Bool = belongsTo
 
     func element(_ root: AXUIElement, _ key: String, pid: pid_t) throws -> AXUIElement? {
@@ -220,9 +236,15 @@ struct WindowFocus {
 
     func check(_ window: AXUIElement, pid: pid_t, field: Target? = nil, appConfirmation: Target? = nil) throws {
         if let field {
-            guard field.pid > 0, field.pid == pid || appConfirmation?.matches(field) == true,
-                  let parent = try element(field.element, kAXWindowAttribute, pid: pid),
-                  CFEqual(parent, window) else { throw FocusFailure.changed }
+            let confirmed = appConfirmation?.matches(field) == true
+            guard field.pid > 0, field.pid == pid || confirmed else { throw FocusFailure.changed }
+            if let parent = try element(field.element, kAXWindowAttribute, pid: pid) {
+                guard CFEqual(parent, window) else { throw FocusFailure.changed }
+            } else {
+                // Only a revalidated local field can omit its parent. Renderer
+                // confirmation alone cannot tie it to the pinned app window.
+                guard field.pid == pid, confirmed else { throw FocusFailure.changed }
+            }
         }
         guard let active = try current(pid), CFEqual(active, window) else { throw FocusFailure.changed }
     }
@@ -248,7 +270,7 @@ struct WindowFocus {
 
     func checkField(_ field: AXUIElement) throws {
         guard let role = try read(field, kAXRoleAttribute) as? String else { throw FocusFailure.unavailable }
-        guard role == kAXTextFieldRole || role == kAXTextAreaRole else { throw FocusFailure.missing }
+        guard isEditorRole(role) else { throw FocusFailure.missing }
         guard let flag = try read(field, kAXFocusedAttribute),
               CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw FocusFailure.unavailable }
         guard flag as? Bool == true else { throw FocusFailure.changed }
@@ -384,7 +406,7 @@ func resolveFocusedTarget(
                         if let direct = try window.element(originalWindow, kAXFocusedUIElementAttribute, pid: app.pid),
                            !CFEqual(direct, local.element) { return .failure(.changed) }
                         try window.checkField(local.element)
-                        return accept(local)
+                        return accept(local, appConfirmation: binding ? nil : local)
                     } catch {
                         // Retrying now could replace this field with another one.
                         return .failure(error as? FocusFailure ?? .unavailable)
@@ -458,30 +480,28 @@ func focusedTarget(in app: ForegroundApplication, binding: Bool, preparedPID: pi
     )
 }
 
+func isTextRole(_ role: String) -> Bool {
+    role == kAXTextFieldRole || role == kAXTextAreaRole
+}
+
+func isContainerRole(_ role: String) -> Bool {
+    role == "AXWebArea" || role == kAXGroupRole
+}
+
+func isEditorRole(_ role: String) -> Bool {
+    isTextRole(role) || isContainerRole(role) || role == kAXComboBoxRole
+}
+
 func reportsEnabledField(role: String, status: AXError, enabled: Bool?) -> Bool {
     if status == .success { return enabled == true }
-    // Standard AppKit NSTextView reports AXTextArea but can omit AXEnabled.
-    // An explicit disabled state, missing value for a supported attribute, or
-    // an AX transport error must still stop. The remaining check for writable
-    // AXSelectedText distinguishes editable and read-only text areas.
-    return role == kAXTextAreaRole && status == .attributeUnsupported && enabled == nil
+    // Some editors omit AXEnabled. Require separate evidence of editing below.
+    return isEditorRole(role) && status == .attributeUnsupported && enabled == nil
 }
 
 enum WriteMethod: Equatable {
     case selectedText
     case shortcut
-}
-
-func writeMethod(in app: ForegroundApplication, status: AXError, writable: Bool, explicitlyEnabled: Bool,
-                 sameProcess: Bool, electron: @autoclosure () -> Bool,
-                 editable: @autoclosure () -> Bool = false) -> WriteMethod? {
-    guard status == .success else { return nil }
-    if app.bundleIdentifier == "dev.crossrecorder.app" {
-        return writable && sameProcess ? .selectedText : nil
-    }
-    if writable { return .shortcut }
-    guard explicitlyEnabled, sameProcess, electron() || editable() else { return nil }
-    return .shortcut
+    case terminalShortcut
 }
 
 // Optional attributes may be absent. Transport errors and malformed replies
@@ -504,48 +524,67 @@ func protectionFailure(read: (String) throws -> CFTypeRef?) -> TargetFailure? {
     }
 }
 
-func fieldWriteMethod(in app: ForegroundApplication, status: AXError, writable: Bool,
-                      explicitlyEnabled: Bool, sameProcess: Bool, electron: @autoclosure () -> Bool,
+func fieldWriteMethod(in app: ForegroundApplication, role: String, status: AXError, writable: Bool,
+                      explicitlyEnabled: Bool, sameProcess: Bool,
                       read: (String) -> (AXError, CFTypeRef?)) -> Result<WriteMethod, TargetFailure> {
-    // Only these optional text-control attributes may have no value, regardless
-    // of whether the control accepts direct AXSelectedText writes.
+    guard isEditorRole(role) else { return .failure(.role) }
     if let failure = protectionFailure(read: { try decodeAttribute(read($0), allowNoValue: true) }) {
         return .failure(failure)
     }
-    var explicitlyEditable = false
+    guard status == .success || (status == .attributeUnsupported && !writable)
+    else { return .failure(.writeAccess) }
+    var editable: Bool?
     do {
         if let value = try decodeAttribute(read("AXEditable"), allowNoValue: true) {
-            guard CFGetTypeID(value) == CFBooleanGetTypeID(), value as? Bool == true else {
-                return .failure(.writeAccess)
-            }
-            explicitlyEditable = true
+            guard CFGetTypeID(value) == CFBooleanGetTypeID(), let flag = value as? Bool
+            else { return .failure(.writeAccess) }
+            editable = flag
         }
     } catch {
         return .failure(.writeAccess)
     }
-    guard let method = writeMethod(in: app, status: status, writable: writable,
-                                   explicitlyEnabled: explicitlyEnabled, sameProcess: sameProcess,
-                                   electron: electron(), editable: explicitlyEditable) else {
-        return .failure(.writeAccess)
+    // The shell accepts paste even when the displayed transcript is read-only.
+    if app.isTerminal && role == kAXTextAreaRole {
+        return sameProcess ? .success(.terminalShortcut) : .failure(.writeAccess)
     }
-    return .success(method)
+    // Leave plain containers to the existing unidentified-focus checks.
+    if isContainerRole(role) && !writable && editable != true { return .failure(.role) }
+    guard editable != false else { return .failure(.writeAccess) }
+    if app.bundleIdentifier == "dev.crossrecorder.app" {
+        guard isTextRole(role), writable, sameProcess, explicitlyEnabled || role == kAXTextAreaRole
+        else { return .failure(.writeAccess) }
+        return .success(.selectedText)
+    }
+    // A focused, enabled text control can accept Command-V even if AX cannot
+    // write its selection. Ambiguous roles need positive editing evidence.
+    guard writable || editable == true || (isTextRole(role) && explicitlyEnabled)
+    else { return .failure(.writeAccess) }
+    return .success(.shortcut)
+}
+
+func selectedTextAccess(_ element: AXUIElement) -> (AXError, Bool) {
+    var writable = DarwinBoolean(false)
+    let status = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &writable)
+    return (status, writable.boolValue)
 }
 
 func eligibility(_ target: Target, in app: ForegroundApplication) -> Result<WriteMethod, TargetFailure> {
     let element = target.element
     guard let role = attribute(element, kAXRoleAttribute) as? String else { return .failure(.focused) }
-    guard role == kAXTextFieldRole || role == kAXTextAreaRole else { return .failure(.role) }
-    var enabled: CFTypeRef?
-    let enabledStatus = AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &enabled)
-    guard reportsEnabledField(role: role, status: enabledStatus, enabled: enabled as? Bool) else {
+    guard isEditorRole(role) else { return .failure(.role) }
+    let (enabledStatus, enabled) = readAttribute(element, kAXEnabledAttribute)
+    guard enabled.map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) ?? true,
+          reportsEnabledField(role: role, status: enabledStatus, enabled: enabled as? Bool) else {
         return .failure(.enabled)
     }
-    guard attribute(element, kAXFocusedAttribute) as? Bool == true else { return .failure(.focused) }
-    var writable = DarwinBoolean(false)
-    let status = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &writable)
-    return fieldWriteMethod(in: app, status: status, writable: writable.boolValue,
-                            explicitlyEnabled: enabledStatus == .success, sameProcess: target.pid == app.pid,
-                            electron: isElectron(app), read: { readAttribute(element, $0) })
+    let (status, writable) = selectedTextAccess(element)
+    let result = fieldWriteMethod(in: app, role: role, status: status, writable: writable,
+                                  explicitlyEnabled: enabledStatus == .success, sameProcess: target.pid == app.pid,
+                                  read: { readAttribute(element, $0) })
+    guard case .success = result else { return result }
+    guard let focused = attribute(element, kAXFocusedAttribute),
+          CFGetTypeID(focused) == CFBooleanGetTypeID(), focused as? Bool == true else { return .failure(.focused) }
+    return result
 }
 
 func belongsTo(_ element: AXUIElement, _ pid: pid_t) -> Bool {
@@ -555,15 +594,18 @@ func belongsTo(_ element: AXUIElement, _ pid: pid_t) -> Bool {
 
 // The fallback is only for absent focus or a plain container. A concrete
 // control, selection, malformed reply or protection read error vetoes it.
-func plainContainer(read: (String) throws -> CFTypeRef?) -> Bool {
+func plainContainer(allowNestedFocus: Bool = false, read: (String) throws -> CFTypeRef?) -> Bool {
     do {
         guard let role = try read(kAXRoleAttribute) as? String,
-              role == "AXWebArea" || role == kAXGroupRole,
+              isContainerRole(role),
               protectionFailure(read: read) == nil else { return false }
         for (key, expected) in [(kAXEnabledAttribute, true), ("AXEditable", false)] {
             if let flag = try read(key) {
                 guard CFGetTypeID(flag) == CFBooleanGetTypeID(), flag as? Bool == expected else { return false }
             }
+        }
+        if let text = try read(kAXSelectedTextAttribute) {
+            guard (text as? String)?.isEmpty == true else { return false }
         }
         var caret: Int?
         if let range = try read(kAXSelectedTextRangeAttribute) {
@@ -576,16 +618,25 @@ func plainContainer(read: (String) throws -> CFTypeRef?) -> Bool {
                 guard let position = caretLocation(first), caret == nil || caret == position else { return false }
             } else if caret != nil { return false }
         }
+        if allowNestedFocus { return true }
         return try read(kAXFocusedUIElementAttribute) == nil
     } catch {
         return false
     }
 }
 
+func isPlainContainer(_ element: AXUIElement, allowNestedFocus: Bool = false) -> Bool {
+    let (status, writable) = selectedTextAccess(element)
+    guard !writable, status == .success || status == .attributeUnsupported else { return false }
+    return plainContainer(allowNestedFocus: allowNestedFocus) { key in
+        try checkedAttribute(element, key, allowNoValue: key != kAXEnabledAttribute)
+    }
+}
+
 extension FocusSnapshot {
     func allowsShortcut(in app: ForegroundApplication, failure: FocusFailure,
                         safe: (Target) -> Bool = { target in
-        plainContainer { try checkedAttribute(target.element, $0, allowNoValue: $0 == kAXSubroleAttribute) }
+        isPlainContainer(target.element)
     }) -> Bool {
         switch failure {
         case .missing, .busy, .appBusy, .windowBusy, .access: break
@@ -790,6 +841,7 @@ enum PasteRejection: String, Error {
 func shortcutPaste(_ text: String, in app: ForegroundApplication,
                    validate: @escaping () throws -> Bool, foreground: @escaping () -> ForegroundApplication? = foregroundApplication,
                    authorized: @escaping () -> Bool = canPostPaste,
+                   secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
                    prepare: (String, () throws -> Void) throws -> TemporaryPaste? = {
                        try TemporaryPaste.prepare($0, validate: $1)
                    },
@@ -799,6 +851,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
         return "focus-changed"
     }
     guard authorized() else { return "permission" }
+    if secureInput() { return TargetFailure.protectedField.rawValue }
     guard let key = resolveKey(), let source = CGEventSource(stateID: .privateState),
           let command = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true),
           let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
@@ -825,6 +878,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
         guard let prepared = try prepare(text, {
             guard try validate(), foreground() == app else { throw PasteRejection.focus }
             guard authorized() else { throw PasteRejection.permission }
+            if secureInput() { throw TargetFailure.protectedField }
             guard resolveKey() == key else { throw PasteRejection.layout }
             guard pasteCancelled == 0 else { throw PasteRejection.cancelled }
         }) else { return "pasteboard-unavailable" }
@@ -841,6 +895,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication,
     let stillFront = foreground() == app
     guard paste.owns() else { return "pasteboard-changed" }
     guard stillFront else { return "focus-changed" }
+    if secureInput() { return TargetFailure.protectedField.rawValue }
     // Once committed, finish the chord and cleanup even if the host cancels.
     signal(SIGTERM, SIG_IGN)
     guard pasteCancelled == 0 else { return "pasteboard-changed" }
@@ -884,13 +939,18 @@ if CommandLine.arguments.count == 2, CommandLine.arguments[1].hasPrefix(prepared
     preparedPID = nil
 }
 guard let originalApp = foregroundApplication() else { print("focus-unavailable"); exit(0) }
+if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInputEnabled() {
+    print(TargetFailure.protectedField.rawValue)
+    exit(0)
+}
 let snapshot = FocusSnapshot()
-let bound: (Target, WriteMethod, Int)?
+let bound: (Target, WriteMethod, InsertionPoint)?
 switch focusedTarget(in: originalApp, binding: true, preparedPID: preparedPID, snapshot: snapshot) {
 case .success(let field):
     switch eligibility(field, in: originalApp) {
     case .success(let method):
-        guard let caret = emptyCaret(field.element) else { print("unsupported-caret"); exit(0) }
+        guard let caret = insertionPoint(for: method, read: { readAttribute(field.element, $0) })
+        else { print("unsupported-caret"); exit(0) }
         bound = (field, method, caret)
     case .failure(let reason):
         guard reason == .role, snapshot.allowsShortcut(in: originalApp, failure: .missing)
@@ -901,10 +961,15 @@ case .failure(let reason):
     guard snapshot.allowsShortcut(in: originalApp, failure: reason) else { print(reason.rawValue); exit(0) }
     bound = nil
 }
-if (bound == nil || bound?.1 == .shortcut) && snapshot.window == nil {
+if bound?.1 != .selectedText && snapshot.window == nil {
     do { snapshot.window = try WindowFocus().current(originalApp.pid) }
     catch FocusFailure.busy { /* The foreground PID is the only available identity. */ }
     catch { print("focus-unavailable"); exit(0) }
+}
+if bound?.1 == .terminalShortcut && snapshot.window == nil { print("focus-unavailable"); exit(0) }
+if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInputEnabled() {
+    print(TargetFailure.protectedField.rawValue)
+    exit(0)
 }
 guard foregroundApplication() == originalApp else { print("focus-changed"); exit(0) }
 // FileHandle writes directly to the pipe without buffered stdio.
@@ -919,17 +984,17 @@ guard let (target, method, caret) = bound else {
     print(shortcutPaste(text, in: originalApp, validate: { snapshot.stillUnidentified(in: originalApp) }))
     exit(0)
 }
-if method == .shortcut {
+if method != .selectedText {
     print(shortcutPaste(text, in: originalApp, validate: {
         guard case .success(let current) = focusedTarget(in: originalApp, binding: false),
-              current.matches(target), try eligibility(current, in: originalApp).get() == .shortcut
+              current.matches(target), try eligibility(current, in: originalApp).get() == method
         else { return false }
         if let pinned = snapshot.window {
             // focusedTarget confirms a renderer with both system and app focus.
             do { try WindowFocus().check(pinned, pid: originalApp.pid, field: target, appConfirmation: current) }
             catch { return false }
         }
-        return emptyCaret(current.element) == caret
+        return insertionPoint(for: method, read: { readAttribute(current.element, $0) }) == caret
     }))
     exit(0)
 }
@@ -941,7 +1006,8 @@ case .success: print("unsupported-write-access"); exit(0)
 case .failure(let reason): print(reason.rawValue); exit(0)
 }
 
-guard let position = emptyCaret(target.element) else { print("unsupported-caret"); exit(0) }
+guard let position = insertionPoint(for: method, read: { readAttribute(target.element, $0) })
+else { print("unsupported-caret"); exit(0) }
 guard position == caret,
       foregroundApplication() == originalApp
 else { print("focus-changed"); exit(0) }

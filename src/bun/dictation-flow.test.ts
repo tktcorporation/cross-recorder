@@ -10,7 +10,8 @@ const fixture = await vi.hoisted(async () => {
   return {
     home: fs.mkdtempSync(path.join(os.tmpdir(), "dictation-flow-")),
     lookup: vi.fn(),
-    insert: vi.fn(async (_text: string) => "inserted"),
+    insert: vi.fn(async (_text: string) => "paste-sent"),
+    clipboardWriteText: vi.fn(),
     result: vi.fn(),
     library: vi.fn(),
   };
@@ -18,6 +19,7 @@ const fixture = await vi.hoisted(async () => {
 
 vi.mock("node:os", () => ({ homedir: () => fixture.home }));
 vi.mock("electrobun/main", () => ({
+  Utils: { clipboardWriteText: fixture.clipboardWriteText, clipboardReadText: vi.fn() },
   BrowserView: {
     defineRPC: (options: object) => ({
       ...options, send: { toggleRecording: vi.fn(), dictationResult: fixture.result, transcriptionStatus: fixture.library },
@@ -42,7 +44,7 @@ afterAll(() => {
   fs.rmSync(fixture.home, { force: true, recursive: true });
 });
 
-it("looks up Mac focus once after transcribing a saved shortcut clip", async (context) => {
+it("reports one external Mac paste after transcription without copying again", async (context) => {
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(req) {
@@ -84,8 +86,9 @@ it("looks up Mac focus once after transcribing a saved shortcut clip", async (co
   });
   expect(fixture.lookup).toHaveBeenCalledOnce();
   expect(fixture.insert).toHaveBeenCalledExactlyOnceWith("明日はTokyoに行く。");
+  expect(fixture.clipboardWriteText).not.toHaveBeenCalled();
   expect(fixture.result).toHaveBeenCalledWith({
-    ...finish, status: "inserted", text: "明日はTokyoに行く。", raw: "えっと、明日 は 東京 に 行く 。",
+    ...finish, status: "paste-sent", text: "明日はTokyoに行く。", raw: "えっと、明日 は 東京 に 行く 。",
   });
   expect((await request.getRecordings({}))[0]?.transcripts?.mic).toBe("えっと、明日 は 東京 に 行く 。");
 });

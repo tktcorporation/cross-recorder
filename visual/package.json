@@ -1,0 +1,43 @@
+{
+  "name": "cross-recorder-visual",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "dev": "storybook dev -p 6006",
+    "build": "storybook build --disable-telemetry",
+    "typecheck": "tsc --noEmit",
+    "test:stories": "vitest run",
+    "test:e2e": "playwright test",
+    "capture": "node scripts/capture.mjs",
+    "compare": "node scripts/compare.mjs",
+    "test:compare": "node --test scripts/compare.test.mjs"
+  },
+  "devDependencies": {
+    "@argos-ci/cli": "7.4.0",
+    "@fontsource-variable/noto-sans": "5.3.1",
+    "@joshwooding/vite-plugin-react-docgen-typescript": "0.7.0",
+    "@playwright/test": "1.66.1",
+    "@storybook/addon-a11y": "11.0.7",
+    "@storybook/addon-docs": "11.0.7",
+    "@storybook/addon-vitest": "11.0.7",
+    "@storybook/react-vite": "11.0.7",
+    "@types/node": "^24.0.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vitest/browser": "5.1.2",
+    "@vitest/browser-playwright": "5.1.2",
+    "pixelmatch": "7.1.0",
+    "playwright": "1.66.1",
+    "pngjs": "7.0.0",
+    "react": "19.3.1",
+    "react-docgen-typescript": "2.2.2",
+    "react-dom": "19.3.1",
+    "storybook": "11.0.7",
+    "typescript": "6.0.3",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,12 @@
+html {
+  color-scheme: dark;
+  --font-sans: "Noto Sans Variable", sans-serif;
+}
+
+html .fb-frame {
+  font-family: var(--font-sans);
+}
+
+body.sb-show-main.sb-main-fullscreen {
+  margin: 0;
+}

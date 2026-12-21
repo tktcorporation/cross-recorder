@@ -1,4 +1,5 @@
 import "./browser-sandbox";
+import { PLAYBACK_SECONDS } from "@shared/libraryAudio.js";
 import type { FloatingRPC } from "@shared/floating.js";
 import type { CrossRecorderRPC } from "@shared/rpc-schema.js";
 import { DEFAULT_PASTE_LAST } from "@shared/shortcuts.js";
@@ -17,10 +18,13 @@ type MessageFixtures = { [K in keyof Messages]?: (params: Messages[K]) => void }
 let recordings: RecordingMetadata[] = [];
 export const unexpectedRpc: string[] = [];
 
+type AudioState = "ready" | "loading" | "missing-system" | "unavailable" | "exporting" | "export-error";
+let audio: AudioState = "ready";
 let desktopLibrary = false;
 let controls: DesktopControls = desktop;
 
-export function resetRpc(history: RecordingMetadata[] = [], mode: "browser" | "desktop" = "browser") {
+export function resetRpc(history: RecordingMetadata[] = [], mode: "browser" | "desktop" = "browser", state: AudioState = "ready") {
+  audio = state;
   desktopLibrary = mode === "desktop";
   controls = desktopLibrary ? {
     ...desktop, shortcutAvailable: true, shortcutEnabled: true,
@@ -67,6 +71,36 @@ const requests: RequestFixtures = {
   },
   async getTranscriptionConfig() {
     return { apiKey: "", apiBaseUrl: "", model: "", language: "en", nativeAvailable: true, useNative: true };
+  },
+  async openPlayback({ recordingId }) {
+    return { id: recordingId };
+  },
+  async playbackStatus({ id }) {
+    if (audio === "loading") return null;
+    const item = recordings.find((entry) => entry.id === id);
+    if (!item || audio === "unavailable") throw new Error("Missing synthetic audio");
+    return {
+      tracks: item.tracks
+        .filter(({ trackKind }) => audio !== "missing-system" || trackKind !== "system")
+        .map(({ trackKind, channels }) => ({ trackKind, channels, rate: 8000, frames: item.durationMs * 8 })),
+      failed: audio === "missing-system" ? ["system"] : [],
+    };
+  },
+  async readPlayback({ id, trackKind, startFrame }) {
+    const item = recordings.find((entry) => entry.id === id);
+    const track = item?.tracks.find((source) => source.trackKind === trackKind);
+    if (!item || !track) throw new Error("Missing synthetic audio");
+    const frames = Math.min(PLAYBACK_SECONDS * 8000, item.durationMs * 8 - startFrame);
+    return { data: bytesToBase64(new Uint8Array(frames * track.channels * 2)) };
+  },
+  async closePlayback() {},
+  async startMp3({ recordingId }) {
+    return { id: recordingId };
+  },
+  async mp3Status() {
+    if (audio === "exporting") return null;
+    if (audio === "export-error") throw new Error("Synthetic export failure");
+    return { filePath: "/fixture/rehearsal.mp3" };
   },
   async getPlaybackData({ filePath }) {
     const item = recordings.find((entry) => entry.tracks.some((track) => track.filePath === filePath));

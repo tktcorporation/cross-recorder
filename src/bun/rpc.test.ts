@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   hasActiveRecording: vi.fn(),
   startSession: vi.fn(),
   saveExport: vi.fn(),
+  exportLibraryMp3: vi.fn(),
   writeChunk: vi.fn(),
   writeChunkSync: vi.fn(),
   cancelSession: vi.fn(),
@@ -43,6 +44,7 @@ vi.mock("electrobun/main", () => ({
     defineRPC: (options: object) => ({ ...options, send: mocks.send }),
   },
 }));
+vi.mock("./services/LibraryMp3.js", () => ({ exportLibraryMp3: mocks.exportLibraryMp3 }));
 vi.mock("./services/DictationCue.js", () => ({ playDictationCue: mocks.playDictationCue }));
 vi.mock("./services/AudioStorage.js", () => ({
   createMacAudioStorage: () => ({ schedule: mocks.audioMaintenance }),
@@ -86,6 +88,18 @@ type RequestHandlers = {
   [K in keyof BunRequests]: (params: BunRequests[K]["params"]) => Promise<BunRequests[K]["response"]>;
 };
 const requests = (rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
+
+it("protects the recording from deletion until its MP3 download finishes", async () => {
+  const download = Promise.withResolvers<{ filePath: string }>();
+  mocks.exportLibraryMp3.mockReturnValueOnce(download.promise);
+  const params = { recordingId: "rec" };
+  const job = await requests.startMp3(params);
+  expect(await requests.mp3Status(job)).toBeNull();
+  await expect(requests.deleteRecording(params)).rejects.toThrow("Wait for the MP3 export");
+  download.resolve({ filePath: "clip.mp3" });
+  await download.promise;
+  expect(await requests.mp3Status(job)).toEqual({ filePath: "clip.mp3" });
+});
 
 it("rejects a legacy WAV request before saving a download", async () => {
   // @ts-expect-error Simulate an earlier renderer at the RPC boundary.

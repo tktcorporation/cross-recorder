@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import * as fs from "node:fs";
+import { link, mkdir, open, unlink, type FileHandle } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -439,26 +440,39 @@ function sanitizeBaseName(name: string): string {
   return base.trim() === "" ? "export" : base;
 }
 
-/** 既存ファイルと衝突する場合に " (1)", " (2)" を付与して未使用パスを返す。 */
-function resolveUniquePath(dir: string, baseName: string, ext: string): string {
-  let candidate = path.join(dir, `${baseName}.${ext}`);
-  let counter = 1;
-  while (fs.existsSync(candidate)) {
-    candidate = path.join(dir, `${baseName} (${counter}).${ext}`);
-    counter++;
+/** Publish complete MP3s without overwriting another download, even on a name race. */
+export async function saveMp3Download(
+  baseName: string,
+  encode: (file: FileHandle) => Promise<void>,
+): Promise<{ filePath: string }> {
+  const name = sanitizeBaseName(baseName);
+  await mkdir(downloadsDir, { recursive: true });
+  const temporary = path.join(downloadsDir, `.${crypto.randomUUID()}.tmp`);
+  const file = await open(temporary, "wx", 0o600);
+  // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- remove the staging file on all exits
+  try {
+    // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- close before publishing or unlinking
+    try {
+      await encode(file);
+    } finally {
+      await file.close();
+    }
+    for (let i = 0; ; i++) {
+      const suffix = i ? ` (${i})` : "";
+      const filePath = path.join(downloadsDir, `${name}${suffix}.mp3`);
+      // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- retry only name collisions
+      try {
+        await link(temporary, filePath);
+        return { filePath };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+  } finally {
+    await unlink(temporary);
   }
-  return candidate;
 }
 
-/**
- * ミックスダウン済みの音声を ~/Downloads に書き出す。
- *
- * 背景: 録音は複数トラック (mic.wav / system.wav) に分かれて保存されるが、
- * エクスポートはフロントエンドで 1 本にミックス・エンコードしたバイト列を
- * base64 で受け取り、ユーザーが扱いやすい Downloads 配下に保存する。
- *
- * 呼び出し元: rpc.ts の exportRecording ハンドラ。
- */
 export function saveExport(
   baseName: string,
   format: ExportFormat,
@@ -469,16 +483,7 @@ export function saveExport(
     return Effect.fail(new FileWriteError({ path: downloadsDir, reason: "Expected an MP3 download" }));
   }
   return Effect.tryPromise({
-    try: async () => {
-      fs.mkdirSync(downloadsDir, { recursive: true });
-      const filePath = resolveUniquePath(
-        downloadsDir,
-        sanitizeBaseName(baseName),
-        format,
-      );
-      fs.writeFileSync(filePath, buffer);
-      return { filePath };
-    },
+    try: () => saveMp3Download(baseName, (file) => file.writeFile(buffer)),
     catch: (error) =>
       new FileWriteError({
         path: downloadsDir,

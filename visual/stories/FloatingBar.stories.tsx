@@ -25,6 +25,23 @@ export const Recording: Story = {
   },
 };
 
+export const MeetingRecording: Story = {
+  // Keep the visual snapshot at silence. The live sample below decays over time.
+  args: { state: { ...overlay, mode: "meeting", system: true, level: 0 } },
+  play: async ({ canvas }) => {
+    const bar = canvas.getByRole("group", { name: "Floating recorder" });
+    await expect(bar.querySelector("canvas")).toBeVisible();
+    await expect(canvas.getByRole("status")).toHaveTextContent("Recording · Microphone + System audio");
+    await expect(canvas.getByRole("timer")).toHaveTextContent("00:42");
+  },
+};
+
+export const MeetingAudio: Story = {
+  tags: ["!visual"],
+  args: { state: { ...overlay, mode: "meeting", system: true } },
+  play: MeetingRecording.play,
+};
+
 const dictation = { ...overlay, mode: "dictation", level: 0 } as const;
 
 function expectProgress(label: string): Story["play"] {

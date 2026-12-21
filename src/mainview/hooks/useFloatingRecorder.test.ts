@@ -298,6 +298,23 @@ describe("floating recorder", () => {
     expect(fixture.send).not.toHaveBeenCalled();
   });
 
+  it("hands the meter to Bun on promotion and still sends meeting warnings", () => {
+    useFloatingRecorder();
+    recorder().setSessionState({ ...live, activeTracks: ["mic", "system"] });
+    recorder().setNativeMicLevel(0.3);
+    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ level: 0.3 });
+    meeting().continueRecordingAsMeeting();
+    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ meetingSessionId: "clip", level: 0 });
+    fixture.send.mockClear();
+    recorder().setNativeMicLevel(0.8);
+    vi.advanceTimersByTime(2000);
+    expect(fixture.send).not.toHaveBeenCalled();
+    recorder().setNativeSystemReceiveState("gap");
+    expect(fixture.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      meetingSessionId: "clip", audioIssue: "system-gap",
+    }));
+  });
+
   it("publishes meeting mode and saved duration without forwarding note changes", () => {
     useFloatingRecorder();
     meeting().selectNextRecordingMode("meeting");

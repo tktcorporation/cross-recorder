@@ -293,3 +293,62 @@ it.each(["idle", "starting", "error", "recording"] as const)(
     floating.dispose();
   },
 );
+
+const meeting = { ...recording, mode: "meeting", meetingSessionId: "private", system: true } as const;
+
+it("mixes fresh meeting samples and advances the clock without owner updates", () => {
+  const { floating, ready } = setup();
+  floating.background(true);
+  floating.publish(meeting);
+  floating.publishLevel("private", "system", () => 0.8);
+  expect(ready()).toEqual({ ...recording, mode: "meeting", system: true, level: 0.8 });
+  vi.advanceTimersByTime(100);
+  floating.publishLevel("private", "mic", () => 0.2);
+  expect(native.send).toHaveBeenLastCalledWith(expect.objectContaining({ level: 0.8, elapsedMs: 1300 }));
+  vi.advanceTimersByTime(200);
+  floating.publishLevel("private", "mic", () => 0.3);
+  expect(native.send).toHaveBeenLastCalledWith(expect.objectContaining({ level: 0.3, elapsedMs: 1500 }));
+  floating.publish({ ...meeting, audioIssue: "system-gap" });
+  vi.advanceTimersByTime(700);
+  expect(native.send).toHaveBeenLastCalledWith({
+    ...recording, mode: "meeting", system: true, audioIssue: "system-gap", level: 0, elapsedMs: 2200,
+  });
+  floating.dispose();
+});
+
+it("ignores dropped tracks, previous sessions, suppressed panels and late samples after stop", () => {
+  const { floating, ready } = setup();
+  const read = vi.fn(() => 1);
+  ready();
+  floating.publish(meeting);
+  floating.publishLevel("private", "system", () => 1);
+  floating.publish({ ...meeting, system: false });
+  expect(native.send).toHaveBeenLastCalledWith(expect.objectContaining({ level: 0 }));
+  floating.publishLevel("private", "system", read);
+  floating.publishLevel("private", "mic", () => 1);
+  floating.publish({ ...meeting, meetingSessionId: "new" });
+  expect(native.send).toHaveBeenLastCalledWith(expect.objectContaining({ level: 0 }));
+  floating.publishLevel("private", "mic", read);
+  floating.reopen();
+  floating.publishLevel("new", "mic", read);
+  floating.background(true);
+  floating.publish({ ...meeting, phase: "saving" });
+  native.send.mockClear();
+  floating.publishLevel("new", "mic", read);
+  vi.advanceTimersByTime(2000);
+  expect(read).not.toHaveBeenCalled();
+  expect(native.send).not.toHaveBeenCalled();
+  expect(native.panel.showInactive).toHaveBeenCalledTimes(2);
+  floating.dispose();
+});
+
+it("isolates a failed level send from capture", () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { floating, ready } = setup();
+  ready();
+  floating.publish(meeting);
+  native.send.mockImplementationOnce(() => { throw new Error("Connection lost"); });
+  expect(() => floating.publishLevel("private", "mic", () => 1)).not.toThrow();
+  expect(native.panel.close).toHaveBeenCalledOnce();
+  floating.dispose();
+});

@@ -1,6 +1,6 @@
 import type { DictationCue } from "./dictationCue.js";
 import type { DictationPreferences } from "./dictationPreferences.js";
-import type { FloatingState } from "./floating.js";
+import type { FloatingUpdate } from "./floating.js";
 import type { PermissionKind, PermissionReport } from "./permissions.js";
 import type { ShortcutTarget } from "./shortcuts.js";
 import type { RPCSchema } from "electrobun/main";
@@ -196,7 +196,7 @@ export type CrossRecorderRPC = {
     messages: {
       quitApp: Record<string, never>;
       keepRecordingAudioAvailable: { recordingId: string };
-      floatingState: FloatingState;
+      floatingState: FloatingUpdate;
       dictationCue: { cue: DictationCue };
       logFromRenderer: { level: string; message: string };
     };

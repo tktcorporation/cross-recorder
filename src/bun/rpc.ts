@@ -1,4 +1,6 @@
-import type { FloatingState } from "../shared/floating.js";
+import type { FloatingUpdate } from "../shared/floating.js";
+import type { FloatingWindow } from "./services/FloatingWindow.js";
+import { pcmLevel } from "./services/pcmLevel.js";
 import type { PermissionKind } from "../shared/permissions.js";
 import { revealRunningApp } from "./services/RunningApp.js";
 import { getPermissionStatus, requestAccessibilityAccess } from "./services/PermissionStatus.js";
@@ -86,9 +88,9 @@ export function disposeDictation() {
   dictation.discardCurrentSession();
 }
 
-let publishFloatingState: ((state: FloatingState) => void) | undefined;
-export function setFloatingPublisher(publish: (state: FloatingState) => void) {
-  publishFloatingState = publish;
+let floating: Pick<FloatingWindow, "publish" | "publishLevel"> | undefined;
+export function setFloatingPublisher(publisher: typeof floating) {
+  floating = publisher;
 }
 
 export const desktopControls = new DesktopControlsService(undefined, () => {
@@ -136,6 +138,7 @@ function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => b
     },
     (level) => {
       if (!ready()) return;
+      floating?.publishLevel(sessionId, track, () => level);
       if (track === "mic") rpc.send.nativeMicLevel({ sessionId, level });
       else rpc.send.nativeSystemAudioLevel({ sessionId, level });
     },
@@ -363,6 +366,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         const written = await runRequest(
           FileService.writeChunk(params.sessionId, params.trackKind, buffer),
         );
+        floating?.publishLevel(params.sessionId, params.trackKind, () => pcmLevel(buffer));
         return notifyTrackLimit(params.sessionId, params.trackKind, written);
       },
 
@@ -512,7 +516,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (playbackLeases.size >= 100 && !playbackLeases.has(recordingId)) return;
         playbackLeases.set(recordingId, now + LIBRARY_LEASE_MS);
       },
-      floatingState: (state: FloatingState) => publishFloatingState?.(state),
+      floatingState: (state: FloatingUpdate) => floating?.publish(state),
       dictationCue: (message) => {
         if (process.platform === "darwin" && (message?.cue === "start" || message?.cue === "complete")) {
           playDictationCue(message.cue);

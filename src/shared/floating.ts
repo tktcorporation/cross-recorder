@@ -14,6 +14,9 @@ export type FloatingState = {
   mic: boolean;
   system: boolean;
 };
+// Only the owner-to-Bun message identifies the recording supplying the meter.
+export type FloatingUpdate = FloatingState & { meetingSessionId?: string };
+
 export type FloatingRPC = {
   bun: RPCSchema<{
     requests: { ready: { params: Record<string, never>; response: FloatingState } };

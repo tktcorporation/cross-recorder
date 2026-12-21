@@ -48,12 +48,6 @@ export class LibrarySessions {
     session.timer = setTimeout(() => this.release(id), IDLE_MS).unref();
   }
 
-  keepAlive(recordingId: string) {
-    for (const [id, session] of this.players) {
-      if (session.recordingId === recordingId) this.renew(id, session);
-    }
-  }
-
   openPlayback(recordingId: string) {
     const id = crypto.randomUUID();
     const session: Session<LibraryAudio> = { recordingId, result: null };
@@ -79,7 +73,9 @@ export class LibrarySessions {
     const audio = this.player(id);
     if (!audio) return null;
     return {
-      tracks: audio.tracks.map(({ trackKind, channels, rate, frames }) => ({ trackKind, channels, rate, frames })),
+      tracks: audio.tracks.map(({ trackKind, channels, rate, frames, peaks }) => ({
+        trackKind, channels, rate, frames, peaks,
+      })),
       failed: audio.failed,
     };
   }

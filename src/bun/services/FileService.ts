@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import * as fs from "node:fs";
-import { link, mkdir, open, unlink, type FileHandle } from "node:fs/promises";
+import { copyFile, link, mkdir, open, unlink, type FileHandle } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -440,6 +440,19 @@ function sanitizeBaseName(name: string): string {
   return base.trim() === "" ? "export" : base;
 }
 
+async function publishDownload(temporary: string, filePath: string) {
+  // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- classify hard-link support errors only
+  try {
+    await link(temporary, filePath);
+  } catch (error) {
+    // exFAT and some network shares cannot create hard links. Leave collision
+    // handling to the caller and never unlink a destination another writer owns.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!code || !["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM", "EXDEV"].includes(code)) throw error;
+    await copyFile(temporary, filePath, fs.constants.COPYFILE_EXCL);
+  }
+}
+
 /** Publish complete MP3s without overwriting another download, even on a name race. */
 export async function saveMp3Download(
   baseName: string,
@@ -462,7 +475,7 @@ export async function saveMp3Download(
       const filePath = path.join(downloadsDir, `${name}${suffix}.mp3`);
       // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- retry only name collisions
       try {
-        await link(temporary, filePath);
+        await publishDownload(temporary, filePath);
         return { filePath };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

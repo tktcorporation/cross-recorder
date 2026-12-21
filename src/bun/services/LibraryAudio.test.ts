@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { APP_DATA_DIR, RECORDINGS_DIR } from "../../shared/constants.js";
 import { openLibraryAudio } from "./LibraryAudio.js";
+import * as wave from "./PcmWave.js";
 import { pcmWaveHeader } from "./PcmWave.js";
 
 const home = await vi.hoisted(async () => {
@@ -122,4 +123,28 @@ it("does not follow parent directory references in metadata", async () => {
   fs.renameSync(mic, join(parent, "mic.wav"));
   index({ fileName: "..", filePath: parent, tracks: [{ trackKind: "mic", filePath: parent + "/mic.wav" }] });
   await expect(openLibraryAudio("id")).rejects.toThrow("Invalid recording directory");
+});
+
+it("previews both channels on the longest timeline before playback", async () => {
+  const voice = Buffer.alloc(16000 * 2);
+  voice.writeInt16LE(16384, voice.length - 2);
+  const desktop = Buffer.alloc(24000 * 4);
+  desktop.writeInt16LE(-32768, desktop.length - 2);
+  fs.writeFileSync(mic, Buffer.concat([pcmWaveHeader(1, 16000, voice.length), voice]));
+  fs.writeFileSync(system, Buffer.concat([pcmWaveHeader(2, 48000, desktop.length), desktop]));
+  const audio = await openLibraryAudio("id");
+  expect(audio.tracks[0]?.peaks?.at(-1)).toBe(0.5);
+  expect(audio.tracks[1]?.peaks?.[127]).toBe(1);
+  expect(audio.tracks[1]?.peaks?.slice(128)).toEqual(Array(128).fill(0));
+  await audio.close();
+});
+
+it("keeps playable audio when a preview read fails", async () => {
+  index({ tracks: [{ trackKind: "mic", filePath: mic }] });
+  const read = vi.spyOn(wave, "readExactly").mockRejectedValueOnce(new Error("Preview unavailable"));
+  const audio = await openLibraryAudio("id");
+  read.mockRestore();
+  expect(audio.tracks[0]?.peaks).toBeUndefined();
+  expect(await audio.tracks[0]?.read(0, 4)).toEqual(pcm);
+  await audio.close();
 });

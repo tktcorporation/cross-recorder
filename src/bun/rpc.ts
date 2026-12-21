@@ -525,9 +525,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       // Shutdown can close the owner WebView before a request could be answered.
       quitApp: () => { Utils.quit(); },
       keepRecordingAudioAvailable: ({ recordingId }) => {
-        if (typeof recordingId !== "string" || !recordingId || recordingId.length > 128) return;
-        library.keepAlive(recordingId);
-        if (!audioStorage) return;
+        if (!audioStorage || typeof recordingId !== "string" || !recordingId || recordingId.length > 128) return;
         const now = performance.now();
         for (const [id, until] of playbackLeases) {
           if (until <= now) playbackLeases.delete(id);

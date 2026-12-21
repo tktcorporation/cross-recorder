@@ -82,7 +82,11 @@ const requests: RequestFixtures = {
     return {
       tracks: item.tracks
         .filter(({ trackKind }) => audio !== "missing-system" || trackKind !== "system")
-        .map(({ trackKind, channels }) => ({ trackKind, channels, rate: 8000, frames: item.durationMs * 8 })),
+        .map(({ trackKind, channels }) => ({
+          trackKind, channels, rate: 8000, frames: item.durationMs * 8,
+          peaks: Array.from({ length: 256 }, (_, i) =>
+            Math.abs(Math.sin(i * 0.17 + (trackKind === "system" ? 1.5 : 0)) * Math.cos(i * 1.42))),
+        })),
       failed: audio === "missing-system" ? ["system"] : [],
     };
   },

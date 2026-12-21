@@ -1,6 +1,8 @@
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { copyFile, link } from "node:fs/promises";
+import { saveMp3Download } from "./FileService.js";
 import { DOWNLOADS_DIR } from "../../shared/constants.js";
 import { encodeMp3 } from "../../mainview/audio/AudioExporter.js";
 import { openLibraryAudio } from "./LibraryAudio.js";
@@ -13,6 +15,10 @@ const home = await vi.hoisted(async () => {
   return mkdtempSync(join(tmpdir(), "library-mp3-"));
 });
 
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, link: vi.fn(actual.link), copyFile: vi.fn(actual.copyFile) };
+});
 vi.mock("node:os", () => ({ homedir: () => home }));
 vi.mock("./LibraryAudio.js", () => ({ openLibraryAudio: vi.fn() }));
 vi.mock("./RecordingManager.js", () => ({
@@ -78,5 +84,25 @@ it("discards temporary MP3 data after a later read fails on a long recording", a
   vi.mocked(openLibraryAudio).mockResolvedValueOnce({ tracks: [mic], failed: [], close });
   await expect(exportLibraryMp3("id")).rejects.toThrow("read failed");
   expect(close).toHaveBeenCalledOnce();
+  expect(readdirSync(downloads)).toEqual([]);
+});
+
+it("copies exclusively when Downloads lacks hard links, retrying name collisions", async () => {
+  mkdirSync(downloads);
+  const existing = join(downloads, "meeting.mp3");
+  writeFileSync(existing, "keep");
+  const unsupported = Object.assign(new Error("Unsupported"), { code: "ENOTSUP" });
+  vi.mocked(link).mockRejectedValueOnce(unsupported).mockRejectedValueOnce(unsupported);
+  const { filePath } = await saveMp3Download("meeting", (file) => file.writeFile("new"));
+  expect(filePath).toBe(join(downloads, "meeting (1).mp3"));
+  expect(readFileSync(existing, "utf8")).toBe("keep");
+  expect(readFileSync(filePath, "utf8")).toBe("new");
+  expect(readdirSync(downloads)).toHaveLength(2);
+});
+
+it("removes staging data when the exclusive copy fails", async () => {
+  vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error("Unsupported"), { code: "EPERM" }));
+  vi.mocked(copyFile).mockRejectedValueOnce(new Error("Disk full"));
+  await expect(saveMp3Download("meeting", (file) => file.writeFile("new"))).rejects.toThrow("Disk full");
   expect(readdirSync(downloads)).toEqual([]);
 });

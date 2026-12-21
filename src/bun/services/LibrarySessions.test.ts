@@ -9,7 +9,7 @@ function setup() {
   const library = new LibrarySessions(() => opening.promise, encode);
   const close = vi.fn(async () => {});
   const read = vi.fn(async (_start: number, frames: number) => Buffer.alloc(frames * 4, 3));
-  const track = { trackKind: "system" as const, channels: 2, rate: 48000, frames: 120000 };
+  const track = { trackKind: "system" as const, channels: 2, rate: 48000, frames: 120000, peaks: [0.5, 1] };
   const audio: LibraryAudio = { tracks: [{ ...track, read }], failed: ["mic"], close };
   return { library, opening, download, audio, close, read, track, encode };
 }
@@ -53,15 +53,18 @@ it("closes readers that finish opening after cancellation or shutdown", async ()
 it("renews paused players and closes abandoned ones", async () => {
   vi.useFakeTimers();
   const { library, opening, audio, close } = setup();
-  library.openPlayback("rec");
+  const paused = library.openPlayback("rec");
+  const abandoned = library.openPlayback("rec");
   opening.resolve(audio);
   await opening.promise;
   vi.advanceTimersByTime(120000);
-  library.keepAlive("rec");
+  library.playbackStatus(paused.id);
   vi.advanceTimersByTime(120000);
-  expect(close).not.toHaveBeenCalled();
-  vi.advanceTimersByTime(60000);
   expect(close).toHaveBeenCalledTimes(1);
+  await expect(library.readPlayback(abandoned.id, "system", 0)).rejects.toThrow("Library session expired.");
+  expect(library.busy("rec")).toBe(true);
+  vi.advanceTimersByTime(60000);
+  expect(close).toHaveBeenCalledTimes(2);
   expect(library.busy("rec")).toBe(false);
 });
 

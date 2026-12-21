@@ -1,7 +1,7 @@
 import type { TrackKind } from "./types.js";
 
 export type PlaybackInfo = {
-  tracks: { trackKind: TrackKind; channels: number; rate: number; frames: number }[];
+  tracks: { trackKind: TrackKind; channels: number; rate: number; frames: number; peaks?: number[] }[];
   failed: TrackKind[];
 };
 

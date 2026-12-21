@@ -15,6 +15,7 @@ type Track = {
   channels: number;
   rate: number;
   frames: number;
+  peaks?: number[];
   read: (startFrame: number, frames: number) => Promise<Buffer>;
 };
 
@@ -77,6 +78,27 @@ async function openTrack(source: Source, directory: string) {
   }
 }
 
+// Sample at most 20 ms per bin, using the same timeline even when one source ends early.
+async function overview(track: Track, duration: number) {
+  const bins = 256;
+  const width = duration * track.rate / bins;
+  const limit = Math.ceil(track.rate * 0.02);
+  const peaks = Array<number>(bins).fill(0);
+  for (let i = 0; i < bins; i++) {
+    const start = Math.ceil(i * width);
+    if (start >= track.frames) break;
+    const count = Math.min(limit, Math.ceil((i + 1) * width) - start);
+    if (!count) continue;
+    const data = await track.read(start, count);
+    let peak = 0;
+    for (let j = 0; j < data.length; j += 2) {
+      peak = Math.max(peak, Math.abs(data.readInt16LE(j)));
+    }
+    peaks[i] = peak / 32768;
+  }
+  return peaks;
+}
+
 export async function openLibraryAudio(recordingId: string): Promise<LibraryAudio> {
   const row = readMetadataFile().find((entry) => entry.id === recordingId);
   if (!row || row.audioStorage === "expired" || row.audioStorage === "expiring") {
@@ -98,8 +120,13 @@ export async function openLibraryAudio(recordingId: string): Promise<LibraryAudi
   const opened = results.flatMap((result) => "track" in result ? [result] : []);
   const errors = results.flatMap((result) => "failed" in result ? [result] : []);
   if (!opened.length) throw new AggregateError(errors.map((error) => error.cause), "No playable audio");
+  const tracks = opened.map(({ track }) => track);
+  const duration = Math.max(...tracks.map(({ frames, rate }) => frames / rate));
+  await Promise.all(tracks.map(async (track) => {
+    track.peaks = await overview(track, duration).catch(() => undefined);
+  }));
   return {
-    tracks: opened.map(({ track }) => track),
+    tracks,
     failed: errors.map(({ failed }) => failed),
     async close() { await Promise.all(opened.map(({ close }) => close())); },
   };

@@ -124,7 +124,6 @@ export function useTrackPlayback(recording: RecordingMetadata, preview: boolean)
     }
   }, [stopTimeUpdates]);
 
-  // Renew paused desktop sessions too, including legacy recordings.
   // Keep the file available until the card is closed (or an abandoned lease expires).
   useEffect(() => {
     if (audioExpired || preview) return;
@@ -140,11 +139,17 @@ export function useTrackPlayback(recording: RecordingMetadata, preview: boolean)
   useEffect(() => {
     let cancelled = false;
     let session: { id: string } | undefined;
-    const release = () => {
-      disposePlayback();
+    let renewal: ReturnType<typeof setInterval> | undefined;
+    const closeSession = () => {
+      clearInterval(renewal);
       if (!session) return;
       void request.closePlayback(session).catch(() => console.warn("Could not close playback session."));
       session = undefined;
+    };
+    const release = () => {
+      cancelled = true;
+      closeSession();
+      disposePlayback();
     };
     const fail = () => {
       if (cancelled) return;
@@ -154,7 +159,7 @@ export function useTrackPlayback(recording: RecordingMetadata, preview: boolean)
       setLoadError("Could not read audio. Reopen the recording to retry.");
     };
 
-    const stream = async (ctx: AudioContext) => {
+    const prepare = async () => {
       const opened = await request.openPlayback({ recordingId: recording.id });
       if (cancelled) {
         await request.closePlayback(opened);
@@ -169,26 +174,54 @@ export function useTrackPlayback(recording: RecordingMetadata, preview: boolean)
           continue;
         }
 
-        const values = info.tracks.map(() => Array<number>(PEAK_COUNT).fill(0));
-        const player = new StreamingPlayer(
-          ctx, info,
-          async (trackKind, startFrame) =>
-            (await request.readPlayback({ id: opened.id, trackKind, startFrame })).data,
-          fail,
-          (kind, start, block) => {
-            const index = info.tracks.findIndex((track) => track.trackKind === kind);
-            const next = values[index]?.slice();
-            if (!next) return;
-            addPeaks(next, start, player.duration, block);
-            values[index] = next;
-            setPeaks(values.slice());
-          },
-        );
-        setTracks(info.tracks);
-        setFailed(info.failed);
-        setPeaks(values.slice());
-        return player;
+        const timer = setInterval(() => {
+          // Background windows can miss a renewal. Recover on the next read.
+          void request.playbackStatus(opened).catch(() => clearInterval(timer));
+        }, 30_000);
+        renewal = timer;
+        return { id: opened.id, info };
       }
+    };
+
+    const stream = async (ctx: AudioContext) => {
+      let ready = prepare();
+      const initial = await ready;
+      if (cancelled || !initial) return;
+      const { info } = initial;
+      const values = info.tracks.map(({ peaks = [] }) =>
+        Array.from({ length: PEAK_COUNT }, (_, i) => peaks[Math.floor(i * peaks.length / PEAK_COUNT)] ?? 0),
+      );
+      const read = async (trackKind: TrackKind, startFrame: number) => {
+        const original = ready;
+        const current = await original;
+        if (cancelled || !current) return "";
+        const params = { trackKind, startFrame };
+        const result = await request.readPlayback({ id: current.id, ...params }).catch(async (error) => {
+          if (cancelled) throw error;
+          // Both tracks may observe the same expired session. Share one reopen
+          // and retry each exact frame range once, preserving the player clock.
+          if (ready === original) {
+            closeSession();
+            ready = prepare();
+          }
+          const replacement = await ready;
+          if (cancelled || !replacement) throw error;
+          return request.readPlayback({ id: replacement.id, ...params });
+        });
+        return result.data;
+      };
+      const player = new StreamingPlayer(ctx, info, read, fail, (kind, start, block) => {
+        const index = info.tracks.findIndex((track) => track.trackKind === kind);
+        const next = values[index]?.slice();
+        if (!next) return;
+        addPeaks(next, start, player.duration, block);
+        values[index] = next;
+        setPeaks(values.slice());
+      });
+      setTracks(info.tracks);
+      setFailed(info.failed);
+      setPeaks(values.slice());
+      return player;
     };
 
     const decodePreview = async (ctx: AudioContext) => {
@@ -255,10 +288,7 @@ export function useTrackPlayback(recording: RecordingMetadata, preview: boolean)
 
     void load().catch(fail);
 
-    return () => {
-      cancelled = true;
-      release();
-    };
+    return release;
     // Metadata updates (such as transcription) must not restart playback.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recording.id, audioExpired, preview, request, disposePlayback, stopTimeUpdates]);

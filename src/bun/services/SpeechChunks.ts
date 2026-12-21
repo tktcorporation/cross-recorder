@@ -71,18 +71,43 @@ function cutAtPause(pcm: Buffer, target: number, rate: number, frame: number) {
   return best;
 }
 
-export async function transcribeWav(
+export class NoSpeechError extends Error {
+  constructor(message: string, readonly onDevice: boolean) {
+    super(message);
+  }
+}
+
+type Recognize = (part: string) => Promise<SpeechResult>;
+
+function timestamp(seconds: number) {
+  const rounded = Math.round(seconds);
+  return [Math.floor(rounded / 60), rounded % 60].map(n => String(n).padStart(2, "0")).join(":");
+}
+
+export async function transcribeWav(file: string, language: string, recognize: Recognize): Promise<string> {
+  return (await transcribe(file, language, recognize, "strict")).text;
+}
+
+export async function transcribeMeetingWav(file: string, language: string, recognize: Recognize) {
+  return transcribe(file, language, recognize, "meeting");
+}
+
+async function transcribe(
   file: string,
   language: string,
-  recognize: (part: string) => Promise<SpeechResult>,
-): Promise<string> {
+  recognize: Recognize,
+  mode: "strict" | "meeting",
+): Promise<{ text: string; incomplete: boolean }> {
   const input = await open(file, "r");
   let dir: string | undefined;
   try {
     const { rate, frame, bytes, channels, offset: pcmOffset } = await readPcmWave(input);
     const limit = MAX_SECONDS * rate * frame;
-    const results: string[] = [];
-    async function processPart(pcm: Buffer, offset: number, retry: boolean): Promise<void> {
+    const second = rate * frame;
+    const results: (string | { start: number; end: number })[] = [];
+    let firstGap: NoSpeechError | undefined;
+
+    async function processPart(pcm: Buffer, offset: number, retry: boolean): Promise<"split" | void> {
       if (nearSilence(pcm)) return;
       let part = file;
       if (pcm.length !== bytes) {
@@ -91,8 +116,23 @@ export async function transcribeWav(
         part = join(dir, `${offset}.wav`);
         await writeFile(part, Buffer.concat([header, pcm]), { mode: 0o600 });
       }
-      const result = await recognize(part);
-      if (part !== file) await unlink(part);
+      let result: SpeechResult;
+      try {
+        result = await recognize(part);
+      } catch (error) {
+        if (mode !== "meeting" || !(error instanceof NoSpeechError)) throw error;
+        // Aim for at least eight seconds of context per half. Never resubmit
+        // audio to a remote recognizer on a no-speech response.
+        if (!retry && error.onDevice && pcm.length >= 16 * second) return "split";
+        firstGap ??= error;
+        const previous = results.at(-1);
+        const end = offset + pcm.length;
+        if (typeof previous === "object" && previous.end === offset) previous.end = end;
+        else results.push({ start: offset, end });
+        return;
+      } finally {
+        if (part !== file) await unlink(part);
+      }
       const text = (typeof result === "string" ? result : result.text).trim();
       const at = Math.floor(offset / (rate * frame));
       if (!text) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
@@ -102,9 +142,7 @@ export async function transcribeWav(
       }
       // Replace the suspect result entirely. Never append its tail twice.
       if (retry) throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
-      const cut = cutAtPause(pcm, pcm.length / 2, rate, frame);
-      await processPart(pcm.subarray(0, cut), offset, true);
-      await processPart(pcm.subarray(cut), offset + cut, true);
+      return "split";
     }
 
     let offset = 0;
@@ -113,11 +151,22 @@ export async function transcribeWav(
       const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
       const target = Math.min(40 * rate * frame, remaining / Math.ceil(remaining / limit));
       const length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
-      await processPart(pcm.subarray(0, length), offset, false);
+      const chunk = pcm.subarray(0, length);
+      if (await processPart(chunk, offset, false) === "split") {
+        const cut = cutAtPause(chunk, length / 2, rate, frame);
+        await processPart(chunk.subarray(0, cut), offset, true);
+        await processPart(chunk.subarray(cut), offset + cut, true);
+      }
       offset += length;
     }
-    if (!results.length) throw new Error("No speech recognized in this recording.");
-    return results.join(/^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ");
+    if (!results.some(part => typeof part === "string")) {
+      throw firstGap ?? new Error("No speech recognized in this recording.");
+    }
+    const label = /^ja(?:[-_]|$)/i.test(language) ? "未認識" : "Unrecognized";
+    const text = results.map(part => typeof part === "string" ? part :
+      `[${timestamp(part.start / second)}–${timestamp(part.end / second)} ${label}]`
+    ).join(/^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ");
+    return { text, incomplete: firstGap !== undefined };
   } finally {
     await Promise.all([input.close(), dir && rm(dir, { recursive: true, force: true })]);
   }

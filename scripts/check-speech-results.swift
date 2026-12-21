@@ -91,4 +91,18 @@ let phraseBoundary = FileTranscript(language: "en")
 _ = phraseBoundary.receive("I", 0, 0, final: false)
 _ = phraseBoundary.receive("go", 0, 0, final: false)
 precondition(phraseBoundary.receive("I got here.", 0, 0, final: true)?.text == "I go I got here.")
+let assistant = "kAFAssistantErrorDomain"
+let description = [NSLocalizedDescriptionKey: "音声が検出されませんでした"]
+let noSpeech = NSError(domain: assistant, code: 1110, userInfo: description)
+for local in [false, true] {
+    let status = recognitionFailure(noSpeech, onDevice: local)
+    precondition(status["error"] as? String == "Transcription failed: 音声が検出されませんでした")
+    precondition(status["reason"] as? String == "no-speech")
+    precondition(status["onDevice"] as? Bool == local)
+}
+for error in [NSError(domain: "Other", code: 1110, userInfo: description),
+              NSError(domain: assistant, code: 1101, userInfo: description)] {
+    let status = recognitionFailure(error, onDevice: true)
+    precondition(status.count == 1 && status["error"] as? String == "Transcription failed: 音声が検出されませんでした")
+}
 print("Speech file callback checks passed")

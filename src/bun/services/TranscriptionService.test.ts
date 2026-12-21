@@ -269,3 +269,79 @@ it.for(meetingInputs)("transcribes $name through the library action", async ({ n
     name: `${source}.wav`, channels: source === "mic" ? 1 : 2, pcm: fixtures[source],
   })));
 });
+
+it("keeps partial meeting tracks pending until each retry succeeds and leaves dictation strict", async (context) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  if (!platform) throw new Error("Missing platform descriptor");
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  context.onTestFinished(() => { Object.defineProperty(process, "platform", platform); });
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const meeting = vi.spyOn(native, "transcribeMeeting");
+  const strict = vi.spyOn(native, "transcribe").mockRejectedValue(new Error("No speech"));
+  context.onTestFinished(() => {
+    available.mockRestore();
+    meeting.mockRestore();
+    strict.mockRestore();
+  });
+  await run(saveConfig({
+    apiKey: "", apiBaseUrl: "", model: "whisper-1", language: "ja", useNative: true,
+  }));
+  const config = {
+    sampleRate: 48000, channels: 2, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: true, micDeviceId: null,
+  };
+  const id = "native-meeting";
+  await run(startSession(id, config, [
+    { trackKind: "mic", channels: 1 }, { trackKind: "system", channels: 2 },
+  ]));
+  await run(writeChunk(id, "mic", Buffer.alloc(4)));
+  await run(writeChunk(id, "system", Buffer.alloc(8)));
+  const recording = await run(finalizeRecording(id, config, { mic: 1, system: 1 }));
+  await run(addRecording({
+    ...recording, audioStorage: "wav", meeting: { startedAtMs: 1000, notes: [] },
+  }));
+
+  async function attempt(trackKind: TrackKind, status: "done" | "error") {
+    const updates: TranscriptionResult[] = [];
+    startTranscription(id, trackKind, (update) => updates.push(update));
+    await vi.waitFor(() => expect(updates[1]?.status).toBe(status));
+    if (status === "error") expect(updates[1]?.error).toContain("再試行");
+    return (await run(getRecordings())).find((item) => item.id === id);
+  }
+
+  const partial = { mic: "voice [00:30–01:00]", system: "speaker [01:00–01:30]" };
+  for (const track of ["mic", "system"] as const) {
+    meeting.mockResolvedValueOnce({ text: partial[track], incomplete: true });
+    const saved = await attempt(track, "done");
+    expect(meeting).toHaveBeenLastCalledWith(path.join(recording.filePath, track + ".wav"), "ja");
+    expect(saved?.transcripts?.[track]).toBe(partial[track]);
+    expect(saved?.pendingTranscripts?.[track]).toBe(true);
+  }
+  expect(strict).not.toHaveBeenCalled();
+  meeting.mockResolvedValueOnce({ text: "complete mic", incomplete: false });
+  const refreshed = await attempt("mic", "done");
+  expect(refreshed?.pendingTranscripts).toEqual({ system: true });
+  expect(refreshed?.transcripts).toEqual({ ...partial, mic: "complete mic" });
+
+  meeting.mockResolvedValueOnce({ text: "worse", incomplete: true });
+  const protectedRetry = await attempt("mic", "error");
+  expect(protectedRetry?.pendingTranscripts).toEqual({ mic: true, system: true });
+  expect(protectedRetry?.transcripts).toEqual(refreshed?.transcripts);
+  expect(protectedRetry?.transcription).toEqual(refreshed?.transcription);
+  expect(fs.readFileSync(path.join(recording.filePath, "mic-transcription.txt"), "utf8")).toBe("complete mic");
+
+  for (const track of ["mic", "system"] as const) {
+    meeting.mockResolvedValueOnce({ text: track, incomplete: false });
+    const saved = await attempt(track, "done");
+    expect(saved?.pendingTranscripts).toEqual(track === "mic" ? { system: true } : {});
+  }
+
+  const dictation = "native-dictation";
+  await run(addRecording({ ...recording, id: dictation }));
+  const updates: TranscriptionResult[] = [];
+  startTranscription(dictation, "mic", (update) => updates.push(update), { allowNativeFallback: false });
+  await vi.waitFor(() => expect(updates[1]?.error).toContain("No speech"));
+  expect(strict).toHaveBeenCalledOnce();
+  expect(meeting).toHaveBeenCalledTimes(6);
+});

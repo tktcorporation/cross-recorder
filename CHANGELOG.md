@@ -1,5 +1,21 @@
 # cross-recorder
 
+## 0.19.0
+
+### Minor Changes
+
+- [#141](https://github.com/tktcorporation/cross-recorder/pull/141) [`e2a2877`](https://github.com/tktcorporation/cross-recorder/commit/e2a28778ec6839952fc425610224bc223b9433df) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力を止めた後も処理中はフローティングバーが残り、録音開始と貼り付け送信・コピー完了を短い音で聞き分けられるようになりました。
+
+### Patch Changes
+
+- [#142](https://github.com/tktcorporation/cross-recorder/pull/142) [`1d6a48d`](https://github.com/tktcorporation/cross-recorder/commit/1d6a48de7570fb7e5692366268765e4cc5b7819c) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の議事録で Apple Speech が一部の区間で発話を検出できなかった場合も、その前後の文字起こしを残し、未認識の範囲を時刻で示します。
+
+- [#139](https://github.com/tktcorporation/cross-recorder/pull/139) [`b0a4f19`](https://github.com/tktcorporation/cross-recorder/commit/b0a4f190559e6e6192fd50a029d977981bb640a8) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS で録音や議事録のショートカットが ⌘V と競合して貼り付けを妨げないようにしました。
+
+- [#144](https://github.com/tktcorporation/cross-recorder/pull/144) [`84be8e7`](https://github.com/tktcorporation/cross-recorder/commit/84be8e70a225f30d26e3d936d5d23461b9145f87) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 議事録の録音中にメインウィンドウを閉じても、フローティングバーの波形と経過時間が更新されるようにしました。
+
+- [#143](https://github.com/tktcorporation/cross-recorder/pull/143) [`cbb8cb4`](https://github.com/tktcorporation/cross-recorder/commit/cbb8cb4fa23f947dd560ce4924250d18ef1448df) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の音声入力で、修飾キーを押している間は自動貼り付けを短く待ち、その間にコピーした内容を保護します。
+
 ## 0.18.0
 
 ### Minor Changes

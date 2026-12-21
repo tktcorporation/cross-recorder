@@ -1,5 +1,11 @@
 # cross-recorder
 
+## 0.17.6
+
+### Patch Changes
+
+- [#131](https://github.com/tktcorporation/cross-recorder/pull/131) [`3c884cb`](https://github.com/tktcorporation/cross-recorder/commit/3c884cb20cb99ad7ba7ed4f389773bd6603cb35f) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS で Chrome などの通常の入力欄を保護欄と誤判定する場合がある問題を修正しました。録音バーの端が欠ける問題に対応し、音量の更新時と再表示時にバー全体を描き直すようにしました。
+
 ## 0.17.5
 
 ### Patch Changes

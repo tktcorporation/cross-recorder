@@ -96,7 +96,7 @@ describe("useRecording lifecycle", () => {
     fixtures.effects = [];
     fixtures.handlers.clear();
     fixtures.sessionId = "s1";
-    fixtures.request.getPlatform.mockResolvedValue({ platform: "linux", nativeSystemAudioAvailable: true });
+    fixtures.request.getPlatform.mockReset().mockResolvedValue({ platform: "linux", nativeSystemAudioAvailable: true });
     useRecordingStore.getState().reset();
     useMeetingStore.setState({ unsavedMeetings: [] });
     fixtures.manager.getSessionId.mockImplementation(() => fixtures.sessionId);
@@ -447,6 +447,62 @@ describe("useRecording lifecycle", () => {
       await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
     });
 
+    it("recovers the saved native mic when the startup query fails during a hidden shortcut", async () => {
+      vi.stubGlobal("document", { hidden: true });
+      try {
+        const initial = Promise.withResolvers<object>();
+        fixtures.request.getPlatform.mockReturnValueOnce(initial.promise).mockResolvedValueOnce({
+          platform: "darwin", nativeMicAvailable: true, nativeSystemAudioAvailable: true,
+        });
+        const deviceId = "avf:2222";
+        useRecordingStore.getState().setSelectedMicId(deviceId);
+        dictate();
+        expect(fixtures.request.getPlatform).toHaveBeenCalledOnce();
+        initial.reject(new Error("IPC not ready"));
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        expect(fixtures.request.getPlatform).toHaveBeenCalledTimes(2);
+        expect(fixtures.manager.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          nativeMic: { label: null, deviceId }, micDeviceId: deviceId, systemAudioEnabled: false,
+        }));
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("retries a failed startup query once per start and never substitutes a default mic", async () => {
+      fixtures.request.getPlatform.mockRejectedValueOnce(new Error("startup")).mockRejectedValueOnce(new Error("retry"));
+      useRecordingStore.getState().setSelectedMicId("avf:2222");
+      mount();
+      await vi.dynamicImportSettled();
+      expect(fixtures.request.getPlatform).toHaveBeenCalledOnce();
+      fixtures.handlers.get("toggle-recording")?.({});
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("error"));
+      expect(fixtures.request.getPlatform).toHaveBeenCalledTimes(2);
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+    });
+
+    it("does not retry platform detection for a cancelled start", async () => {
+      const initial = Promise.withResolvers<object>();
+      fixtures.request.getPlatform.mockReturnValueOnce(initial.promise);
+      const actions = dictate();
+      actions.stopRecording();
+      initial.reject(new Error("startup"));
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+      expect(fixtures.request.getPlatform).toHaveBeenCalledOnce();
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+    });
+
+    it("does not open the mic when cancelled during platform recovery", async () => {
+      const retry = Promise.withResolvers<object>();
+      fixtures.request.getPlatform.mockRejectedValueOnce(new Error("startup")).mockReturnValueOnce(retry.promise);
+      const actions = dictate();
+      await vi.waitFor(() => expect(fixtures.request.getPlatform).toHaveBeenCalledTimes(2));
+      actions.stopRecording();
+      retry.resolve({ platform: "darwin", nativeMicAvailable: true, nativeSystemAudioAvailable: true });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+    });
+
     it("never re-enables a disabled Voice microphone for dictation", () => {
       useRecordingStore.getState().setMicEnabled(false);
       useRecordingStore.getState().setSystemAudioEnabled(true);
@@ -745,6 +801,7 @@ describe("useRecording lifecycle", () => {
       mount();
       fixtures.handlers.get("toggle-recording")?.({});
       await vi.waitFor(() => expect(useRecordingStore.getState().recordingError).toContain("Background microphone"));
+      expect(fixtures.request.getPlatform).toHaveBeenCalledOnce();
       expect(fixtures.manager.start).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();

@@ -146,6 +146,24 @@ describe("AudioCaptureManager", () => {
     mockChunkWriter.discard.mockReset().mockResolvedValue(undefined);
   });
 
+  it("forwards cancellation during Web Audio startup and releases the pipeline once", async () => {
+    const manager = new AudioCaptureManager(rpc);
+    const controller = new AbortController();
+    const options = { micEnabled: true, systemAudioEnabled: false };
+    mockPipeline.initialize.mockImplementationOnce((_rate, signal: AbortSignal) =>
+      new Promise<void>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+    const start = manager.start({ ...options, signal: controller.signal });
+    controller.abort();
+    await expect(start).rejects.toBe(controller.signal.reason);
+    expect(mockPipeline.stop).toHaveBeenCalledOnce();
+    expect(mockMicCapture.start).not.toHaveBeenCalled();
+    expect(rpc.startRecordingSession).not.toHaveBeenCalled();
+    await manager.start(options);
+    expect(mockMicCapture.start).toHaveBeenCalledOnce();
+    expect(rpc.startRecordingSession).toHaveBeenCalledOnce();
+    await manager.cancel();
+  });
+
   it("releases devices before opening files when system audio capture fails", async () => {
     mockSystemCapture.start.mockRejectedValue(
       new DOMException("Permission denied", "NotAllowedError"),

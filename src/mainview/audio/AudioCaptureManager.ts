@@ -186,7 +186,7 @@ export class AudioCaptureManager {
     // Native tracks already produce PCM at the requested sample rate.
     const webAudio = (config.micEnabled && !config.nativeMic) ||
       (config.systemAudioEnabled && !this.usingNativeSystemAudio);
-    if (webAudio) await this.pipeline.initialize(DEFAULT_SAMPLE_RATE);
+    if (webAudio) await this.pipeline.initialize(DEFAULT_SAMPLE_RATE, config.signal);
     config.signal?.throwIfAborted();
 
     // AudioContext が要求通りのサンプルレートで動作しない場合がある

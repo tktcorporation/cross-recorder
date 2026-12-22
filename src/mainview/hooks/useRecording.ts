@@ -65,7 +65,7 @@ export function useRecording() {
   const setRecordingError = useRecordingStore((s) => s.setRecordingError);
   const addRecordingLimitTrack = useRecordingStore((s) => s.addRecordingLimitTrack);
   const clearRecordingLimits = useRecordingStore((s) => s.clearRecordingLimits);
-  const platformReady = useRef<Promise<void> | null>(null);
+  const ensurePlatform = useRef<((signal: AbortSignal) => Promise<void>) | null>(null);
   const backgroundStart = useRef(false);
   const setNativeMicReceiveState = useRecordingStore((s) => s.setNativeMicReceiveState);
   const setNativeMicLevel = useRecordingStore((s) => s.setNativeMicLevel);
@@ -78,18 +78,25 @@ export function useRecording() {
   const setNativeSystemReceiveState = useRecordingStore((s) => s.setNativeSystemReceiveState);
   const setPlatform = useRecordingStore((s) => s.setPlatform);
 
-  // --- Platform detection (run once on mount) ---
+  // --- Platform detection ---
 
   useEffect(() => {
     let active = true;
-    platformReady.current = request.getPlatform({}).then((result) => {
+    const detect = () => request.getPlatform({}).then((result) => {
       if (!active) return;
       setNativeSystemAudioAvailable(result.nativeSystemAudioAvailable);
       useRecordingStore.getState().setNativeMicAvailable(result.nativeMicAvailable === true);
       setPlatform(result.platform);
-    }).catch(() => {
-      // Ignore — default to false (use getDisplayMedia fallback)
-    });
+      return true;
+    }, () => false);
+    // Share the startup query. Only a rejected RPC warrants one retry per
+    // acquisition; an explicit "unavailable" is still a successful response.
+    let ready = detect();
+    ensurePlatform.current = async (signal) => {
+      if (await ready || !active || signal.aborted) return;
+      ready = detect();
+      await ready;
+    };
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -187,7 +194,7 @@ export function useRecording() {
         useRecordingStore.getState().selectedMicId?.startsWith("avf:");
       const [dictationReady] = await Promise.all([
         dictation.phase === "recording" ? dictation.waitForTarget() : true,
-        needsPlatform ? platformReady.current : undefined,
+        needsPlatform ? ensurePlatform.current?.(controller.signal) : undefined,
       ]);
       if (sessionRef.current !== session) return;
       if (session.getState().type === "cancelling") {

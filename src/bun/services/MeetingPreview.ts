@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WAV_HEADER_SIZE } from "../../shared/constants.js";
 import type { RecordingConfig, TrackKind } from "../../shared/types.js";
-import { cutAtPause, NoSpeechError, type SpeechResult } from "./SpeechChunks.js";
+import { cutAtPause, nearSilence, NoSpeechError, type SpeechResult } from "./SpeechChunks.js";
 import { pcmWaveHeader, readExactly } from "./PcmWave.js";
 
 type Track = { trackKind: TrackKind; channels: number };
 type Entry = { bytes: number; result: SpeechResult; digest: string };
 type Options = {
-  recognize: (file: string, language: string) => Promise<SpeechResult>;
+  recognize: (file: string, language: string, signal: AbortSignal) => Promise<SpeechResult>;
   onRelease: () => void;
 };
 
@@ -42,19 +42,20 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
       path: join(directory, trackKind + ".wav"), channels, trackKind,
       offset: 0, cache: new Map<number, Entry>(),
     }));
-    let stopped = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const timer = setInterval(() => { void tick(); }, 5000);
     timer.unref();
-    const stop = () => { stopped = true; clearInterval(timer); };
+    const stop = () => { controller.abort(); clearInterval(timer); };
     sessions.set(id, { stop, language, caches: new Map(inputs.map(t => [t.trackKind, t.cache])) });
 
     async function tick() {
-      if (busy || stopped) return;
+      if (busy || signal.aborted) return;
       busy = true;
       // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- speculative work must never interrupt recording
       try {
         for (const input of inputs) {
-          if (stopped) break;
+          if (signal.aborted) break;
           const { channels, offset } = input;
           const frame = channels * 2;
           const second = frame * rate;
@@ -67,17 +68,18 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
           } finally {
             await file.close();
           }
-          if (stopped) break;
+          if (signal.aborted) break;
           const bytes = cutAtPause(pcm, 40 * second, rate, frame);
           input.offset += bytes;
           const chunk = pcm.subarray(0, bytes);
+          if (nearSilence(chunk)) continue;
           const dir = await mkdtemp(join(tmpdir(), "cross-recorder-preview-"));
           try {
             const part = join(dir, "part.wav");
             await writeFile(part, Buffer.concat([pcmWaveHeader(channels, rate, bytes), chunk]), { mode: 0o600 });
-            if (stopped) break;
-            const result = await recognize(part, language);
-            if (!stopped && (typeof result === "string" ? result : result.text).trim()) {
+            if (signal.aborted) break;
+            const result = await recognize(part, language, signal);
+            if (!signal.aborted && (typeof result === "string" ? result : result.text).trim()) {
               input.cache.set(offset, { bytes, result, digest: createHash("sha256").update(chunk).digest("hex") });
             }
           } finally {

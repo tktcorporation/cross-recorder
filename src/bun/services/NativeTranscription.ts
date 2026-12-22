@@ -34,7 +34,7 @@ const SWIFT_SOURCE_REL = path.join(
  *  2. 本番パス: アプリバンドル内の native/transcribe-audio
  *  3. 自動ビルド: Swift ソースが存在すれば swiftc でコンパイル（macOS のみ）
  */
-function findBinaryPath(): string | null {
+function findBinaryPath(allowBuild = true): string | null {
   // Development: project root / build / native
   const devPath = path.join(process.cwd(), "build", "native", BINARY_NAME);
   if (fs.existsSync(devPath)) return devPath;
@@ -58,7 +58,7 @@ function findBinaryPath(): string | null {
   // Development auto-build: Swift ソースからオンデマンドでコンパイルする。
   // macOS 開発環境では swiftc が Xcode Command Line Tools で利用可能。
   // 初回のみ 2-3 秒かかるが、以降はビルド済みバイナリがキャッシュされる。
-  return tryBuildFromSource();
+  return allowBuild ? tryBuildFromSource() : null;
 }
 
 /**
@@ -208,10 +208,10 @@ export async function transcribeMeeting(
 }
 
 /** A legacy helper ignores the whole flag and gets no positional filename. */
-export async function pretranscribeMeetingPart(file: string, language: string): Promise<SpeechResult> {
-  const binary = findBinaryPath();
+export async function pretranscribeMeetingPart(file: string, language: string, signal?: AbortSignal): Promise<SpeechResult> {
+  const binary = findBinaryPath(false);
   if (!binary) throw new Error("Native transcription binary not found");
-  return recognizeFile(binary, file, toBcp47(language), true);
+  return recognizeFile(binary, file, toBcp47(language), true, signal);
 }
 
 async function transcribeAudio<T>(
@@ -236,10 +236,10 @@ async function transcribeAudio<T>(
     : recognizeWave(audioFilePath);
 }
 
-async function recognizeFile(binaryPath: string, file: string, language: string, localOnly = false): Promise<SpeechResult> {
+async function recognizeFile(binaryPath: string, file: string, language: string, localOnly = false, signal?: AbortSignal): Promise<SpeechResult> {
   const proc = Bun.spawn(
     [binaryPath, localOnly ? `--local-only=${file}` : file, "--language", language],
-    { stdout: "pipe", stderr: "pipe", ...(localOnly ? { timeout: 30_000, killSignal: "SIGKILL" as const } : {}) },
+    { stdout: "pipe", stderr: "pipe", ...(localOnly ? { signal, timeout: 30_000, killSignal: "SIGKILL" as const } : {}) },
   );
 
   // Decode both streams independently and reject interrupted reads instead of

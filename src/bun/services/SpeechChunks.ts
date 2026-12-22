@@ -53,7 +53,7 @@ function turns(result: SpeechResult, text: string, offset: number, duration: num
 // Skip only near-digital silence (peak below -80 dBFS in PCM16). A single
 // sample above this floor on either channel keeps the whole section, so
 // long pauses cannot dilute a quiet phrase as they could with average power.
-function nearSilence(pcm: Buffer) {
+export function nearSilence(pcm: Buffer) {
   for (let i = 0; i < pcm.length; i += 2) {
     if (Math.abs(pcm.readInt16LE(i)) >= 4) return false;
   }

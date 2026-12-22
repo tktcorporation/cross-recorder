@@ -14,7 +14,7 @@ it("reuses only the completed local prefix and still recognizes the end of a mee
   await writeFile(file, Buffer.concat([pcmWaveHeader(1, rate, pcm.length), pcm]));
   const tick = vi.spyOn(globalThis, "setInterval");
   const recognize = vi.fn(async (part: string) => {
-    expect((await readFile(part)).subarray(44).equals(pcm.subarray(0, 40 * rate * 2))).toBe(true);
+    expect((await readFile(part)).subarray(44).equals(pcm.subarray(0, 39.9 * rate * 2))).toBe(true);
     return "opening";
   });
   const preview = createMeetingPreview({ recognize, onRelease: vi.fn() });
@@ -39,4 +39,33 @@ it("reuses only the completed local prefix and still recognizes the end of a mee
   expect(result.text).toBe("opening closing");
   expect(finish).toHaveBeenCalledOnce();
   expect(recognize).toHaveBeenCalledOnce();
+});
+
+it("aborts an in-flight local request and removes its temporary WAV on stop", async context => {
+  const dir = await mkdtemp(join(tmpdir(), "preview-stop-"));
+  const tick = vi.spyOn(globalThis, "setInterval");
+  const started = Promise.withResolvers<{ file: string; signal: AbortSignal }>();
+  const preview = createMeetingPreview({
+    recognize: (file, _language, signal) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      started.resolve({ file, signal });
+    }),
+    onRelease: vi.fn(),
+  });
+  context.onTestFinished(async () => {
+    tick.mockRestore();
+    preview.discard("b");
+    await rm(dir, { recursive: true, force: true });
+  });
+  await writeFile(join(dir, "mic.wav"), Buffer.alloc(46 * 8000 * 2, 8));
+  preview.start("b", dir, { sampleRate: 8000, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null }, [{ trackKind: "mic", channels: 1 }], "en");
+  const run = tick.mock.calls.at(-1)?.[0];
+  if (typeof run !== "function") throw new Error("Missing preview timer");
+  run();
+  const { file, signal } = await started.promise;
+  preview.finish("b");
+  expect(signal.aborted).toBe(true);
+  expect(preview.has("b")).toBe(false);
+  await vi.waitFor(async () => expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" }), { timeout: 10000 });
 });

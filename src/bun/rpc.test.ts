@@ -136,7 +136,7 @@ it.each(["mic", "system"] as const)("forbids API fallback on Library %s retries 
   vi.mocked(startTranscription).mockReturnValueOnce(pending);
   expect(await requests.transcribeRecording({ recordingId: "saved", trackKind })).toEqual(pending);
   expect(startTranscription).toHaveBeenLastCalledWith(
-    "saved", trackKind, expect.any(Function), { allowNativeFallback: false },
+    "saved", trackKind, expect.any(Function), { allowNativeFallback: false, takePreview: expect.any(Function) },
   );
 });
 

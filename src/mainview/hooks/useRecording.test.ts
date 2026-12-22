@@ -148,6 +148,7 @@ describe("useRecording lifecycle", () => {
     useMeetingStore.getState().selectNextRecordingMode("meeting");
     actions.startRecording();
     await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+    expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({ meeting: true }));
     useMeetingStore.getState().setDraft("Last note");
     fixtures.manager.stop.mockImplementationOnce(async ({ finalizeRecording }) => {
       await Promise.resolve();

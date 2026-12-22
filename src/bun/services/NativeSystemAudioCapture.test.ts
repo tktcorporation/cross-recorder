@@ -107,6 +107,60 @@ describe("NativeSystemAudioCapture.checkPermission", () => {
     expect(result).toEqual({ ok: true });
   });
 
+  it("rejects a stale success line if the helper exits abnormally", async () => {
+    writeStub('#!/usr/bin/env bash\necho \'{"check":"ok"}\' >&2\nexit 3\n');
+    expect(await NativeSystemAudioCapture.checkPermission()).toMatchObject({
+      ok: false,
+      reason: "Preflight check failed (exit code: 3)",
+    });
+  });
+
+  it.each(["hung helper", "inherited stderr"])(
+    "bounds the permission check despite a stale success line and %s",
+    async (scenario) => {
+      writeStub("#!/usr/bin/env bash\n");
+      const exited = scenario === "inherited stderr";
+      const kill = vi.fn();
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const stderr = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"check":"ok"}\n'));
+          if (!exited) controller.close();
+        },
+        cancel,
+      });
+      // Simulate a child holding the pipe open even after the helper exits.
+      const spawned = vi.spyOn(Bun, "spawn").mockReturnValueOnce({
+        stderr,
+        kill,
+        exited: exited ? Promise.resolve(0) : new Promise<number>(() => {}),
+        exitCode: exited ? 0 : null,
+      } as unknown as ReturnType<typeof Bun.spawn>);
+      const timers = vi.spyOn(globalThis, "setTimeout");
+      const cleared = vi.spyOn(globalThis, "clearTimeout");
+      try {
+        const checking = NativeSystemAudioCapture.checkPermission();
+        await Promise.resolve();
+        const index = timers.mock.calls.findIndex(([, ms]) => ms === 25_000);
+        const expire = timers.mock.calls[index]?.[0];
+        if (typeof expire !== "function") throw new Error("Missing check timeout");
+        expire();
+        await expect(checking).rejects.toThrow(/timed out/);
+        expect(cleared).toHaveBeenCalledWith(timers.mock.results[index]?.value);
+        if (exited) {
+          expect(kill).not.toHaveBeenCalled();
+          expect(cancel).toHaveBeenCalledOnce();
+        } else {
+          expect(kill).toHaveBeenCalledWith("SIGKILL");
+        }
+      } finally {
+        cleared.mockRestore();
+        timers.mockRestore();
+        spawned.mockRestore();
+      }
+    },
+  );
+
   it("falls back to an exit-code message when stderr has no parseable JSON at all", async () => {
     writeStub(
       "#!/usr/bin/env bash\necho 'unexpected native failure' >&2\nexit 3\n",

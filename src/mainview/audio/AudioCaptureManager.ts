@@ -4,6 +4,7 @@ import { DEFAULT_SAMPLE_RATE, DEFAULT_BIT_DEPTH } from "@shared/constants.js";
 import { MicrophoneCapture } from "./MicrophoneCapture.js";
 import { SystemAudioCapture } from "./SystemAudioCapture.js";
 import { RecordingPipeline } from "./RecordingPipeline.js";
+import { waitForStartup } from "./waitForStartup.js";
 import { ChunkWriter } from "./ChunkWriter.js";
 import type { rpc } from "../rpc.js";
 
@@ -226,8 +227,7 @@ export class AudioCaptureManager {
     // プリフライトチェック: ネイティブキャプチャの権限・環境を確認。
     // エラーメッセージはバックエンドがプラットフォーム適切な hint を返す。
     if (this.usingNativeSystemAudio) {
-      const permCheck =
-        await this.rpcRequest.checkSystemAudioPermission({});
+      const permCheck = await waitForStartup(this.rpcRequest.checkSystemAudioPermission({}), config.signal);
       if (!permCheck.ok) {
         const reason = permCheck.reason ?? "Unknown reason";
         const hint = permCheck.hint ? ` ${permCheck.hint}` : "";

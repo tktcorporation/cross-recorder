@@ -232,12 +232,14 @@ it("ignores a late acknowledgement after the Linux binding budget", async () => 
   vi.useFakeTimers();
   const { service, target, ready, notify } = bindingFixture();
   const job = service.begin();
-  service.requestTranscriptionAndInsertion(job.token, "clip", notify);
+  const copy = vi.fn(() => true);
+  service.requestTranscriptionAndInsertion(job.token, "clip", notify, undefined, undefined, copy);
   await vi.advanceTimersByTimeAsync(200);
   expect(target.cancel).toHaveBeenCalledOnce();
   ready("ready");
   await vi.advanceTimersByTimeAsync(0);
   expect(target.insert).not.toHaveBeenCalled();
+  expect(copy).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
 });
 
@@ -371,14 +373,14 @@ it.each(["discard", "timeout"])("macOS ignores a late focus acknowledgement afte
   await vi.advanceTimersByTimeAsync(0);
   expect(mac.cancel).toHaveBeenCalledExactlyOnceWith("SIGKILL");
   expect(mac.insert).not.toHaveBeenCalled();
+  expect(mac.copy).not.toHaveBeenCalled();
   if (reason === "discard") {
-    expect(mac.copy).not.toHaveBeenCalled();
     expect(mac.notify).not.toHaveBeenCalled();
   } else {
     expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      status: "copy", reason: "bind-timeout", copiedToClipboard: true,
+      status: "copy", reason: "bind-timeout",
     }));
-    expect(mac.copy).toHaveBeenCalledExactlyOnceWith("hello");
+    expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
     expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "hello" });
   }
 });
@@ -403,6 +405,9 @@ it.each([
 });
 
 it.each([
+  ["failed", "bind-failed"],
+  ["unknown", "bind-timeout"],
+  ["paste-sent", "bind-timeout"],
   ["pasteboard-changed", "pasteboard-changed"],
   ["pasteboard-unavailable", "pasteboard-unavailable"],
   ["pasteboard-changed", "expired"],
@@ -485,18 +490,6 @@ it("macOS still copies once for a known field rejection before pasting", async (
   expect(mac.copy).toHaveBeenCalledExactlyOnceWith("hello");
 });
 
-it.each([["paste-sent", "bind-timeout"], ["unknown", "bind-timeout"], ["failed", "bind-failed"]])(
-  "macOS copies on invalid %s before handing off text", async (status, reason) => {
-    const mac = macFixture("B");
-    mac.done();
-    mac.ready(status);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mac.insert).not.toHaveBeenCalled();
-    expect(mac.copy).toHaveBeenCalledExactlyOnceWith("hello");
-    expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason, copiedToClipboard: true }));
-  },
-);
-
 it.each(["discard", "timeout"])("allows Mac pasteboard cleanup after %s and ignores a late paste-sent", async (action) => {
   const mac = macFixture("B");
   const pending = Promise.withResolvers<string>();
@@ -549,7 +542,7 @@ it.each(["unsupported-role", "timeout"])("retries once in a fresh Mac target aft
   expect(mac.insert).toHaveBeenCalledExactlyOnceWith("B", "こんにちは");
   expect(mac.library).toHaveBeenCalledOnce();
   expect(mac.notify).toHaveBeenCalledOnce();
-  expect(mac.copy).toHaveBeenCalledExactlyOnceWith("こんにちは");
+  expect(mac.copy).toHaveBeenCalledTimes(failure === "timeout" ? 0 : 1);
 });
 
 it.each(["unsafe", "empty", "discarded", "deleted"])("excludes %s speech from Paste Last", async (reason) => {

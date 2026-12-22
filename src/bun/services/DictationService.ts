@@ -282,11 +282,10 @@ export class DictationService {
       // RPC status "copy" requests manual insertion. Omit copiedToClipboard
       // unless an automatic clipboard write was actually attempted.
       const feedback: DictationResult = { token, recordingId, ...result };
-      // Before handing off text, a failed lookup can safely fall back to copy.
-      // Never overwrite a reported clipboard change or retry an uncertain write.
+      // After lookup starts, only an explicit rejection permits automatic copy.
+      // A timeout or lost reply can hide a newer clipboard change or a completed write.
       if (result.status === "copy" && result.text.trim() && copyToClipboard && canStartWrite(session) &&
-          !isClipboardConflict(result.reason) &&
-          (session.phase !== "inserting" || publicTargetFailures.has(result.reason))) {
+          (session.phase === "transcribing" || publicTargetFailures.has(result.reason))) {
         const copied = Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text)));
         feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
       }

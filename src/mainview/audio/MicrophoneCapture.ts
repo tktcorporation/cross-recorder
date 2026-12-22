@@ -1,13 +1,15 @@
 import type { AudioDevice } from "@shared/types.js";
 import { DEFAULT_SAMPLE_RATE } from "@shared/constants.js";
 import { MIC_UNAVAILABLE_ERROR } from "../lib/audioPreferences.js";
+import { releaseLateStream, waitForStartup } from "./waitForStartup.js";
 import { TrackEndedWatcher } from "./TrackEndedWatcher.js";
 
 export class MicrophoneCapture {
   private stream: MediaStream | null = null;
   private readonly trackEndedWatcher = new TrackEndedWatcher();
 
-  async start(deviceId?: string): Promise<MediaStream> {
+  async start(deviceId?: string, signal?: AbortSignal): Promise<MediaStream> {
+    signal?.throwIfAborted();
     const constraints: MediaStreamConstraints = {
       audio: {
         echoCancellation: false,
@@ -19,13 +21,22 @@ export class MicrophoneCapture {
       },
     };
 
-    this.stream = await navigator.mediaDevices.getUserMedia(constraints).catch((error: unknown) => {
+    const pending = navigator.mediaDevices.getUserMedia(constraints);
+    try {
+      const stream = await waitForStartup(pending, signal);
+      signal?.throwIfAborted();
+      this.stream = stream;
+    } catch (error) {
+      if (signal?.aborted) {
+        releaseLateStream(pending);
+        throw signal.reason;
+      }
       if (deviceId && error instanceof Error &&
           (error.name === "OverconstrainedError" || error.name === "NotFoundError")) {
         throw new Error(MIC_UNAVAILABLE_ERROR, { cause: error });
       }
       throw error;
-    });
+    }
 
     // Validate that an audio track was actually captured (the device may
     // have been disconnected in the window between permission grant and

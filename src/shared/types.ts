@@ -77,6 +77,8 @@ export type MeetingNotes = {
   notes: Array<{ atMs: number; text: string }>;
 };
 
+export type TranscriptSegment = { atMs: number; text: string };
+
 export type RecordingMetadata = {
   /** Never auto-insert speech or discard WAV files from a partial recording. */
   incompleteAudio?: true;
@@ -103,6 +105,7 @@ export type RecordingMetadata = {
   /** 最新の文字起こし結果（旧バージョンとの互換用） */
   transcription?: TranscriptionResult;
   /** トラックごとの最後に成功した文字起こし */
+  transcriptSegments?: Partial<Record<TrackKind, TranscriptSegment[]>>;
   transcripts?: Partial<Record<TrackKind, string>>;
 };
 
@@ -121,6 +124,7 @@ export type TranscriptionStatus = "none" | "transcribing" | "done" | "error";
  * 音声をテキスト化する。結果は RecordingMetadata に紐づけて管理する。
  */
 export type TranscriptionResult = {
+  segments?: TranscriptSegment[];
   status: TranscriptionStatus;
   /** 文字起こしされたテキスト（status === "done" のとき存在） */
   text?: string;

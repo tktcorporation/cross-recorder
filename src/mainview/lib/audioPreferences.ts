@@ -49,13 +49,13 @@ export function loadAudioProfiles(): AudioProfiles {
     const value: unknown = JSON.parse(raw);
     if (value && typeof value === "object" && ("voice" in value || "meeting" in value)) {
       return {
-        voice: "voice" in value ? parsePreferences(value.voice) : defaults,
+        voice: "voice" in value ? { ...parsePreferences(value.voice), systemAudioEnabled: false } : defaults,
         meeting: "meeting" in value ? parsePreferences(value.meeting) : defaults,
       };
     }
     // Both modes previously shared one selection. Never enable another source during migration.
     const legacy = parsePreferences(value);
-    return { voice: legacy, meeting: legacy };
+    return { voice: { ...legacy, systemAudioEnabled: false }, meeting: legacy };
   } catch (error) {
     if (!(error instanceof SyntaxError || error instanceof DOMException)) throw error;
     return fallback;

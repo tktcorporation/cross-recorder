@@ -9,6 +9,22 @@ precondition(complete?.text == "東京駅。図書館。青い空。")
 precondition(complete?.first == 0 && complete?.end == 7)
 precondition(paused.receive("青い空。", 6, 7, final: true) == nil)
 
+// The formatted string uses UTF-16 offsets. A superseded hypothesis must
+// not leave timing metadata behind, even when the old phrase was longer.
+let timed = FileTranscript(language: "en")
+_ = timed.receive(" 📆. ", 1, 2, final: false, words: [
+    .init(offset: 1, start: 1, end: 2),
+])
+_ = timed.receive("Old words", 3, 4, final: false, words: [
+    .init(offset: 0, start: 3, end: 3.5), .init(offset: 4, start: 3.5, end: 4),
+])
+let replacement = timed.receive("New.", 3, 4, final: true, words: [
+    .init(offset: 0, start: 3, end: 4),
+])
+precondition(replacement?.text == "📆. New.")
+precondition(replacement?.words.map { $0.offset } == [0, 4])
+precondition(replacement?.words.map { $0.start } == [1, 3])
+
 let repeated = FileTranscript(language: "en-US")
 _ = repeated.receive("Yes.", 0, 1, final: false)
 _ = repeated.receive("Yes.", 3, 4, final: false)

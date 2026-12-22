@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { formatMeetingMinutes } from "@shared/meetingMinutes.js";
+import { formatMeetingMinutes, meetingPosition, meetingTranscript } from "@shared/meetingMinutes.js";
 import { transcriptTexts } from "@shared/transcripts.js";
 import { useRpc } from "../../hooks/useRpc.js";
 import { useRecordingStore, type LibraryRecording } from "../../stores/recordingStore.js";
 import { PLAYBACK_TRACK_HEIGHT, useTrackPlayback } from "../../hooks/useTrackPlayback.js";
-import type { SearchDetails } from "./search.js";
+import { highlight, type SearchDetails } from "./search.js";
+import { Highlights } from "./Highlights.js";
 import { CopyText } from "./CopyText.js";
 import { SelectableText } from "../SelectableText.js";
 import { MeetingMinutes } from "./MeetingMinutes.js";
@@ -97,6 +98,8 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
   }
   const primary = retry ?? formatted;
   const minutes = useMemo(() => formatMeetingMinutes(recording), [recording]);
+  const timeline = useMemo(() => recording.meeting ? meetingTranscript(recording) : null, [recording]);
+  const [savingMinutes, setSavingMinutes] = useState(false);
   const actionsId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLDivElement>(null);
@@ -236,17 +239,68 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
     setExporting(true);
   }
 
+  async function saveMinutes() {
+    resetDeleteConfirm();
+    setSavingMinutes(true);
+    setExportResult(null);
+    try {
+      const result = await request.saveMeetingMinutes({ id: recording.id });
+      if (!result.success) throw new Error("Not saved");
+      setExportResult({ ok: true, filePath: result.filePath });
+    } catch {
+      setExportResult({ ok: false, error: "Could not save the minutes. Try again." });
+    } finally {
+      setSavingMinutes(false);
+    }
+  }
+
   const handleOpenFolder = async () => {
     closeActions();
     await request.openFileLocation({ filePath: recording.filePath });
   };
 
-  const resetDeleteConfirm = () => {
+  const resetDeleteConfirm = useCallback(() => {
     clearConfirmTimeout();
     setConfirmingDelete(false);
-  };
+  }, [clearConfirmTimeout]);
 
   const playbackDisabled = audioExpired || isLoading || Boolean(loadError) || !duration;
+  // Keep long transcripts out of playback's frequent position updates.
+  const conversation = useMemo(() => {
+    if (!timeline?.turns.length) return null;
+    return (
+      <ol aria-label="Meeting transcript" className="space-y-3 select-text">
+        {timeline.turns.map(({ atMs, text, source }, index) => {
+          const time = formatPlaybackTime(atMs / 1000);
+          const label = trackKindLabel(source);
+          const position = meetingPosition(atMs, duration);
+          return (
+            <li key={index} className="flex items-start gap-3">
+              <button
+                type="button"
+                className="shrink-0 min-w-12 text-right text-xs tabular-nums text-playback hover:underline disabled:text-muted-foreground disabled:no-underline"
+                disabled={playbackDisabled || position === null}
+                aria-label={`Jump to ${label} at ${time}`}
+                onClick={() => {
+                  resetDeleteConfirm();
+                  if (position !== null) seek(position);
+                }}
+              >
+                {time}
+              </button>
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-muted-foreground">{label}</div>
+                <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">
+                  {search.terms.length ? <Highlights parts={highlight(text, search.terms)} /> : text}
+                </p>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    );
+  }, [timeline, duration, playbackDisabled, resetDeleteConfirm, search.terms, seek]);
+
   const jump = (seconds: number) => {
     resetDeleteConfirm();
     skip(seconds);
@@ -349,8 +403,9 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
             />
           )}
 
+          {conversation}
           {kinds.map((kind) => {
-            const text = transcripts[kind];
+            const text = (timeline?.untimed ?? transcripts)[kind];
             return text === undefined ? null : <Transcript key={kind} source={kind} text={text} />;
           })}
         </div>
@@ -389,6 +444,18 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
       <div role="group" aria-label="Recording actions" className="flex flex-wrap items-center gap-1">
         {primary && <CopyText primary dictation label="Copy" text={primary} />}
         {minutes && <CopyText primary label="Copy minutes" text={minutes} />}
+        {minutes && !preview && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="px-2"
+            disabled={savingMinutes || exporting || isTranscribing}
+            onClick={saveMinutes}
+            title="Save minutes as text"
+          >
+            <DownloadIcon className="size-4" /> {savingMinutes ? "Saving…" : "Export minutes"}
+          </Button>
+        )}
         {!preview && source && sources.length > 0 && !audioExpired && (
           <div className="flex flex-wrap items-center gap-1">
             {sources.length > 1 && (
@@ -466,7 +533,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
                 size="sm"
                 className="w-full justify-start text-foreground"
                 onClick={handleExport}
-                disabled={exporting}
+                disabled={exporting || savingMinutes}
               >
                 <DownloadIcon className="size-4" /> Download MP3
               </Button>
@@ -491,7 +558,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
               variant="ghost"
               size="sm"
               className="w-full justify-start text-destructive hover:bg-destructive/10 hover:text-destructive"
-              disabled={exporting}
+              disabled={exporting || savingMinutes}
               onClick={handleDeleteClick}
             >
               <TrashIcon className="size-4" />

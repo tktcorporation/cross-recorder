@@ -26,6 +26,7 @@ export function AudioSourceControls({
   systemLevel,
   activeTracks,
 }: AudioSourceControlsProps) {
+  const meeting = useRecordingStore((s) => s.audioMode === "meeting");
   const micEnabled = useRecordingStore(
     (s) => activeTracks?.includes("mic") ?? (dictating || s.micEnabled),
   );
@@ -104,24 +105,26 @@ export function AudioSourceControls({
             />
           )}
         </div>
-        <div className="capture-source" data-active={systemEnabled}>
-          <SpeakerIcon className="size-[18px] shrink-0" />
-          <label htmlFor="system-audio-switch" className="whitespace-nowrap">
-            System audio
-          </label>
-          {activeTracks && systemEnabled ? (
-            <LevelMeter label="System audio level" level={systemLevel} />
-          ) : (
-            <Switch
-              id="system-audio-switch"
-              checked={systemEnabled}
-              onCheckedChange={setSystem}
-              disabled={disabled}
-              aria-label="System Audio"
-              aria-describedby={systemDescription}
-            />
-          )}
-        </div>
+        {meeting && (
+          <div className="capture-source" data-active={systemEnabled}>
+            <SpeakerIcon className="size-[18px] shrink-0" />
+            <label htmlFor="system-audio-switch" className="whitespace-nowrap">
+              System audio
+            </label>
+            {activeTracks && systemEnabled ? (
+              <LevelMeter label="System audio level" level={systemLevel} />
+            ) : (
+              <Switch
+                id="system-audio-switch"
+                checked={systemEnabled}
+                onCheckedChange={setSystem}
+                disabled={disabled}
+                aria-label="System Audio"
+                aria-describedby={systemDescription}
+              />
+            )}
+          </div>
+        )}
       </section>
       {!disabled && needsAccess && (
         <button type="button" onClick={() => void refresh()} className="text-xs text-playback hover:underline">

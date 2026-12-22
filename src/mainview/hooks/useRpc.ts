@@ -66,6 +66,7 @@ export function useRpc() {
         rpc.request.mp3Status(params),
       getPlaybackData: (params: Parameters<typeof rpc.request.getPlaybackData>[0]) =>
         rpc.request.getPlaybackData(params),
+      saveMeetingMinutes: (params: { id: string }) => rpc.request.saveMeetingMinutes(params),
       exportRecording: (params: Parameters<typeof rpc.request.exportRecording>[0]) =>
         rpc.request.exportRecording(params),
       transcribeRecording: (params: Parameters<typeof rpc.request.transcribeRecording>[0]) =>

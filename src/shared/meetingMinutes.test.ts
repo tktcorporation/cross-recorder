@@ -44,6 +44,36 @@ describe("meeting minutes", () => {
     expect(result).toContain("System audio transcript · Full recording\nReply");
   });
 
+  it("interleaves both sources on the original clock without repeating their full texts", () => {
+    const result = formatMeetingMinutes({
+      ...recording,
+      transcripts: { mic: "質問です。\n了解です。", system: "回答です。" },
+      transcriptSegments: {
+        mic: [{ atMs: 3000, text: "質問です。" }, { atMs: 3610000, text: "了解です。" }],
+        system: [{ atMs: 66000, text: "回答です。" }],
+      },
+    });
+    expect(result).toContain("[00:00:03] Microphone\n質問です。\n\n[00:01:06] System audio\n回答です。\n\n[01:00:10] Microphone\n了解です。");
+    expect(result.match(/です。/g)).toHaveLength(3);
+  });
+
+  it("falls back per track when timing data is absent, invalid or stale", () => {
+    for (const system of [undefined, [{ atMs: -1, text: "Reply" }], [{ atMs: 0, text: "Earlier" }]]) {
+      const result = formatMeetingMinutes({
+        ...recording,
+        transcripts: { mic: "Question", system: "Reply" },
+        transcriptSegments: { mic: [{ atMs: 1000, text: "Question" }], system },
+      });
+      expect(result).toContain("[00:00:01] Microphone\nQuestion");
+      expect(result).toContain("System audio transcript · Full recording\nReply");
+      expect(result).not.toContain("Earlier");
+    }
+  });
+  it("retains legacy text with no track details", () => {
+    const result = formatMeetingMinutes({ ...recording, transcription: { status: "done", text: "Original text" } });
+    expect(result).toContain("Original text");
+  });
+
   it("distinguishes no notes, silence, and ordinary recordings", () => {
     const result = formatMeetingMinutes({
       ...recording, meeting: { startedAtMs: 0, notes: [] }, transcripts: { mic: "" },

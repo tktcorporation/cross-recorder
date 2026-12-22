@@ -275,6 +275,7 @@ export function useRecording() {
       }
       if (nativeMic && !deviceId && selectedMicId && !selectedMicLabel?.trim()) throw new Error(SHORTCUT_MIC_ERROR);
       const sessionId = await manager.start({
+        ...(useMeetingStore.getState().meeting ? { meeting: true } : {}),
         signal: controller.signal,
         micEnabled,
         systemAudioEnabled,
@@ -547,13 +548,13 @@ export function useRecording() {
     if (useDictationStore.getState().phase !== "idle") return;
     const state = sessionRef.current?.getState();
     if (state?.type !== "idle" && state?.type !== "error") return;
-    const { micEnabled, systemAudioEnabled, platform } = useRecordingStore.getState();
+    const { micEnabled, systemAudioEnabled, platform, audioMode } = useRecordingStore.getState();
     const tracks: TrackKind[] = [];
     if (micEnabled) tracks.push("mic");
     if (systemAudioEnabled) tracks.push("system");
     setRecordingError(null);
     if (tracks.length === 0) {
-      setRecordingError(NO_SOURCES_ERROR);
+      setRecordingError(audioMode === "voice" ? DICTATION_MIC_ERROR : NO_SOURCES_ERROR);
       return;
     }
     if (background && systemAudioEnabled && platform && needsPickerGesture()) {

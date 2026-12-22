@@ -454,8 +454,17 @@ async function publishDownload(temporary: string, filePath: string) {
 }
 
 /** Publish complete MP3s without overwriting another download, even on a name race. */
-export async function saveMp3Download(
+export function saveMp3Download(baseName: string, encode: (file: FileHandle) => Promise<void>) {
+  return saveDownload(baseName, "mp3", encode);
+}
+
+export function saveMinutesDownload(baseName: string, text: string) {
+  return saveDownload(baseName, "txt", file => file.writeFile(text, "utf8"));
+}
+
+async function saveDownload(
   baseName: string,
+  extension: "mp3" | "txt",
   encode: (file: FileHandle) => Promise<void>,
 ): Promise<{ filePath: string }> {
   const name = sanitizeBaseName(baseName);
@@ -472,7 +481,7 @@ export async function saveMp3Download(
     }
     for (let i = 0; ; i++) {
       const suffix = i ? ` (${i})` : "";
-      const filePath = path.join(downloadsDir, `${name}${suffix}.mp3`);
+      const filePath = path.join(downloadsDir, `${name}${suffix}.${extension}`);
       // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- retry only name collisions
       try {
         await publishDownload(temporary, filePath);

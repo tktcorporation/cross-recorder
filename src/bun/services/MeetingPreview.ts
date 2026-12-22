@@ -44,7 +44,7 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     }));
     const controller = new AbortController();
     const { signal } = controller;
-    const timer = setInterval(() => { void tick(); }, 5000);
+    const timer = setInterval(tick, 5000);
     timer.unref();
     const stop = () => { controller.abort(); clearInterval(timer); };
     sessions.set(id, { stop, language, caches: new Map(inputs.map(t => [t.trackKind, t.cache])) });
@@ -82,14 +82,17 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
             if (!signal.aborted && (typeof result === "string" ? result : result.text).trim()) {
               input.cache.set(offset, { bytes, result, digest: createHash("sha256").update(chunk).digest("hex") });
             }
+          } catch (error) {
+            // A quiet microphone must not defer the other side of the conversation.
+            // Leave this interval uncached for the final pass.
+            if (!(error instanceof NoSpeechError)) throw error;
           } finally {
             await rm(dir, { recursive: true, force: true });
           }
         }
-      } catch (error) {
-        // Silence is routine. Other failures disable speculation for this session.
-        // The complete audio remains authoritative in either case.
-        if (!(error instanceof NoSpeechError)) stop();
+      } catch {
+        // Other failures disable speculation. The complete audio remains authoritative.
+        stop();
       } finally {
         busy = false;
       }

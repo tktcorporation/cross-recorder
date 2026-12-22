@@ -142,20 +142,6 @@ func readApplicationRole(_ pid: pid_t) {
     _ = attribute(AXUIElementCreateApplication(pid), kAXRoleAttribute)
 }
 
-func prepareAccessibility(trusted: Bool, foreground: () -> ForegroundApplication?,
-                          readRole: (pid_t) -> Void = readApplicationRole,
-                          electron: (ForegroundApplication) -> Bool,
-                          active: (ForegroundApplication) -> Bool,
-                          enable: (ForegroundApplication) -> AXError) -> pid_t? {
-    guard trusted, let app = foreground(), app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app" else {
-        return nil
-    }
-    readRole(app.pid)
-    guard foreground() == app, electron(app), !active(app), foreground() == app,
-          enable(app) == .success, foreground() == app else { return nil }
-    return app.pid
-}
-
 // A web area can itself be an editor. Only look beyond a plain container.
 func isWebContainer(_ target: Target) -> Bool {
     let element = target.element
@@ -293,7 +279,6 @@ final class FocusSnapshot {
 func resolveFocusedTarget(
     in app: ForegroundApplication,
     binding: Bool,
-    preparedPID: pid_t? = nil,
     snapshot: FocusSnapshot = FocusSnapshot(),
     foreground: () -> ForegroundApplication?,
     readRole: (pid_t) -> Void = readApplicationRole,
@@ -344,8 +329,8 @@ func resolveFocusedTarget(
     var delay = 0.025
     var lastAppBusyAttempt: Int?
     var activePolls = 0
-    var requested = preparedPID == app.pid
-    var roleRead = requested
+    var requested = false
+    var roleRead = false
     let retries = 3
     for attempt in 0...retries {
         guard foreground() == app else { return .failure(.changed) }
@@ -468,10 +453,10 @@ func resolveFocusedTarget(
     return .failure(.busy)
 }
 
-func focusedTarget(in app: ForegroundApplication, binding: Bool, preparedPID: pid_t? = nil,
+func focusedTarget(in app: ForegroundApplication, binding: Bool,
                    snapshot: FocusSnapshot = FocusSnapshot()) -> Result<Target, FocusFailure> {
     resolveFocusedTarget(
-        in: app, binding: binding, preparedPID: preparedPID, snapshot: snapshot, foreground: foregroundApplication,
+        in: app, binding: binding, snapshot: snapshot, foreground: foregroundApplication,
         systemFocus: { readFocus(AXUIElementCreateSystemWide()) },
         appFocus: { readFocus(AXUIElementCreateApplication($0)) },
         window: WindowFocus(), webContainer: isWebContainer, electron: isElectron,
@@ -971,22 +956,9 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--request-accessibility"]) 
     print("requested")
     exit(0)
 }
-if CommandLine.arguments.dropFirst().elementsEqual(["--prepare-accessibility"]) {
-    if let pid = prepareAccessibility(trusted: trusted, foreground: foregroundApplication,
-                                      electron: isElectron, active: manualAccessibilityEnabled,
-                                      enable: enableManualAccessibility) {
-        print(pid)
-    }
-    exit(0)
-}
+let pasteLast = CommandLine.arguments.dropFirst().elementsEqual(["--paste-last"])
+guard CommandLine.arguments.count == 1 || pasteLast else { exit(1) }
 guard trusted else { print("permission"); exit(0) }
-let preparedPrefix = "--accessibility-requested="
-let preparedPID: pid_t?
-if CommandLine.arguments.count == 2, CommandLine.arguments[1].hasPrefix(preparedPrefix) {
-    preparedPID = pid_t(CommandLine.arguments[1].dropFirst(preparedPrefix.count))
-} else {
-    preparedPID = nil
-}
 let clipboard = ClipboardGeneration()
 func reject(_ reason: String) -> Never {
     print(clipboard.rejection(reason))
@@ -998,7 +970,7 @@ if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInput
 }
 let snapshot = FocusSnapshot()
 let bound: (Target, WriteMethod, InsertionPoint)?
-switch focusedTarget(in: originalApp, binding: true, preparedPID: preparedPID, snapshot: snapshot) {
+switch focusedTarget(in: originalApp, binding: true, snapshot: snapshot) {
 case .success(let field):
     switch eligibility(field, in: originalApp) {
     case .success(let method):
@@ -1026,7 +998,6 @@ if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInput
 guard foregroundApplication() == originalApp else { reject("focus-changed") }
 // Keep the direct-write shortcut's release check during binding.
 // External targets wait once in shortcutPaste, after receiving the text.
-let pasteLast = CommandLine.arguments.dropFirst().elementsEqual(["--paste-last"])
 if pasteLast && bound?.1 == .selectedText && (!waitForPasteRelease() || foregroundApplication() != originalApp) {
     reject("focus-changed")
 }

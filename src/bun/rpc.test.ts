@@ -302,8 +302,10 @@ describe("RPC WAV track limit notifications", () => {
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
     const target = { bindingStatus: Promise.resolve("unsupported-focus"), insert: vi.fn(), cancel: vi.fn() };
     const text = "明日の予定";
-    const isolated = new DictationService(() => target, (_id, _kind, notify) => {
-      notify({ status: "done", text, trackKind: "mic" });
+    const open = vi.fn(() => target);
+    let complete!: () => void;
+    const isolated = new DictationService(open, (_id, _kind, notify) => {
+      complete = () => notify({ status: "done", text, trackKind: "mic" });
       return { status: "transcribing" };
     }, "darwin");
     const begin = vi.spyOn(dictation, "begin").mockImplementation(() => isolated.begin());
@@ -316,22 +318,31 @@ describe("RPC WAV track limit notifications", () => {
       isolated.discardCurrentSession();
       disposeDictation();
     });
-    mocks.clipboardReadText.mockReturnValueOnce(text);
+    let clipboard = "before recording";
+    mocks.clipboardReadText.mockImplementationOnce(() => clipboard);
+    mocks.clipboardWriteText.mockImplementationOnce((value: string) => { clipboard = value; });
     onRecordingShortcut();
     const { token } = await requests.beginDictation({});
     const config = { ...mixed.config, systemAudioEnabled: false };
     await requests.startRecordingSession({
       ...mixed, config, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
     });
+    clipboard = "copied while speaking";
+    expect(open).not.toHaveBeenCalled();
     mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: mixed.sessionId }));
     await requests.finalizeRecording({ sessionId: mixed.sessionId, config, totalChunks: { mic: 0, system: 0 } });
     if (process.platform === "darwin") {
       expect(mocks.addRecording).toHaveBeenLastCalledWith(expect.objectContaining({ formattedDictationPending: true }));
       if (condition === "disk-write failure") mocks.updateRecording.mockReturnValueOnce(Effect.fail("Synthetic storage failure"));
     }
-    expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    expect(clipboard).toBe("copied while speaking");
     mocks.audioMaintenance.mockClear();
     expect(await requests.finishDictation({ token, recordingId: mixed.sessionId })).toEqual({ success: true });
+    clipboard = "copied while waiting";
+    expect(open).not.toHaveBeenCalled();
+    expect(mocks.clipboardReadText).not.toHaveBeenCalled();
+    expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    complete();
     await vi.waitFor(() => expect(mocks.send.dictationResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       token, recordingId: mixed.sessionId, status: "copy", reason: "unsupported-focus", copiedToClipboard: true,
     })));
@@ -341,7 +352,10 @@ describe("RPC WAV track limit notifications", () => {
         formattedDictation: text, formattedDictationPending: undefined,
       }, true);
     }
+    expect(open).toHaveBeenCalledOnce();
     expect(target.insert).not.toHaveBeenCalled();
+    expect(clipboard).toBe(text);
+    expect(mocks.clipboardReadText).toHaveBeenCalledOnce();
     expect(mocks.clipboardWriteText).toHaveBeenCalledExactlyOnceWith(text);
     if (process.platform === "darwin") {
       expect(mocks.updateRecording.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.send.dictationResult.mock.invocationCallOrder[0]!);

@@ -136,7 +136,6 @@ final class FocusProbe {
     var waits = 0
     var elapsed: TimeInterval = 0
     var active = false
-    var preparedPID: pid_t?
     var failure: FocusFailure?
     var window: AXUIElement? = AXUIElementCreateApplication(5678)
     lazy var parent: AXUIElement? = self.window
@@ -156,11 +155,6 @@ final class FocusProbe {
         afterRole()
     }
 
-    func prepare(trusted: Bool = true) -> pid_t? {
-        prepareAccessibility(trusted: trusted, foreground: { self.current }, readRole: readRole,
-                             electron: { _ in self.electron }, active: { _ in self.active },
-                             enable: { _ in self.enables += 1; return self.enableStatus })
-    }
     var afterSystem: () -> Void = {}
     var afterLocal: () -> Void = {}
     var afterWait: () -> Void = {}
@@ -168,7 +162,7 @@ final class FocusProbe {
     func resolve(_ app: ForegroundApplication = front, binding: Bool = true) -> Target? {
         snapshot = FocusSnapshot()
         let result = resolveFocusedTarget(
-            in: app, binding: binding, preparedPID: preparedPID, snapshot: snapshot, foreground: { self.current },
+            in: app, binding: binding, snapshot: snapshot, foreground: { self.current },
             readRole: readRole,
             systemFocus: {
                 defer { self.afterSystem() }
@@ -219,18 +213,8 @@ final class FocusProbe {
     }
 }
 
-let prep = FocusProbe()
-expect(prep.prepare(trusted: false) == nil && prep.roleReads.isEmpty, "Require permission before reading AXRole")
-prep.electron = false
-expect(prep.prepare() == nil && prep.roleReads == [front.pid] && prep.enables == 0,
-       "Read only the application role for a non-Electron browser")
-prep.electron = true
-prep.current = own
-expect(prep.prepare() == nil && prep.roleReads == [front.pid], "Do not prepare the recorder")
 let roleSwitch = FocusProbe()
 roleSwitch.afterRole = { roleSwitch.current = other }
-expect(roleSwitch.prepare() == nil && roleSwitch.enables == 0, "Stop preparation if the role read changes focus")
-roleSwitch.current = front
 roleSwitch.system = [(.noValue, nil)]
 expect(roleSwitch.resolve() == nil && roleSwitch.failure == .changed && roleSwitch.enables == 0,
        "Recheck the foreground after reading the role before app focus")
@@ -242,21 +226,6 @@ for status: AXError in [.noValue, .attributeUnsupported, .cannotComplete] {
            movedDuringRole.roleReads == [front.pid] && movedDuringRole.waits == 0,
            "Reject a same-app window switch during the role read before looking up app focus")
 }
-prep.current = front
-prep.active = true
-expect(prep.prepare() == nil && prep.enables == 0, "Skip already active accessibility")
-prep.active = false
-prep.preparedPID = prep.prepare()
-expect(prep.preparedPID == front.pid && prep.enables == 1, "Report only a successful request")
-prep.system = Array(repeating: (.noValue, nil), count: 3)
-prep.system.append((.success, field))
-prep.local = Array(repeating: (.noValue, nil), count: 3)
-let preparedReads = prep.roleReads
-expect(prep.resolve()?.pid == front.pid && prep.enables == 1 && prep.waits == 3 && prep.roleReads == preparedReads,
-       "Allow a prepared request to finish without resetting Electron's debounce")
-prep.enableStatus = .failure
-expect(prep.prepare() == nil, "Never report a failed request as prepared")
-
 for missing: FocusRead in [(.noValue, nil), (.attributeUnsupported, nil), (.success, webArea)] {
     let probe = FocusProbe()
     probe.system = [missing, missing, (.success, field)]
@@ -319,7 +288,6 @@ func browserRetry() -> FocusProbe {
     return probe
 }
 let recoveredRenderer = browserRetry()
-recoveredRenderer.preparedPID = other.pid
 expect(recoveredRenderer.resolve()?.matches(renderer) == true && recoveredRenderer.waits == 1 &&
        recoveredRenderer.roleReads == [front.pid] && recoveredRenderer.enables == 0,
        "Recover the same renderer in both scopes in the original window after a busy read")
@@ -464,7 +432,6 @@ expect(firstWindowBusy.resolve() == nil && firstWindowBusy.failure == .windowBus
 for system: FocusRead in [(.cannotComplete, nil), (.noValue, nil), (.success, webArea)] {
     let warmup = busyProbe((.cannotComplete, nil), count: 2)
     warmup.system = Array(repeating: system, count: 2)
-    warmup.preparedPID = other.pid
     warmup.afterWait = {
         if warmup.enables == 1 {
             warmup.system.append(system)
@@ -472,7 +439,7 @@ for system: FocusRead in [(.cannotComplete, nil), (.noValue, nil), (.success, we
         }
     }
     expect(warmup.resolve()?.matches(field) == true && warmup.waits == 2 && warmup.enables == 1,
-           "Request accessibility once after consecutive busy app replies in an unprepared Electron app")
+           "Request accessibility once after consecutive busy app replies in Electron")
 
     let insertion = busyProbe((.cannotComplete, nil))
     insertion.system = [system]
@@ -514,10 +481,9 @@ switchedWhileBusy.afterLocal = { if switchedWhileBusy.waits == 1 { switchedWhile
 expect(switchedWhileBusy.resolve() == nil && switchedWhileBusy.failure == .changed && switchedWhileBusy.enables == 0,
        "Stop on a foreground switch before setup after a busy app read")
 let delayed = busyProbe((.cannotComplete, nil), count: 3)
-delayed.preparedPID = front.pid
 delayed.system.append((.cannotComplete, nil))
 delayed.local.append((.success, field))
-expect(delayed.resolve()?.pid == front.pid && delayed.waits == 3 && delayed.enables == 0,
+expect(delayed.resolve()?.pid == front.pid && delayed.waits == 3 && delayed.enables == 1 && delayed.roleReads == [front.pid],
        "Allow Electron to publish app focus after transient failures while system focus stays busy")
 let busy = busyProbe((.noValue, nil), count: 4)
 expect(busy.resolve() == nil && busy.failure == .busy && busy.waits == 3 && busy.enables == 1 &&
@@ -526,10 +492,9 @@ let nativeBusy = busyProbe((.cannotComplete, nil), count: 4)
 nativeBusy.electron = false
 expect(nativeBusy.resolve() == nil && nativeBusy.failure == .appBusy && nativeBusy.enables == 0 && nativeBusy.waits == 3 &&
        nativeBusy.elapsed < 0.2 && nativeBusy.roleReads == [front.pid], "Read the app role just once across retries")
-let preparedBusy = busyProbe((.success, webArea), count: 3)
-preparedBusy.preparedPID = front.pid
-preparedBusy.system.append((.success, field))
-expect(preparedBusy.resolve()?.matches(field) == true && preparedBusy.enables == 0,
+let delayedWebArea = busyProbe((.success, webArea), count: 3)
+delayedWebArea.system.append((.success, field))
+expect(delayedWebArea.resolve()?.matches(field) == true && delayedWebArea.enables == 1,
        "Do not restart Electron's debounce while a web area waits for its field")
 let busyInsertion = busyProbe((.noValue, nil))
 busyInsertion.direct = field.element
@@ -544,11 +509,10 @@ expect(failed.resolve() == nil && failed.failure == .permission && failed.waits 
 failed.enableStatus = .failure
 expect(failed.resolve() == nil && failed.failure == .access && failed.waits == 0, "Stop if enable fails")
 let exhausted = FocusProbe()
-exhausted.preparedPID = other.pid
 exhausted.system = Array(repeating: (.noValue, nil), count: 4)
 exhausted.local = exhausted.system
 expect(exhausted.resolve() == nil && exhausted.failure == .missing && exhausted.enables == 1 &&
-       exhausted.waits == 3 && exhausted.elapsed < 0.2, "Bound retries and ignore preparation for another PID")
+       exhausted.waits == 3 && exhausted.elapsed < 0.2, "Bound retries without repeating the accessibility request")
 let switched = FocusProbe()
 switched.system = [(.success, field)]
 switched.afterSystem = { switched.current = other }

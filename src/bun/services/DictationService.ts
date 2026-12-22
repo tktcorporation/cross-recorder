@@ -334,11 +334,10 @@ export class DictationService {
       // RPC status "copy" requests manual insertion. Omit copiedToClipboard
       // unless an automatic clipboard write was actually attempted.
       const feedback: DictationResult = { token, recordingId, ...result };
-      // Honor a newer copy during lookup even if the write deadline has since expired.
-      // After handing off text, only known field rejections permit an automatic copy.
+      // Once Mac lookup starts, only an explicit field rejection permits copying.
+      // A timeout or lost reply can hide a newer clipboard generation.
       if (result.status === "copy" && result.text.trim() && copyToClipboard &&
-          session.unavailable !== "pasteboard-changed" &&
-          (this.platform !== "darwin" || session.phase !== "inserting" || publicTargetFailures.has(result.reason))) {
+          (this.platform !== "darwin" || session.phase === "transcribing" || publicTargetFailures.has(result.reason))) {
         const copied = Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text)));
         feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
       }

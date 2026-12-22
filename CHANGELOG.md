@@ -1,5 +1,23 @@
 # cross-recorder
 
+## 0.19.1
+
+### Patch Changes
+
+- [#152](https://github.com/tktcorporation/cross-recorder/pull/152) [`0209fc3`](https://github.com/tktcorporation/cross-recorder/commit/0209fc39d1d5d1f56f9ef7a8ee04a751bb15ca1c) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Web Audio の準備中に停止すると、準備の完了を待たずに録音を取り消して、もう一度開始できるようにしました。
+
+- [#150](https://github.com/tktcorporation/cross-recorder/pull/150) [`8bfa9ee`](https://github.com/tktcorporation/cross-recorder/commit/8bfa9eec276448df663048f60ca7ac9cf38d29af) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力中も普段どおりコピーや貼り付けができます。録音の長さにかかわらず、文字起こしが終わった時点で選んでいる入力欄に文章を届けます。入力できない場合は自動コピーします。
+
+- [#149](https://github.com/tktcorporation/cross-recorder/pull/149) [`31bbe22`](https://github.com/tktcorporation/cross-recorder/commit/31bbe22420ccf4a2431987031b0ed6563ae30fbe) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOSで音声入力の貼り付け先を確認中に新しいコピーを検出した場合や、確認がタイムアウトした場合は、クリップボードを上書きしません。文字起こしは履歴から取得できます。
+
+- [#146](https://github.com/tktcorporation/cross-recorder/pull/146) [`b30fb25`](https://github.com/tktcorporation/cross-recorder/commit/b30fb2555a60a9f86f8a819d5263158a966a454e) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 議事録で一部の発話を認識できなくても、認識できた言葉と未認識部分の時刻を残し、会議の最後まで文字起こしを続けます。長い録音の再生と MP3 保存を分離し、片方の音源が開けない場合も残りの音源を再生できるようにしました。
+
+- [#151](https://github.com/tktcorporation/cross-recorder/pull/151) [`2f9d565`](https://github.com/tktcorporation/cross-recorder/commit/2f9d5654804add52610933023cbc256c62dea46c) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 起動時に録音機能の確認に失敗しても、ショートカットで録音を始めるときに再確認します。macOSで確認に成功すれば、メイン画面を開かずに選択済みのマイクで録音できます。
+
+- [#148](https://github.com/tktcorporation/cross-recorder/pull/148) [`fd5a341`](https://github.com/tktcorporation/cross-recorder/commit/fd5a3417c6c00a2a4ad0cdd5f7b3e56a38d4a1bd) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Macの音声入力で、長い区間が端末内の音声認識で「発話なし」と判定されたとき、その区間を一度だけ二分割して認識をやり直します。履歴からの再文字起こしにも適用されます。
+
+- [#145](https://github.com/tktcorporation/cross-recorder/pull/145) [`7786f8f`](https://github.com/tktcorporation/cross-recorder/commit/7786f8f2d5bf3a026cc5a4bde515def26a3fdea0) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力でも、メイン画面を閉じたままフローティングバーの波形が声に合わせて滑らかに動くようにしました。
+
 ## 0.19.0
 
 ### Minor Changes

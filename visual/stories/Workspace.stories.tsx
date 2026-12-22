@@ -335,7 +335,7 @@ export const VoiceInputs: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Recorder" }));
     const system = () => canvas.queryByRole("switch", { name: "System Audio" });
-    await expect(await canvas.findByRole("combobox", { name: "Microphone device" })).toBeVisible();
+    await expect(await canvas.findByRole("combobox", { name: "Microphone device" })).toBeEnabled();
     await expect(system()).not.toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: "Meeting" }));
     const toggle = await canvas.findByRole("switch", { name: "System Audio" });

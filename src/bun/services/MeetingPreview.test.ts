@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -67,5 +68,5 @@ it("aborts an in-flight local request and removes its temporary WAV on stop", as
   preview.finish("b");
   expect(signal.aborted).toBe(true);
   expect(preview.has("b")).toBe(false);
-  await vi.waitFor(async () => expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" }), { timeout: 10000 });
+  await vi.waitFor(() => expect(existsSync(file)).toBe(false), { timeout: 10000 });
 });

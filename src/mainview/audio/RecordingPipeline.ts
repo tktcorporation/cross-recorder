@@ -2,6 +2,23 @@ import type { TrackKind } from "@shared/types.js";
 
 const FINISH_TIMEOUT_MS = 1000;
 
+// Web Audio startup can stay pending in a hidden window. Stop waiting on
+// cancellation so the manager can close the context and release the session.
+async function waitForStartup(pending: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return pending;
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    await Promise.race([pending, cancelled]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 type TrackState = {
   finish?: (saved: boolean) => void;
   source: MediaStreamAudioSourceNode;
@@ -16,20 +33,23 @@ export class RecordingPipeline {
 
   onWorkletError?: (trackKind: TrackKind) => void;
 
-  async initialize(sampleRate: number): Promise<void> {
+  async initialize(sampleRate: number, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     this.audioContext = new AudioContext({ sampleRate });
     // The AudioContext may be created in "suspended" state when the user
     // gesture chain is broken by an async gap (e.g. dynamic import).
     // Explicitly resume to ensure audio processing works.
     if (this.audioContext.state === "suspended") {
       try {
-        await this.audioContext.resume();
+        await waitForStartup(this.audioContext.resume(), signal);
       } catch (e) {
+        signal?.throwIfAborted();
         throw new Error(
           `AudioContext の起動に失敗しました: ${e instanceof Error ? e.message : String(e)}`,
         );
       }
     }
+    signal?.throwIfAborted();
     if (this.audioContext.state !== "running") {
       throw new Error(
         `AudioContext が running 状態になりませんでした: ${this.audioContext.state}`,
@@ -39,7 +59,7 @@ export class RecordingPipeline {
       "./worklets/pcm-recorder.worklet.js",
       import.meta.url,
     ).href;
-    await this.audioContext.audioWorklet.addModule(workletUrl);
+    await waitForStartup(this.audioContext.audioWorklet.addModule(workletUrl), signal);
   }
 
   addTrack(

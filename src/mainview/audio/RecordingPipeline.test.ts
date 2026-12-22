@@ -4,6 +4,41 @@ import { RecordingPipeline } from "./RecordingPipeline.js";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("RecordingPipeline", () => {
+  it.each(["resume", "addModule"])("abandons a pending %s without affecting the next start", async (step) => {
+    const pending = Promise.withResolvers<void>();
+    const first = {
+      state: step === "resume" ? "suspended" : "running",
+      resume: vi.fn(() => pending.promise),
+      audioWorklet: { addModule: vi.fn(() => pending.promise) },
+      close: vi.fn(),
+    };
+    const next = {
+      state: "running", sampleRate: 48000, audioWorklet: { addModule: vi.fn() }, close: vi.fn(),
+    };
+    let started = false;
+    vi.stubGlobal("AudioContext", class {
+      constructor() {
+        if (started) return next;
+        started = true;
+        return first;
+      }
+    });
+    const pipeline = new RecordingPipeline();
+    const controller = new AbortController();
+    const start = pipeline.initialize(48000, controller.signal);
+    controller.abort();
+    await expect(start).rejects.toBe(controller.signal.reason);
+    pipeline.stop();
+    expect(first.close).toHaveBeenCalledOnce();
+    await pipeline.initialize(48000);
+    pending.resolve();
+    await pending.promise;
+    expect(first.audioWorklet.addModule).toHaveBeenCalledTimes(step === "resume" ? 0 : 1);
+    expect(next.audioWorklet.addModule).toHaveBeenCalledOnce();
+    expect(next.close).not.toHaveBeenCalled();
+    pipeline.stop();
+  });
+
   it("waits for FIFO completion and reports only stalled processors", async () => {
     vi.useFakeTimers();
     try {

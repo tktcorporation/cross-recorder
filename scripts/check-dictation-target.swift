@@ -769,11 +769,24 @@ for reply: FocusRead in [(.apiDisabled, nil), (.cannotComplete, field), (.succes
     expect(!recheck(pinned, reply), "Stop on denied, malformed or foreign replies after stdin")
 }
 
+do {
+    var count = 5
+    let clipboard = ClipboardGeneration(count: { count })
+    expect(clipboard.rejection("focus-busy") == "focus-busy", "Preserve the field error with no copy")
+    expect(clipboard.bindingStatus(for: .shortcut) == "ready", "Allow binding with no copy")
+    count += 1
+    for method: WriteMethod? in [nil, .shortcut, .terminalShortcut] {
+        expect(clipboard.bindingStatus(for: method) == "pasteboard-changed", "Veto fallback before sending ready")
+    }
+    expect(clipboard.bindingStatus(for: .selectedText) == "ready", "Practice writes directly")
+    expect(clipboard.rejection("focus-busy") == "pasteboard-changed", "Protect a copy during field lookup")
+}
+
 func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, clipboard: Bool = true,
                    changeOwner: Bool = false, switchApp: Bool = false, loseFocus: Bool = false,
                    key: CGKeyCode? = 9, switchLayout: Bool = false, cancel: Bool = false,
                    secure: Bool = false, secureDuringPrepare: Bool = false, secureAfterPrepare: Bool = false,
-                   releaseAfter: Int = 0, copyWhileWaiting: Bool = false, switchWhileWaiting: Bool = false,
+                   copyDuringBinding: Bool = false, releaseAfter: Int = 0, copyWhileWaiting: Bool = false, switchWhileWaiting: Bool = false,
                    loseFocusWhileWaiting: Bool = false, secureWhileWaiting: Bool = false,
                    pressDuringPrepare: Bool = false, pressAfterPrepare: Bool = false,
                    rejection: TargetFailure? = nil, expected: String) {
@@ -784,7 +797,9 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
     var events: [CGEvent] = []
     var finishes: [Bool] = []
     var activated = false
-    let result = shortcutPaste("a🌊", in: app, validate: {
+    let snapshot = ClipboardGeneration(count: { generation })
+    if copyDuringBinding { generation += 1 }
+    let result = shortcutPaste("a🌊", in: app, clipboard: snapshot, validate: {
             expect(!activated, "Never query AX while holding the clipboard")
             if cancel && prepares > 0 { raise(SIGTERM) }
             if let rejection, prepares > 0 { throw rejection }
@@ -805,7 +820,6 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
             if copyWhileWaiting { generation += 1 }
             if switchWhileWaiting { current = other }
         },
-        changeCount: { generation },
         prepare: { text, validate in
             expect(text == "a🌊", "Keep clipboard text unchanged")
             prepares += 1
@@ -826,7 +840,7 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
     expect(result == expected && prepares <= 1, "Report dispatch separately from confirmed insertion")
     expect(pauses == min(releaseAfter, 75), "Stop polling immediately on release or after 750 ms")
     if !allowed || app == own || app.pid <= 0 || key == nil || secure || releaseAfter > 75 ||
-        copyWhileWaiting || switchWhileWaiting || loseFocusWhileWaiting || secureWhileWaiting {
+        copyDuringBinding || copyWhileWaiting || switchWhileWaiting || loseFocusWhileWaiting || secureWhileWaiting {
         expect(prepares == 0, "Reject before clipboard access")
     }
     if pressDuringPrepare { expect(!activated, "Reject held modifiers before replacing clipboard contents") }
@@ -844,6 +858,8 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
         expect(finishes == (activated ? [false] : []), "Clean up every prepared paste")
     }
 }
+checkShortcut(copyDuringBinding: true, expected: "pasteboard-changed")
+checkShortcut(allowed: false, copyDuringBinding: true, expected: "pasteboard-changed")
 checkShortcut(releaseAfter: 3, expected: "paste-sent")
 checkShortcut(releaseAfter: 75, expected: "paste-sent")
 checkShortcut(releaseAfter: 76, expected: "pasteboard-unavailable")

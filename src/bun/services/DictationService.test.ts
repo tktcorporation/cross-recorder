@@ -437,20 +437,21 @@ it.each(["discard", "timeout", "expired"])("macOS ignores a late focus acknowled
   await vi.advanceTimersByTimeAsync(0);
   expect(mac.cancel).toHaveBeenCalledExactlyOnceWith("SIGKILL");
   expect(mac.insert).not.toHaveBeenCalled();
+  expect(mac.copy).not.toHaveBeenCalled();
   if (reason === "discard") {
     expect(mac.notify).not.toHaveBeenCalled();
-    expect(mac.copy).not.toHaveBeenCalled();
   } else {
     expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       status: "copy", reason: reason === "expired" ? "expired" : "bind-timeout",
     }));
-    expect(mac.copy).toHaveBeenCalledExactlyOnceWith("hello");
+    expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+    expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "hello" });
   }
 });
 
 it.each([
   "focus-busy", "focus-window-busy", "focus-app-busy",
-  "focus-unavailable", "focus-access", "focus-changed", "permission", "unsupported-focus", "failed",
+  "focus-unavailable", "focus-access", "focus-changed", "permission", "unsupported-focus",
   "unsupported-protected", "protection-unknown",
 ])("macOS copies formatted text once without inserting on %s during lookup", async (status) => {
   const mac = macFixture("B");
@@ -463,8 +464,33 @@ it.each([
   expect(mac.cancel).toHaveBeenCalledOnce();
   expect(mac.copy).toHaveBeenCalledExactlyOnceWith(text);
   expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    status: "copy", reason: status === "failed" ? "bind-failed" : status, text, raw, copiedToClipboard: true,
+    status: "copy", reason: status, text, raw, copiedToClipboard: true,
   }));
+});
+
+it.each([
+  ["pasteboard-changed", "pasteboard-changed"],
+  ["failed", "bind-failed"],
+  ["unknown", "bind-timeout"],
+  ["pasteboard-changed", "expired"],
+  ["failed", "expired"],
+  ["ready", "expired"],
+])("macOS preserves the clipboard on lookup response %s reported as %s", async (status, reason) => {
+  const mac = macFixture("B");
+  const raw = "えっと、 こんにちは";
+  mac.done(raw);
+  await vi.advanceTimersByTimeAsync(500);
+  if (reason === "expired") vi.setSystemTime(Date.now() + 300_000);
+  mac.ready(status);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.cancel).toHaveBeenCalledOnce();
+  expect(mac.insert).not.toHaveBeenCalled();
+  expect(mac.copy).not.toHaveBeenCalled();
+  expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: raw });
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    status: "copy", reason, text: "こんにちは", raw,
+  }));
+  expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
 });
 
 it("macOS accepts paste-sent only after a write and does not copy or insert again", async () => {
@@ -549,14 +575,17 @@ it.each(["off", "revoked"])("finishes the original Mac insertion without retaini
   expect(mac.open).toHaveBeenCalledOnce();
 });
 
-it("pastes the completed formatting once into a fresh Mac target without repeating recognition or feedback", async () => {
+it.each(["unsupported-role", "timeout"])("retries once in a fresh Mac target after %s without repeating recognition or feedback", async (failure) => {
   const mac = macFixture("A", 0, undefined, true);
   mac.service.pasteLast();
   expect(mac.open).not.toHaveBeenCalled();
   mac.done("えっと、 こんにちは");
-  mac.ready("unsupported-role");
-  await vi.advanceTimersByTimeAsync(0);
-  expect(mac.copy).toHaveBeenCalledExactlyOnceWith("こんにちは");
+  if (failure === "timeout") await vi.advanceTimersByTimeAsync(3_000);
+  else {
+    mac.ready(failure);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mac.copy).toHaveBeenCalledExactlyOnceWith("こんにちは");
+  }
   mac.focus("B");
   mac.service.pasteLast();
   mac.service.pasteLast();
@@ -568,7 +597,7 @@ it("pastes the completed formatting once into a fresh Mac target without repeati
   expect(mac.insert).toHaveBeenCalledExactlyOnceWith("B", "こんにちは");
   expect(mac.library).toHaveBeenCalledOnce();
   expect(mac.notify).toHaveBeenCalledOnce();
-  expect(mac.copy).toHaveBeenCalledOnce();
+  expect(mac.copy).toHaveBeenCalledTimes(failure === "timeout" ? 0 : 1);
 });
 
 it.each(["unsafe", "empty", "expired", "discarded", "deleted"])("excludes %s speech from Paste Last", async (reason) => {

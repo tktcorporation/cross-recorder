@@ -112,6 +112,7 @@ const publicTargetFailures = new Set([
 ]);
 
 function bindingFailure(status: string, platform: NodeJS.Platform): string {
+  if (platform === "darwin" && status === "pasteboard-changed") return status;
   if (publicTargetFailures.has(status)) return status;
   // Preserve known failures even if late. A late "ready" or unknown
   // well-formed token counts as a timeout. Malformed lines arrive as "failed".
@@ -333,10 +334,10 @@ export class DictationService {
       // RPC status "copy" requests manual insertion. Omit copiedToClipboard
       // unless an automatic clipboard write was actually attempted.
       const feedback: DictationResult = { token, recordingId, ...result };
-      // A Mac helper may have restored the clipboard or found a newer copy.
-      // After handing off text, only known field rejections permit an automatic copy.
+      // Once Mac lookup starts, only an explicit field rejection permits copying.
+      // A timeout or lost reply can hide a newer clipboard generation.
       if (result.status === "copy" && result.text.trim() && copyToClipboard &&
-          (this.platform !== "darwin" || session.phase !== "inserting" || publicTargetFailures.has(result.reason))) {
+          (this.platform !== "darwin" || session.phase === "transcribing" || publicTargetFailures.has(result.reason))) {
         const copied = Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text)));
         feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
       }

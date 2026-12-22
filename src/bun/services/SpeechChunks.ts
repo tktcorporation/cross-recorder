@@ -127,10 +127,11 @@ async function transcribe(
       try {
         result = await recognize(part);
       } catch (error) {
-        if (mode !== "meeting" || !(error instanceof NoSpeechError)) throw error;
+        if (!(error instanceof NoSpeechError)) throw error;
         // Aim for at least eight seconds of context per half. Never resubmit
         // audio to a remote recognizer on a no-speech response.
         if (!retry && error.onDevice && pcm.length >= 16 * second) return "split";
+        if (mode === "strict") throw error;
         firstGap ??= error;
         addGap(offset, offset + pcm.length);
         return;

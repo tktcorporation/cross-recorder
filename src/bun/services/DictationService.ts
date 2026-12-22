@@ -152,6 +152,12 @@ const TRANSCRIPTION_TIMEOUT_MS = 120_000;
 const INSERT_TIMEOUT_MS = 5_000;
 const unsafeForAutomaticInsertion = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
+// A fallback copy starts a new write, even if insertion began on time.
+// Honor a fired expiry timer too, in case the wall clock moved back.
+function canStartWrite(session: Session): boolean {
+  return session.unavailable !== "expired" && Date.now() < session.writeStartDeadline;
+}
+
 export class DictationService {
   private current: Session | null = null;
   private last?: {
@@ -336,7 +342,7 @@ export class DictationService {
       const feedback: DictationResult = { token, recordingId, ...result };
       // Once Mac lookup starts, only an explicit field rejection permits copying.
       // A timeout or lost reply can hide a newer clipboard generation.
-      if (result.status === "copy" && result.text.trim() && copyToClipboard &&
+      if (result.status === "copy" && result.text.trim() && copyToClipboard && canStartWrite(session) &&
           (this.platform !== "darwin" || session.phase === "transcribing" || publicTargetFailures.has(result.reason))) {
         const copied = Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text)));
         feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
@@ -395,7 +401,7 @@ export class DictationService {
     if (!text.trim() || unsafeForAutomaticInsertion.test(raw) || unsafeForAutomaticInsertion.test(text)) {
       return requireManualInsertion("unsafe-text");
     }
-    if (Date.now() >= session.writeStartDeadline) return requireManualInsertion("expired");
+    if (!canStartWrite(session)) return requireManualInsertion("expired");
     clearTimeout(session.timer);
 
     session.phase = "preparing";
@@ -426,7 +432,7 @@ export class DictationService {
   ): void {
     // A cancellation, replacement or expiry can arrive during the Mac handshake.
     if (this.current !== session || session.phase !== "preparing") return;
-    if (Date.now() >= session.writeStartDeadline) return requireManualInsertion("expired");
+    if (!canStartWrite(session)) return requireManualInsertion("expired");
     const target = session.target;
     if (!target) return requireManualInsertion(session.unavailable ?? "unsupported");
 

@@ -110,13 +110,22 @@ it("offers the raw transcript when cleanup removes all speech", () => {
 
 it("expires the destination five minutes from start even while recognizing speech", () => {
   vi.useFakeTimers();
-  const { target, notify, done, library } = setup("inserted", undefined, 290_000);
+  const { target, notify, done, library, copyToClipboard } = setup("inserted", undefined, 290_000);
   vi.advanceTimersByTime(10_000);
   expect(target.cancel).toHaveBeenCalledOnce();
   done("全文");
   expect(target.insert).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", text: "全文", reason: "expired" }));
   expect(library).toHaveBeenCalledWith(expect.objectContaining({ text: "全文" }));
+  expect(copyToClipboard).not.toHaveBeenCalled();
+});
+
+it("does not reopen the clipboard window if the clock moves back after expiry", () => {
+  vi.useFakeTimers();
+  const { done, copyToClipboard } = setup("inserted", undefined, 300_000);
+  vi.setSystemTime(Date.now() - 60_000);
+  done("hello");
+  expect(copyToClipboard).not.toHaveBeenCalled();
 });
 
 it("copies the finished formatted transcript once after insertion fails", async () => {
@@ -426,6 +435,37 @@ it.each(["expired", "unsafe", "cancelled"])("macOS never looks up a field for %s
   if (reason === "cancelled") mac.discard();
   mac.done(reason === "unsafe" ? "line\nbreak" : "hello");
   expect(mac.open).not.toHaveBeenCalled();
+});
+
+it.each([["hello", "expired"], ["line\nbreak", "unsafe-text"]])(
+  "macOS keeps the clipboard intact when recognition finishes after expiry (%s)",
+  (raw, reason) => {
+    const mac = macFixture("A", 0);
+    vi.setSystemTime(Date.now() + 300_000);
+    mac.done(raw);
+    expect(mac.open).not.toHaveBeenCalled();
+    expect(mac.copy).not.toHaveBeenCalled();
+    expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason, raw }));
+    expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+    expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: raw });
+  },
+);
+
+it("macOS lets an in-time write finish without starting a late clipboard fallback", async () => {
+  const mac = macFixture("A", 299_900);
+  const pending = Promise.withResolvers<string>();
+  mac.insert.mockReturnValueOnce(pending.promise);
+  mac.done();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", "hello");
+  expect(mac.cancel).not.toHaveBeenCalled();
+  pending.resolve("focus-changed");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.copy).not.toHaveBeenCalled();
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    status: "copy", text: "hello", reason: "focus-changed",
+  }));
 });
 
 it.each(["discard", "timeout", "expired"])("macOS ignores a late focus acknowledgement after %s", async (reason) => {

@@ -293,6 +293,15 @@ export function useTrackPlayback(recording: RecordingMetadata, preview: boolean)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recording.id, audioExpired, preview, request, disposePlayback, stopTimeUpdates]);
 
+  const playFrom = useCallback((seconds: number) => {
+    const ctrl = controllerRef.current;
+    if (!ctrl || !Number.isFinite(seconds) || seconds < 0 || seconds >= ctrl.duration) return;
+    ctrl.play(seconds);
+    setCurrentTime(seconds);
+    setIsPlaying(true);
+    startTimeUpdates();
+  }, [startTimeUpdates]);
+
   const playPause = useCallback(() => {
     const ctrl = controllerRef.current;
     if (!ctrl?.duration) return;
@@ -304,15 +313,9 @@ export function useTrackPlayback(recording: RecordingMetadata, preview: boolean)
       setCurrentTime(ctrl.currentTime);
     } else {
       // 末尾に達していたら最初から再生
-      if (ctrl.currentTime >= ctrl.duration) {
-        ctrl.play(0);
-      } else {
-        ctrl.play();
-      }
-      setIsPlaying(true);
-      startTimeUpdates();
+      playFrom(ctrl.currentTime >= ctrl.duration ? 0 : ctrl.currentTime);
     }
-  }, [isPlaying, startTimeUpdates, stopTimeUpdates]);
+  }, [isPlaying, playFrom, stopTimeUpdates]);
 
   const seek = useCallback((progress: number) => {
     const ctrl = controllerRef.current;
@@ -349,6 +352,7 @@ export function useTrackPlayback(recording: RecordingMetadata, preview: boolean)
     failed,
     waveforms,
     playPause,
+    playFrom,
     seek,
     skip,
     rate,

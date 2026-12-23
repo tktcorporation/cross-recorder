@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { formatMeetingMinutes, meetingPosition, meetingTranscript } from "@shared/meetingMinutes.js";
+import { formatMeetingMinutes, meetingTranscript } from "@shared/meetingMinutes.js";
 import { transcriptTexts } from "@shared/transcripts.js";
 import { useRpc } from "../../hooks/useRpc.js";
 import { useRecordingStore, type LibraryRecording } from "../../stores/recordingStore.js";
@@ -81,6 +81,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
     failed,
     waveforms,
     playPause,
+    playFrom,
     seek,
     skip,
     rate,
@@ -269,23 +270,24 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
   const conversation = useMemo(() => {
     if (!timeline?.turns.length) return null;
     return (
-      <ol aria-label="Meeting transcript" className="space-y-3 select-text">
+      <ol aria-label="Meeting transcript" className="grid grid-cols-[max-content_minmax(0,1fr)] gap-3 select-text">
         {timeline.turns.map(({ atMs, text, source }, index) => {
-          const time = formatPlaybackTime(atMs / 1000);
+          const seconds = atMs / 1000;
+          const time = formatPlaybackTime(seconds);
           const label = trackKindLabel(source);
-          const position = meetingPosition(atMs, duration);
           return (
-            <li key={index} className="flex items-start gap-3">
+            <li key={index} className="col-span-full grid grid-cols-subgrid items-start">
               <button
                 type="button"
-                className="shrink-0 min-w-12 text-right text-xs tabular-nums text-playback hover:underline disabled:text-muted-foreground disabled:no-underline"
-                disabled={playbackDisabled || position === null}
-                aria-label={`Jump to ${label} at ${time}`}
+                className="flex min-w-12 items-center justify-between gap-0.5 text-xs tabular-nums text-playback hover:underline disabled:text-muted-foreground disabled:no-underline"
+                disabled={playbackDisabled || seconds >= duration}
+                aria-label={`Play ${label} from ${time}`}
                 onClick={() => {
                   resetDeleteConfirm();
-                  if (position !== null) seek(position);
+                  playFrom(seconds);
                 }}
               >
+                <PlayIcon className="size-3" />
                 {time}
               </button>
               <div className="min-w-0">
@@ -299,7 +301,7 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
         })}
       </ol>
     );
-  }, [timeline, duration, playbackDisabled, resetDeleteConfirm, search.terms, seek]);
+  }, [timeline, duration, playbackDisabled, playFrom, resetDeleteConfirm, search.terms]);
 
   const jump = (seconds: number) => {
     resetDeleteConfirm();

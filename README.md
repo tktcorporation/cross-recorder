@@ -112,7 +112,7 @@ In **Library**, press **Cmd+F** on macOS or **Ctrl+F** on Windows or Linux to se
 
 Open a dictation to read the full text. Choose **Copy** to reuse it, **Transcribe again** to retry recognition or **Play** to check the audio. After a successful retry, the latest transcript appears first. Earlier wording is available when it differs.
 
-For meetings, use the timeline to listen to a specific passage, jump five seconds in either direction or change playback speed. Faster playback raises the pitch without changing the recording or note timestamps.
+In a meeting transcript, select the timestamp beside a passage or an unrecognized section to start listening there. Select another timestamp to continue from that point. Use the player to skip five seconds in either direction or change playback speed. Faster playback raises the pitch without changing the recording or note timestamps.
 
 If Apple Speech marks a meeting passage as **Unrecognized**, select the affected source (**Microphone** or **System audio**) and choose **Transcribe again**. For new transcripts, the app retries only the marked passages and keeps the surrounding text and timestamps. It transcribes the entire selected track if the saved positions are missing or no longer match the recording, transcript or language.
 

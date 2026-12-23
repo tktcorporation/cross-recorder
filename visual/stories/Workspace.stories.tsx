@@ -175,16 +175,20 @@ export const LibraryMeeting: Story = {
   },
 };
 
+const gap = "[00:21–00:25 未認識]";
 const conversation = {
   ...meeting,
   meeting: { startedAtMs: 0, notes: [] },
-  transcripts: { mic: "来週の収録、何時にしましょうか。では、会議室を予約します。", system: "午後三時でお願いします。" },
+  transcripts: { mic: "来週の収録、何時にしましょうか。では、会議室を予約します。", system: `午後三時でお願いします。${gap}` },
   transcriptSegments: {
     mic: [
       { atMs: 2000, text: "来週の収録、何時にしましょうか。" },
       { atMs: 26000, text: "では、会議室を予約します。" },
     ],
-    system: [{ atMs: 21000, text: "午後三時でお願いします。" }],
+    system: [
+      { atMs: 15000, text: "午後三時でお願いします。" },
+      { atMs: 21000, text: gap },
+    ],
   },
 };
 
@@ -194,10 +198,31 @@ export const LibraryMeetingTranscript: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: /来週の収録/ }));
     const transcript = canvas.getByRole("list", { name: "Meeting transcript" });
     await expect(transcript).toHaveTextContent(/来週の収録.*午後三時.*会議室/);
-    const jump = canvas.getByRole("button", { name: "Jump to System at 0:21" });
-    await waitFor(() => expect(jump).toBeEnabled(), { timeout: 15000 });
-    await userEvent.click(jump);
-    for (const track of canvas.getAllByRole("slider")) await expect(track).toHaveAttribute("aria-valuenow", "50");
+    await expect(transcript).toHaveTextContent(gap);
+    const playGap = canvas.getByRole("button", { name: "Play System from 0:21" });
+    await waitFor(() => expect(playGap).toBeEnabled(), { timeout: 15000 });
+    await userEvent.click(playGap);
+    await expect(await canvas.findByRole("button", { name: "Pause" })).toBeEnabled();
+    const tracks = canvas.getAllByRole("slider");
+    await expect(tracks).toHaveLength(2);
+    // The audio clock keeps advancing between user actions, even on slow runners.
+    for (const track of tracks) await expect(Number(track.getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(50);
+
+    await userEvent.click(canvas.getByRole("button", { name: "Play Mic from 0:02" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Pause" }));
+    await expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled();
+    const pausedTimes = tracks.map(track => track.getAttribute("aria-valuetext"));
+    await expect(pausedTimes[0]).toBeTruthy();
+    await expect(pausedTimes[1]).toBe(pausedTimes[0]);
+    for (const track of tracks) {
+      const progress = Number(track.getAttribute("aria-valuenow"));
+      await expect(progress).toBeGreaterThan(0);
+      await expect(progress).toBeLessThan(50);
+    }
+    // Reset both waveforms to a fixed position before the screenshot.
+    tracks[0]?.focus();
+    await userEvent.keyboard("{Home}");
+    for (const track of tracks) await expect(track).toHaveAttribute("aria-valuenow", "0");
     await userEvent.click(canvas.getByRole("button", { name: "Export minutes" }));
     await expect(await canvas.findByText("Exported to /fixture/minutes.txt")).toBeVisible();
   },

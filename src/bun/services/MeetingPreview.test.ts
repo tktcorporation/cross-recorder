@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi, type TestContext } from "vitest";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMeetingPreview } from "./MeetingPreview.js";
 import { pcmWaveHeader } from "./PcmWave.js";
-import { transcribeMeetingWav } from "./SpeechChunks.js";
+import { NoSpeechError, transcribeMeetingWav } from "./SpeechChunks.js";
 
 it("reuses only the completed local prefix and still recognizes the end of a meeting", async context => {
   const dir = await mkdtemp(join(tmpdir(), "preview-test-"));
@@ -70,3 +70,64 @@ it("aborts an in-flight local request and removes its temporary WAV on stop", as
   expect(preview.has("b")).toBe(false);
   await vi.waitFor(() => expect(existsSync(file)).toBe(false), { timeout: 10000 });
 });
+
+async function startHour(context: TestContext, preview: ReturnType<typeof createMeetingPreview>) {
+  const dir = await mkdtemp(join(tmpdir(), "preview-listening-"));
+  const rate = 100; // Small synthetic PCM. Flat energy gives 39.9s cuts.
+  const tracks = [{ trackKind: "mic", channels: 1 }, { trackKind: "system", channels: 2 }] as const;
+  context.onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  for (const { trackKind, channels } of tracks) {
+    const pcm = Buffer.alloc(3600 * rate * channels * 2, 7);
+    await writeFile(join(dir, trackKind + ".wav"), Buffer.concat([pcmWaveHeader(channels, rate, pcm.length), pcm]));
+  }
+  const timer = vi.spyOn(globalThis, "setInterval");
+  context.onTestFinished(() => {
+    timer.mockRestore();
+    preview.discard("hour");
+  });
+  preview.start("hour", dir, { sampleRate: rate, channels: 2, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: true, micDeviceId: null }, [...tracks], "en");
+  const run = timer.mock.calls.at(-1)?.[0];
+  if (typeof run !== "function") throw new Error("Missing preview timer");
+  clearInterval(timer.mock.results.at(-1)?.value);
+  return { run, file: join(dir, "system.wav") };
+}
+
+it("stops both inputs when local recognition is unavailable", async context => {
+  const recognize = vi.fn().mockRejectedValue(new Error("Not authorized"));
+  const preview = createMeetingPreview({ recognize, onRelease: vi.fn() });
+  const { run } = await startHour(context, preview);
+  await run();
+  await run();
+  expect(recognize).toHaveBeenCalledOnce();
+  preview.finish("hour");
+  expect(preview.has("hour")).toBe(false);
+});
+
+it("keeps up with the system track for an hour of listening and retries only missing speech and the tail", async context => {
+  let systemParts = 0;
+  const preview = createMeetingPreview({
+    recognize: async file => {
+      const channels = (await readFile(file)).readUInt16LE(22);
+      if (channels === 1) throw new NoSpeechError("Listening", true);
+      const part = systemParts++;
+      if (part === 13) throw new NoSpeechError("Gap around 520s", true);
+      return "turn-" + part;
+    },
+    onRelease: vi.fn(),
+  });
+  const { run, file } = await startHour(context, preview);
+  for (let i = 0; i < 90; i++) await run();
+  preview.finish("hour");
+  expect(systemParts).toBe(90);
+  expect(preview.take("hour", "mic", "en")).toBeUndefined();
+  const cache = preview.take("hour", "system", "en");
+  expect(cache?.size).toBe(89);
+  const finish = vi.fn().mockResolvedValueOnce("recovered").mockResolvedValueOnce("closing");
+  const result = await transcribeMeetingWav(file, "en", finish, cache);
+  expect(finish).toHaveBeenCalledTimes(2);
+  expect(result.segments?.[13]).toEqual({ atMs: 518700, text: "recovered" });
+  expect(result.segments?.at(-1)).toEqual({ atMs: 3591000, text: "closing" });
+  const expected = Array.from({ length: 90 }, (_, i) => i === 13 ? "recovered" : "turn-" + i);
+  expect(result.text).toBe([...expected, "closing"].join(" "));
+}, 30000);

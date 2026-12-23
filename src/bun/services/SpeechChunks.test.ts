@@ -458,3 +458,31 @@ it("preserves frame precision across split retries and rejects stale retry metad
     expect(result.repaired).toBeUndefined();
   }
 });
+
+it("never delivers stale, incomplete or partial dictation from a preview", async () => {
+  const second = 5 * 2;
+  const bytes = 40 * second;
+  writeRecording(Buffer.alloc(120 * second, 7), 1, 5);
+  const digest = createHash("sha256").update(Buffer.alloc(bytes, 7)).digest("hex");
+  const cache = new Map<number, { bytes: number; digest: string; result: SpeechResult }>([
+    [0, { bytes, digest: "stale", result: "wrong" }],
+    [bytes, { bytes, digest, result: { text: "discard", firstWord: 29, lastWordEnd: 37 } }],
+  ]);
+  const recognize = vi.fn(async (part: string) => String((fs.statSync(part).size - 44) / second));
+  expect(await transcribeWav(file, "en", recognize, cache)).toBe("40 20 20 40");
+  await expect(transcribeWav(file, "en", async () => ({ text: "tail", firstWord: 15, lastWordEnd: 18 }), cache))
+    .rejects.toThrow(/Incomplete speech/);
+  cache.set(0, { bytes, digest, result: "first" });
+  cache.set(bytes, { bytes, digest, result: "second" });
+  await expect(transcribeWav(file, "en", async () => { throw new NoSpeechError("missing end", false); }, cache))
+    .rejects.toThrow("missing end");
+});
+
+it("rebalances dictation when the last preview would leave too little speech context", async () => {
+  const bytes = 40 * 5 * 2;
+  writeRecording(Buffer.alloc(46 * 5 * 2, 7), 1, 5);
+  const digest = createHash("sha256").update(Buffer.alloc(bytes, 7)).digest("hex");
+  const cache = new Map([[0, { bytes, digest, result: "too long" }]]);
+  const duration = async (part: string) => String((fs.statSync(part).size - 44) / 10);
+  expect(await transcribeWav(file, "en", duration, cache)).toBe("23 23");
+});

@@ -354,9 +354,13 @@ it("keeps partial meeting tracks pending until each retry succeeds and leaves di
   const dictation = "native-dictation";
   await run(addRecording({ ...recording, id: dictation }));
   const updates: TranscriptionResult[] = [];
-  startTranscription(dictation, "mic", (update) => updates.push(update), { allowNativeFallback: false });
+  const cache = new Map();
+  const takePreview = vi.fn(() => cache);
+  startTranscription(dictation, "mic", (update) => updates.push(update), { allowNativeFallback: false, takePreview });
   await vi.waitFor(() => expect(updates[1]?.error).toContain("No speech"));
+  expect(takePreview).toHaveBeenCalledWith(dictation, "mic", "ja");
   expect(strict).toHaveBeenCalledOnce();
+  expect(strict).toHaveBeenCalledWith(path.join(recording.filePath, "mic.wav"), "ja", cache);
   expect(meeting).toHaveBeenCalledTimes(6);
 });
 

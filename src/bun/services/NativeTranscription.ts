@@ -194,8 +194,10 @@ export async function checkPermission(): Promise<{
 export async function transcribe(
   audioFilePath: string,
   language: string,
+  cached?: MeetingSpeechCache,
 ): Promise<string> {
-  return transcribeAudio(audioFilePath, language, transcribeWav);
+  return transcribeAudio(audioFilePath, language, (file, locale, recognize) =>
+    transcribeWav(file, locale, recognize, cached));
 }
 
 export async function transcribeMeeting(

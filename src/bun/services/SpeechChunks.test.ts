@@ -478,6 +478,28 @@ it("never delivers stale, incomplete or partial dictation from a preview", async
     .rejects.toThrow("missing end");
 });
 
+it.each([
+  ["silent", "preview", 0],
+  ["last sample audible", "23 23", 2],
+  ["stale preview", "23 23", 2],
+  ["missing opening", "20 20", 2],
+] as const)("checks the entire short dictation tail and preview before reuse (%s)", async (scenario, text, calls) => {
+  const second = 5 * 2 * 2; // At 5 Hz, the pause search cuts exactly at 40 seconds.
+  const bytes = 40 * second;
+  const samples = Buffer.alloc(46 * second);
+  samples.fill(7, 0, bytes);
+  const digest = createHash("sha256").update(samples.subarray(0, bytes)).digest("hex");
+  if (scenario === "stale preview") samples[0] = 8;
+  // Right channel, past the 45-second preview window.
+  samples.writeInt16LE(scenario === "last sample audible" ? -4 : -3, samples.length - 2);
+  writeRecording(samples, 2, 5);
+  const result = scenario === "missing opening" ? { text: "preview", firstWord: 20, lastWordEnd: 40 } : "preview";
+  const cache = new Map([[0, { bytes, digest, result }]]);
+  const recognize = vi.fn(async (part: string) => String((fs.statSync(part).size - 44) / second));
+  expect(await transcribeWav(file, "en", recognize, cache)).toBe(text);
+  expect(recognize).toHaveBeenCalledTimes(calls);
+});
+
 it("rebalances dictation when the last preview would leave too little speech context", async () => {
   const bytes = 40 * 5 * 2;
   writeRecording(Buffer.alloc(46 * 5 * 2, 7), 1, 5);

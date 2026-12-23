@@ -21,6 +21,7 @@ import type {
   TranscriptSegment,
 } from "../../shared/types.js";
 import { transcriptTexts } from "../../shared/transcripts.js";
+import { fileIdentity, sameIdentity } from "./AudioStorage.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import * as RecordingManager from "./RecordingManager.js";
 
@@ -205,13 +206,31 @@ export function transcribe(
     let text: string;
     let segments: TranscriptSegment[] | undefined;
     let incomplete = false;
+    let repaired = false;
+    const transcripts = transcriptTexts(recording);
+    const meetingRepairs = { ...recording.meetingRepairs };
+    delete meetingRepairs[trackKind];
 
     if (nativeReady) {
       // macOS ネイティブ (Speech.framework) で文字起こし
+      const identity = () => Effect.try({
+        try: () => fileIdentity(track.filePath),
+        catch: (error) => new FileReadError({ path: track.filePath, reason: String(error) }),
+      });
+      const source = recording.meeting ? yield* identity() : undefined;
+      const saved = recording.meetingRepairs?.[trackKind];
+      const conversion = recording.audioCompaction?.[trackKind];
+      const previous = transcripts[trackKind];
+      const turns = recording.transcriptSegments?.[trackKind];
+      // A validated WAV → M4A conversion may have run since the first attempt.
+      const retry = saved && saved.language === config.language && previous && turns &&
+        (sameIdentity(source, saved.source) ||
+          (sameIdentity(source, conversion?.compact) && sameIdentity(saved.source, conversion?.source)))
+        ? { text: previous, segments: turns, plan: saved.plan } : undefined;
       const recognition = yield* Effect.tryPromise({
         try: async () => recording.meeting
           ? NativeTranscription.transcribeMeeting(track.filePath, config.language,
-              options.takePreview?.(recording.id, trackKind, config.language))
+              options.takePreview?.(recording.id, trackKind, config.language), retry)
           : {
               text: await NativeTranscription.transcribe(track.filePath, config.language),
               incomplete: false,
@@ -223,6 +242,15 @@ export function transcribe(
       text = recognition.text;
       segments = recognition.segments;
       incomplete = recognition.incomplete;
+      repaired = Boolean(retry && "repaired" in recognition && recognition.repaired === true);
+      if (source && !sameIdentity(source, yield* identity())) {
+        return yield* Effect.fail(new TranscriptionError({
+          reason: "音声ファイルが変更されました。再試行してください。",
+        }));
+      }
+      if (source && incomplete && "plan" in recognition && recognition.plan) {
+        meetingRepairs[trackKind] = { source, language: config.language, plan: recognition.plan };
+      }
     } else if (wantsNative && options.allowNativeFallback === false) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "Macの音声認識を利用できません。アプリを再インストールするか、設定でWhisper APIを選択してください。音声は送信していません。",
@@ -256,14 +284,19 @@ export function transcribe(
     // 結果を .txt ファイルに保存
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);
-    const transcripts = transcriptTexts(recording);
-    if (incomplete) {
+    if (incomplete || repaired) {
       // The text file may have survived a failed metadata update.
-      const previous = transcripts[trackKind]?.trim() || (yield* Effect.try({
-        try: () => fs.existsSync(txtPath) && fs.readFileSync(txtPath, "utf8").trim(),
+      const previous = transcripts[trackKind];
+      const onDisk = yield* Effect.try({
+        try: () => fs.existsSync(txtPath) ? fs.readFileSync(txtPath, "utf8") : undefined,
         catch: (error) => new FileReadError({ path: txtPath, reason: String(error) }),
-      }));
-      if (previous) {
+      });
+      if (repaired && onDisk !== undefined && onDisk !== previous) {
+        return yield* Effect.fail(new TranscriptionError({
+          reason: `保存済みの文字起こしと ${txtFileName} の内容が異なるため、上書きしませんでした。ファイルを確認してください。`,
+        }));
+      }
+      if (!repaired && (previous?.trim() || onDisk?.trim())) {
         return yield* Effect.fail(new TranscriptionError({
           reason: "一部の区間を認識できなかったため、以前の文字起こしを残しました。音声を確認して再試行してください。",
         }));
@@ -291,6 +324,7 @@ export function transcribe(
       transcription: { status: "done", text, trackKind },
       ...(recording.meeting ? {
         transcriptSegments: { ...recording.transcriptSegments, [trackKind]: segments },
+        meetingRepairs,
       } : {}),
       transcripts: { ...transcripts, [trackKind]: text },
       ...(protectedAudio ? {

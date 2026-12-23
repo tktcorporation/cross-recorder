@@ -14,6 +14,7 @@
 // language 引数がスタブスクリプトへどう届くかを確認することで間接的に
 // カバーする。
 
+import { ok } from "node:assert/strict";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -178,9 +179,17 @@ if [ ! -f first ]; then
 fi
 echo 結論
 `);
-    await expect(NativeTranscription.transcribeMeeting("audio.wav", "ja"))
-      .resolves.toEqual({ text: "[00:00–00:40 未認識]結論", incomplete: true,
+    const first = await NativeTranscription.transcribeMeeting("audio.wav", "ja");
+    expect(first).toEqual({ text: "[00:00–00:40 未認識]結論", incomplete: true,
+        plan: { rate: 16000, channels: 1, frames: 1280000,
+          gaps: [{ startFrame: 0, endFrame: 638400, textOffset: 0, segmentIndex: 0 }] },
         segments: [{ atMs: 0, text: "[00:00–00:40 未認識]" }, { atMs: 39_900, text: "結論" }] });
+    ok(first.segments && first.plan);
+    writeStub("#!/usr/bin/env bash\necho 冒頭\n");
+    await expect(NativeTranscription.transcribeMeeting("audio.wav", "ja", undefined, {
+      text: first.text, segments: first.segments, plan: first.plan,
+    })).resolves.toEqual({ text: "冒頭結論", incomplete: false, repaired: true,
+      segments: [{ atMs: 0, text: "冒頭" }, { atMs: 39_900, text: "結論" }] });
   });
 
   it("returns the trimmed stdout on success even when stderr is empty", async () => {

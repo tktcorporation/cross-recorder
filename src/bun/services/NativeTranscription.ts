@@ -11,7 +11,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
-import { NoSpeechError, transcribeMeetingWav, transcribeWav, type SpeechResult, type MeetingSpeechCache } from "./SpeechChunks.js";
+import { NoSpeechError, transcribeMeetingWav, transcribeWav, type SpeechResult, type MeetingSpeechCache, type MeetingRetry } from "./SpeechChunks.js";
 
 /** ネイティブ文字起こしバイナリの名前 */
 const BINARY_NAME = "transcribe-audio";
@@ -202,9 +202,10 @@ export async function transcribeMeeting(
   audioFilePath: string,
   language: string,
   cached?: MeetingSpeechCache,
+  retry?: MeetingRetry,
 ) {
   return transcribeAudio(audioFilePath, language, (file, locale, recognize) =>
-    transcribeMeetingWav(file, locale, recognize, cached));
+    transcribeMeetingWav(file, locale, recognize, cached, retry));
 }
 
 /** A legacy helper ignores the whole flag and gets no positional filename. */

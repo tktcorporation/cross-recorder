@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, open, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { MeetingRepairPlan, TranscriptSegment as Segment } from "../../shared/types.js";
 import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 
 // Keep each Speech.framework request below a minute, including some room
@@ -11,7 +12,7 @@ const MAX_SECONDS = 45;
 // Older helpers do not include timings.
 export type SpeechResult = string | { text: string; firstWord: number; lastWordEnd: number; words?: unknown };
 export type MeetingSpeechCache = ReadonlyMap<number, { bytes: number; digest: string; result: SpeechResult }>;
-type Segment = { atMs: number; text: string };
+export type MeetingRetry = { text: string; segments: Segment[]; plan: MeetingRepairPlan };
 
 // Never rebuild the transcript from recognized words. The formatted string
 // contains punctuation and spacing that only survive slicing by UTF-16 offset.
@@ -129,8 +130,42 @@ export async function transcribeWav(file: string, language: string, recognize: R
   return (await transcribe(file, language, recognize, "strict")).text;
 }
 
-export async function transcribeMeetingWav(file: string, language: string, recognize: Recognize, cached?: MeetingSpeechCache) {
-  return transcribe(file, language, recognize, "meeting", cached);
+export async function transcribeMeetingWav(
+  file: string, language: string, recognize: Recognize, cached?: MeetingSpeechCache, retry?: MeetingRetry,
+) {
+  return transcribe(file, language, recognize, "meeting", cached, retry);
+}
+
+function marker(startFrame: number, endFrame: number, rate: number, language: string) {
+  const label = /^ja(?:[-_]|$)/i.test(language) ? "未認識" : "Unrecognized";
+  return `[${timestamp(startFrame / rate)}–${timestamp(endFrame / rate)} ${label}]`;
+}
+
+// Only a generated marker at both saved positions may be replaced. The
+// recognized text itself can contain an identical literal, even more than once.
+function validRetry(
+  { text, segments, plan }: MeetingRetry, rate: number, channels: number, frames: number, language: string,
+) {
+  if (!plan || plan.rate !== rate || plan.channels !== channels || plan.frames !== frames ||
+      !Array.isArray(plan.gaps) || !plan.gaps.length || !Array.isArray(segments) || typeof text !== "string") return false;
+  let frame = 0;
+  let position = 0;
+  let index = 0;
+  for (const gap of plan.gaps) {
+    if (!gap) return false;
+    const { startFrame, endFrame, textOffset, segmentIndex } = gap;
+    if (![startFrame, endFrame, textOffset, segmentIndex].every(Number.isSafeInteger) ||
+        startFrame < frame || endFrame <= startFrame || endFrame > frames ||
+        textOffset < position || segmentIndex < index) return false;
+    const expected = marker(startFrame, endFrame, rate, language);
+    const segment = segments[segmentIndex];
+    if (segment?.atMs !== Math.round(1000 * startFrame / rate) || segment.text !== expected ||
+        !text.startsWith(expected, textOffset)) return false;
+    frame = endFrame;
+    position = textOffset + expected.length;
+    index = segmentIndex + 1;
+  }
+  return true;
 }
 
 async function transcribe(
@@ -139,14 +174,17 @@ async function transcribe(
   recognize: Recognize,
   mode: "strict" | "meeting",
   cached?: MeetingSpeechCache,
-): Promise<{ text: string; incomplete: boolean; segments?: Segment[] }> {
+  retry?: MeetingRetry,
+): Promise<{ text: string; incomplete: boolean; segments?: Segment[]; plan?: MeetingRepairPlan; repaired?: true }> {
   const input = await open(file, "r");
   let dir: string | undefined;
   try {
     const { rate, frame, bytes, channels, offset: pcmOffset } = await readPcmWave(input);
     const limit = MAX_SECONDS * rate * frame;
     const second = rate * frame;
-    const results: ({ text: string; segments: Segment[] } | { start: number; end: number })[] = [];
+    const frames = bytes / frame;
+    const repair = retry && validRetry(retry, rate, channels, frames, language) ? retry : undefined;
+    const results: ({ text: string; segments: Segment[]; verbatim?: true } | { start: number; end: number })[] = [];
     let firstGap: NoSpeechError | undefined;
 
     function addGap(start: number, end: number) {
@@ -156,7 +194,10 @@ async function transcribe(
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<"split" | void> {
-      if (nearSilence(pcm)) return;
+      if (nearSilence(pcm)) {
+        if (repair) addGap(offset, offset + pcm.length);
+        return;
+      }
       let part = file;
       if (reused === undefined && pcm.length !== bytes) {
         dir ??= await mkdtemp(join(tmpdir(), "cross-recorder-speech-"));
@@ -199,42 +240,74 @@ async function transcribe(
       if (edges.suffixStart !== undefined) addGap(offset + edges.suffixStart, offset + pcm.length);
     }
 
-    let offset = 0;
-    while (offset < bytes) {
-      const remaining = bytes - offset;
-      const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
-      // Live capture only sees the next 45 s. Repeat its pause search on
-      // the original PCM before trusting an entry, including its byte length.
-      const target = cached?.size ? 40 * second :
-        Math.min(40 * second, remaining / Math.ceil(remaining / limit));
-      const length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
-      const chunk = pcm.subarray(0, length);
-      const entry = cached?.get(offset);
-      const reused = entry?.bytes === length && createHash("sha256").update(chunk).digest("hex") === entry.digest
-        ? entry.result : undefined;
-      if (await processPart(chunk, offset, false, reused) === "split") {
-        const cut = cutAtPause(chunk, length / 2, rate, frame);
-        await processPart(chunk.subarray(0, cut), offset, true);
-        await processPart(chunk.subarray(cut), offset + cut, true);
+    async function processRange(offset: number, end: number, cache?: MeetingSpeechCache) {
+      while (offset < end) {
+        const remaining = end - offset;
+        const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
+        // Live capture only sees the next 45 s. Repeat its pause search on
+        // the original PCM before trusting an entry, including its byte length.
+        const target = cache?.size ? 40 * second :
+          Math.min(40 * second, remaining / Math.ceil(remaining / limit));
+        const length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
+        const chunk = pcm.subarray(0, length);
+        const entry = cache?.get(offset);
+        const reused = entry?.bytes === length && createHash("sha256").update(chunk).digest("hex") === entry.digest
+          ? entry.result : undefined;
+        if (await processPart(chunk, offset, false, reused) === "split") {
+          const cut = cutAtPause(chunk, length / 2, rate, frame);
+          await processPart(chunk.subarray(0, cut), offset, true);
+          await processPart(chunk.subarray(cut), offset + cut, true);
+        }
+        offset += length;
       }
-      offset += length;
+    }
+
+    if (repair) {
+      let position = 0;
+      let index = 0;
+      for (const gap of repair.plan.gaps) {
+        results.push({ verbatim: true, text: repair.text.slice(position, gap.textOffset),
+          segments: repair.segments.slice(index, gap.segmentIndex) });
+        await processRange(gap.startFrame * frame, gap.endFrame * frame);
+        position = gap.textOffset + marker(gap.startFrame, gap.endFrame, rate, language).length;
+        index = gap.segmentIndex + 1;
+      }
+      results.push({ verbatim: true, text: repair.text.slice(position), segments: repair.segments.slice(index) });
+      if (!results.some(part => "text" in part && !part.verbatim)) {
+        throw new Error("No additional speech recognized in the missing sections.");
+      }
+    } else {
+      await processRange(0, bytes, cached);
     }
     if (!results.some(part => "text" in part)) {
       throw firstGap ?? new Error("No speech recognized in this recording.");
     }
-    const label = /^ja(?:[-_]|$)/i.test(language) ? "未認識" : "Unrecognized";
     const segments: Segment[] = [];
-    const text = results.map(part => {
+    const gaps: MeetingRepairPlan["gaps"] = [];
+    const separator = /^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ";
+    let text = "";
+    let separate = false;
+    for (const part of results) {
+      // Preserved slices already contain the original separators on both sides.
+      const verbatim = "text" in part && part.verbatim;
+      if (separate && !verbatim) text += separator;
+      separate = !verbatim;
       if ("text" in part) {
-        segments.push(...part.segments);
-        return part.text;
+        for (const segment of part.segments) segments.push(segment);
+        text += part.text;
+      } else {
+        const startFrame = part.start / frame;
+        const endFrame = part.end / frame;
+        gaps.push({ startFrame, endFrame, textOffset: text.length, segmentIndex: segments.length });
+        const value = marker(startFrame, endFrame, rate, language);
+        segments.push({ atMs: Math.round(1000 * startFrame / rate), text: value });
+        text += value;
       }
-      const marker = `[${timestamp(part.start / second)}–${timestamp(part.end / second)} ${label}]`;
-      segments.push({ atMs: Math.round(1000 * part.start / second), text: marker });
-      return marker;
-    }).join(/^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ");
-    return { text, incomplete: results.some(part => "end" in part),
-      ...(mode === "meeting" ? { segments } : {}) };
+    }
+    return { text, incomplete: gaps.length > 0,
+      ...(mode === "meeting" ? { segments } : {}),
+      ...(gaps.length ? { plan: { rate, channels, frames, gaps } } : {}),
+      ...(repair ? { repaired: true as const } : {}) };
   } finally {
     await Promise.all([input.close(), dir && rm(dir, { recursive: true, force: true })]);
   }

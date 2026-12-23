@@ -79,6 +79,13 @@ export type MeetingNotes = {
 
 export type TranscriptSegment = { atMs: number; text: string };
 
+export type MeetingRepairPlan = {
+  rate: number;
+  channels: number;
+  frames: number;
+  gaps: Array<{ startFrame: number; endFrame: number; textOffset: number; segmentIndex: number }>;
+};
+
 export type RecordingMetadata = {
   /** Never auto-insert speech or discard WAV files from a partial recording. */
   incompleteAudio?: true;
@@ -86,6 +93,7 @@ export type RecordingMetadata = {
   audioStorage?: "wav" | "compact" | "expiring" | "expired";
   /** Persisted before starting recognition; failed or interrupted attempts protect the audio. */
   pendingTranscripts?: Partial<Record<TrackKind, true>>;
+  meetingRepairs?: Partial<Record<TrackKind, { plan: MeetingRepairPlan; language: string; source: AudioFileIdentity }>>;
   lastTranscriptAt?: string;
   /** Exact formatted output shown after dictation, not regenerated from the current dictionary. */
   formattedDictation?: string;

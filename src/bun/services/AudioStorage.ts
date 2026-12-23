@@ -15,7 +15,7 @@ function regularFile(file: string) {
   return info?.isFile() && info.nlink === 1 ? info : undefined;
 }
 
-function fileIdentity(file: string): AudioFileIdentity | undefined {
+export function fileIdentity(file: string): AudioFileIdentity | undefined {
   const stat = regularFile(file);
   if (!stat) return;
   const { dev, ino, size, mtimeMs, ctimeMs } = stat;
@@ -24,8 +24,12 @@ function fileIdentity(file: string): AudioFileIdentity | undefined {
 
 function sameFile(file: string, expected: AudioFileIdentity | undefined) {
   if (!expected) return false;
-  const current = fileIdentity(file);
-  return current?.dev === expected.dev && current.ino === expected.ino &&
+  return sameIdentity(fileIdentity(file), expected);
+}
+
+export function sameIdentity(current?: AudioFileIdentity, expected?: AudioFileIdentity) {
+  if (!current || !expected) return false;
+  return current.dev === expected.dev && current.ino === expected.ino &&
     current.size === expected.size && current.mtimeMs === expected.mtimeMs && current.ctimeMs === expected.ctimeMs;
 }
 

@@ -114,6 +114,8 @@ Open a dictation to read the full text. Choose **Copy** to reuse it, **Transcrib
 
 For meetings, use the timeline to listen to a specific passage, jump five seconds in either direction or change playback speed. Faster playback raises the pitch without changing the recording or note timestamps.
 
+If Apple Speech marks a meeting passage as **Unrecognized**, select the affected source (**Microphone** or **System audio**) and choose **Transcribe again**. For new transcripts, the app retries only the marked passages and keeps the surrounding text and timestamps. It transcribes the entire selected track if the saved positions are missing or no longer match the recording, transcript or language.
+
 Choose **… → Download MP3** to save a compressed copy. This mixes the available tracks into one file and leaves the original tracks in the library.
 
 On macOS, the app saves formatted dictations with the recording. Session-only results are held in memory for up to 50 recent dictations and cleared on reload or quit. Deleting a recording also clears its result.

@@ -6,7 +6,8 @@ import type { TrackKind, TranscriptionResult } from "../../shared/types.js";
 import { useRecordingStore } from "../../mainview/stores/recordingStore.js";
 import { DictationService } from "./DictationService.js";
 import { startSession, writeChunk, finalizeRecording } from "./FileService.js";
-import { addRecording, getRecordings } from "./RecordingManager.js";
+import { fileIdentity } from "./AudioStorage.js";
+import { addRecording, getRecordings, updateRecording } from "./RecordingManager.js";
 import { saveConfig, startTranscription } from "./TranscriptionService.js";
 
 const home = await vi.hoisted(async () => {
@@ -324,7 +325,7 @@ it("keeps partial meeting tracks pending until each retry succeeds and leaves di
     const segments = [{ atMs: 500, text: partial[track] }];
     meeting.mockResolvedValueOnce({ text: partial[track], incomplete: true, segments });
     const saved = await attempt(track, "done");
-    expect(meeting).toHaveBeenLastCalledWith(path.join(recording.filePath, track + ".wav"), "ja", undefined);
+    expect(meeting).toHaveBeenLastCalledWith(path.join(recording.filePath, track + ".wav"), "ja", undefined, undefined);
     expect(saved?.transcriptSegments?.[track]).toEqual(segments);
     expect(saved?.transcripts?.[track]).toBe(partial[track]);
     expect(saved?.pendingTranscripts?.[track]).toBe(true);
@@ -357,4 +358,84 @@ it("keeps partial meeting tracks pending until each retry succeeds and leaves di
   await vi.waitFor(() => expect(updates[1]?.error).toContain("No speech"));
   expect(strict).toHaveBeenCalledOnce();
   expect(meeting).toHaveBeenCalledTimes(6);
+});
+
+it("retries saved gaps only for matching audio and language and protects a divergent text file", async (context) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  if (!platform) throw new Error("Missing platform descriptor");
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const meeting = vi.spyOn(native, "transcribeMeeting");
+  context.onTestFinished(() => {
+    Object.defineProperty(process, "platform", platform);
+    available.mockRestore();
+    meeting.mockRestore();
+  });
+
+  const id = "retry-gaps";
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null,
+  };
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(4)));
+  const recording = await run(finalizeRecording(id, config, { mic: 1, system: 0 }));
+  await run(addRecording({
+    ...recording, audioStorage: "wav", meeting: { startedAtMs: 1000, notes: [] },
+  }));
+  const wav = path.join(recording.filePath, "mic.wav");
+  const txt = path.join(recording.filePath, "mic-transcription.txt");
+  const attempt = async (language: string, status: "done" | "error") => {
+    await run(saveConfig({ apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true }));
+    const updates: TranscriptionResult[] = [];
+    startTranscription(id, "mic", (result) => updates.push(result));
+    await vi.waitFor(() => expect(updates[1]?.status).toBe(status));
+    return (await run(getRecordings())).find(item => item.id === id);
+  };
+  const gap = { startFrame: 1, endFrame: 2, textOffset: 6, segmentIndex: 1 };
+  const first = {
+    text: "first [gap]", segments: [{ atMs: 0, text: "first" }, { atMs: 1, text: "[gap]" }],
+    plan: { rate: 48000, channels: 1, frames: 2, gaps: [gap] },
+  };
+  meeting.mockResolvedValueOnce({ ...first, incomplete: true });
+  expect((await attempt("ja", "done"))?.meetingRepairs?.mic?.plan).toEqual(first.plan);
+  meeting.mockResolvedValueOnce({ text: "worse", incomplete: true });
+  await attempt("en", "error");
+  expect(meeting.mock.calls.at(-1)?.[3]).toBeUndefined();
+
+  const m4a = path.join(recording.filePath, "mic.m4a");
+  fs.writeFileSync(m4a, "compacted");
+  const source = fileIdentity(wav);
+  const compact = fileIdentity(m4a);
+  if (!source || !compact) throw new Error("Missing conversion fixture");
+  await run(updateRecording(id, {
+    audioStorage: "compact",
+    audioCompaction: { mic: { source, compact } },
+    tracks: recording.tracks.map(track => ({ ...track, filePath: m4a, fileName: "mic.m4a" })),
+  }));
+
+  const improved = {
+    ...first, text: "first more [gap]", segments: [{ atMs: 0, text: "first more" }, { atMs: 1, text: "[gap]" }],
+    plan: { ...first.plan, gaps: [{ ...gap, textOffset: 11 }] },
+  };
+  meeting.mockResolvedValueOnce({ ...improved, incomplete: true, repaired: true });
+  const saved = await attempt("ja", "done");
+  expect(meeting.mock.calls.at(-1)?.[3]).toEqual(first);
+  expect(saved?.pendingTranscripts?.mic).toBe(true);
+  expect(saved?.transcripts?.mic).toBe(improved.text);
+  expect(fs.readFileSync(txt, "utf8")).toBe(improved.text);
+
+  fs.writeFileSync(txt, "newer transcript");
+  meeting.mockResolvedValueOnce({ text: "complete", incomplete: false, repaired: true });
+  await attempt("ja", "error");
+  expect(meeting.mock.calls.at(-1)?.[3]).toEqual(improved);
+  expect(fs.readFileSync(txt, "utf8")).toBe("newer transcript");
+  fs.writeFileSync(txt, improved.text);
+  fs.appendFileSync(m4a, Buffer.alloc(4));
+  meeting.mockResolvedValueOnce({ text: "full replacement", incomplete: false });
+  const complete = await attempt("ja", "done");
+  expect(meeting.mock.calls.at(-1)?.[3]).toBeUndefined();
+  expect(complete?.meetingRepairs?.mic).toBeUndefined();
+  expect(complete?.pendingTranscripts?.mic).toBeUndefined();
 });

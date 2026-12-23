@@ -1,3 +1,4 @@
+import { ok } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
@@ -394,4 +395,66 @@ it("reuses later speech after an uncached gap and cuts long speech only at measu
     { atMs: 80_000, text: "end" },
   ]);
   expect(recognize).toHaveBeenCalledTimes(2);
+});
+
+it("repairs only the exact stereo gaps, preserving a literal marker, spacing and earlier turns", async () => {
+  const samples = Buffer.alloc(120 * 5 * 4, 5);
+  writeRecording(samples, 2, 5);
+  const literal = "🎙  [00:40–01:20 Unrecognized]";
+  const noSpeech = new NoSpeechError("No speech", false);
+  const first = await transcribeMeetingWav(file, "en", vi.fn(async () => literal)
+    .mockResolvedValueOnce(literal).mockRejectedValueOnce(noSpeech).mockRejectedValueOnce(noSpeech));
+  expect(first.plan).toEqual({ rate: 5, channels: 2, frames: 600, gaps: [
+    { startFrame: 200, endFrame: 600, textOffset: literal.length + 1, segmentIndex: 1 },
+  ] });
+  const retry = vi.fn(async (path: string) => {
+    expect(fs.statSync(path).size).toBe(44 + 40 * 5 * 4);
+    if (retry.mock.calls.length === 2) throw noSpeech;
+    return "again  again";
+  });
+  ok(first.segments && first.plan);
+  const second = await transcribeMeetingWav(file, "en", retry, undefined, {
+    text: first.text, segments: first.segments, plan: first.plan,
+  });
+  expect(retry).toHaveBeenCalledTimes(2);
+  expect(second).toMatchObject({ repaired: true, incomplete: true,
+    text: literal + " again  again [01:20–02:00 Unrecognized]",
+    segments: [{ atMs: 0, text: literal }, { atMs: 40000, text: "again  again" },
+      { atMs: 80000, text: "[01:20–02:00 Unrecognized]" }],
+    plan: { gaps: [{ startFrame: 400, endFrame: 600, textOffset: literal.length + 14, segmentIndex: 2 }] },
+  });
+  ok(second.segments && second.plan);
+  const pending = { text: second.text, segments: second.segments, plan: second.plan };
+  await expect(transcribeMeetingWav(file, "en", async () => { throw noSpeech; }, undefined, pending))
+    .rejects.toThrow(/no additional speech/i);
+  const done = await transcribeMeetingWav(file, "en", async () => "last", undefined, pending);
+  expect(done).toMatchObject({ repaired: true, incomplete: false, text: literal + " again  again last" });
+  expect(done.plan).toBeUndefined();
+});
+
+it("preserves frame precision across split retries and rejects stale retry metadata", async () => {
+  writeRecording(Buffer.alloc(40 * 5 * 2, 5), 1, 5);
+  const first = await transcribeMeetingWav(file, "ja", vi.fn(async (): Promise<SpeechResult> => "後")
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true))
+    .mockResolvedValueOnce({ text: "中", firstWord: 9.2, lastWordEnd: 11.4 }));
+  expect(first.plan?.gaps).toEqual([
+    { startFrame: 0, endFrame: 46, textOffset: 0, segmentIndex: 0 },
+    { startFrame: 57, endFrame: 100, textOffset: first.text.indexOf("中") + 1, segmentIndex: 2 },
+  ]);
+  ok(first.segments && first.plan);
+  const pending = { text: first.text, segments: first.segments, plan: first.plan };
+  const sizes: number[] = [];
+  const repaired = await transcribeMeetingWav(file, "ja", async path => {
+    sizes.push(fs.statSync(path).size - 44);
+    return String(sizes.length);
+  }, undefined, pending);
+  expect(sizes).toEqual([92, 86]);
+  expect(repaired).toMatchObject({ repaired: true, text: "1中2後" });
+  expect(repaired.segments?.map(s => s.atMs)).toEqual([0, 9200, 11400, 20000]);
+  for (const stale of [{ ...pending, text: "!" + pending.text },
+    { ...pending, plan: { ...pending.plan, channels: 2 } }, { ...pending, segments: [] }]) {
+    const result = await transcribeMeetingWav(file, "ja", async () => "全部", undefined, stale);
+    expect(result.text).toBe("全部");
+    expect(result.repaired).toBeUndefined();
+  }
 });

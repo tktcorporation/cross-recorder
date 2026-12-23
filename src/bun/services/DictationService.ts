@@ -144,12 +144,18 @@ function canStartWrite(session: Session): boolean {
   return Date.now() < session.writeStartDeadline;
 }
 
+function safeForInsertion(raw: string, text: string): boolean {
+  // Cleanup can hide control characters, so check the raw transcript too.
+  return Boolean(text.trim()) && !unsafeForAutomaticInsertion.test(raw) && !unsafeForAutomaticInsertion.test(text);
+}
+
 export class DictationService {
   private current: Session | null = null;
   private last?: {
     token: string;
     recordingId: string;
-    text: string;
+    // Empty until a timed-out recognition finishes. Never queue a shortcut.
+    text?: string;
     deadline: number;
     expiry: ReturnType<typeof setTimeout>;
   };
@@ -210,7 +216,10 @@ export class DictationService {
   // Release the insertion target. Recognition already underway continues for the Library.
   discardCurrentSession(): void {
     const session = this.current;
-    if (!session) return;
+    if (!session) {
+      if (this.last && !this.last.text) this.clearLast();
+      return;
+    }
     this.current = null;
     clearTimeout(session.timer);
     this.closeTarget(session);
@@ -228,7 +237,7 @@ export class DictationService {
     this.last = undefined;
     // A fresh dictation always clears last before it starts. The only
     // session that can coexist with a cached result is its explicit paste.
-    this.discardCurrentSession();
+    if (this.current) this.discardCurrentSession();
   }
 
   forgetRecording(recordingId: string): void {
@@ -238,7 +247,7 @@ export class DictationService {
 
   pasteLast(): void {
     const last = this.last;
-    if (this.platform !== "darwin" || this.current || !last) return;
+    if (this.platform !== "darwin" || this.current || !last?.text) return;
     if (Date.now() >= last.deadline) return this.clearLast();
     const session: Session = {
       token: crypto.randomUUID(),
@@ -267,18 +276,27 @@ export class DictationService {
     session.phase = "transcribing";
     session.recordingId = recordingId;
 
+    let settled = false;
+    const recoveryDeadline = Date.now() + TRANSCRIPTION_TIMEOUT_MS + WRITE_START_WINDOW_MS;
+    const remember = (deadline: number, text?: string) => {
+      const remaining = Math.min(WRITE_START_WINDOW_MS, deadline - Date.now());
+      if (remaining <= 0) return;
+      this.last = {
+        token, recordingId, text, deadline,
+        expiry: setTimeout(() => this.discard(token), remaining),
+      };
+    };
     const complete: Complete = (result) => {
       if (this.current !== session) return;
       this.discardCurrentSession();
-      // Only validated, formatted text reaches the preparation phase.
-      if (session.retainForPasteLast && this.platform === "darwin" && result.status !== "error" &&
-          (session.phase === "preparing" || session.phase === "inserting") &&
-          !(result.status === "copy" && result.reason === "expired")) {
-        this.last = {
-          token, recordingId, text: result.text,
-          deadline: Date.now() + WRITE_START_WINDOW_MS,
-          expiry: setTimeout(() => this.discard(token), WRITE_START_WINDOW_MS),
-        };
+      if (session.retainForPasteLast && this.platform === "darwin") {
+        // A timeout ends automatic delivery. Keep only the opt-in token
+        // while the Library is still waiting for the final transcript.
+        if (!settled) remember(recoveryDeadline);
+        else if (result.status !== "error" && (session.phase === "preparing" || session.phase === "inserting") &&
+            !(result.status === "copy" && result.reason === "expired")) {
+          remember(Date.now() + WRITE_START_WINDOW_MS, result.text);
+        }
       }
       // RPC status "copy" requests manual insertion. Omit copiedToClipboard
       // unless an automatic clipboard write was actually attempted.
@@ -297,7 +315,6 @@ export class DictationService {
     session.timer = setTimeout(() => complete({
       status: "error", text: "", reason: "timeout",
     }), TRANSCRIPTION_TIMEOUT_MS);
-    let settled = false;
     const onTranscription = (update: TranscriptionResult) => {
       if (settled || (update.status !== "done" && update.status !== "error")) return;
       settled = true;
@@ -307,6 +324,14 @@ export class DictationService {
       if (notifyLibrary) {
         const delivery = Effect.runSyncExit(Effect.sync(() => notifyLibrary(update)));
         if (delivery._tag === "Failure") console.error("[Dictation] Library delivery failed", delivery.cause);
+      }
+      if (this.last?.token === token) {
+        if (update.status === "done" && update.text?.trim() && Date.now() < this.last.deadline) {
+          const text = formatDictation(update.text, preferences);
+          if (safeForInsertion(update.text, text)) this.last.text = text;
+        }
+        if (!this.last.text) this.clearLast();
+        return;
       }
       if (this.current !== session || session.phase !== "transcribing") return;
       if (update.status !== "done" || !update.text?.trim()) {
@@ -340,8 +365,7 @@ export class DictationService {
     // for manual review but is never automatically copied or inserted.
     const requireManualInsertion = (reason: string) =>
       complete({ status: "copy", text: text || raw, raw, reason });
-    // Cleanup can hide control characters, so check the raw transcript too.
-    if (!text.trim() || unsafeForAutomaticInsertion.test(raw) || unsafeForAutomaticInsertion.test(text)) {
+    if (!safeForInsertion(raw, text)) {
       return requireManualInsertion("unsafe-text");
     }
     if (!canStartWrite(session)) return requireManualInsertion("expired");

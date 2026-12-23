@@ -106,3 +106,25 @@ it("shares one reopen across both tracks and retries a failed range only once", 
   expect(request.closePlayback.mock.calls).toEqual([[{ id: "expired" }], [{ id: "new" }]]);
   player();
 });
+
+it("plays both tracks from a transcript timestamp and follows a new timestamp while loading", async () => {
+  request.playbackStatus.mockResolvedValue({
+    tracks: ["mic", "system"].map((trackKind) => ({ trackKind, channels: 1, rate: 8000, frames: 80_000 })),
+    failed: [],
+  });
+  request.readPlayback.mockResolvedValue({ data: "" });
+  const player = mount();
+  await vi.advanceTimersByTimeAsync(1);
+  player.seek(0.75);
+  player.playFrom(10);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request.readPlayback).not.toHaveBeenCalled();
+
+  player.playFrom(2.125);
+  player.playFrom(0);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request.readPlayback.mock.calls).toEqual([17_000, 0].flatMap((startFrame) =>
+    ["mic", "system"].map((trackKind) => [{ id: "player", trackKind, startFrame }]),
+  ));
+  player();
+});

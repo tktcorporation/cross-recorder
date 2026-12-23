@@ -1,5 +1,5 @@
-// Stop waiting for setup on cancellation. Only use this for work whose late
-// result can be ignored. Device requests must still release any late streams.
+// Stop waiting on cancellation. Callers that acquire resources must also
+// release any result that arrives after the wait has been abandoned.
 export async function waitForStartup<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return pending;
   let abort!: () => void;
@@ -15,4 +15,12 @@ export async function waitForStartup<T>(pending: Promise<T>, signal?: AbortSigna
   } finally {
     signal.removeEventListener("abort", abort);
   }
+}
+
+// The browser can grant a cancelled prompt after a different capture starts.
+// Only stop tracks belonging to this request, never the current capture.
+export function releaseLateStream(pending: Promise<MediaStream>): void {
+  void pending.then((stream) => {
+    for (const track of stream.getTracks()) track.stop();
+  }, () => { /* No stream was granted. */ });
 }

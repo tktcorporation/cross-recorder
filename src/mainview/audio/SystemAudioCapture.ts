@@ -1,3 +1,4 @@
+import { releaseLateStream, waitForStartup } from "./waitForStartup.js";
 import { TrackEndedWatcher } from "./TrackEndedWatcher.js";
 
 export class SystemAudioCapture {
@@ -17,11 +18,23 @@ export class SystemAudioCapture {
     this.channels = channels;
   }
 
-  async start(): Promise<MediaStream> {
+  async start(signal?: AbortSignal): Promise<MediaStream> {
+    signal?.throwIfAborted();
     // We only need audio, so try without video first to avoid
     // "NotReadableError: Could not start video source" errors.
     // Fall back to video: true for WebView environments that require it.
-    this.stream = await this.acquireDisplayMedia();
+    const pending = this.acquireDisplayMedia(signal);
+    try {
+      const stream = await waitForStartup(pending, signal);
+      signal?.throwIfAborted();
+      this.stream = stream;
+    } catch (error) {
+      if (signal?.aborted) {
+        releaseLateStream(pending);
+        throw signal.reason;
+      }
+      throw error;
+    }
 
     // Disable video tracks — we only need audio, but stopping them
     // would terminate the display media session and kill audio tracks too.
@@ -50,7 +63,7 @@ export class SystemAudioCapture {
     return this.stream;
   }
 
-  private async acquireDisplayMedia(): Promise<MediaStream> {
+  private async acquireDisplayMedia(signal?: AbortSignal): Promise<MediaStream> {
     // Disable all audio processing upfront so the browser never applies
     // noise suppression / echo cancellation / auto gain to system audio.
     // applyConstraints() after the fact is unreliable in some environments.
@@ -73,6 +86,7 @@ export class SystemAudioCapture {
         systemAudio: "include",
       } as DisplayMediaStreamOptions);
     } catch (err) {
+      signal?.throwIfAborted();
       // User explicitly denied permission — do not retry
       if (err instanceof DOMException && err.name === "NotAllowedError") {
         throw err;

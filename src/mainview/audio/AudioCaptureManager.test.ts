@@ -383,9 +383,25 @@ describe("AudioCaptureManager", () => {
     await expect(manager.start({
       micEnabled: true, systemAudioEnabled: true, signal: controller.signal,
     })).rejects.toThrow("cancelled");
+    expect(mockMicCapture.start).toHaveBeenCalledWith(undefined, controller.signal);
     expect(mockSystemCapture.start).not.toHaveBeenCalled();
     expect(rpc.startRecordingSession).not.toHaveBeenCalled();
     expect(mockMicCapture.stop).toHaveBeenCalledOnce();
+  });
+
+  it("forwards the startup signal to display capture and releases the open mic on cancellation", async () => {
+    const controller = new AbortController();
+    mockSystemCapture.start.mockImplementationOnce(async () => {
+      controller.abort();
+      throw controller.signal.reason;
+    });
+    const manager = new AudioCaptureManager(rpc);
+    await expect(manager.start({
+      micEnabled: true, systemAudioEnabled: true, signal: controller.signal,
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(mockSystemCapture.start).toHaveBeenCalledWith(controller.signal);
+    expect(mockMicCapture.stop).toHaveBeenCalledOnce();
+    expect(rpc.startRecordingSession).not.toHaveBeenCalled();
   });
 
   it("accepts the last PCM until the worklet confirms finish, then drains writes", async () => {

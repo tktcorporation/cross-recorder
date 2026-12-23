@@ -100,12 +100,12 @@ export class AudioCaptureManager {
       const streams = new Map<TrackKind, MediaStream>();
       if (config.micEnabled && !config.nativeMic) {
         this.micCapture.onTrackEnded(() => this.onTrackEndedCallback?.("mic"));
-        streams.set("mic", await this.micCapture.start(config.micDeviceId));
+        streams.set("mic", await this.micCapture.start(config.micDeviceId, config.signal));
         config.signal?.throwIfAborted();
       }
       if (config.systemAudioEnabled && !this.usingNativeSystemAudio) {
         this.systemCapture.onTrackEnded(() => this.onTrackEndedCallback?.("system"));
-        streams.set("system", await this.systemCapture.start());
+        streams.set("system", await this.systemCapture.start(config.signal));
         config.signal?.throwIfAborted();
       }
 

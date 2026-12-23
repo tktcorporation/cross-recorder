@@ -284,8 +284,8 @@ export function useRecording() {
           : nativeMic ? { label: selectedMicId ? selectedMicLabel : null } : undefined,
       });
       acquired = true;
-      // Device prompts cannot be aborted. Wait for start to settle before
-      // disposing so that late streams never escape the owning manager.
+      // Capture releases late device grants. A session that finished opening
+      // just before cancellation still needs to be closed here.
       if (sessionRef.current !== session || session.getState().type === "cancelling") {
         await manager.cancel();
         session.dispatch({ type: "CANCELLED" });

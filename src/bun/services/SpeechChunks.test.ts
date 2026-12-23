@@ -549,3 +549,14 @@ it("does not use a second long pause to lower the threshold for background noise
   expect(await transcribeWav(file, "en", recognize)).toBe("one two three");
   expect(recognize).toHaveBeenCalledOnce();
 });
+
+it("tolerates rounding at adjacent word boundaries and an eight-second gap only", async () => {
+  writeRecording(Buffer.alloc(16 * rate * 2, 7));
+  const run = (end: number, resume: number) => transcribeWav(file, "ja", async part => part === file
+    ? { text: "甲乙丙", firstWord: 0.1, lastWordEnd: 16,
+        words: [[0, 0.1, end], [1, 0.3, 0.7], [2, resume, 16]] }
+    : "再");
+  expect(await run(0.1 + 0.2, 8.7)).toBe("再再");
+  expect(await run(0.3 + 1 / rate, 8.7)).toBe("甲乙丙");
+  expect(await run(0.3, 8.7 - 1 / rate)).toBe("甲乙丙");
+});

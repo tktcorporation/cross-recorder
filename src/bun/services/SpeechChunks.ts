@@ -72,7 +72,11 @@ function meanSquare(pcm: Buffer, start: number, end: number) {
 type TimedSpeech = Exclude<SpeechResult, string>;
 function internalGaps({ text, words, firstWord, lastWordEnd }: TimedSpeech, duration: number, rate: number, frame: number) {
   if (!Array.isArray(words) || words.length < 2) return [];
+  // Swift adds timestamp + duration. Allow a few floating-point rounding
+  // errors within this clip, far below one PCM frame.
+  const tolerance = 2 * MAX_SECONDS * Number.EPSILON;
   const gaps: { from: number; to: number }[] = [];
+  let previousStart = firstWord;
   let previousEnd = firstWord;
   let previousOffset = -1;
   for (const word of words) {
@@ -81,11 +85,13 @@ function internalGaps({ text, words, firstWord, lastWordEnd }: TimedSpeech, dura
     if (!Number.isInteger(index) || index <= previousOffset || index >= text.length ||
         (text.charCodeAt(index) & 0xfc00) === 0xdc00 ||
         !Number.isFinite(time) || !Number.isFinite(end) ||
-        !(time >= previousEnd && time < duration && end > time && end <= lastWordEnd) ||
+        time < previousStart || end <= previousEnd || time < previousEnd - tolerance ||
+        time >= duration || end <= time || end > lastWordEnd ||
         (previousOffset === -1 && time !== firstWord)) return [];
-    if (time - previousEnd >= 8) {
+    if (time - previousEnd >= 8 - tolerance) {
       gaps.push({ from: Math.ceil(previousEnd * rate) * frame, to: Math.floor(time * rate) * frame });
     }
+    previousStart = time;
     previousEnd = end;
     previousOffset = index;
   }

@@ -584,3 +584,51 @@ it.each(["prefix", "internal", "suffix"])("ignores isolated clicks in a %s gap b
   writeRecording(samples, 2);
   expect(await transcribeWav(file, "ja", recognize)).toBe("再再");
 });
+
+it.each(["prefix", "internal", "suffix"])("does not let a click in recognized speech mask a quiet %s", async gap => {
+  const second = rate * 2;
+  const samples = Buffer.alloc(20 * second, 2);
+  const firstWord = gap === "prefix" ? 16 : 0;
+  const lastWordEnd = gap === "suffix" ? 4 : 20;
+  const words = gap === "internal" ? [[0, 0, 2], [1, 16, 20]] : undefined;
+  const result = { text: "原文", firstWord, lastWordEnd, words };
+  // 5 ms in the recognized portion, spanning two 20 ms analysis slices.
+  const click = (firstWord + 1) * second;
+  samples.fill(127, click - 80, click + 80);
+  const from = (gap === "prefix" ? 0 : gap === "suffix" ? 4 : 2) * second;
+  const to = (gap === "suffix" ? 20 : 16) * second;
+  samples.fill(0, from, to);
+  for (let i = 5 * second; i < 15 * second; i += 2) samples.writeInt16LE(320, i);
+  writeRecording(samples);
+  const parts: Buffer[] = [];
+  const recognize = async (part: string) => {
+    if (part === file) return result;
+    parts.push(fs.readFileSync(part).subarray(44));
+    return "再";
+  };
+  expect(await transcribeWav(file, "ja", recognize)).toBe("再再");
+  expect(Buffer.concat(parts).equals(samples)).toBe(true);
+  if (gap !== "internal") expect((await transcribeMeetingWav(file, "ja", recognize)).text).toBe("再再");
+});
+
+it("keeps the floor for room tone and leaves short or consistently loud references alone", async () => {
+  const second = rate * 2;
+  for (const [duration, level, background] of [[4, 1, 80], [0.5, 2, 320], [4, 8, 600]]) {
+    const samples = Buffer.alloc(20 * second, level);
+    samples.fill(127, 0, 160);
+    for (let i = duration * second; i < samples.length; i += 2) samples.writeInt16LE(background, i);
+    writeRecording(samples);
+    const recognize = vi.fn(async () => ({ text: "原文", firstWord: 0, lastWordEnd: duration }));
+    expect(await transcribeWav(file, "ja", recognize)).toBe("原文");
+    expect(recognize).toHaveBeenCalledOnce();
+  }
+});
+
+it("rejects a partial result when the same quiet tail is still missing on retry", async () => {
+  const samples = Buffer.alloc(40 * rate * 2, 2);
+  samples.fill(127, 0, 160);
+  writeRecording(samples);
+  const recognize = vi.fn(async () => ({ text: "冒頭", firstWord: 0, lastWordEnd: 4 }));
+  await expect(transcribeWav(file, "ja", recognize)).rejects.toThrow(/incomplete/i);
+  expect(recognize).toHaveBeenCalledTimes(2);
+});

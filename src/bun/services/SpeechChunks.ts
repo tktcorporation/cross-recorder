@@ -67,21 +67,48 @@ function meanSquare(pcm: Buffer, start: number, end: number) {
   return energy / ((end - start) / 2);
 }
 
-// Apple can return a final result for only the last phrase. A long gap alone
+// Only strict dictation uses internal gaps. Reject the entire timing list if
+// any word is inconsistent, including entries after an apparent omission.
+type TimedSpeech = Exclude<SpeechResult, string>;
+function internalGaps({ text, words, firstWord, lastWordEnd }: TimedSpeech, duration: number, rate: number, frame: number) {
+  if (!Array.isArray(words) || words.length < 2) return [];
+  const gaps: { from: number; to: number }[] = [];
+  let previousEnd = firstWord;
+  let previousOffset = -1;
+  for (const word of words) {
+    if (!Array.isArray(word) || word.length !== 3) return [];
+    const [index, time, end] = word;
+    if (!Number.isInteger(index) || index <= previousOffset || index >= text.length ||
+        (text.charCodeAt(index) & 0xfc00) === 0xdc00 ||
+        !Number.isFinite(time) || !Number.isFinite(end) ||
+        !(time >= previousEnd && time < duration && end > time && end <= lastWordEnd) ||
+        (previousOffset === -1 && time !== firstWord)) return [];
+    if (time - previousEnd >= 8) {
+      gaps.push({ from: Math.ceil(previousEnd * rate) * frame, to: Math.floor(time * rate) * frame });
+    }
+    previousEnd = end;
+    previousOffset = index;
+  }
+  return previousEnd === lastWordEnd ? gaps : [];
+}
+
+// Apple can return a final result for only some phrases. A long gap alone
 // is normal. Require at least two seconds of audio within 6 dB of the words,
 // above a -50 dBFS floor. Exclude a margin for imprecise word timestamps.
-function missingEdges(pcm: Buffer, result: SpeechResult, rate: number, frame: number) {
+function missingSpeech(pcm: Buffer, result: SpeechResult, rate: number, frame: number, strict: boolean) {
   if (typeof result === "string") return;
   const { firstWord, lastWordEnd } = result;
   const duration = pcm.length / (rate * frame);
   if (!(firstWord >= 0 && lastWordEnd > firstWord && lastWordEnd <= duration + 0.5)) return;
-  if (firstWord < 8 && duration - lastWordEnd < 8) return;
+  const gaps = strict ? internalGaps(result, duration, rate, frame) : [];
+  if (!gaps.length && firstWord < 8 && duration - lastWordEnd < 8) return;
   const start = Math.floor(firstWord * rate) * frame;
   const end = Math.min(pcm.length, Math.ceil(lastWordEnd * rate) * frame);
   if (start >= end) return;
-  const threshold = Math.max(104 ** 2, meanSquare(pcm, start, end) / 4);
+
   const window = Math.max(1, Math.floor(rate / 5)) * frame;
-  function sustained(from: number, to: number) {
+  function sustained(from: number, to: number, reference: number) {
+    const threshold = Math.max(104 ** 2, reference / 4);
     let loud = 0;
     for (let pos = from; pos + window <= to; pos += window) {
       if (meanSquare(pcm, pos, pos + window) >= threshold) loud += window;
@@ -89,9 +116,21 @@ function missingEdges(pcm: Buffer, result: SpeechResult, rate: number, frame: nu
     }
     return false;
   }
-  const prefixEnd = firstWord >= 8 && sustained(0, start - 2 * window) ? start : undefined;
-  const suffixStart = duration - lastWordEnd >= 8 && sustained(end + 2 * window, pcm.length) ? end : undefined;
+  const reference = meanSquare(pcm, start, end);
+  const prefixEnd = firstWord >= 8 && sustained(0, start - 2 * window, reference) ? start : undefined;
+  const suffixStart = duration - lastWordEnd >= 8 && sustained(end + 2 * window, pcm.length, reference) ? end : undefined;
   if (prefixEnd !== undefined || suffixStart !== undefined) return { prefixEnd, suffixStart };
+  // Exclude all long gaps from the reference so a second pause cannot
+  // dilute the words and make room noise look like missing speech.
+  let bytes = end - start;
+  let energy = reference * bytes;
+  for (const { from, to } of gaps) {
+    energy -= meanSquare(pcm, from, to) * (to - from);
+    bytes -= to - from;
+  }
+  for (const { from, to } of gaps) {
+    if (sustained(from + 2 * window, to - 2 * window, energy / bytes)) return { prefixEnd, suffixStart };
+  }
 }
 
 // Search 200 ms windows around a balanced cut, leaving room on both sides.
@@ -227,8 +266,8 @@ async function transcribe(
       if (!text) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
       const speech = { text, segments: mode === "meeting"
         ? turns(result, text, offset / second, pcm.length / second) : [] };
-      const edges = missingEdges(pcm, result, rate, frame);
-      if (!edges) {
+      const omission = missingSpeech(pcm, result, rate, frame, mode === "strict");
+      if (!omission) {
         results.push(speech);
         return;
       }
@@ -237,9 +276,9 @@ async function transcribe(
       if (mode === "strict") throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
 
       // Keep the retry's words and mark only the suspect edges on the meeting timeline.
-      if (edges.prefixEnd !== undefined) addGap(offset, offset + edges.prefixEnd);
+      if (omission.prefixEnd !== undefined) addGap(offset, offset + omission.prefixEnd);
       results.push(speech);
-      if (edges.suffixStart !== undefined) addGap(offset + edges.suffixStart, offset + pcm.length);
+      if (omission.suffixStart !== undefined) addGap(offset + omission.suffixStart, offset + pcm.length);
     }
 
     async function processRange(offset: number, end: number, cache?: MeetingSpeechCache) {

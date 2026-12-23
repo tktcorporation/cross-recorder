@@ -699,6 +699,39 @@ describe("AudioCaptureManager", () => {
     expect(manager.getSessionId()).toBeNull();
   });
 
+  it.each(["granted", "denied", "rejected"])(
+    "releases a pending system audio check before retrying (late reply: %s)",
+    async (reply) => {
+      const manager = new AudioCaptureManager(rpc);
+      const controller = new AbortController();
+      const options = { micEnabled: true, systemAudioEnabled: true, nativeSystemAudio: true };
+      const pending = Promise.withResolvers<{ ok: boolean }>();
+      rpc.checkSystemAudioPermission.mockReturnValueOnce(pending.promise);
+      const start = manager.start({ ...options, signal: controller.signal });
+      await vi.waitFor(() => expect(rpc.checkSystemAudioPermission).toHaveBeenCalledOnce());
+      controller.abort();
+      await expect(start).rejects.toBe(controller.signal.reason);
+      expect(manager.getSessionId()).toBeNull();
+      expect(mockPipeline.stop).toHaveBeenCalledOnce();
+      expect(mockChunkWriter.discard).toHaveBeenCalledOnce();
+      expect(mockMicCapture.start).not.toHaveBeenCalled();
+      expect(rpc.startRecordingSession).not.toHaveBeenCalled();
+      expect(rpc.cancelRecording).not.toHaveBeenCalled();
+
+      const retry = await manager.start(options);
+      if (reply === "rejected") pending.reject(new Error("Old permission check failed"));
+      else pending.resolve({ ok: reply === "granted" });
+      await vi.dynamicImportSettled();
+      expect(manager.getSessionId()).toBe(retry);
+      expect(rpc.checkSystemAudioPermission).toHaveBeenCalledTimes(2);
+      expect(mockMicCapture.start).toHaveBeenCalledOnce();
+      expect(rpc.startRecordingSession).toHaveBeenCalledOnce();
+      expect(mockPipeline.stop).toHaveBeenCalledOnce();
+      expect(rpc.cancelRecording).not.toHaveBeenCalled();
+      await manager.cancel();
+    },
+  );
+
   it("runs permission check before starting native system audio", async () => {
     const manager = new AudioCaptureManager(rpc);
 

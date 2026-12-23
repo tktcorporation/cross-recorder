@@ -157,32 +157,47 @@ export class NativeSystemAudioCapture {
     }
 
     const proc = Bun.spawn([binaryPath, "--check"], {
-      stdout: "pipe",
+      stdout: "ignore",
       stderr: "pipe",
     });
 
     const decoder = new TextDecoder();
     let stderr = "";
-
     const stderrReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
-    try {
+    const readStatus = async () => {
       for (;;) {
         const { value, done } = await stderrReader.read();
         if (done) break;
         stderr += decoder.decode(value, { stream: true });
       }
-    } catch {
-      /* stream closed */
-    }
+    };
 
-    await proc.exited;
+    // Bound both exit and EOF below the 30s RPC timeout. A descendant may
+    // inherit stderr and keep the pipe open after the helper exits.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error("System audio permission check timed out. Try again."));
+      }, 25_000);
+    });
+    try {
+      await Promise.race([Promise.all([readStatus(), proc.exited]), timeout]);
+    } catch (error) {
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+      void stderrReader.cancel().catch(() => {
+        /* The pipe may already have failed. */
+      });
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
 
     // Parse the last JSON line from stderr
     const lines = stderr.trim().split("\n");
     for (const line of lines.reverse()) {
       try {
         const msg = JSON.parse(line) as Record<string, unknown>;
-        if (msg.check === "ok") return { ok: true };
+        if (msg.check === "ok" && proc.exitCode === 0) return { ok: true };
         if (msg.check === "error") {
           return {
             ok: false,

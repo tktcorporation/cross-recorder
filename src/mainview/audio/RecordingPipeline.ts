@@ -1,23 +1,7 @@
 import type { TrackKind } from "@shared/types.js";
+import { waitForStartup } from "./waitForStartup.js";
 
 const FINISH_TIMEOUT_MS = 1000;
-
-// Web Audio startup can stay pending in a hidden window. Stop waiting on
-// cancellation so the manager can close the context and release the session.
-async function waitForStartup(pending: Promise<void>, signal?: AbortSignal): Promise<void> {
-  if (!signal) return pending;
-  let abort!: () => void;
-  const cancelled = new Promise<never>((_, reject) => {
-    abort = () => reject(signal.reason);
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
-  });
-  try {
-    await Promise.race([pending, cancelled]);
-  } finally {
-    signal.removeEventListener("abort", abort);
-  }
-}
 
 type TrackState = {
   finish?: (saved: boolean) => void;

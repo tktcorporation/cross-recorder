@@ -613,7 +613,7 @@ it.each(["prefix", "internal", "suffix"])("does not let a click in recognized sp
 
 it("keeps the floor for room tone and leaves short or consistently loud references alone", async () => {
   const second = rate * 2;
-  for (const [duration, level, background] of [[4, 1, 80], [0.5, 2, 320], [4, 8, 600]]) {
+  for (const [duration, level, background] of [[4, 1, 80], [0.5, 2, 320], [4, 8, 600]] as const) {
     const samples = Buffer.alloc(20 * second, level);
     samples.fill(127, 0, 160);
     for (let i = duration * second; i < samples.length; i += 2) samples.writeInt16LE(background, i);

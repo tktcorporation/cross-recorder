@@ -224,7 +224,7 @@ export function RecordingView({
             : "Meeting saved to library";
         if (state.phase === "local-saved") return "Audio saved to library · No text inserted";
         if (currentResult) return "";
-        if (noSourceSelected) return "Select an audio source";
+        if (noSourceSelected) return "Turn on the microphone";
         if (lastRecording)
           return preview ? "Saved for this session only" : "Saved to library";
         return "";

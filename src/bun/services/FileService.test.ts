@@ -7,6 +7,7 @@ import { encodeMp3 } from "../../mainview/audio/AudioExporter.js";
 import type { RecordingConfig } from "../../shared/types.js";
 import {
   saveExport,
+  saveMinutesDownload,
   startSession,
   writeChunkSync,
   writeChunk,
@@ -339,4 +340,13 @@ describe("FileService — session lifecycle (real filesystem)", () => {
     const headerSampleRate = fs.readFileSync(finalizedPath).readUInt32LE(24);
     expect(headerSampleRate).toBe(config.sampleRate);
   });
+});
+
+it("publishes UTF-8 minutes without overwriting an earlier export", async () => {
+  const minutes = "[00:00:03] Mic\nお願いします。\n[00:00:06] System audio\nはい。";
+  const first = await saveMinutesDownload("Meeting", minutes);
+  const second = await saveMinutesDownload("Meeting", "second");
+  expect(first.filePath).toBe(path.join(testHome, DOWNLOADS_DIR, "Meeting.txt"));
+  expect(second.filePath).toBe(path.join(testHome, DOWNLOADS_DIR, "Meeting (1).txt"));
+  expect(fs.readFileSync(first.filePath, "utf8")).toBe(minutes);
 });

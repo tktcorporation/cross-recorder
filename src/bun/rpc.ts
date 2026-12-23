@@ -1,6 +1,7 @@
 import type { FloatingUpdate } from "../shared/floating.js";
 import type { FloatingWindow } from "./services/FloatingWindow.js";
 import { pcmLevel } from "./services/pcmLevel.js";
+import { formatMeetingMinutes } from "../shared/meetingMinutes.js";
 import type { PermissionKind } from "../shared/permissions.js";
 import { revealRunningApp } from "./services/RunningApp.js";
 import { getPermissionStatus, requestAccessibilityAccess } from "./services/PermissionStatus.js";
@@ -29,6 +30,9 @@ import { LibrarySessions } from "./services/LibrarySessions.js";
 import { openLibraryAudio } from "./services/LibraryAudio.js";
 import { exportLibraryMp3 } from "./services/LibraryMp3.js";
 
+import { createMeetingPreview } from "./services/MeetingPreview.js";
+import { pretranscribeMeetingPart } from "./services/NativeTranscription.js";
+
 const library = new LibrarySessions(openLibraryAudio, exportLibraryMp3);
 const playbackLeases = new Map<string, number>();
 const LIBRARY_LEASE_MS = 3 * 60_000;
@@ -41,8 +45,12 @@ function holdsPlaybackLease(id: string) {
   return false;
 }
 
+const preview = createMeetingPreview({
+  recognize: pretranscribeMeetingPart,
+  onRelease: () => { void audioStorage?.schedule(); },
+});
 const audioStorage = process.platform === "darwin" ? createMacAudioStorage(
-  (id) => TranscriptionService.isTranscribing(id) || library.busy(id),
+  (id) => preview.has(id) || TranscriptionService.isTranscribing(id) || library.busy(id),
   (recording) => rpc.send.recordingStorageUpdated({
     id: recording.id,
     audioStorage: recording.audioStorage,
@@ -357,6 +365,16 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           Effect.tap(() => params.nativeMic || params.nativeSystemAudio
             ? startNativeTracks(params, controller.signal)
             : Effect.void),
+          Effect.tap(({ filePath }) => params.meeting && process.platform === "darwin" && !controller.signal.aborted
+            ? TranscriptionService.loadConfig().pipe(
+                Effect.tap(settings => Effect.sync(() => {
+                  if (settings.useNative && !controller.signal.aborted) {
+                    preview.start(sessionId, filePath, config, tracks, settings.language);
+                  }
+                })),
+                Effect.ignore,
+              )
+            : Effect.void),
           Effect.tapError(() => Effect.sync(() => incompleteAudio.delete(sessionId))),
           Effect.ensuring(Effect.sync(() => opening.delete(sessionId))),
         ));
@@ -388,6 +406,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           dictation.discard(pending.token);
           pending = undefined;
         }
+        if (params.meeting) preview.finish(params.sessionId);
+        else preview.discard(params.sessionId);
         // Stop native capture first to flush remaining PCM data
         await stopNativeTracks(params.sessionId, true);
         const partial = incompleteAudio.delete(params.sessionId);
@@ -418,6 +438,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
 
       cancelRecording: async (params: { sessionId: string }) => {
         opening.get(params.sessionId)?.abort();
+        preview.discard(params.sessionId);
         await stopNativeTracks(params.sessionId);
         incompleteAudio.delete(params.sessionId);
         return runRequest(FileService.cancelSession(params.sessionId));
@@ -438,6 +459,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           dictation.discard(pending.token);
           pending = undefined;
         }
+        preview.discard(params.recordingId);
         dictation.forgetRecording(params.recordingId);
         return deleted;
       },
@@ -456,6 +478,15 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
 
       getPlaybackData: async (params: { filePath: string }) => {
         return runRequest(FileService.getPlaybackData(audioStorage ? resolvePlaybackPath(params.filePath) : params.filePath));
+      },
+
+      saveMeetingMinutes: async ({ id }: { id: string }) => {
+        const rows = await runRequest(RecordingManager.getRecordings());
+        const row = rows.find(item => item.id === id);
+        if (!row?.meeting) throw new Error("Meeting not found.");
+        const minutes = formatMeetingMinutes(row);
+        const saved = await FileService.saveMinutesDownload("Meeting-" + row.createdAt.replace(/[:.]/g, "-"), minutes);
+        return { success: true, ...saved };
       },
 
       exportRecording: async (params: {
@@ -499,7 +530,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
             rpc.send.transcriptionStatus({ recordingId: params.recordingId, result });
             if (result.status === "done" || result.status === "error") void audioStorage?.schedule();
           },
-          { allowNativeFallback: false },
+          { allowNativeFallback: false, takePreview: preview.take },
         );
       },
 

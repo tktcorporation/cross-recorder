@@ -100,6 +100,7 @@ export type CrossRecorderRPC = {
       };
       startRecordingSession: {
         params: {
+          meeting?: boolean;
           sessionId: string;
           config: RecordingConfig;
           tracks: Array<{ trackKind: TrackKind; channels: number }>;
@@ -175,6 +176,10 @@ export type CrossRecorderRPC = {
        * ミックスダウン済みの MP3 (base64) を ~/Downloads に書き出す。
        * 複数トラックの結合・エンコードはフロントエンド (Web Audio + lamejs) で行う。
        */
+      saveMeetingMinutes: {
+        params: { id: string };
+        response: { success: boolean; filePath: string };
+      };
       exportRecording: {
         params: { fileName: string; format: ExportFormat; data: string };
         response: { filePath: string };

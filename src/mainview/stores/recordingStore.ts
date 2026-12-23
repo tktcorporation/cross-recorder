@@ -205,7 +205,7 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
     recordingError: enabled && (s.recordingError === NO_SOURCES_ERROR || s.recordingError === DICTATION_MIC_ERROR)
       ? null : s.recordingError,
   })),
-  setSystemAudioEnabled: (enabled) => set((s) => ({
+  setSystemAudioEnabled: (enabled) => set((s) => s.audioMode === "voice" ? s : ({
     systemAudioEnabled: enabled,
     recordingError: s.recordingError === NO_SOURCES_ERROR || s.recordingError === PICKER_REQUIRED_ERROR
       ? null : s.recordingError,
@@ -268,14 +268,17 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
         const transcripts = transcription.status === "done" && transcription.trackKind
           ? { ...r.transcripts, [transcription.trackKind]: transcription.text ?? "" }
           : r.transcripts;
+        const transcriptSegments = transcription.status === "done" && transcription.trackKind && r.meeting
+          ? { ...r.transcriptSegments, [transcription.trackKind]: transcription.segments }
+          : r.transcriptSegments;
         const transcriptionErrors = transcription.status === "error" && transcription.trackKind
           ? { ...r.transcriptionErrors, [transcription.trackKind]: transcription.error || "Transcription failed. Try again." }
           : r.transcriptionErrors;
         if (transcription.status === "done" && transcription.trackKind === "mic" &&
             transcription.text?.trim() && r.transcripts?.mic !== undefined) {
-          return { ...r, transcription, transcripts, transcriptionErrors, micRetranscribed: true as const };
+          return { ...r, transcription, transcripts, transcriptSegments, transcriptionErrors, micRetranscribed: true as const };
         }
-        return { ...r, transcription, transcripts, transcriptionErrors };
+        return { ...r, transcription, transcripts, transcriptSegments, transcriptionErrors };
       }),
     }));
     const job = queued.get(id);

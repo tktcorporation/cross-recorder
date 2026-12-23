@@ -179,7 +179,8 @@ fi
 echo 結論
 `);
     await expect(NativeTranscription.transcribeMeeting("audio.wav", "ja"))
-      .resolves.toEqual({ text: "[00:00–00:40 未認識]結論", incomplete: true });
+      .resolves.toEqual({ text: "[00:00–00:40 未認識]結論", incomplete: true,
+        segments: [{ atMs: 0, text: "[00:00–00:40 未認識]" }, { atMs: 39_900, text: "結論" }] });
   });
 
   it("returns the trimmed stdout on success even when stderr is empty", async () => {
@@ -251,4 +252,42 @@ else echo 中盤と最後
 fi
 `);
   expect(await NativeTranscription.transcribe("audio.wav", "ja")).toBe("最初中盤と最後");
+});
+
+describe("native meeting timing", () => {
+  beforeEach(() => {
+    const dataSize = 15 * 16000 * 2;
+    const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+  });
+
+  it("uses real word times for breaks, preserving punctuation and UTF-16 text", async () => {
+    writeStub(`#!/usr/bin/env bash
+printf '%s' '📆です。明日、伺います。'
+echo '{"status":"completed","firstWord":0.5,"lastWordEnd":14,"words":[[0,0.5,1],[2,1,2],[5,5.5,6],[8,6.1,14]]}' >&2
+`);
+    const meeting = await NativeTranscription.transcribeMeeting("audio.wav", "ja");
+    expect(meeting.segments).toEqual([
+      { atMs: 500, text: "📆です。" },
+      { atMs: 5500, text: "明日、伺います。" },
+    ]);
+    expect(meeting.text).toBe("📆です。明日、伺います。");
+  });
+
+  it("keeps the whole phrase at its first word when the helper has no word list", async () => {
+    writeStub(`#!/usr/bin/env bash
+echo 'Hello.'
+echo '{"status":"completed","firstWord":1.125,"lastWordEnd":10}' >&2
+`);
+    const meeting = await NativeTranscription.transcribeMeeting("audio.wav", "en");
+    expect(meeting.segments).toEqual([{ atMs: 1125, text: "Hello." }]);
+  });
+
+  it("never supplies a positional audio file to an older helper in local-only mode", async () => {
+    writeStub(`#!/usr/bin/env bash
+[[ "$1" = "--local-only=audio.wav" && "$2" = "--language" && "$3" = "ja-JP" && "$#" = 3 ]] || exit 3
+echo 'local'
+`);
+    expect(await NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja")).toBe("local");
+  });
 });

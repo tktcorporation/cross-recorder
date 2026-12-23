@@ -223,11 +223,15 @@ it.for(meetingInputs)("transcribes $name through the library action", async ({ n
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
-      const file = (await request.formData()).get("file");
+      const form = await request.formData();
+      const file = form.get("file");
+      if (form.get("response_format") !== "verbose_json") return new Response("Missing timestamps", { status: 400 });
       if (!(file instanceof File)) return new Response("Missing WAV", { status: 400 });
       const wav = Buffer.from(await file.arrayBuffer());
       uploads.push({ name: file.name, channels: wav.readUInt16LE(22), pcm: wav.subarray(44) });
-      return new Response(file.name === "mic.wav" ? "Local speaker" : "Remote speaker");
+      return Response.json(file.name === "mic.wav"
+        ? { text: "Local speaker", segments: [{ start: 1.5, text: "Local" }, { start: 8, text: " speaker" }] }
+        : { text: "Remote speaker", segments: [{ start: 5, text: "Remote speaker" }] });
     },
   });
   context.onTestFinished(() => server.stop(true));
@@ -252,6 +256,7 @@ it.for(meetingInputs)("transcribes $name through the library action", async ({ n
   const recording = await run(finalizeRecording(id, config, {
     mic: Number(config.micEnabled), system: Number(config.systemAudioEnabled),
   }));
+  recording.meeting = { startedAtMs: 0, notes: [] };
   await run(addRecording(recording));
   store().addRecording(recording);
 
@@ -265,6 +270,10 @@ it.for(meetingInputs)("transcribes $name through the library action", async ({ n
   )));
   await vi.waitFor(() => expect(store().recordings[0]?.transcripts).toEqual(expected));
   expect((await run(getRecordings())).find((item) => item.id === id)?.transcripts).toEqual(expected);
+  const saved = (await run(getRecordings())).find(item => item.id === id);
+  expect(store().recordings[0]?.transcriptSegments).toEqual(saved?.transcriptSegments);
+  if (sources.includes("mic")) expect(saved?.transcriptSegments?.mic?.map(turn => turn.atMs)).toEqual([1500, 8000]);
+  if (sources.includes("system")) expect(saved?.transcriptSegments?.system?.[0]?.atMs).toBe(5000);
   expect(uploads).toEqual(sources.map((source) => ({
     name: `${source}.wav`, channels: source === "mic" ? 1 : 2, pcm: fixtures[source],
   })));
@@ -312,9 +321,11 @@ it("keeps partial meeting tracks pending until each retry succeeds and leaves di
 
   const partial = { mic: "voice [00:30–01:00]", system: "speaker [01:00–01:30]" };
   for (const track of ["mic", "system"] as const) {
-    meeting.mockResolvedValueOnce({ text: partial[track], incomplete: true });
+    const segments = [{ atMs: 500, text: partial[track] }];
+    meeting.mockResolvedValueOnce({ text: partial[track], incomplete: true, segments });
     const saved = await attempt(track, "done");
-    expect(meeting).toHaveBeenLastCalledWith(path.join(recording.filePath, track + ".wav"), "ja");
+    expect(meeting).toHaveBeenLastCalledWith(path.join(recording.filePath, track + ".wav"), "ja", undefined);
+    expect(saved?.transcriptSegments?.[track]).toEqual(segments);
     expect(saved?.transcripts?.[track]).toBe(partial[track]);
     expect(saved?.pendingTranscripts?.[track]).toBe(true);
   }
@@ -322,6 +333,8 @@ it("keeps partial meeting tracks pending until each retry succeeds and leaves di
   meeting.mockResolvedValueOnce({ text: "complete mic", incomplete: false });
   const refreshed = await attempt("mic", "done");
   expect(refreshed?.pendingTranscripts).toEqual({ system: true });
+  expect(refreshed?.transcriptSegments?.mic).toBeUndefined();
+  expect(refreshed?.transcriptSegments?.system?.[0]?.text).toBe(partial.system);
   expect(refreshed?.transcripts).toEqual({ ...partial, mic: "complete mic" });
 
   meeting.mockResolvedValueOnce({ text: "worse", incomplete: true });

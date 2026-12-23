@@ -11,7 +11,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
-import { NoSpeechError, transcribeMeetingWav, transcribeWav, type SpeechResult } from "./SpeechChunks.js";
+import { NoSpeechError, transcribeMeetingWav, transcribeWav, type SpeechResult, type MeetingSpeechCache } from "./SpeechChunks.js";
 
 /** ネイティブ文字起こしバイナリの名前 */
 const BINARY_NAME = "transcribe-audio";
@@ -34,7 +34,7 @@ const SWIFT_SOURCE_REL = path.join(
  *  2. 本番パス: アプリバンドル内の native/transcribe-audio
  *  3. 自動ビルド: Swift ソースが存在すれば swiftc でコンパイル（macOS のみ）
  */
-function findBinaryPath(): string | null {
+function findBinaryPath(allowBuild = true): string | null {
   // Development: project root / build / native
   const devPath = path.join(process.cwd(), "build", "native", BINARY_NAME);
   if (fs.existsSync(devPath)) return devPath;
@@ -58,7 +58,7 @@ function findBinaryPath(): string | null {
   // Development auto-build: Swift ソースからオンデマンドでコンパイルする。
   // macOS 開発環境では swiftc が Xcode Command Line Tools で利用可能。
   // 初回のみ 2-3 秒かかるが、以降はビルド済みバイナリがキャッシュされる。
-  return tryBuildFromSource();
+  return allowBuild ? tryBuildFromSource() : null;
 }
 
 /**
@@ -201,8 +201,17 @@ export async function transcribe(
 export async function transcribeMeeting(
   audioFilePath: string,
   language: string,
-): Promise<{ text: string; incomplete: boolean }> {
-  return transcribeAudio(audioFilePath, language, transcribeMeetingWav);
+  cached?: MeetingSpeechCache,
+) {
+  return transcribeAudio(audioFilePath, language, (file, locale, recognize) =>
+    transcribeMeetingWav(file, locale, recognize, cached));
+}
+
+/** A legacy helper ignores the whole flag and gets no positional filename. */
+export async function pretranscribeMeetingPart(file: string, language: string, signal?: AbortSignal): Promise<SpeechResult> {
+  const binary = findBinaryPath(false);
+  if (!binary) throw new Error("Native transcription binary not found");
+  return recognizeFile(binary, file, toBcp47(language), true, signal);
 }
 
 async function transcribeAudio<T>(
@@ -227,10 +236,10 @@ async function transcribeAudio<T>(
     : recognizeWave(audioFilePath);
 }
 
-async function recognizeFile(binaryPath: string, file: string, language: string): Promise<SpeechResult> {
+async function recognizeFile(binaryPath: string, file: string, language: string, localOnly = false, signal?: AbortSignal): Promise<SpeechResult> {
   const proc = Bun.spawn(
-    [binaryPath, file, "--language", language],
-    { stdout: "pipe", stderr: "pipe" },
+    [binaryPath, localOnly ? `--local-only=${file}` : file, "--language", language],
+    { stdout: "pipe", stderr: "pipe", ...(localOnly ? { signal, timeout: 30_000, killSignal: "SIGKILL" as const } : {}) },
   );
 
   // Decode both streams independently and reject interrupted reads instead of
@@ -269,7 +278,10 @@ async function recognizeFile(binaryPath: string, file: string, language: string)
     if (status.status === "completed") completed = true;
     if (status.status === "completed" && typeof status.firstWord === "number" &&
         typeof status.lastWordEnd === "number") {
-      result = { text: stdout.trim(), firstWord: status.firstWord, lastWordEnd: status.lastWordEnd };
+      result = {
+        text: stdout.trim(), firstWord: status.firstWord, lastWordEnd: status.lastWordEnd,
+        words: status.words,
+      };
     }
   }
 

@@ -22,6 +22,7 @@ type RpcRequest = Pick<
 >;
 
 interface CaptureOptions {
+  meeting?: boolean;
   signal?: AbortSignal;
   micDeviceId?: string;
   micEnabled: boolean;
@@ -145,6 +146,7 @@ export class AudioCaptureManager {
       if (config.nativeMic) config.signal?.addEventListener("abort", abortNative, { once: true });
       const result = await this.rpcRequest.startRecordingSession({
         sessionId,
+        ...(config.meeting ? { meeting: true } : {}),
         config: recordingConfig,
         tracks: this.activeTracks,
         nativeSystemAudio: this.usingNativeSystemAudio,

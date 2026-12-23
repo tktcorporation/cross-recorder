@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
-import { NoSpeechError, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
+import { NoSpeechError, type SpeechResult, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
 
 let dir: string;
 let file: string;
@@ -201,7 +202,7 @@ it.each([
     return ["冒頭", "はい", "はい", "結論"][accepted.length - 1] ?? "";
   };
   if (mode === "meeting") {
-    expect(await transcribeMeetingWav(file, "ja-JP", recognize)).toEqual({ text: "冒頭はいはい結論", incomplete: false });
+    expect(await transcribeMeetingWav(file, "ja-JP", recognize)).toMatchObject({ text: "冒頭はいはい結論", incomplete: false });
   } else {
     expect(await transcribeWav(file, "ja-JP", recognize)).toBe("冒頭はいはい結論");
   }
@@ -225,7 +226,7 @@ it.each([
     if (paths.length === calls) return "後";
     throw new NoSpeechError("No speech", onDevice);
   });
-  expect(result).toEqual({ text, incomplete: true });
+  expect(result).toMatchObject({ text, incomplete: true });
   expect(paths).toHaveLength(calls);
   for (const path of paths) expect(fs.existsSync(path)).toBe(false);
 });
@@ -236,7 +237,7 @@ it("keeps a recovered half in order and never splits the failed half again", asy
     .mockResolvedValueOnce("first")
     .mockRejectedValueOnce(new NoSpeechError("No speech", true))
     .mockRejectedValueOnce(new NoSpeechError("No speech", true));
-  expect(await transcribeMeetingWav(file, "en", recognize)).toEqual({
+  expect(await transcribeMeetingWav(file, "en", recognize)).toMatchObject({
     text: "first [00:40–01:00 Unrecognized] again again", incomplete: true,
   });
   expect(recognize).toHaveBeenCalledTimes(5);
@@ -296,7 +297,13 @@ it("keeps an hour of meeting audio in order after a partial retry at 520s", asyn
   const result = await transcribeMeetingWav(file, "en", recognize);
   const expected = Array.from({ length: 90 }, (_, i) => String(i * 40));
   expected[13] = "[08:40–08:49 Unrecognized] middle [08:51–09:00 Unrecognized] 540";
-  expect(result).toEqual({ text: expected.join(" "), incomplete: true });
+  expect(result).toMatchObject({ text: expected.join(" "), incomplete: true });
+  expect(result.segments?.slice(13, 17)).toEqual([
+    { atMs: 520_000, text: "[08:40–08:49 Unrecognized]" },
+    { atMs: 529_000, text: "middle" },
+    { atMs: 531_000, text: "[08:51–09:00 Unrecognized]" },
+    { atMs: 540_000, text: "540" },
+  ]);
   expect(offset).toBe(3600);
   expect(recognize).toHaveBeenCalledTimes(92);
 });
@@ -306,7 +313,7 @@ it("merges adjacent missing meeting edges after a no-speech retry", async () => 
   const recognize = vi.fn(async () => ({ text: "後", firstWord: 10, lastWordEnd: 18 }))
     .mockRejectedValueOnce(new NoSpeechError("No speech", true))
     .mockResolvedValueOnce({ text: "前", firstWord: 1, lastWordEnd: 4 });
-  expect(await transcribeMeetingWav(file, "ja", recognize)).toEqual({
+  expect(await transcribeMeetingWav(file, "ja", recognize)).toMatchObject({
     text: "前[00:04–00:30 未認識]後", incomplete: true,
   });
   expect(recognize).toHaveBeenCalledTimes(3);
@@ -324,4 +331,67 @@ it.each(["empty", "error"])("aborts on %s during a meeting retry", async failure
   })).rejects.toThrow(/No speech/);
   expect(paths).toHaveLength(3);
   for (const path of paths) expect(fs.existsSync(path)).toBe(false);
+});
+
+it("aligns cached speech and fresh speech on the recording clock, preserving a shorter final chunk", async () => {
+  const second = 5 * 2;
+  const pcm = Buffer.alloc(115 * second, 7);
+  writeRecording(pcm, 1, 5);
+  const digest = createHash("sha256").update(Buffer.alloc(40 * second, 7)).digest("hex");
+  const cache = new Map<number, { bytes: number; digest: string; result: SpeechResult }>([
+    [0, { bytes: 40 * second, digest, result: "冒頭。" }],
+    [40 * second, { bytes: 40 * second, digest, result: { text: "早い。", firstWord: 1.25, lastWordEnd: 38 } }],
+  ]);
+  const recognize = vi.fn(async () => ({ text: "最後。", firstWord: 2, lastWordEnd: 32 }));
+  const result = await transcribeMeetingWav(file, "ja", recognize, cache);
+  expect(result).toEqual({
+    text: "冒頭。早い。最後。", incomplete: false,
+    segments: [{ atMs: 0, text: "冒頭。" }, { atMs: 41_250, text: "早い。" }, { atMs: 82_000, text: "最後。" }],
+  });
+  expect(recognize).toHaveBeenCalledOnce();
+});
+
+it("rechecks cached incomplete results and does not reuse them for a retry", async () => {
+  const second = 5 * 2;
+  writeRecording(Buffer.alloc(80 * second, 7), 1, 5);
+  const digest = createHash("sha256").update(Buffer.alloc(40 * second, 7)).digest("hex");
+  const cache = new Map<number, { bytes: number; digest: string; result: SpeechResult }>([
+    [0, { bytes: 40 * second, digest, result: { text: "discard", firstWord: 29, lastWordEnd: 37 } }],
+    [40 * second, { bytes: 38 * second, digest, result: "wrong length" }],
+  ]);
+  const recognize = vi.fn(async () => "next").mockResolvedValueOnce("first");
+  const result = await transcribeMeetingWav(file, "en", recognize, cache);
+  expect(result.text).toBe("first next next");
+  expect(recognize).toHaveBeenCalledTimes(3);
+});
+
+it("discards cached text if the same-length PCM changed", async () => {
+  const second = 5 * 2;
+  writeRecording(Buffer.alloc(50 * second, 7), 1, 5);
+  const digest = createHash("sha256").update(Buffer.alloc(40 * second, 8)).digest("hex");
+  const cache = new Map([[0, { bytes: 40 * second, digest, result: "stale" }]]);
+  const recognize = vi.fn(async (part: string) => String((fs.statSync(part).size - 44) / second));
+  const result = await transcribeMeetingWav(file, "en", recognize, cache);
+  expect(result.text).toBe("40 10");
+  expect(recognize).toHaveBeenCalledTimes(2);
+});
+
+it("reuses later speech after an uncached gap and cuts long speech only at measured word starts", async () => {
+  const second = 5 * 2;
+  writeRecording(Buffer.alloc(110 * second, 7), 1, 5);
+  const digest = createHash("sha256").update(Buffer.alloc(40 * second, 7)).digest("hex");
+  const cached = {
+    text: "One two three.", firstWord: 1, lastWordEnd: 39,
+    words: [[0, 1, 4], [4, 4, 7], [8, 7, 39]],
+  };
+  const cache = new Map([[40 * second, { bytes: 40 * second, digest, result: cached }]]);
+  const recognize = vi.fn(async () => "end").mockRejectedValueOnce(new NoSpeechError("silence", false));
+  const result = await transcribeMeetingWav(file, "en", recognize, cache);
+  expect(result.segments).toEqual([
+    { atMs: 0, text: "[00:00–00:40 Unrecognized]" },
+    { atMs: 41_000, text: "One two" },
+    { atMs: 47_000, text: "three." },
+    { atMs: 80_000, text: "end" },
+  ]);
+  expect(recognize).toHaveBeenCalledTimes(2);
 });

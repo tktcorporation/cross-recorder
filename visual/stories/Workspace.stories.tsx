@@ -175,6 +175,45 @@ export const LibraryMeeting: Story = {
   },
 };
 
+const conversation = {
+  ...meeting,
+  meeting: { startedAtMs: 0, notes: [] },
+  transcripts: { mic: "来週の収録、何時にしましょうか。では、会議室を予約します。", system: "午後三時でお願いします。" },
+  transcriptSegments: {
+    mic: [
+      { atMs: 2000, text: "来週の収録、何時にしましょうか。" },
+      { atMs: 26000, text: "では、会議室を予約します。" },
+    ],
+    system: [{ atMs: 21000, text: "午後三時でお願いします。" }],
+  },
+};
+
+export const LibraryMeetingTranscript: Story = {
+  beforeEach() { resetRpc([conversation], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /来週の収録/ }));
+    const transcript = canvas.getByRole("list", { name: "Meeting transcript" });
+    await expect(transcript).toHaveTextContent(/来週の収録.*午後三時.*会議室/);
+    const jump = canvas.getByRole("button", { name: "Jump to System at 0:21" });
+    await waitFor(() => expect(jump).toBeEnabled(), { timeout: 15000 });
+    await userEvent.click(jump);
+    for (const track of canvas.getAllByRole("slider")) await expect(track).toHaveAttribute("aria-valuenow", "50");
+    await userEvent.click(canvas.getByRole("button", { name: "Export minutes" }));
+    await expect(await canvas.findByText("Exported to /fixture/minutes.txt")).toBeVisible();
+  },
+};
+
+export const LibraryMinutesExportFailed: Story = {
+  beforeEach() { resetRpc([conversation], "desktop", "export-error"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: /来週の収録/ }));
+    await userEvent.click(canvas.getByRole("button", { name: "Export minutes" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Could not save the minutes");
+    await expect(canvas.getByRole("button", { name: "Export minutes" })).toBeEnabled();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
+  },
+};
+
 export const LibraryActions: Story = {
   beforeEach() { resetRpc([shortDictation, expiredRecording], "desktop"); },
   play: async ({ canvas, userEvent }) => {
@@ -289,5 +328,25 @@ export const LibraryExportFailed: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Download MP3" }));
     await expect(await canvas.findByText(/Export failed/)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled();
+  },
+};
+
+export const VoiceInputs: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Recorder" }));
+    const system = () => canvas.queryByRole("switch", { name: "System Audio" });
+    await expect(await canvas.findByRole("combobox", { name: "Microphone device" })).toBeEnabled();
+    await expect(system()).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Meeting" }));
+    const toggle = await canvas.findByRole("switch", { name: "System Audio" });
+    await expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await userEvent.click(canvas.getByRole("button", { name: "Voice" }));
+    await expect(system()).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Meeting" }));
+    await expect(system()).toBeChecked();
+    await userEvent.click(canvas.getByRole("button", { name: "Voice" }));
+    await expect(canvas.getByRole("switch", { name: "Microphone" })).toBeChecked();
+    await expect(system()).not.toBeInTheDocument();
   },
 };

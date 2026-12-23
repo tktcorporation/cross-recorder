@@ -12,10 +12,17 @@ import Foundation
 // A file request can produce one result per utterance, with only the last
 // callback marked final. Serialize updates on the recognizer's callback queue.
 final class FileTranscript {
+    struct Word {
+        let offset: Int // UTF-16 position in formattedString
+        let start: Double
+        let end: Double
+    }
+
     struct Result {
         let text: String
         let first: Double?
         let end: Double?
+        let words: [Word]
     }
 
     private let separator: String
@@ -60,12 +67,18 @@ final class FileTranscript {
         return stop >= end
     }
 
-    func receive(_ value: String, _ first: Double?, _ end: Double?, final: Bool) -> Result? {
+    func receive(_ value: String, _ first: Double?, _ end: Double?, final: Bool, words: [Word] = []) -> Result? {
         guard !finished else { return nil }
         finished = final
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
-            let result = Result(text: text, first: first, end: end)
+            let leading = (value as NSString).range(of: text).location
+            let aligned = words.compactMap { word -> Word? in
+                guard word.offset >= leading, word.offset < leading + text.utf16.count,
+                      word.start.isFinite, word.end.isFinite else { return nil }
+                return Word(offset: word.offset - leading, start: word.start, end: word.end)
+            }
+            let result = Result(text: text, first: first, end: end, words: aligned)
             if let start = first, let stop = end, start >= 0, stop.isFinite, stop > start,
                useFileTimes(start, stop) {
                 // A revised or cumulative hypothesis replaces overlapping spans.
@@ -80,9 +93,21 @@ final class FileTranscript {
         }
         guard final else { return nil }
         // A final callback after trailing silence can itself be empty.
+        // Use only accepted hypotheses. Their offsets must match the joined
+        // stdout string, including punctuation and inter-utterance separators.
+        var offset = 0
+        var aligned: [Word] = []
+        if fileTimes {
+            for part in utterances {
+                for word in part.words {
+                    aligned.append(Word(offset: offset + word.offset, start: word.start, end: word.end))
+                }
+                offset += part.text.utf16.count + separator.utf16.count
+            }
+        }
         return Result(text: utterances.map { $0.text }.joined(separator: separator),
                       first: fileTimes ? utterances.first?.first : nil,
-                      end: fileTimes ? utterances.last?.end : nil)
+                      end: fileTimes ? utterances.last?.end : nil, words: aligned)
     }
 }
 
@@ -121,6 +146,7 @@ struct Config {
     var filePath: String = ""
     var language: String = "ja-JP"
     var checkOnly: Bool = false
+    var localOnly = false
 }
 
 func parseArgs() -> Config {
@@ -136,6 +162,10 @@ func parseArgs() -> Config {
             }
         case "--check":
             config.checkOnly = true
+        case let option where option.hasPrefix("--local-only="):
+            // Older helpers ignore the entire option and see no file.
+            config.filePath = String(option.dropFirst("--local-only=".count))
+            config.localOnly = true
         default:
             // 最初の非オプション引数をファイルパスとして扱う
             if !args[i].hasPrefix("--") && config.filePath.isEmpty {
@@ -160,7 +190,7 @@ func writeStatus(_ dict: [String: Any]) {
 /// macOS 13+ ではオンデバイスモデルが利用可能で、ネットワーク不要。
 /// それ以前のバージョンでは Apple のサーバーに音声が送信される。
 @available(macOS 10.15, *)
-func transcribeFile(filePath: String, language: String) {
+func transcribeFile(filePath: String, language: String, localOnly: Bool) {
     let fileURL = URL(fileURLWithPath: filePath)
 
     guard FileManager.default.fileExists(atPath: filePath) else {
@@ -183,11 +213,19 @@ func transcribeFile(filePath: String, language: String) {
     let semaphore = DispatchSemaphore(value: 0)
     var authStatus: SFSpeechRecognizerAuthorizationStatus = .notDetermined
 
-    SFSpeechRecognizer.requestAuthorization { status in
-        authStatus = status
-        semaphore.signal()
+    if localOnly {
+        guard #available(macOS 13, *), recognizer.supportsOnDeviceRecognition else {
+            writeStatus(["error": "On-device speech recognition unavailable"])
+            exit(1)
+        }
+        authStatus = SFSpeechRecognizer.authorizationStatus()
+    } else {
+        SFSpeechRecognizer.requestAuthorization { status in
+            authStatus = status
+            semaphore.signal()
+        }
+        semaphore.wait()
     }
-    semaphore.wait()
 
     guard authStatus == .authorized else {
         let reason: String
@@ -244,7 +282,10 @@ func transcribeFile(filePath: String, language: String) {
         let segments = best.segments
         let start = segments.first?.timestamp
         let end = segments.last.map { $0.timestamp + $0.duration }
-        guard let complete = transcript.receive(best.formattedString, start, end, final: result.isFinal)
+        let words = segments.map {
+            FileTranscript.Word(offset: $0.substringRange.location, start: $0.timestamp, end: $0.timestamp + $0.duration)
+        }
+        guard let complete = transcript.receive(best.formattedString, start, end, final: result.isFinal, words: words)
         else { return }
         FileHandle.standardOutput.write(Data(complete.text.utf8))
         var completion: [String: Any] = ["status": "completed"]
@@ -252,6 +293,7 @@ func transcribeFile(filePath: String, language: String) {
         if #available(macOS 13, *), let first = complete.first, let last = complete.end {
             completion["firstWord"] = first
             completion["lastWordEnd"] = last
+            completion["words"] = complete.words.map { [Double($0.offset), $0.start, $0.end] }
         }
         writeStatus(completion)
         resultSemaphore.signal()
@@ -317,7 +359,7 @@ func run() {
         exit(1)
     }
 
-    transcribeFile(filePath: config.filePath, language: config.language)
+    transcribeFile(filePath: config.filePath, language: config.language, localOnly: config.localOnly)
 }
 
 if #available(macOS 10.15, *) {

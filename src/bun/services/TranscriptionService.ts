@@ -18,10 +18,18 @@ import type {
   TrackKind,
   TranscriptionConfig,
   TranscriptionResult,
+  TranscriptSegment,
 } from "../../shared/types.js";
 import { transcriptTexts } from "../../shared/transcripts.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import * as RecordingManager from "./RecordingManager.js";
+
+import type { MeetingSpeechCache } from "./SpeechChunks.js";
+
+type Options = {
+  allowNativeFallback?: boolean;
+  takePreview?: (id: string, kind: TrackKind, language: string) => MeetingSpeechCache | undefined;
+};
 
 const configPath = path.join(
   os.homedir(),
@@ -87,7 +95,7 @@ export function startTranscription(
   recordingId: string,
   trackKind: TrackKind,
   notify: Subscriber,
-  options: { allowNativeFallback?: boolean } = {},
+  options: Options = {},
 ): TranscriptionResult {
   const current = active.get(recordingId);
   if (current) {
@@ -155,7 +163,7 @@ export function startTranscription(
 export function transcribe(
   recording: RecordingMetadata,
   trackKind: TrackKind,
-  options: { allowNativeFallback?: boolean } = {},
+  options: Options = {},
 ) {
   return Effect.gen(function* () {
     if (recording.audioStorage === "expired" || recording.audioStorage === "expiring") {
@@ -195,21 +203,25 @@ export function transcribe(
     const apiReady = !!config.apiKey;
 
     let text: string;
+    let segments: TranscriptSegment[] | undefined;
     let incomplete = false;
 
     if (nativeReady) {
       // macOS ネイティブ (Speech.framework) で文字起こし
       const recognition = yield* Effect.tryPromise({
         try: async () => recording.meeting
-          ? NativeTranscription.transcribeMeeting(track.filePath, config.language)
+          ? NativeTranscription.transcribeMeeting(track.filePath, config.language,
+              options.takePreview?.(recording.id, trackKind, config.language))
           : {
               text: await NativeTranscription.transcribe(track.filePath, config.language),
               incomplete: false,
+              segments: undefined,
             },
         catch: (error) =>
           new TranscriptionError({ reason: String(error) }),
       });
       text = recognition.text;
+      segments = recognition.segments;
       incomplete = recognition.incomplete;
     } else if (wantsNative && options.allowNativeFallback === false) {
       return yield* Effect.fail(new TranscriptionError({
@@ -218,11 +230,13 @@ export function transcribe(
     } else if (apiReady) {
       // OpenAI Whisper API で文字起こし
       // ネイティブ希望だがバイナリ未ビルドの場合もここにフォールバックする
-      text = yield* Effect.tryPromise({
-        try: () => callWhisperApi(config, track.filePath),
+      const response = yield* Effect.tryPromise({
+        try: () => callWhisperApi(config, track.filePath, Boolean(recording.meeting)),
         catch: (error) =>
           new TranscriptionError({ reason: String(error) }),
       });
+      text = response.text;
+      segments = response.segments;
     } else {
       // ネイティブもAPIも利用不可 — 両方の解決策を案内する
       const hints: string[] = [];
@@ -265,6 +279,7 @@ export function transcribe(
 
     const result: TranscriptionResult = {
       status: "done",
+      ...(segments ? { segments } : {}),
       text,
       trackKind,
     };
@@ -273,7 +288,10 @@ export function transcribe(
     // A displayed transcript with gaps still needs its audio for a retry.
     if (!incomplete) delete pendingTranscripts[trackKind];
     yield* RecordingManager.updateRecording(recording.id, {
-      transcription: result,
+      transcription: { status: "done", text, trackKind },
+      ...(recording.meeting ? {
+        transcriptSegments: { ...recording.transcriptSegments, [trackKind]: segments },
+      } : {}),
       transcripts: { ...transcripts, [trackKind]: text },
       ...(protectedAudio ? {
         pendingTranscripts,
@@ -295,7 +313,8 @@ export function transcribe(
 async function callWhisperApi(
   config: TranscriptionConfig,
   audioFilePath: string,
-): Promise<string> {
+  meeting: boolean,
+): Promise<{ text: string; segments?: TranscriptSegment[] }> {
   const file = Bun.file(audioFilePath, { type: path.extname(audioFilePath) === ".m4a" ? "audio/mp4" : "audio/wav" });
   const formData = new FormData();
   formData.append("file", file, path.basename(audioFilePath));
@@ -303,7 +322,8 @@ async function callWhisperApi(
   if (config.language) {
     formData.append("language", config.language);
   }
-  formData.append("response_format", "text");
+  const timed = meeting && config.model === "whisper-1";
+  formData.append("response_format", timed ? "verbose_json" : "text");
 
   const url = `${config.apiBaseUrl.replace(/\/+$/, "")}/audio/transcriptions`;
 
@@ -322,6 +342,18 @@ async function callWhisperApi(
     );
   }
 
-  const text = await response.text();
-  return text.trim();
+  const raw = (await response.text()).trim();
+  if (!timed || !raw.startsWith("{")) return { text: raw };
+  const body = JSON.parse(raw) as { text?: string; segments?: { start: number; text: string }[] };
+  if (typeof body.text !== "string") throw new Error("Missing Whisper transcript.");
+  const text = body.text.trim();
+  if (!Array.isArray(body.segments) || !body.segments.length || !body.segments.every(
+    part => Number.isFinite(part?.start) && part.start >= 0 && typeof part.text === "string",
+  )) return { text };
+  // A compatible endpoint may omit words from its segments. Never lose the original.
+  const compact = (value: string) => value.replace(/\s/g, "");
+  if (compact(body.segments.map(part => part.text).join("")) !== compact(text)) return { text };
+  return { text, segments: body.segments.map(part => ({
+    atMs: Math.round(part.start * 1000), text: part.text,
+  })) };
 }

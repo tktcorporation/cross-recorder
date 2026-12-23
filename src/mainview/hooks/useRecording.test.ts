@@ -121,7 +121,7 @@ describe("useRecording lifecycle", () => {
     useRecordingStore.getState().updateStatus(1750.5, 1024);
     useMeetingStore.getState().continueRecordingAsMeeting();
     expect(useRecordingStore.getState().elapsedMs).toBe(1750.5);
-    expect(useRecordingStore.getState().sessionState).toMatchObject({ activeTracks: ["mic", "system"] });
+    expect(useRecordingStore.getState().sessionState).toMatchObject({ activeTracks: ["mic"] });
     expect(fixtures.manager.start).toHaveBeenCalledOnce();
     expect(fixtures.manager.stop).not.toHaveBeenCalled();
     useRecordingStore.getState().updateStatus(2010, 2048);
@@ -148,6 +148,7 @@ describe("useRecording lifecycle", () => {
     useMeetingStore.getState().selectNextRecordingMode("meeting");
     actions.startRecording();
     await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+    expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({ meeting: true }));
     useMeetingStore.getState().setDraft("Last note");
     fixtures.manager.stop.mockImplementationOnce(async ({ finalizeRecording }) => {
       await Promise.resolve();
@@ -428,7 +429,7 @@ describe("useRecording lifecycle", () => {
       expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "late" });
       expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
       expect(useRecordingStore.getState().recordings[0]?.meeting?.startedAtMs).toBe(1250);
-      expect(useRecordingStore.getState().systemAudioEnabled).toBe(true);
+      expect(useRecordingStore.getState().systemAudioEnabled).toBe(false);
       continueRecordingAsMeeting?.({});
       expect(useMeetingStore.getState().meeting).toBeNull();
     });
@@ -514,7 +515,7 @@ describe("useRecording lifecycle", () => {
       expect(useRecordingStore.getState().recordingError).toBeNull();
     });
 
-    it("binds shortcut speech to its target, preserving the raw transcript and normal input choices", async () => {
+    it("keeps the raw transcript and uses only the microphone on the next Voice start", async () => {
       useRecordingStore.getState().setSystemAudioEnabled(true);
       const actions = dictate();
       expect(fixtures.request.beginDictation).toHaveBeenCalledOnce();
@@ -539,10 +540,10 @@ describe("useRecording lifecycle", () => {
       receive?.(result);
       expect(useDictationStore.getState()).toMatchObject({ phase: "idle", result });
       expect(useRecordingStore.getState().recordings[0]?.transcripts).toEqual({ mic: "um hello" });
-      expect(useRecordingStore.getState()).toMatchObject({ micEnabled: true, systemAudioEnabled: true });
+      expect(useRecordingStore.getState()).toMatchObject({ micEnabled: true, systemAudioEnabled: false });
       actions.startRecording();
       await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenLastCalledWith(expect.objectContaining({
-        micEnabled: true, systemAudioEnabled: true,
+        micEnabled: true, systemAudioEnabled: false,
       })));
       expect(fixtures.request.beginDictation).toHaveBeenCalledOnce();
     });
@@ -706,7 +707,7 @@ describe("useRecording lifecycle", () => {
     }
   });
 
-  it.each(["button", "shortcut", "meeting"])("uses current microphone and toggles on %s", async (mode) => {
+  it.each(["button", "shortcut", "meeting"])("uses the selected mic and only enables system capture in Meeting on %s", async (mode) => {
     const actions = mount();
     if (mode === "meeting") useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSelectedMicId("studio");
@@ -714,7 +715,7 @@ describe("useRecording lifecycle", () => {
     if (mode === "button") actions.startRecording();
     else fixtures.handlers.get("toggle-recording")?.({});
     await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledWith(expect.objectContaining({
-      micDeviceId: "studio", micEnabled: true, systemAudioEnabled: true, nativeSystemAudio: true,
+      micDeviceId: "studio", micEnabled: true, systemAudioEnabled: mode === "meeting", nativeSystemAudio: mode === "meeting",
     })));
   });
 
@@ -813,6 +814,7 @@ describe("useRecording lifecycle", () => {
     await vi.waitFor(() => expect(useRecordingStore.getState().platform).toBe("linux"));
     useRecordingStore.getState().setPlatform("win32");
     useRecordingStore.getState().setNativeSystemAudioAvailable(false);
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     fixtures.handlers.get("toggle-recording")?.({});
     await vi.waitFor(() => expect(useRecordingStore.getState().recordingError).toContain("share"));
@@ -880,6 +882,7 @@ describe("useRecording lifecycle", () => {
   });
 
   it("retains the remaining track if an input disconnects during startup", async () => {
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     fixtures.manager.start.mockImplementationOnce(async () => {
       fixtures.manager.onTrackEnded.mock.calls[0]?.[0]("mic");
@@ -910,6 +913,7 @@ describe("useRecording lifecycle", () => {
   });
 
   it("applies only this manager's native notification received during acquisition", async () => {
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     let acquired!: (sessionId: string) => void;
     fixtures.manager.start.mockImplementationOnce(() => new Promise<string>((resolve) => { acquired = resolve; }));
@@ -947,6 +951,7 @@ describe("useRecording lifecycle", () => {
     const systemAnalyser = {} as AnalyserNode;
     fixtures.manager.getMicAnalyser.mockReturnValueOnce(micAnalyser);
     fixtures.manager.getSystemAnalyser.mockReturnValueOnce(systemAnalyser);
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     const actions = mount();
     actions.startRecording();
@@ -1010,6 +1015,7 @@ describe("useRecording lifecycle", () => {
   }
 
   it("データ未受信は録音を継続し、ゼロ音声を含む受信再開で案内を消す", async () => {
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     const actions = mount();
     actions.startRecording();
@@ -1024,6 +1030,7 @@ describe("useRecording lifecycle", () => {
   });
 
   it("確定した native 障害だけを停止し、重複と非アクティブの通知を無視する", async () => {
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     const actions = mount();
     actions.startRecording();
@@ -1038,6 +1045,7 @@ describe("useRecording lifecycle", () => {
   });
 
   it("最後の native トラック障害でも保存し、停止中と次のセッションの古い通知を無視する", async () => {
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setMicEnabled(false);
     useRecordingStore.getState().setSystemAudioEnabled(true);
     let finalized!: (metadata: { id: string; tracks: never[] }) => void;
@@ -1063,6 +1071,7 @@ describe("useRecording lifecycle", () => {
   });
 
   it.each([false, true])("取得中の自セッション通知を取得後に適用し、キャンセル時には破棄する (%s)", async (cancelled) => {
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     let acquired!: (sessionId: string) => void;
     fixtures.manager.start.mockImplementationOnce(() => new Promise<string>((resolve) => { acquired = resolve; }));
@@ -1081,6 +1090,7 @@ describe("useRecording lifecycle", () => {
   });
 
   it("古いレベルと gap 中の遅延レベルを無視し、受信再開後だけ表示する", async () => {
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     const actions = mount();
     actions.startRecording();
@@ -1103,6 +1113,7 @@ describe("useRecording lifecycle", () => {
   });
 
   it("取得中の gap を取得後に表示して、停止開始で直ちに消す", async () => {
+    useMeetingStore.getState().selectNextRecordingMode("meeting");
     useRecordingStore.getState().setSystemAudioEnabled(true);
     let acquired!: (sessionId: string) => void;
     fixtures.manager.start.mockImplementationOnce(() => new Promise<string>((resolve) => { acquired = resolve; }));

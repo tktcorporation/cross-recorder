@@ -73,6 +73,21 @@ describe("audio source preferences", () => {
     expect(next().selectedMicId).toBe(b.deviceId);
   });
 
+  it("removes saved Voice system capture without unmuting or changing Meeting", async () => {
+    const storage = mockStorage();
+    const key = "cross-recorder-audio-sources";
+    const voice = { selectedMicId: "a", selectedMicLabel: mic.label, micEnabled: false, systemAudioEnabled: true };
+    const meeting = { ...voice, selectedMicId: "b", selectedMicLabel: other.label };
+    storage.set(key, JSON.stringify({ voice, meeting }));
+    vi.resetModules();
+    const next = (await import("../stores/recordingStore.js")).useRecordingStore.getState;
+    expect(next()).toMatchObject({ ...voice, systemAudioEnabled: false });
+    next().setMicEnabled(true);
+    expect(JSON.parse(storage.get(key) ?? "{}")).toEqual({
+      voice: { ...voice, micEnabled: true, systemAudioEnabled: false }, meeting,
+    });
+  });
+
   it("initializes both modes from a legacy choice without enabling any extra source", async () => {
     const storage = mockStorage();
     const old = { selectedMicId: "a", selectedMicLabel: mic.label, micEnabled: false, systemAudioEnabled: true };
@@ -80,7 +95,7 @@ describe("audio source preferences", () => {
     vi.resetModules();
     const next = (await import("../stores/recordingStore.js")).useRecordingStore.getState;
     const mode = (await import("../stores/meetingStore.js")).useMeetingStore.getState;
-    expect(next()).toMatchObject(old);
+    expect(next()).toMatchObject({ ...old, systemAudioEnabled: false });
     next().setMicEnabled(true);
     next().setSystemAudioEnabled(false);
     mode().selectNextRecordingMode("meeting");
@@ -141,7 +156,7 @@ describe("audio source preferences", () => {
     expect(state().selectedMicId).toBeNull();
   });
 
-  it("hydrates the exact choice and both switches before first enumeration and remaps a unique label", async () => {
+  it("keeps Voice muted and ignores requests for system audio across restarts", async () => {
     const storage = mockStorage();
     state().setDevices([system, mic, other]);
     state().setSelectedMicId("a");
@@ -150,7 +165,7 @@ describe("audio source preferences", () => {
     state().setDevices([]);
     vi.resetModules();
     const next = (await import("../stores/recordingStore.js")).useRecordingStore.getState;
-    expect(next()).toMatchObject({ selectedMicId: "a", micEnabled: false, systemAudioEnabled: true });
+    expect(next()).toMatchObject({ selectedMicId: "a", micEnabled: false, systemAudioEnabled: false });
     next().setDevices([system, other, device("rotated", mic.label)]);
     expect(next().selectedMicId).toBe("rotated");
     next().setDevices([]);

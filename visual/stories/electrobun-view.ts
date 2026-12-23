@@ -98,6 +98,10 @@ const requests: RequestFixtures = {
     return { data: bytesToBase64(new Uint8Array(frames * track.channels * 2)) };
   },
   async closePlayback() {},
+  async saveMeetingMinutes() {
+    if (audio === "export-error") throw new Error("Synthetic export failure");
+    return { success: true, filePath: "/fixture/minutes.txt" };
+  },
   async startMp3({ recordingId }) {
     return { id: recordingId };
   },

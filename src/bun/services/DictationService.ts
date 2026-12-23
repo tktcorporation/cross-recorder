@@ -4,7 +4,7 @@ import * as path from "node:path";
 import type { DictationPreferences } from "../../shared/dictationPreferences.js";
 import { formatDictation } from "../../shared/formatDictation.js";
 import type { DictationResult, TranscriptionResult } from "../../shared/types.js";
-import { startTranscription } from "./TranscriptionService.js";
+import { startTranscription, type TranscriptionOptions } from "./TranscriptionService.js";
 
 type Target = {
   // Injected, already-bound targets need no handshake.
@@ -260,6 +260,7 @@ export class DictationService {
     notifyLibrary?: (update: TranscriptionResult) => void,
     preferences?: DictationPreferences,
     copyToClipboard?: (text: string) => boolean,
+    takePreview?: TranscriptionOptions["takePreview"],
   ): boolean {
     const session = this.current;
     if (!session || session.token !== token || session.phase !== "recording") return false;
@@ -317,7 +318,7 @@ export class DictationService {
     // If the selected native recognizer is unavailable, block automatic
     // fallback to the configured Whisper API. Explicit API use is unaffected.
     const started = Effect.runSyncExit(Effect.sync(() =>
-      this.transcribe(recordingId, "mic", onTranscription, { allowNativeFallback: false }),
+      this.transcribe(recordingId, "mic", onTranscription, { allowNativeFallback: false, takePreview }),
     ));
     if (started._tag === "Failure") {
       onTranscription({ status: "error", trackKind: "mic", error: "Could not start transcription." });

@@ -14,6 +14,7 @@
 // language 引数がスタブスクリプトへどう届くかを確認することで間接的に
 // カバーする。
 
+import { createHash } from "node:crypto";
 import { ok } from "node:assert/strict";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
@@ -21,7 +22,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
 import * as NativeTranscription from "./NativeTranscription.js";
-import { NoSpeechError } from "./SpeechChunks.js";
+import { cutAtPause, NoSpeechError } from "./SpeechChunks.js";
 import { withPlatform } from "./testHelpers/platformMock.js";
 
 const BINARY_NAME = "transcribe-audio";
@@ -125,6 +126,25 @@ else echo 結論
 fi
 `);
     expect(await NativeTranscription.transcribe("audio.wav", "ja")).toBe("冒頭中盤結論");
+  });
+
+  it("finishes two minutes of dictation with one helper call after two verified previews", async () => {
+    const second = 16000 * 2;
+    const pcm = Buffer.alloc(120 * second, 6);
+    const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize: pcm.length });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), pcm]));
+    const bytes = cutAtPause(pcm.subarray(0, 45 * second), 40 * second, 16000, 2);
+    const digest = createHash("sha256").update(pcm.subarray(0, bytes)).digest("hex");
+    const preview = new Map([
+      [0, { bytes, digest, result: "冒頭" }],
+      [bytes, { bytes, digest, result: "中盤" }],
+    ]);
+    writeStub(`#!/usr/bin/env bash
+echo "$(wc -c < "$1")" >> sizes
+echo 結論
+`);
+    expect(await NativeTranscription.transcribe("audio.wav", "ja", preview)).toBe("冒頭中盤結論");
+    expect(fs.readFileSync("sizes", "utf8").trim()).toBe(String(pcm.length - 2 * bytes + 44));
   });
 
   it("throws the reported reason when stderr contains an error", async () => {

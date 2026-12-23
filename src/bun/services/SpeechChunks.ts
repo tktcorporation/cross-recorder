@@ -126,8 +126,10 @@ function timestamp(seconds: number) {
   return [Math.floor(rounded / 60), rounded % 60].map(n => String(n).padStart(2, "0")).join(":");
 }
 
-export async function transcribeWav(file: string, language: string, recognize: Recognize): Promise<string> {
-  return (await transcribe(file, language, recognize, "strict")).text;
+export async function transcribeWav(
+  file: string, language: string, recognize: Recognize, cached?: MeetingSpeechCache,
+): Promise<string> {
+  return (await transcribe(file, language, recognize, "strict", cached)).text;
 }
 
 export async function transcribeMeetingWav(
@@ -248,7 +250,12 @@ async function transcribe(
         // the original PCM before trusting an entry, including its byte length.
         const target = cache?.size ? 40 * second :
           Math.min(40 * second, remaining / Math.ceil(remaining / limit));
-        const length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
+        let length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
+        // A tiny final clip can fail an entire dictation. Prefer two fresh,
+        // balanced requests over a preview that leaves under 8 s of context.
+        if (mode === "strict" && cache?.size && remaining > limit && remaining - length < 8 * second) {
+          length = cutAtPause(pcm, remaining / 2, rate, frame);
+        }
         const chunk = pcm.subarray(0, length);
         const entry = cache?.get(offset);
         const reused = entry?.bytes === length && createHash("sha256").update(chunk).digest("hex") === entry.digest

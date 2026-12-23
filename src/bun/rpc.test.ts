@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   addRecording: vi.fn(),
   updateRecording: vi.fn(),
   audioMaintenance: vi.fn(),
+  loadConfig: vi.fn(),
+  preview: { start: vi.fn(), finish: vi.fn(), discard: vi.fn(), take: vi.fn(), has: vi.fn() },
   resetReceipt: vi.fn(),
   startCapture: vi.fn(),
   stopCapture: vi.fn(),
@@ -74,13 +76,14 @@ vi.mock("./services/RecordingManager.js", () => ({
     return mocks.updateRecording(id, update, durable) ?? Effect.void;
   },
 }));
-vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn() }));
+vi.mock("./services/MeetingPreview.js", () => ({ createMeetingPreview: () => mocks.preview }));
+vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn(), loadConfig: mocks.loadConfig }));
 vi.mock("./services/UpdateService.js", () => ({}));
 
 import { rpc, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
 import { dictation, DictationService } from "./services/DictationService.js";
 import { startTranscription } from "./services/TranscriptionService.js";
-import { withPlatform } from "./services/testHelpers/platformMock.js";
+import { pinPlatform, restorePlatform, withPlatform } from "./services/testHelpers/platformMock.js";
 
 // The mock exposes the real handler functions registered with Electrobun.
 type BunRequests = CrossRecorderRPC["bun"]["requests"];
@@ -296,6 +299,73 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.stopCapture).toHaveBeenCalledExactlyOnceWith("background");
     expect(mocks.stopCapture.mock.contexts[0]).toBe(mocks.startCapture.mock.contexts[0]);
   });
+
+  it.for(["insert", "promote", "cancel", "manual", "whisper", "short", "save failure"])(
+    "defers local shortcut recognition and scopes it to capture (%s)", async (scenario, { onTestFinished }) => {
+      vi.useFakeTimers();
+      const platform = pinPlatform("darwin");
+      const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });
+      const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "preview", startupSettled: Promise.resolve() });
+      const insert = vi.spyOn(dictation, "requestTranscriptionAndInsertion").mockReturnValue(true);
+      onTestFinished(() => {
+        state.mockRestore();
+        begin.mockRestore();
+        insert.mockRestore();
+        disposeDictation();
+        restorePlatform(platform);
+        vi.useRealTimers();
+      });
+      const token = "preview";
+      const config = { ...mixed.config, systemAudioEnabled: false };
+      const sessionId = mixed.sessionId;
+      const tracks = [{ trackKind: "mic" as const, channels: 1 }];
+      const gate = Promise.withResolvers<void>();
+      mocks.loadConfig.mockReturnValue(Effect.promise(async () => {
+        await gate.promise;
+        return { useNative: scenario !== "whisper", language: "ja" };
+      }));
+      if (scenario !== "manual") {
+        onRecordingShortcut();
+        await requests.beginDictation({ nativeMic: true });
+      }
+      await requests.startRecordingSession({ ...mixed, config, tracks, nativeSystemAudio: false });
+      expect(mocks.loadConfig).not.toHaveBeenCalled();
+      if (scenario === "promote") await requests.discardDictation({ token });
+      if (scenario !== "short") await vi.advanceTimersByTimeAsync(40_000);
+      if (scenario === "cancel" || scenario === "short") await requests.cancelRecording({ sessionId });
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(insert).not.toHaveBeenCalled();
+      expect(mocks.clipboardReadText).not.toHaveBeenCalled();
+      expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+      if (["cancel", "short", "manual", "whisper"].includes(scenario)) {
+        expect(mocks.preview.start).not.toHaveBeenCalled();
+        expect(mocks.loadConfig).toHaveBeenCalledTimes(scenario === "cancel" || scenario === "whisper" ? 1 : 0);
+        return;
+      }
+      expect(mocks.preview.start).toHaveBeenCalledExactlyOnceWith(sessionId, "/tmp/fake-session", config, tracks, "ja");
+      mocks.finalizeRecording.mockReturnValueOnce(scenario === "save failure"
+        ? Effect.fail(new Error("disk full")) : Effect.succeed({ id: sessionId }));
+      const saved = requests.finalizeRecording({
+        sessionId, config, totalChunks: { mic: 0, system: 0 },
+        meeting: scenario === "promote" ? { startedAtMs: 12000, notes: [] } : undefined,
+      });
+      if (scenario === "save failure") {
+        await expect(saved).rejects.toThrow("disk full");
+        expect(mocks.preview.discard).toHaveBeenCalledWith(sessionId);
+        return;
+      }
+      await saved;
+      expect(mocks.preview.finish).toHaveBeenCalledExactlyOnceWith(sessionId);
+      expect(mocks.preview.discard).not.toHaveBeenCalled();
+      if (scenario === "promote") {
+        await expect(requests.finishDictation({ token, recordingId: sessionId })).rejects.toThrow("current dictation");
+        return;
+      }
+      await requests.finishDictation({ token, recordingId: sessionId });
+      expect(insert.mock.calls[0]?.[6]).toBe(mocks.preview.take);
+    },
+  );
 
   it.for(["persisted", "disk-write failure"])("returns finished dictation even when the Library text is %s", async (condition, { onTestFinished }) => {
     const snapshot = desktopControls.getState();

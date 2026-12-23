@@ -576,3 +576,36 @@ it.each(["disable", "delete", "discard", "replace", "expire", "timeout", "protec
   if (reason !== "timeout" && reason !== "protected") mac.service.pasteLast();
   expect(mac.open).toHaveBeenCalledTimes(2);
 });
+
+it.each(["done", "error"] as const)("keeps preview text private until strict recognition ends with %s", async (status) => {
+  const takePreview = vi.fn(() => new Map([[0, { bytes: 4, digest: "fixture", result: "冒頭" }]]));
+  const target = { insert: vi.fn(async () => "inserted"), cancel: vi.fn() };
+  const open = vi.fn(() => target);
+  const copy = vi.fn(() => true);
+  const notify = vi.fn();
+  const library = vi.fn();
+  let finish: (update: TranscriptionResult) => void = () => { throw new Error("Missing transcription callback"); };
+  const service = new DictationService(open, (id, kind, publish, options) => {
+    finish = publish;
+    options?.takePreview?.(id, kind, "ja");
+    return { status: "transcribing" };
+  }, "darwin");
+  const { token } = service.begin();
+  service.requestTranscriptionAndInsertion(token, "long", notify, library, undefined, copy, takePreview);
+  expect(takePreview).toHaveBeenCalledExactlyOnceWith("long", "mic", "ja");
+  expect(open).not.toHaveBeenCalled();
+  expect(copy).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+  expect(library).not.toHaveBeenCalled();
+
+  const result: TranscriptionResult = status === "done"
+    ? { status, text: "冒頭から末尾まで" }
+    : { status, error: "Incomplete speech recognition" };
+  finish(result);
+  finish({ status: "done", text: "late" });
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce());
+  expect(library).toHaveBeenCalledExactlyOnceWith(result);
+  if (status === "done") expect(target.insert).toHaveBeenCalledExactlyOnceWith(result.text);
+  else expect(open).not.toHaveBeenCalled();
+  expect(copy).not.toHaveBeenCalled();
+});

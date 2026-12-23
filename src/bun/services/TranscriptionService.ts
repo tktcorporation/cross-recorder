@@ -27,7 +27,7 @@ import * as RecordingManager from "./RecordingManager.js";
 
 import type { MeetingSpeechCache } from "./SpeechChunks.js";
 
-type Options = {
+export type TranscriptionOptions = {
   allowNativeFallback?: boolean;
   takePreview?: (id: string, kind: TrackKind, language: string) => MeetingSpeechCache | undefined;
 };
@@ -96,7 +96,7 @@ export function startTranscription(
   recordingId: string,
   trackKind: TrackKind,
   notify: Subscriber,
-  options: Options = {},
+  options: TranscriptionOptions = {},
 ): TranscriptionResult {
   const current = active.get(recordingId);
   if (current) {
@@ -164,7 +164,7 @@ export function startTranscription(
 export function transcribe(
   recording: RecordingMetadata,
   trackKind: TrackKind,
-  options: Options = {},
+  options: TranscriptionOptions = {},
 ) {
   return Effect.gen(function* () {
     if (recording.audioStorage === "expired" || recording.audioStorage === "expiring") {
@@ -228,14 +228,16 @@ export function transcribe(
           (sameIdentity(source, conversion?.compact) && sameIdentity(saved.source, conversion?.source)))
         ? { text: previous, segments: turns, plan: saved.plan } : undefined;
       const recognition = yield* Effect.tryPromise({
-        try: async () => recording.meeting
-          ? NativeTranscription.transcribeMeeting(track.filePath, config.language,
-              options.takePreview?.(recording.id, trackKind, config.language), retry)
-          : {
-              text: await NativeTranscription.transcribe(track.filePath, config.language),
-              incomplete: false,
-              segments: undefined,
-            },
+        try: async () => {
+          const preview = options.takePreview?.(recording.id, trackKind, config.language);
+          return recording.meeting
+            ? NativeTranscription.transcribeMeeting(track.filePath, config.language, preview, retry)
+            : {
+                text: await NativeTranscription.transcribe(track.filePath, config.language, preview),
+                incomplete: false,
+                segments: undefined,
+              };
+        },
         catch: (error) =>
           new TranscriptionError({ reason: String(error) }),
       });

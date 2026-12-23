@@ -94,6 +94,10 @@ export function onPasteLastShortcut() {
 }
 
 export function disposeDictation() {
+  if (pending?.sessionId) {
+    cancelPreviewStart(pending.sessionId);
+    preview.discard(pending.sessionId);
+  }
   pending = undefined;
   shortcutAt = -Infinity;
   dictation.clearLast();
@@ -116,6 +120,33 @@ const nativeCaptures = {
 };
 type StartRequest = CrossRecorderRPC["bun"]["requests"]["startRecordingSession"]["params"];
 const opening = new Map<string, AbortController>();
+// Most dictations end before a full 45s window is available. Keep configuration
+// I/O off the shortcut path and never start a timer for a manual recording.
+const previewStarts = new Map<string, ReturnType<typeof setTimeout>>();
+
+function cancelPreviewStart(id: string) {
+  clearTimeout(previewStarts.get(id));
+  previewStarts.delete(id);
+}
+
+function scheduleDictationPreview({ sessionId, config, tracks }: StartRequest, directory: string) {
+  cancelPreviewStart(sessionId);
+  const timer = setTimeout(() => {
+    void Effect.runPromise(TranscriptionService.loadConfig().pipe(
+      Effect.tap(settings => Effect.sync(() => {
+        if (settings.useNative && previewStarts.get(sessionId) === timer) {
+          preview.start(sessionId, directory, config, tracks, settings.language);
+        }
+      })),
+      Effect.ignore,
+    )).finally(() => {
+      if (previewStarts.get(sessionId) === timer) previewStarts.delete(sessionId);
+    });
+  }, 30_000);
+  timer.unref();
+  previewStarts.set(sessionId, timer);
+}
+
 // A native error can race the stop request, after the renderer stops
 // accepting live track events. Carry the failure into the save reply.
 const incompleteAudio = new Set<string>();
@@ -129,6 +160,7 @@ export function disposeNativeTracks() {
   library.dispose();
   playbackLeases.clear();
   for (const controller of opening.values()) controller.abort();
+  for (const id of previewStarts.keys()) cancelPreviewStart(id);
   incompleteAudio.clear();
   void stopNativeTracks().catch((error) => console.error("[RPC] Native shutdown failed:", error));
 }
@@ -306,11 +338,18 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           },
           preferences,
           copyDictationText,
+          preview.take,
         );
+        if (!accepted) preview.discard(recordingId);
         return { success: accepted };
       },
       discardDictation: async ({ token }: { token: string }) => {
-        if (pending?.token === token) pending = undefined;
+        if (pending?.token === token) {
+          // A live capture can be promoted to a meeting. Revoke insertion now,
+          // but keep its audio preview until cancellation or finalization.
+          if (pending.saved && pending.sessionId) preview.discard(pending.sessionId);
+          pending = undefined;
+        }
         dictation.discard(token);
         return { success: true };
       },
@@ -365,6 +404,10 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           Effect.tap(() => params.nativeMic || params.nativeSystemAudio
             ? startNativeTracks(params, controller.signal)
             : Effect.void),
+          Effect.tap(({ filePath }) => Effect.sync(() => {
+            if (!params.meeting && process.platform === "darwin" && !controller.signal.aborted &&
+                pending?.sessionId === sessionId) scheduleDictationPreview(params, filePath);
+          })),
           Effect.tap(({ filePath }) => params.meeting && process.platform === "darwin" && !controller.signal.aborted
             ? TranscriptionService.loadConfig().pipe(
                 Effect.tap(settings => Effect.sync(() => {
@@ -406,11 +449,17 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           dictation.discard(pending.token);
           pending = undefined;
         }
-        if (params.meeting) preview.finish(params.sessionId);
+        cancelPreviewStart(params.sessionId);
+        if (params.meeting || pending?.sessionId === params.sessionId) preview.finish(params.sessionId);
         else preview.discard(params.sessionId);
+        const failed = (error: unknown): never => {
+          preview.discard(params.sessionId);
+          throw error;
+        };
         // Stop native capture first to flush remaining PCM data
-        await stopNativeTracks(params.sessionId, true);
+        await stopNativeTracks(params.sessionId, true).catch(failed);
         const partial = incompleteAudio.delete(params.sessionId);
+        if (partial) preview.discard(params.sessionId);
         if (partial && pending?.sessionId === params.sessionId) {
           dictation.discard(pending.token);
           pending = undefined;
@@ -422,7 +471,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
             params.config,
             params.totalChunks,
           ),
-        );
+        ).catch(failed);
         const metadata = { ...finished };
         if (params.meeting) metadata.meeting = params.meeting;
         if (partial) metadata.incompleteAudio = true;
@@ -430,7 +479,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           metadata.audioStorage = "wav";
           if (pending?.sessionId === metadata.id) metadata.formattedDictationPending = true;
         }
-        await runRequest(RecordingManager.addRecording(metadata));
+        await runRequest(RecordingManager.addRecording(metadata)).catch(failed);
         if (pending && pending.sessionId === metadata.id) pending.saved = true;
         void audioStorage?.schedule();
         return metadata;
@@ -438,6 +487,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
 
       cancelRecording: async (params: { sessionId: string }) => {
         opening.get(params.sessionId)?.abort();
+        cancelPreviewStart(params.sessionId);
         preview.discard(params.sessionId);
         await stopNativeTracks(params.sessionId);
         incompleteAudio.delete(params.sessionId);

@@ -311,6 +311,10 @@ export const CopyDictation: Story = {
   },
 };
 
+function afterPaint() {
+  return new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+}
+
 export const LibraryLongRecording: Story = {
   beforeEach() { resetRpc([{ ...meeting, durationMs: 7_200_000 }], "desktop", "missing-system"); },
   play: async ({ canvas, userEvent }) => {
@@ -325,6 +329,8 @@ export const LibraryLongRecording: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Pause" }));
     await userEvent.click(canvas.getByRole("button", { name: "Jump to 0:21" }));
     await expect(track).toHaveAttribute("aria-valuetext", "0:21 of 2:00:00");
+    // Paint the selected note before capture clears focus from its jump button.
+    await afterPaint();
   },
 };
 
@@ -334,8 +340,18 @@ export const LibraryAudioLoading: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: /next rehearsal/ }));
     await expect(canvas.getByText("Loading audio…")).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Play" })).toBeDisabled();
-    await userEvent.click(canvas.getByRole("button", { name: "More actions" }));
+    const trigger = canvas.getByRole("button", { name: "More actions" });
+    await userEvent.click(trigger);
     await expect(canvas.getByRole("button", { name: "Download MP3" })).toBeEnabled();
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      // A quick click can measure the trigger before the expanded row settles.
+      await afterPaint();
+      const menu = canvas.getByRole("group", { name: "More recording actions" });
+      const panel = menu.getBoundingClientRect();
+      const button = trigger.getBoundingClientRect();
+      const gap = panel.top >= button.top ? panel.top - button.bottom : button.top - panel.bottom;
+      await expect(gap).toBeCloseTo(0);
+    }
   },
 };
 

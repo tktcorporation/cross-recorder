@@ -12,6 +12,7 @@ import { useDictationStore } from "../stores/dictationStore.js";
 import { useRpc } from "./useRpc.js";
 import { useWindowEvent } from "./useWindowEvent.js";
 import { RecordingSession } from "@audio/RecordingSession.js";
+import { waitForStartup } from "@audio/waitForStartup.js";
 import { AudioCaptureManager } from "@audio/AudioCaptureManager.js";
 import type { SessionState } from "@audio/types.js";
 import type { MeetingNotes, RecordingTrackLimit, TrackKind } from "@shared/types.js";
@@ -194,10 +195,12 @@ export function useRecording() {
       // foreground start, before the platform RPC has populated the store.
       const needsPlatform = backgroundStart.current || requestedTracks.includes("system") ||
         useRecordingStore.getState().selectedMicId?.startsWith("avf:");
-      const [dictationReady] = await Promise.all([
-        dictation.phase === "recording" ? dictation.waitForTarget() : true,
+      // Device acquisition has not started. A cancelled hold can release
+      // this wait immediately. The dictation store discards late tokens.
+      const [dictationToken] = await waitForStartup(Promise.all([
+        dictation.phase === "recording" ? dictation.waitForTarget() : undefined,
         needsPlatform ? ensurePlatform.current?.(controller.signal) : undefined,
-      ]);
+      ]), controller.signal);
       if (sessionRef.current !== session) return;
       if (session.getState().type === "cancelling") {
         session.dispatch({ type: "CANCELLED" });
@@ -211,7 +214,7 @@ export function useRecording() {
         return;
       }
 
-      if (!dictationReady) {
+      if (dictation.phase === "recording" && !dictationToken) {
         session.dispatch({ type: "ERROR", reason: "Could not prepare dictation. Try the shortcut again." });
         return;
       }
@@ -223,7 +226,7 @@ export function useRecording() {
       const manager = new AudioCaptureManager({
         checkSystemAudioPermission: (p) =>
           request.checkSystemAudioPermission(p),
-        startRecordingSession: (p) => request.startRecordingSession(p),
+        startRecordingSession: (p) => request.startRecordingSession(dictationToken ? { ...p, dictationToken } : p),
         saveRecordingChunk: (p) => request.saveRecordingChunk(p),
         finalizeRecording: (p) => request.finalizeRecording({ ...p, ...metadata }),
         cancelRecording: (p) => request.cancelRecording(p),

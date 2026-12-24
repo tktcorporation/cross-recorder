@@ -80,7 +80,7 @@ vi.mock("./services/MeetingPreview.js", () => ({ createMeetingPreview: () => moc
 vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn(), loadConfig: mocks.loadConfig }));
 vi.mock("./services/UpdateService.js", () => ({}));
 
-import { rpc, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
+import { rpc, canPromoteMeeting, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
 import { dictation, DictationService } from "./services/DictationService.js";
 import { startTranscription } from "./services/TranscriptionService.js";
 import { pinPlatform, restorePlatform, withPlatform } from "./services/testHelpers/platformMock.js";
@@ -318,6 +318,32 @@ describe("RPC WAV track limit notifications", () => {
     await expect(requests.beginDictation({})).rejects.toThrow("shortcut");
   });
 
+  it("rejects stale and replayed dictation tokens before opening files or microphone", async ({ onTestFinished }) => {
+    const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });
+    onTestFinished(() => {
+      state.mockRestore();
+      disposeDictation();
+    });
+    const mic = {
+      ...mixed, tracks: [{ trackKind: "mic" as const, channels: 1 }],
+      config: { ...mixed.config, systemAudioEnabled: false }, nativeSystemAudio: false,
+    };
+    onRecordingShortcut();
+    const first = await requests.beginDictation({});
+    onRecordingShortcut();
+    const second = await requests.beginDictation({});
+    await expect(requests.startRecordingSession({ ...mic, dictationToken: first.token })).rejects.toThrow("current dictation");
+    expect(mocks.startSession).not.toHaveBeenCalled();
+    expect(mocks.startCapture).not.toHaveBeenCalled();
+    await requests.discardDictation(first);
+    await requests.startRecordingSession({ ...mic, dictationToken: second.token });
+    await expect(requests.startRecordingSession({
+      ...mic, sessionId: "another", dictationToken: second.token,
+    })).rejects.toThrow("current dictation");
+    expect(mocks.startSession).toHaveBeenCalledExactlyOnceWith(mic.sessionId, mic.config, mic.tracks);
+    expect(mocks.startCapture).toHaveBeenCalledOnce();
+  });
+
   it.for(["insert", "promote", "cancel", "manual", "whisper", "short", "save failure", "revoked"])(
     "defers local shortcut recognition and scopes it to capture (%s)", async (scenario, { onTestFinished }) => {
       vi.useFakeTimers();
@@ -342,11 +368,13 @@ describe("RPC WAV track limit notifications", () => {
         await gate.promise;
         return { useNative: scenario !== "whisper", language: "ja" };
       }));
-      if (scenario !== "manual") {
-        onRecordingShortcut();
-        await requests.beginDictation({ nativeMic: true });
-      }
-      await requests.startRecordingSession({ ...mixed, config, tracks, nativeSystemAudio: false });
+      onRecordingShortcut();
+      await requests.beginDictation({ nativeMic: true });
+      await requests.startRecordingSession({
+        ...mixed, config, tracks, nativeSystemAudio: false,
+        ...(scenario === "manual" ? {} : { dictationToken: token }),
+      });
+      expect(canPromoteMeeting()).toBe(scenario !== "manual");
       expect(mocks.loadConfig).not.toHaveBeenCalled();
       if (scenario === "promote") await requests.discardDictation({ token });
       if (scenario !== "short") await vi.advanceTimersByTimeAsync(40_000);
@@ -433,7 +461,7 @@ describe("RPC WAV track limit notifications", () => {
     const { token } = await requests.beginDictation({});
     const config = { ...mixed.config, systemAudioEnabled: false };
     await requests.startRecordingSession({
-      ...mixed, config, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+      ...mixed, config, dictationToken: token, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
     });
     clipboard = "copied while speaking";
     expect(open).not.toHaveBeenCalled();
@@ -493,7 +521,7 @@ describe("RPC WAV track limit notifications", () => {
     expect(accepted).toHaveBeenCalledWith({ token: "binding" });
     const started = vi.fn();
     const session = requests.startRecordingSession({
-      ...mixed, config: { ...mixed.config, systemAudioEnabled: false },
+      ...mixed, dictationToken: "binding", config: { ...mixed.config, systemAudioEnabled: false },
       tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
     }).then(started);
     await vi.waitFor(() => expect(mocks.startCapture).toHaveBeenCalledOnce());
@@ -522,10 +550,10 @@ describe("RPC WAV track limit notifications", () => {
       disposeDictation();
     });
     onRecordingShortcut();
-    await requests.beginDictation({});
+    const { token } = await requests.beginDictation({});
     const config = { ...mixed.config, systemAudioEnabled: false };
     await requests.startRecordingSession({
-      ...mixed, config, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+      ...mixed, config, dictationToken: token, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
     });
     const mic = mocks.startCapture.mock.calls[0];
     if (!mic) throw new Error("Expected a native microphone");

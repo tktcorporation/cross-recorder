@@ -34,7 +34,7 @@ type DictationState = {
   formattedById: ReadonlyMap<string, string>;
   setEnabled: (enabled: boolean) => void;
   begin: (request: Transport) => void;
-  waitForTarget: () => Promise<boolean>;
+  waitForTarget: () => Promise<string | null>;
   finish: (recordingId: string) => void;
   bindPracticeField: (insert: (text: string) => boolean) => void;
   receive: (result: DictationResult) => void;
@@ -116,9 +116,9 @@ export const useDictationStore = create<DictationState>((set, get) => {
     },
     async waitForTarget() {
       const owner = job;
-      if (!owner) return false;
+      if (!owner) return null;
       const token = await owner.target;
-      return job === owner && Boolean(token);
+      return job === owner ? token : null;
     },
     finish(recordingId) {
       const owner = job;

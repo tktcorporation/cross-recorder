@@ -545,6 +545,46 @@ it.each(["unsupported-role", "timeout"])("retries once in a fresh Mac target aft
   expect(mac.copy).toHaveBeenCalledTimes(failure === "timeout" ? 0 : 1);
 });
 
+it("recovers late Mac speech only on a fresh shortcut within five minutes of timeout", async () => {
+  const mac = macFixture("A", true);
+  vi.advanceTimersByTime(120_000);
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "error", reason: "timeout" }));
+  mac.service.pasteLast();
+  vi.advanceTimersByTime(290_000);
+  mac.done("えっと、 こんにちは");
+  expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "えっと、 こんにちは" });
+  expect(mac.open).not.toHaveBeenCalled();
+  mac.focus("B");
+  mac.service.pasteLast();
+  expect(mac.open).toHaveBeenCalledExactlyOnceWith(true);
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(10_000);
+  mac.service.pasteLast();
+  expect(mac.open).toHaveBeenCalledOnce();
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("B", "こんにちは");
+  expect(mac.notify).toHaveBeenCalledOnce();
+  expect(mac.copy).not.toHaveBeenCalled();
+});
+
+it.each(["off", "unsafe", "empty", "disable", "delete", "discard", "replace", "meeting", "expired"])(
+  "never recovers late Mac speech after %s", (reason) => {
+    const mac = macFixture("A", reason !== "off");
+    vi.advanceTimersByTime(120_000);
+    if (reason === "disable") mac.service.revokePasteLast();
+    if (reason === "delete") mac.service.forgetRecording("clip");
+    if (reason === "discard") mac.discard();
+    if (reason === "replace") mac.service.discard(mac.service.begin().token);
+    if (reason === "meeting") mac.service.clearLast();
+    if (reason === "expired") vi.setSystemTime(Date.now() + 300_000);
+    mac.done(reason === "unsafe" ? "hi\n" : reason === "empty" ? "えっと" : "hi");
+    mac.service.pasteLast();
+    expect(mac.open).not.toHaveBeenCalled();
+    expect(mac.copy).not.toHaveBeenCalled();
+    expect(mac.library).toHaveBeenCalledOnce();
+    expect(mac.notify).toHaveBeenCalledOnce();
+  },
+);
+
 it.each(["unsafe", "empty", "discarded", "deleted"])("excludes %s speech from Paste Last", async (reason) => {
   const mac = macFixture("A", true);
   if (reason === "discarded") mac.discard();

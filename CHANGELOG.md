@@ -1,5 +1,17 @@
 # cross-recorder
 
+## 0.21.0
+
+### Minor Changes
+
+- [#174](https://github.com/tktcorporation/cross-recorder/pull/174) [`58339b3`](https://github.com/tktcorporation/cross-recorder/commit/58339b30394d7d520f293a6d82a0c0453282cf1a) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On macOS, hold Fn (Globe) to dictate. Press Space while holding Fn to keep recording hands-free, then press Fn again to stop. Enable this in Settings. The completion tone now plays when Cross Recorder sends Paste, before it restores the clipboard.
+
+### Patch Changes
+
+- [#175](https://github.com/tktcorporation/cross-recorder/pull/175) [`6e1fea7`](https://github.com/tktcorporation/cross-recorder/commit/6e1fea7b4e901c0353342660276ec6385a25e21b) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On macOS, the floating bar briefly says “Hold Fn longer” if you release Fn before the microphone is ready. Wait for the start tone before speaking.
+
+- [#176](https://github.com/tktcorporation/cross-recorder/pull/176) [`5d1b030`](https://github.com/tktcorporation/cross-recorder/commit/5d1b030c17db1baa9427e6d27314185b0aef42f0) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Retry dictation sooner if you release Fn while the app is still preparing to open the microphone. A delayed response from the cancelled attempt cannot attach dictation to a later manual recording.
+
 ## 0.20.0
 
 ### Minor Changes

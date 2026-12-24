@@ -113,12 +113,44 @@ function missingSpeech(pcm: Buffer, result: SpeechResult, rate: number, frame: n
   if (start >= end) return;
 
   const window = Math.max(1, Math.floor(rate / 5)) * frame;
+  const slice = Math.max(1, Math.floor(rate / 50)) * frame;
+  const second = rate * frame;
+  const floor = 104 ** 2;
+
+  // A loud click inside the recognized words must not set the level for
+  // the whole clip. Count actual bytes so partial slices keep their weight.
+  function referencePower(excluded: typeof gaps) {
+    const levels: { power: number; bytes: number }[] = [];
+    let bytes = 0;
+    let pos = start;
+    for (const gap of [...excluded, { from: end, to: end }]) {
+      while (pos < gap.from) {
+        const stop = Math.min(pos + slice, gap.from);
+        levels.push({ power: meanSquare(pcm, pos, stop), bytes: stop - pos });
+        bytes += stop - pos;
+        pos = stop;
+      }
+      pos = gap.to;
+    }
+    // Cap only extreme peaks (>6 dB above the 95th percentile). Keep the
+    // ordinary mean for short or mostly silent references.
+    let cap = Infinity;
+    if (bytes >= second && levels.length >= 50) {
+      let remaining = bytes * 0.95;
+      for (const level of levels.sort((a, b) => a.power - b.power)) {
+        remaining -= level.bytes;
+        if (remaining > 0) continue;
+        if (level.power >= floor) cap = level.power * 4;
+        break;
+      }
+    }
+    return levels.reduce((sum, level) => sum + Math.min(level.power, cap) * level.bytes, 0) / bytes;
+  }
+
   function sustained(from: number, to: number, reference: number) {
-    const threshold = Math.max(104 ** 2, reference / 4);
+    const threshold = Math.max(floor, reference / 4);
     // A click can light up a whole 200 ms window, or two at a boundary.
     // Also require 500 ms of activity measured in 20 ms slices of loud windows.
-    const slice = Math.max(1, Math.floor(rate / 50)) * frame;
-    const second = rate * frame;
     let loud = 0;
     let active = 0;
     for (let pos = from; pos + window <= to; pos += window) {
@@ -132,20 +164,17 @@ function missingSpeech(pcm: Buffer, result: SpeechResult, rate: number, frame: n
     }
     return false;
   }
-  const reference = meanSquare(pcm, start, end);
-  const prefixEnd = firstWord >= 8 && sustained(0, start - 2 * window, reference) ? start : undefined;
-  const suffixStart = duration - lastWordEnd >= 8 && sustained(end + 2 * window, pcm.length, reference) ? end : undefined;
-  if (prefixEnd !== undefined || suffixStart !== undefined) return { prefixEnd, suffixStart };
-  // Exclude all long gaps from the reference so a second pause cannot
-  // dilute the words and make room noise look like missing speech.
-  let bytes = end - start;
-  let energy = reference * bytes;
-  for (const { from, to } of gaps) {
-    energy -= meanSquare(pcm, from, to) * (to - from);
-    bytes -= to - from;
+  if (firstWord >= 8 || duration - lastWordEnd >= 8) {
+    const reference = referencePower([]);
+    const prefixEnd = firstWord >= 8 && sustained(0, start - 2 * window, reference) ? start : undefined;
+    const suffixStart = duration - lastWordEnd >= 8 && sustained(end + 2 * window, pcm.length, reference) ? end : undefined;
+    if (prefixEnd !== undefined || suffixStart !== undefined) return { prefixEnd, suffixStart };
   }
+  // Exclude all long gaps so a second pause cannot dilute the words.
+  if (!gaps.length) return;
+  const reference = referencePower(gaps);
   for (const { from, to } of gaps) {
-    if (sustained(from + 2 * window, to - 2 * window, energy / bytes)) return { prefixEnd, suffixStart };
+    if (sustained(from + 2 * window, to - 2 * window, reference)) return { prefixEnd: undefined, suffixStart: undefined };
   }
 }
 

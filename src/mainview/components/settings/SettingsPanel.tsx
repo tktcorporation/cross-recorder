@@ -112,7 +112,10 @@ export function SettingsPanel({
   const enabled = useDictationStore((s) => s.enabled);
   const setDictationEnabled = useDictationStore((s) => s.setEnabled);
   function setEnabled(value: boolean) {
-    if (!value && desktop.globeEnabled) desktop.setGlobeShortcut(false);
+    if (!value && (desktop.globeEnabled || desktop.globeAvailable === false)) {
+      // A failed restore can still have a saved opt-in.
+      desktop.setGlobeShortcut(false);
+    }
     setDictationEnabled(value);
   }
   const busy = useDictationStore((s) => s.phase !== "idle");

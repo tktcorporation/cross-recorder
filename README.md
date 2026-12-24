@@ -60,7 +60,7 @@ This option needs Accessibility access. If the Globe key also opens emoji, chang
 
 In the desktop app, open **Settings**. Select the key combination for recording or meetings, then press and release the new combination. Press **Esc** to cancel or **Reset** to restore that action’s default. Changes are saved across restarts, even if you turn a shortcut off.
 
-Open **Settings → Permissions & shortcut help** to check shortcut registration and access for each feature. On macOS the app checks microphone, Accessibility, speech recognition and screen recording permissions without starting a recording. Use the gear beside a blocked permission to open its settings, then return to the app or choose **Check again**. Unknown means the app could not verify the status. On macOS, binding a shortcut requires neither Input Monitoring nor Accessibility. Text insertion uses Accessibility. On Linux, global shortcuts use X11 and may be limited under Wayland.
+Open **Settings → Permissions & shortcut help** to check shortcut registration and access for each feature. On macOS the app checks microphone, Accessibility, speech recognition and screen recording permissions without starting a recording. Use the gear beside a blocked permission to open its settings, then return to the app or choose **Check again**. Unknown means the app could not verify the status. On macOS, standard key combinations require neither Input Monitoring nor Accessibility. Holding Fn to dictate and inserting text both use Accessibility. On Linux, global shortcuts use X11 and may be limited under Wayland.
 
 If macOS already shows access as enabled, open **Permissions & shortcut help**.
 

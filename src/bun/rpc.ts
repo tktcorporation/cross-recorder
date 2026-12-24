@@ -120,7 +120,7 @@ const nativeCaptures = {
 };
 type StartRequest = CrossRecorderRPC["bun"]["requests"]["startRecordingSession"]["params"];
 const opening = new Map<string, AbortController>();
-// Most dictations end before a full 45s window is available. Keep configuration
+// Most dictations end before the first preview window is available. Keep configuration
 // I/O off the shortcut path and never start a timer for a manual recording.
 const previewStarts = new Map<string, ReturnType<typeof setTimeout>>();
 

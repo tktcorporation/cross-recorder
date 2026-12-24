@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMeetingPreview } from "./MeetingPreview.js";
 import { pcmWaveHeader } from "./PcmWave.js";
-import { NoSpeechError, transcribeMeetingWav } from "./SpeechChunks.js";
+import { NoSpeechError, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
 
 it("reuses only the completed local prefix and still recognizes the end of a meeting", async context => {
   const dir = await mkdtemp(join(tmpdir(), "preview-test-"));
@@ -40,6 +40,49 @@ it("reuses only the completed local prefix and still recognizes the end of a mee
   expect(result.text).toBe("opening closing");
   expect(finish).toHaveBeenCalledOnce();
   expect(recognize).toHaveBeenCalledOnce();
+});
+
+it("starts each preview at exactly 44 seconds and reuses cuts at the far edge of the pause search", async context => {
+  const dir = await mkdtemp(join(tmpdir(), "preview-window-"));
+  const file = join(dir, "mic.wav");
+  const rate = 100;
+  const second = rate * 2;
+  const pcm = Buffer.alloc(100 * second, 7);
+  const cut = 439 * second / 10;
+  // Only the last 200 ms window is quiet. Its midpoint becomes the next offset.
+  for (const offset of [0, cut]) pcm.fill(0, offset + cut - second / 10, offset + 44 * second);
+  const wav = Buffer.concat([pcmWaveHeader(1, rate, pcm.length), pcm]);
+  const timer = vi.spyOn(globalThis, "setInterval");
+  const recognize = vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second");
+  const preview = createMeetingPreview({ recognize, onRelease: vi.fn() });
+  context.onTestFinished(async () => {
+    timer.mockRestore();
+    preview.discard("window");
+    await rm(dir, { recursive: true, force: true });
+  });
+  preview.start("window", dir, { sampleRate: rate, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null }, [{ trackKind: "mic", channels: 1 }], "en");
+  const run = timer.mock.calls.at(-1)?.[0];
+  if (typeof run !== "function") throw new Error("Missing preview timer");
+  clearInterval(timer.mock.results.at(-1)?.value);
+  for (const [index, offset] of [0, cut].entries()) {
+    const end = 44 + offset + 44 * second;
+    await writeFile(file, wav.subarray(0, end - 2));
+    await run();
+    expect(recognize).toHaveBeenCalledTimes(index);
+    await writeFile(file, wav.subarray(0, end));
+    await run();
+    expect(recognize).toHaveBeenCalledTimes(index + 1);
+  }
+  await writeFile(file, wav);
+  preview.finish("window");
+  const cache = preview.take("window", "mic", "en");
+  const finish = vi.fn(async (part: string) => {
+    expect((await readFile(part)).subarray(44)).toEqual(pcm.subarray(2 * cut));
+    return "closing";
+  });
+  expect(await transcribeWav(file, "en", finish, cache)).toBe("first second closing");
+  expect(finish).toHaveBeenCalledOnce();
 });
 
 it("aborts an in-flight local request and removes its temporary WAV on stop", async context => {

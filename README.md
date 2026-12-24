@@ -94,7 +94,7 @@ For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_di
 
 ### Longer dictations
 
-With Apple Speech selected and already authorized on macOS 13 or later, shortcut dictation can start recognizing completed sections on-device after 45 seconds of audio. This step never uploads audio or touches the clipboard. After you stop, Cross Recorder reuses matching sections, checks the rest and attempts to paste the complete text once. Switching to Meeting keeps the matching sections for Library and cancels automatic paste.
+With Apple Speech selected and already authorized on macOS 13 or later, shortcut dictation can start recognizing completed sections on-device once 44 seconds of audio are available. This step never uploads audio or touches the clipboard. After you stop, Cross Recorder reuses matching sections, checks the rest and attempts to paste the complete text once. Switching to Meeting keeps the matching sections for Library and cancels automatic paste.
 
 On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio and keeps separate utterances returned for each section. On macOS 13 or later, the app uses available word timings to check for missed speech at the beginning or end of each section.
 

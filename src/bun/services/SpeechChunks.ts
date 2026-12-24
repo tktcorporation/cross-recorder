@@ -8,6 +8,10 @@ import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 // Keep each Speech.framework request below a minute, including some room
 // to move a boundary to a pause. No overlap: repeated words are meaningful.
 const MAX_SECONDS = 45;
+export const CUT_TARGET_SECONDS = 40;
+const MAX_PAUSE_RADIUS_SECONDS = 4;
+// Once the search window is complete, additional audio cannot change this cut.
+export const PREVIEW_WINDOW_SECONDS = CUT_TARGET_SECONDS + MAX_PAUSE_RADIUS_SECONDS;
 
 // Older helpers do not include timings.
 export type SpeechResult = string | { text: string; firstWord: number; lastWordEnd: number; words?: unknown };
@@ -180,7 +184,7 @@ function missingSpeech(pcm: Buffer, result: SpeechResult, rate: number, frame: n
 
 // Search 200 ms windows around a balanced cut, leaving room on both sides.
 export function cutAtPause(pcm: Buffer, target: number, rate: number, frame: number) {
-  const radius = Math.min(4 * rate * frame, target / 3);
+  const radius = Math.min(MAX_PAUSE_RADIUS_SECONDS * rate * frame, target / 3);
   const window = Math.max(1, Math.floor(rate / 5)) * frame;
   const start = Math.floor((target - radius) / frame) * frame;
   const end = Math.min(pcm.length, target + radius);
@@ -330,10 +334,10 @@ async function transcribe(
       while (offset < end) {
         const remaining = end - offset;
         const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
-        // Live capture only sees the next 45 s. Repeat its pause search on
-        // the original PCM before trusting an entry, including its byte length.
-        const target = cache?.size ? 40 * second :
-          Math.min(40 * second, remaining / Math.ceil(remaining / limit));
+        // Repeat the live pause search on the original PCM before trusting
+        // an entry, including its byte length.
+        const target = cache?.size ? CUT_TARGET_SECONDS * second :
+          Math.min(CUT_TARGET_SECONDS * second, remaining / Math.ceil(remaining / limit));
         const length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
         let chunk = pcm.subarray(0, length);
         const entry = cache?.get(offset);

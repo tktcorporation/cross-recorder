@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WAV_HEADER_SIZE } from "../../shared/constants.js";
 import type { RecordingConfig, TrackKind } from "../../shared/types.js";
-import { cutAtPause, nearSilence, NoSpeechError, type SpeechResult } from "./SpeechChunks.js";
+import {
+  CUT_TARGET_SECONDS, cutAtPause, nearSilence, NoSpeechError, PREVIEW_WINDOW_SECONDS, type SpeechResult,
+} from "./SpeechChunks.js";
 import { pcmWaveHeader, readExactly } from "./PcmWave.js";
 
 type Track = { trackKind: TrackKind; channels: number };
@@ -68,13 +70,14 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
           let pcm: Buffer;
           try {
             const position = WAV_HEADER_SIZE + offset;
-            if ((await file.stat()).size <= position + 45 * second || !accepting) continue;
-            pcm = await readExactly(file, position, 45 * second);
+            const windowBytes = PREVIEW_WINDOW_SECONDS * second;
+            if ((await file.stat()).size < position + windowBytes || !accepting) continue;
+            pcm = await readExactly(file, position, windowBytes);
           } finally {
             await file.close();
           }
           if (!accepting) break;
-          const bytes = cutAtPause(pcm, 40 * second, rate, frame);
+          const bytes = cutAtPause(pcm, CUT_TARGET_SECONDS * second, rate, frame);
           input.offset += bytes;
           const chunk = pcm.subarray(0, bytes);
           if (nearSilence(chunk)) continue;

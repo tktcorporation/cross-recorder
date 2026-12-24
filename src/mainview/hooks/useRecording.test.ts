@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DictationResult, RecordingTrackLimit } from "@shared/types.js";
+import type { DictationResult, GlobeGesture, RecordingTrackLimit } from "@shared/types.js";
 
 const fixtures = vi.hoisted(() => ({
   effects: [] as Array<() => void | (() => void)>,
-  handlers: new Map<string, (notification: Record<string, never> | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void>(),
+  handlers: new Map<string, (notification: { globe?: GlobeGesture } | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void>(),
   sessionId: "s1",
   request: {
     finalizeRecording: vi.fn(),
@@ -43,7 +43,7 @@ vi.mock("./useRpc.js", () => ({
   useRpc: () => ({ request: fixtures.request }),
 }));
 vi.mock("./useWindowEvent.js", () => ({
-  useWindowEvent: (name: string, handler: (notification: Record<string, never> | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void) => {
+  useWindowEvent: (name: string, handler: (notification: { globe?: GlobeGesture } | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void) => {
     fixtures.handlers.set(name, handler);
   },
 }));
@@ -257,6 +257,45 @@ describe("useRecording lifecycle", () => {
       fixtures.handlers.get("toggle-recording")?.({});
       return actions;
     }
+
+    it.each(["up", "reset"] as const)("ends Fn dictation on %s without chord debounce", async (globe) => {
+      mount();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      toggle?.({ globe: "down" });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      toggle?.({ globe });
+      toggle?.({ globe: "up" });
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+    });
+
+    it("keeps Fn + Space hands-free through release until the next press", async () => {
+      mount();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      toggle?.({ globe: "down" });
+      toggle?.({ globe: "lock" });
+      toggle?.({ globe: "up" });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      toggle?.({ globe: "down" });
+      toggle?.({ globe: "up" });
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+    });
+
+    it.each(["meeting", "chord", "manual"])("never stops a %s recording with Fn", async (source) => {
+      const actions = mount();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      if (source === "manual") actions.startRecording();
+      else toggle?.(source === "meeting" ? { globe: "down" } : {});
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      if (source === "meeting") fixtures.handlers.get("promote-meeting")?.({});
+      toggle?.({ globe: "up" });
+      toggle?.({ globe: "down" });
+      toggle?.({ globe: "reset" });
+      expect(useRecordingStore.getState().sessionState.type).toBe("recording");
+      actions.stopRecording();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+    });
 
     it("keeps a late save in Library without notifying a remounted recorder", async () => {
       const saved = vi.fn();

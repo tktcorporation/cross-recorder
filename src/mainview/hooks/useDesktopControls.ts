@@ -6,7 +6,7 @@ import { useRpc } from "./useRpc.js";
 type Change =
   | { type: "load" }
   | { type: "key"; target: ShortcutTarget; accelerator: string }
-  | { type: "shortcut" | "meeting" | "pasteLast"; enabled: boolean };
+  | { type: "shortcut" | "globe" | "meeting" | "pasteLast"; enabled: boolean };
 
 function sendChange(request: ReturnType<typeof useRpc>["request"], change: Change) {
   switch (change.type) {
@@ -14,6 +14,7 @@ function sendChange(request: ReturnType<typeof useRpc>["request"], change: Chang
     case "key": return request.setShortcutKey(change.target, change.accelerator);
     case "meeting": return request.setMeetingShortcut(change.enabled);
     case "pasteLast": return request.setPasteLastShortcut(change.enabled);
+    case "globe": return request.setGlobeShortcut(change.enabled);
     case "shortcut": return request.setGlobalShortcut(change.enabled);
   }
 }
@@ -97,6 +98,10 @@ export function useDesktopControls() {
     apply({ type: "key", target, accelerator });
   }, [apply]);
 
+  const setGlobeShortcut = useCallback((enabled: boolean) => {
+    apply({ type: "globe", enabled });
+  }, [apply]);
+
   const setGlobalShortcut = useCallback((enabled: boolean) => {
     apply({ type: "shortcut", enabled });
   }, [apply]);
@@ -109,7 +114,7 @@ export function useDesktopControls() {
     apply({ type: "pasteLast", enabled });
   }, [apply]);
 
-  return { ...controls, pending, error, setGlobalShortcut, setMeetingShortcut, setPasteLastShortcut, setShortcutKey };
+  return { ...controls, pending, error, setGlobeShortcut, setGlobalShortcut, setMeetingShortcut, setPasteLastShortcut, setShortcutKey };
 }
 
 export type DesktopControls = ReturnType<typeof useDesktopControls>;

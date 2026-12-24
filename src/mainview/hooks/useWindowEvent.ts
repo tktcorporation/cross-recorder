@@ -1,11 +1,11 @@
 import { useEffect } from "react";
-import type { DictationResult, RecordingTrackLimit } from "@shared/types.js";
+import type { DictationResult, GlobeGesture, RecordingTrackLimit } from "@shared/types.js";
 
 /** Maps CustomEvent names dispatched by src/mainview/rpc.ts to their detail types. */
 type WindowEventDetailMap = {
   "dictation-result": DictationResult;
   "promote-meeting": Record<string, never>;
-  "toggle-recording": Record<string, never>;
+  "toggle-recording": { globe?: GlobeGesture };
   "recording-status": {
     state: string;
     elapsedMs: number;

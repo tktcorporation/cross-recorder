@@ -55,6 +55,11 @@ describe("dictation setup", () => {
     ).toBe(1);
   });
 
+  it("allows Fn instead of a global chord", () => {
+    expect(setupStatus(null, { ...desktop, shortcutEnabled: false, globeEnabled: true }, true, null))
+      .toMatchObject({ step: 3, action: null });
+  });
+
   it("keeps the shortcut blocker visible when the microphone also needs access", () => {
     const conflicting = { ...desktop, shortcutAvailable: false };
     expect(setupStatus(null, conflicting, false, "denied")).toMatchObject({

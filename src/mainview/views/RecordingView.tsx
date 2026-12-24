@@ -418,7 +418,7 @@ export function RecordingView({
                         {micEnabled && " in other apps"}{mac ? `. ${dictationHint}` : " in a focused text field"}
                       </span>
                     </span>
-                    {micEnabled && <Keycaps shortcut={accelerator} />}
+                    {micEnabled && <Keycaps shortcut={desktop.globeEnabled && !desktop.shortcutEnabled ? "Fn" : accelerator} />}
                   </p>
                 ) : (
                   <button

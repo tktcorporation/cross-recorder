@@ -83,6 +83,25 @@ export const ReservedPasteShortcut: Story = {
   },
 };
 
+export const GlobeShortcut: Story = {
+  parameters: Settings.parameters,
+  beforeEach() {
+    resetRpc([], "desktop");
+    useDictationStore.setState({ enabled: true });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    const toggle = await canvas.findByRole("switch", { name: "Hold Fn to dictate" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    await expect(canvas.getByRole("switch", { name: "Global shortcut" })).toBeChecked();
+    const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
+    await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
+  },
+};
+
 export const PasteLastDictationShortcut: Story = {
   parameters: Settings.parameters,
   beforeEach() {

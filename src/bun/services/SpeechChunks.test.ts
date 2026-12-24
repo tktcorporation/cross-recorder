@@ -486,3 +486,77 @@ it("rebalances dictation when the last preview would leave too little speech con
   const duration = async (part: string) => String((fs.statSync(part).size - 44) / 10);
   expect(await transcribeWav(file, "en", duration, cache)).toBe("23 23");
 });
+
+it.each([false, true])("replaces a dictation missing speech between words once (cached %s)", async cached => {
+  const samples = Buffer.alloc(40 * rate * 2, 7);
+  writeRecording(samples);
+  const partial = { text: "冒頭。末尾。", firstWord: 0, lastWordEnd: 40, words: [[0, 0, 16], [3, 24, 40]] };
+  const digest = createHash("sha256").update(samples).digest("hex");
+  const preview = cached ? new Map([[0, { bytes: samples.length, digest, result: partial }]]) : undefined;
+  const accepted: Buffer[] = [];
+  const text = await transcribeWav(file, "ja", async part => {
+    if (part === file) return partial;
+    accepted.push(fs.readFileSync(part).subarray(44));
+    return accepted.length === 1 ? "冒頭。はい、" : "はい。末尾。";
+  }, preview);
+  expect(text).toBe("冒頭。はい、はい。末尾。");
+  expect(accepted).toHaveLength(2);
+  expect(Buffer.concat(accepted).equals(samples)).toBe(true);
+  expect(await transcribeMeetingWav(file, "ja", async () => partial)).toMatchObject({ text: partial.text });
+});
+
+it("rejects persistent internal gaps without another split or partial dictation", async () => {
+  writeRecording(Buffer.alloc(40 * rate * 2, 7));
+  const recognize = vi.fn(async (part: string) => {
+    const end = (fs.statSync(part).size - 44) / (rate * 2);
+    return { text: "最初と最後", firstWord: 0, lastWordEnd: end, words: [[0, 0, 2], [3, end - 2, end]] };
+  });
+  await expect(transcribeWav(file, "ja", recognize)).rejects.toThrow(/Incomplete speech/);
+  expect(recognize).toHaveBeenCalledTimes(2);
+});
+
+it("leaves pauses, brief transients and unreliable word timing alone", async () => {
+  const second = rate * 2;
+  const samples = Buffer.alloc(18 * second, 8);
+  const partial = { text: "🎙開始、終了", firstWord: 0, lastWordEnd: 18, words: [[0, 0, 2], [5, 16, 18]] };
+  for (const noise of [0, 3]) {
+    samples.fill(noise, 2 * second, 16 * second);
+    samples.fill(12, 8 * second, 9 * second);
+    writeRecording(samples);
+    const recognize = vi.fn(async () => partial);
+    expect(await transcribeWav(file, "ja", recognize)).toBe(partial.text);
+    expect(recognize).toHaveBeenCalledOnce();
+  }
+  writeRecording(samples.fill(8));
+  for (const words of [
+    [[0, 0, 2], [1, 16, 18]], [[0, 0, 2], [5, 16, 17]], [[0, 1, 2], [5, 16, 18]],
+    [[0, 0, 2], [5, 16, 17], [6, 15, 18]], [[0, 0, 2], [5, 16, 17], [6, NaN, 18]],
+  ]) {
+    const recognize = vi.fn(async () => ({ ...partial, words }));
+    expect(await transcribeWav(file, "ja", recognize)).toBe(partial.text);
+    expect(recognize).toHaveBeenCalledOnce();
+  }
+});
+
+it("does not use a second long pause to lower the threshold for background noise", async () => {
+  const samples = Buffer.alloc(30 * rate * 2, 8);
+  samples.fill(3, 2 * rate * 2, 14 * rate * 2);
+  samples.fill(0, 16 * rate * 2, 28 * rate * 2);
+  writeRecording(samples);
+  const recognize = vi.fn(async () => ({
+    text: "one two three", firstWord: 0, lastWordEnd: 30, words: [[0, 0, 2], [4, 14, 16], [8, 28, 30]],
+  }));
+  expect(await transcribeWav(file, "en", recognize)).toBe("one two three");
+  expect(recognize).toHaveBeenCalledOnce();
+});
+
+it("tolerates rounding at adjacent word boundaries and an eight-second gap only", async () => {
+  writeRecording(Buffer.alloc(16 * rate * 2, 7));
+  const run = (end: number, resume: number) => transcribeWav(file, "ja", async part => part === file
+    ? { text: "甲乙丙", firstWord: 0.1, lastWordEnd: 16,
+        words: [[0, 0.1, end], [1, 0.3, 0.7], [2, resume, 16]] }
+    : "再");
+  expect(await run(0.1 + 0.2, 8.7)).toBe("再再");
+  expect(await run(0.3 + 1 / rate, 8.7)).toBe("甲乙丙");
+  expect(await run(0.3, 8.7 - 1 / rate)).toBe("甲乙丙");
+});

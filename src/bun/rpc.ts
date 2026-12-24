@@ -401,15 +401,21 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
 
       startRecordingSession: async (params: StartRequest) => {
         const { sessionId, tracks, config } = params;
-        dictation.clearLast();
         if (params.nativeMic && (!config.micEnabled ||
             !tracks.some((track) => track.trackKind === "mic" && track.channels === 1))) {
           throw new Error("Native microphone capture requires a mono microphone track.");
         }
-        if (pending && (!pending.startupSettled || params.nativeMic) && !pending.sessionId && tracks.length === 1 &&
-            tracks[0]?.trackKind === "mic" && !params.nativeSystemAudio) {
+        // A cancelled shortcut may still be awaiting its token when a manual
+        // recording starts. Only its explicit owner can bind that token.
+        if (params.dictationToken !== undefined) {
+          if (!pending || pending.token !== params.dictationToken || pending.sessionId ||
+              (pending.startupSettled && !params.nativeMic) || params.meeting || params.nativeSystemAudio ||
+              tracks.length !== 1 || tracks[0]?.trackKind !== "mic") {
+            throw new Error("This recording does not belong to the current dictation.");
+          }
           pending.sessionId = sessionId;
         }
+        dictation.clearLast();
 
         // Cancellation can arrive between file creation and the helper handshake.
         // Keep both producers scoped to this session throughout startup.

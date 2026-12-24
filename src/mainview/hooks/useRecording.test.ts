@@ -6,6 +6,7 @@ const fixtures = vi.hoisted(() => ({
   handlers: new Map<string, (notification: { globe?: GlobeGesture } | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void>(),
   sessionId: "s1",
   request: {
+    startRecordingSession: vi.fn(),
     finalizeRecording: vi.fn(),
     getPlatform: vi.fn(),
     beginDictation: vi.fn(),
@@ -286,6 +287,49 @@ describe("useRecording lifecycle", () => {
         expect(useRecordingStore.getState().recordings[0]?.id).toBe("saved-s1");
         expect(fixtures.request.discardDictation).toHaveBeenCalledOnce();
         expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each(["token", "platform", "reset"])("releases Fn before startup RPCs finish (%s)", async (pending) => {
+      vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: { getItem: () => null } }));
+      try {
+        const retry = vi.fn();
+        window.addEventListener("shortcut-retry", retry);
+        const target = Promise.withResolvers<{ token: string }>();
+        const platform = Promise.withResolvers<object>();
+        if (pending === "platform") {
+          fixtures.request.getPlatform.mockReturnValueOnce(platform.promise);
+          target.resolve({ token: "late" });
+        }
+        fixtures.request.beginDictation.mockReturnValueOnce(target.promise);
+        mount();
+        const toggle = fixtures.handlers.get("toggle-recording");
+        toggle?.({ globe: "down" });
+        toggle?.({ globe: pending === "reset" ? "reset" : "up" });
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+        expect(retry).toHaveBeenCalledTimes(pending === "reset" ? 0 : 1);
+        expect(fixtures.manager.start).not.toHaveBeenCalled();
+
+        toggle?.({ globe: "down" });
+        platform.resolve({ platform: "darwin", nativeMicAvailable: true, nativeSystemAudioAvailable: true });
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        target.resolve({ token: "late" });
+        await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "late" }));
+        expect(useRecordingStore.getState().sessionState.type).toBe("recording");
+        expect(fixtures.manager.start).toHaveBeenCalledOnce();
+        const manager = fixtures.manager.start.mock.contexts[0] as {
+          transport: { startRecordingSession: (p: { sessionId: string }) => void };
+        };
+        manager.transport.startRecordingSession({ sessionId: "s1" });
+        expect(fixtures.request.startRecordingSession).toHaveBeenCalledExactlyOnceWith({
+          sessionId: "s1", dictationToken: "target",
+        });
+        toggle?.({ globe: "up" });
+        await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ token: "target", recordingId: "saved-s1" }),
+        ));
       } finally {
         vi.unstubAllGlobals();
       }

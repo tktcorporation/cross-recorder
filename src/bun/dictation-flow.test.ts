@@ -74,7 +74,7 @@ it.for(["enabled", "off at keypress", "global disabled", "paste disabled"])("kee
     micEnabled: true, systemAudioEnabled: false, micDeviceId: null,
   };
   const sessionId = "speech";
-  await request.startRecordingSession({ sessionId, config, tracks: [{ trackKind: "mic", channels: 1 }] });
+  await request.startRecordingSession({ sessionId, dictationToken: token, config, tracks: [{ trackKind: "mic", channels: 1 }] });
   await request.saveRecordingChunk({ sessionId, trackKind: "mic", chunkIndex: 0, pcmData: "AQIDBA==" });
   const finish = { token, recordingId: sessionId };
   await expect(request.finishDictation(finish)).rejects.toThrow("current dictation");
@@ -145,7 +145,7 @@ it("keeps the original WAV and meeting notes but revokes insertion even without 
   onRecordingShortcut();
   const { token } = await request.beginDictation({});
   expect(canPromoteMeeting()).toBe(false);
-  await request.startRecordingSession({ sessionId, config, tracks: [{ trackKind: "mic", channels: 1 }] });
+  await request.startRecordingSession({ sessionId, dictationToken: token, config, tracks: [{ trackKind: "mic", channels: 1 }] });
   expect(canPromoteMeeting()).toBe(true);
   for (const chunkIndex of [0, 1]) {
     await request.saveRecordingChunk({

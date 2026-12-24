@@ -105,6 +105,7 @@ export type CrossRecorderRPC = {
       };
       startRecordingSession: {
         params: {
+          dictationToken?: string;
           meeting?: boolean;
           sessionId: string;
           config: RecordingConfig;

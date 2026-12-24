@@ -450,7 +450,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           pending = undefined;
         }
         cancelPreviewStart(params.sessionId);
-        if (params.meeting || pending?.sessionId === params.sessionId) preview.finish(params.sessionId);
+        const owner = pending?.sessionId === params.sessionId ? pending : undefined;
+        if (params.meeting || owner) preview.quiesce(params.sessionId);
         else preview.discard(params.sessionId);
         const failed = (error: unknown): never => {
           preview.discard(params.sessionId);
@@ -480,6 +481,12 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           if (pending?.sessionId === metadata.id) metadata.formattedDictationPending = true;
         }
         await runRequest(RecordingManager.addRecording(metadata)).catch(failed);
+        // Never wait for speculative work. Seal only results ready by the
+        // time the recording is durable, before compression can start.
+        if (!partial && (params.meeting || owner)) {
+          if (params.meeting || owner === pending) preview.finish(params.sessionId);
+          else preview.discard(params.sessionId);
+        }
         if (pending && pending.sessionId === metadata.id) pending.saved = true;
         void audioStorage?.schedule();
         return metadata;

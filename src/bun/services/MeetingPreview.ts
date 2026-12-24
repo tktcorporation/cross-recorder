@@ -18,6 +18,7 @@ type Options = {
 // written window off the capture path. No network, prompt or work queue.
 export function createMeetingPreview({ recognize, onRelease }: Options) {
   const sessions = new Map<string, {
+    quiesce: () => void;
     stop: () => void;
     language: string;
     caches: Map<TrackKind, Map<number, Entry>>;
@@ -46,16 +47,20 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     const { signal } = controller;
     const timer = setInterval(tick, 5000);
     timer.unref();
-    const stop = () => { controller.abort(); clearInterval(timer); };
-    sessions.set(id, { stop, language, caches: new Map(inputs.map(t => [t.trackKind, t.cache])) });
+    // Saving closes admission immediately. Only a recognizer already running
+    // may still publish a result, until finish or discard aborts its signal.
+    let accepting = true;
+    const quiesce = () => { accepting = false; clearInterval(timer); };
+    const stop = () => { quiesce(); controller.abort(); };
+    sessions.set(id, { quiesce, stop, language, caches: new Map(inputs.map(t => [t.trackKind, t.cache])) });
 
     async function tick() {
-      if (busy || signal.aborted) return;
+      if (busy || !accepting) return;
       busy = true;
       // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- speculative work must never interrupt recording
       try {
         for (const input of inputs) {
-          if (signal.aborted) break;
+          if (!accepting) break;
           const { channels, offset } = input;
           const frame = channels * 2;
           const second = frame * rate;
@@ -63,21 +68,22 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
           let pcm: Buffer;
           try {
             const position = WAV_HEADER_SIZE + offset;
-            if ((await file.stat()).size <= position + 45 * second) continue;
+            if ((await file.stat()).size <= position + 45 * second || !accepting) continue;
             pcm = await readExactly(file, position, 45 * second);
           } finally {
             await file.close();
           }
-          if (signal.aborted) break;
+          if (!accepting) break;
           const bytes = cutAtPause(pcm, 40 * second, rate, frame);
           input.offset += bytes;
           const chunk = pcm.subarray(0, bytes);
           if (nearSilence(chunk)) continue;
           const dir = await mkdtemp(join(tmpdir(), "cross-recorder-preview-"));
           try {
+            if (!accepting) break;
             const part = join(dir, "part.wav");
             await writeFile(part, Buffer.concat([pcmWaveHeader(channels, rate, bytes), chunk]), { mode: 0o600 });
-            if (signal.aborted) break;
+            if (!accepting) break;
             const result = await recognize(part, language, signal);
             if (!signal.aborted && (typeof result === "string" ? result : result.text).trim()) {
               input.cache.set(offset, { bytes, result, digest: createHash("sha256").update(chunk).digest("hex") });
@@ -119,5 +125,6 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     if (!session.caches.size) discard(id);
     return language === session.language ? cache : undefined;
   }
-  return { start, finish, discard, take, has: (id: string) => sessions.has(id) };
+  return { start, quiesce: (id: string) => sessions.get(id)?.quiesce(), finish, discard, take,
+    has: (id: string) => sessions.has(id) };
 }

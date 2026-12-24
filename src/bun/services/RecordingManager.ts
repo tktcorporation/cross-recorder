@@ -63,7 +63,8 @@ export function addRecording(metadata: RecordingMetadata) {
     try: async () => {
       const recordings = readMetadataFile();
       recordings.push(metadata);
-      writeMetadataFile(recordings);
+      // The initial dictation save also commits the microphone transcription marker.
+      writeMetadataFile(recordings, metadata.formattedDictationPending === true);
     },
     catch: (error) =>
       new FileWriteError({

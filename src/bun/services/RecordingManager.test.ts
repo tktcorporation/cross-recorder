@@ -23,6 +23,7 @@ vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
+    fsyncSync: vi.fn(actual.fsyncSync),
     writeSync(fd: number, buffer: Buffer, offset: number, length: number, position: number) {
       if (fixture.maxWrite === 0) return 0;
       return actual.writeSync(fd, buffer, offset, Math.min(length, fixture.maxWrite), position);
@@ -58,6 +59,7 @@ async function saveMic(id: string, pcm: Buffer) {
 describe("recording save integrity", () => {
   afterEach(() => {
     fs.rmSync(path.join(fixture.home, APP_DATA_DIR, RECORDINGS_DIR, "recordings.json"), { force: true });
+    vi.mocked(fs.fsyncSync).mockReset();
     fixture.maxWrite = Infinity;
     fixture.failRename = false;
     vi.useRealTimers();
@@ -107,6 +109,26 @@ describe("recording save integrity", () => {
     await run(writeChunk("dual", "system", Buffer.alloc(144000)));
     const clip = await run(finalizeRecording("dual", dual, { mic: 1, system: 1 }));
     expect(clip.durationMs).toBe(1000);
+  });
+
+  it("syncs the initial dictation markers and rejects an unsynced replacement", async () => {
+    const manual = await saveMic("manual", Buffer.alloc(2));
+    const dictation = {
+      ...await saveMic("shortcut", Buffer.alloc(2)),
+      audioStorage: "wav", pendingTranscripts: { mic: true }, formattedDictationPending: true,
+    } as const;
+    const sync = vi.mocked(fs.fsyncSync);
+    sync.mockClear();
+    await run(addRecording(manual));
+    expect(sync).not.toHaveBeenCalled();
+    sync.mockImplementationOnce(() => { throw new Error("Sync failed"); });
+    expect((await Effect.runPromiseExit(addRecording(dictation)))._tag).toBe("Failure");
+    expect(await run(getRecordings())).toEqual([manual]);
+
+    sync.mockClear();
+    await run(addRecording(dictation));
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(await run(getRecordings())).toEqual([manual, dictation]);
   });
 
   it("compacts a legacy index on durable update without changing transcript whitespace or timing", async () => {

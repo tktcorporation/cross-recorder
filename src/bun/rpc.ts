@@ -478,7 +478,10 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (partial) metadata.incompleteAudio = true;
         else if (audioStorage) {
           metadata.audioStorage = "wav";
-          if (pending?.sessionId === metadata.id) metadata.formattedDictationPending = true;
+          if (pending?.sessionId === metadata.id) {
+            metadata.formattedDictationPending = true;
+            metadata.pendingTranscripts = { mic: true };
+          }
         }
         await runRequest(RecordingManager.addRecording(metadata)).catch(failed);
         // Never wait for speculative work. Seal only results ready by the

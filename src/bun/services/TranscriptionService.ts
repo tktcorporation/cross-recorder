@@ -172,7 +172,10 @@ export function transcribe(
     }
     const protectedAudio = Boolean(recording.audioStorage);
     const pendingTranscripts: RecordingMetadata["pendingTranscripts"] = { ...recording.pendingTranscripts, [trackKind]: true };
-    if (protectedAudio) {
+    // A fresh dictation already committed this marker when the WAV was saved.
+    const premarked = trackKind === "mic" && recording.formattedDictationPending === true &&
+      recording.pendingTranscripts?.mic === true && !recording.meeting && !recording.transcription && !recording.transcripts;
+    if (protectedAudio && !premarked) {
       yield* RecordingManager.updateRecording(recording.id, { pendingTranscripts }, true);
     }
     const config = yield* loadConfig();

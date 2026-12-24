@@ -300,6 +300,24 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.stopCapture.mock.contexts[0]).toBe(mocks.startCapture.mock.contexts[0]);
   });
 
+  it("requires a fresh press from the enabled shortcut even with Globe enabled independently", async ({ onTestFinished }) => {
+    const state = vi.spyOn(desktopControls, "getState").mockReturnValue({
+      ...desktopControls.getState(), shortcutEnabled: false, globeEnabled: true,
+    });
+    const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "globe", startupSettled: Promise.resolve() });
+    onTestFinished(() => {
+      state.mockRestore();
+      begin.mockRestore();
+      disposeDictation();
+    });
+    onRecordingShortcut();
+    await expect(requests.beginDictation({})).rejects.toThrow("shortcut");
+    onRecordingShortcut("down");
+    expect(mocks.send.toggleRecording).toHaveBeenLastCalledWith({ globe: "down" });
+    await expect(requests.beginDictation({})).resolves.toEqual({ token: "globe" });
+    await expect(requests.beginDictation({})).rejects.toThrow("shortcut");
+  });
+
   it.for(["insert", "promote", "cancel", "manual", "whisper", "short", "save failure", "revoked"])(
     "defers local shortcut recognition and scopes it to capture (%s)", async (scenario, { onTestFinished }) => {
       vi.useFakeTimers();

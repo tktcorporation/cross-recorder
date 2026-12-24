@@ -9,7 +9,11 @@ export type DictationResult = {
   copiedToClipboard?: boolean;
 };
 
+export type GlobeGesture = "down" | "up" | "lock" | "reset";
+
 export type DesktopControls = {
+  globeEnabled?: boolean;
+  globeAvailable?: boolean;
   /** True only when this process owns the registration. */
   shortcutEnabled: boolean;
   /** False if the OS refused registration. The user can retry. */

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { DictationPreferences } from "../../shared/dictationPreferences.js";
 import type { TranscriptionResult } from "../../shared/types.js";
-import { DictationService } from "./DictationService.js";
+import { DictationService, insertionResult } from "./DictationService.js";
 
 function setup(status = "inserted", preferences?: DictationPreferences, recordingMs = 0) {
   const target = { insert: vi.fn(async (_text: string) => status), cancel: vi.fn() };
@@ -649,3 +649,25 @@ it.each(["done", "error"] as const)("keeps preview text private until strict rec
   else expect(open).not.toHaveBeenCalled();
   expect(copy).not.toHaveBeenCalled();
 });
+
+it("cues dispatch once without waiting for or skipping clipboard restoration", async () => {
+  const cleanup = Promise.withResolvers<number>();
+  const cue = vi.fn();
+  const finished = vi.fn();
+  const result = insertionResult(Promise.resolve("paste-sent"), cleanup.promise, cue).then(finished);
+  await Promise.resolve();
+  expect(cue).toHaveBeenCalledOnce();
+  expect(finished).not.toHaveBeenCalled();
+  cleanup.resolve(0);
+  await result;
+  expect(finished).toHaveBeenCalledExactlyOnceWith("paste-sent");
+  expect(cue).toHaveBeenCalledOnce();
+});
+
+it.each(["inserted", "pasteboard-changed", "permission", "failed"])(
+  "leaves feedback for %s to the final result", async (status) => {
+    const cue = vi.fn();
+    expect(await insertionResult(Promise.resolve(status), Promise.resolve(0), cue)).toBe(status);
+    expect(cue).not.toHaveBeenCalled();
+  },
+);

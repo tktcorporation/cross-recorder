@@ -8,6 +8,7 @@ import {
   isPasteLastShortcutAllowed, isReservedPasteShortcut, normalizeShortcut, type ShortcutTarget,
 } from "../../shared/shortcuts.js";
 import type { DesktopControls } from "../../shared/types.js";
+import type { GlobeShortcut } from "./GlobeShortcut.js";
 import type { FloatingWindow } from "./FloatingWindow.js";
 
 type WindowControls = Pick<FloatingWindow, "dispose">;
@@ -154,6 +155,7 @@ export class DesktopControlsService {
   constructor(
     private readonly preference = join(homedir(), APP_DATA_DIR, "global-shortcut.enabled"),
     private readonly onPasteLastDisabled?: () => void,
+    private readonly globe?: GlobeShortcut,
   ) {}
 
   attach(
@@ -199,11 +201,14 @@ export class DesktopControlsService {
     else if (recording.enabled) meeting?.restore();
     if (pasteLast && !validPasteLast) pasteLast.markInvalid();
     else if (recording.enabled) pasteLast?.restore();
+    this.globe?.restore();
   }
 
   getState(): DesktopControls {
     const { recording, meeting, pasteLast } = this.desktop ?? {};
     return {
+      globeEnabled: this.globe?.enabled,
+      globeAvailable: this.globe?.available,
       accelerator: recording?.chord ?? DEFAULT_RECORDING,
       shortcutEnabled: recording?.enabled ?? false,
       shortcutAvailable: recording?.available ?? true,
@@ -239,6 +244,17 @@ export class DesktopControlsService {
     return this.getState();
   }
 
+  async initialState(): Promise<DesktopControls> {
+    await this.globe?.ready();
+    return this.getState();
+  }
+
+  async setGlobeShortcut(enabled: boolean): Promise<DesktopControls> {
+    if (!this.desktop || !this.globe) throw new Error("Globe shortcut unavailable.");
+    await this.globe.setEnabled(enabled);
+    return this.getState();
+  }
+
   setGlobalShortcut(enabled: boolean): DesktopControls {
     if (!this.desktop) throw new Error("Desktop controls are not ready.");
     if (!enabled) {
@@ -262,6 +278,7 @@ export class DesktopControlsService {
   }
 
   dispose(): void {
+    this.globe?.dispose();
     this.desktop?.window.dispose();
     this.desktop?.pasteLast?.dispose();
     this.desktop?.meeting?.dispose();

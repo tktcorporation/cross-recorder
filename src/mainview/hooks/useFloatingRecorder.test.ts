@@ -48,12 +48,12 @@ describe("floating recorder", () => {
 
   it.each([
     ["inserted", undefined, true],
-    ["paste-sent", undefined, true],
+    ["paste-sent", undefined, false],
     ["copy", true, true],
     ["copy", false, false],
     ["copy", undefined, false],
     ["error", undefined, false],
-  ] as const)("keeps dictation visible until %s (copied %s) and cues only delivery", (status, copiedToClipboard, success) => {
+  ] as const)("keeps dictation visible until %s (copied %s) and avoids repeating native paste cues", (status, copiedToClipboard, success) => {
     useFloatingRecorder();
     useDictationStore.setState({ phase: "recording" });
     recorder().setSessionState({ type: "acquiring", requestedTracks: ["mic"] });

@@ -115,10 +115,20 @@ function missingSpeech(pcm: Buffer, result: SpeechResult, rate: number, frame: n
   const window = Math.max(1, Math.floor(rate / 5)) * frame;
   function sustained(from: number, to: number, reference: number) {
     const threshold = Math.max(104 ** 2, reference / 4);
+    // A click can light up a whole 200 ms window, or two at a boundary.
+    // Also require 500 ms of activity measured in 20 ms slices of loud windows.
+    const slice = Math.max(1, Math.floor(rate / 50)) * frame;
+    const second = rate * frame;
     let loud = 0;
+    let active = 0;
     for (let pos = from; pos + window <= to; pos += window) {
-      if (meanSquare(pcm, pos, pos + window) >= threshold) loud += window;
-      if (loud >= 2 * rate * frame) return true;
+      if (meanSquare(pcm, pos, pos + window) < threshold) continue;
+      loud += window;
+      for (let i = pos; i < pos + window && active < second / 2; i += slice) {
+        const stop = Math.min(i + slice, pos + window);
+        if (meanSquare(pcm, i, stop) >= threshold) active += stop - i;
+      }
+      if (loud >= 2 * second && active >= second / 2) return true;
     }
     return false;
   }

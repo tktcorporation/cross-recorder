@@ -560,3 +560,27 @@ it("tolerates rounding at adjacent word boundaries and an eight-second gap only"
   expect(await run(0.3 + 1 / rate, 8.7)).toBe("甲乙丙");
   expect(await run(0.3, 8.7 - 1 / rate)).toBe("甲乙丙");
 });
+
+it.each(["prefix", "internal", "suffix"])("ignores isolated clicks in a %s gap but retries sustained audio", async gap => {
+  const second = rate * 4;
+  const samples = Buffer.alloc(18 * second, 4);
+  const firstWord = gap === "prefix" ? 16 : 0;
+  const lastWordEnd = gap === "suffix" ? 2 : 18;
+  const words = gap === "internal" ? [[0, 0, 2], [1, 16, 18]] : undefined;
+  const result = { text: "原文", firstWord, lastWordEnd, words };
+  samples.fill(0, (gap === "prefix" ? 0 : 2) * second, (gap === "suffix" ? 18 : 16) * second);
+  // Ten 5 ms clicks on the right channel straddle 200 ms boundaries.
+  // Each is loud enough to make two otherwise silent windows exceed the floor.
+  for (let t = 4; t < 14; t++) {
+    const boundary = t * rate;
+    for (let i = boundary - 40; i < boundary + 40; i++) samples.writeInt16LE(16000, i * 4 + 2);
+  }
+  const recognize = vi.fn(async (part: string) => part === file ? result : "再");
+  writeRecording(samples, 2);
+  expect(await transcribeWav(file, "ja", recognize)).toBe("原文");
+  expect(recognize).toHaveBeenCalledOnce();
+
+  for (let i = 6 * rate; i < 8 * rate; i++) samples.writeInt16LE(1024, i * 4 + 2);
+  writeRecording(samples, 2);
+  expect(await transcribeWav(file, "ja", recognize)).toBe("再再");
+});

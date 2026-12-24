@@ -98,7 +98,7 @@ With Apple Speech selected and already authorized on macOS 13 or later, shortcut
 
 On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio and keeps separate utterances returned for each section. On macOS 13 or later, the app uses available word timings to check for missed speech at the beginning or end of each section.
 
-For dictation, the app also checks for gaps of at least eight seconds between words with valid timings. A gap triggers a retry only if it contains sustained audio comparable in volume to the recognized speech. Noise can trigger this check, and some omissions may go undetected.
+For dictation, the app also checks for gaps of at least eight seconds between words with valid timings. Both checks look for sustained audio comparable in volume to the recognized speech. Brief, isolated sounds such as keystrokes during a pause are less likely to trigger a retry. Prolonged noise can still trigger one, and some omissions may go undetected.
 
 If the app suspects missed speech, it splits the affected section in two and retries each part once. If the dictation still appears incomplete, the app skips pasting and keeps the original recording in **Library**. Select the recording and choose **Transcribe** or **Transcribe again** on the microphone track. The [two-minute Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
 

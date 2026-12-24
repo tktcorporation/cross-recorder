@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { APP_DATA_DIR, RECORDINGS_DIR } from "../../shared/constants.js";
 import type { RecordingConfig } from "../../shared/types.js";
 import { startSession, writeChunk, finalizeRecording } from "./FileService.js";
-import { addRecording, getRecordings } from "./RecordingManager.js";
+import { addRecording, getRecordings, updateRecording } from "./RecordingManager.js";
 
 const fixture = await vi.hoisted(async () => {
   const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -57,6 +57,7 @@ async function saveMic(id: string, pcm: Buffer) {
 
 describe("recording save integrity", () => {
   afterEach(() => {
+    fs.rmSync(path.join(fixture.home, APP_DATA_DIR, RECORDINGS_DIR, "recordings.json"), { force: true });
     fixture.maxWrite = Infinity;
     fixture.failRename = false;
     vi.useRealTimers();
@@ -106,6 +107,27 @@ describe("recording save integrity", () => {
     await run(writeChunk("dual", "system", Buffer.alloc(144000)));
     const clip = await run(finalizeRecording("dual", dual, { mic: 1, system: 1 }));
     expect(clip.durationMs).toBe(1000);
+  });
+
+  it("compacts a legacy index on durable update without changing transcript whitespace or timing", async () => {
+    const text = "  発言  1 🎙️\n\t続き　です。  ";
+    const meeting = {
+      ...await saveMic("meeting", Buffer.alloc(96000)),
+      meeting: { startedAtMs: 1700000000000, notes: [{ atMs: 700, text: "確認" }] },
+      transcripts: { mic: text },
+      transcriptSegments: { mic: [{ atMs: 123, text }] },
+    };
+    const voice = await saveMic("voice", Buffer.alloc(2));
+    const index = path.join(fixture.home, APP_DATA_DIR, RECORDINGS_DIR, "recordings.json");
+    const legacy = JSON.stringify([meeting, voice], null, 2);
+    fs.writeFileSync(index, legacy);
+
+    const update = { formattedDictation: "一行目\n  二行目" };
+    await run(updateRecording(voice.id, update, true));
+    const saved = fs.readFileSync(index, "utf8");
+    const expected = [meeting, { ...voice, ...update }];
+    expect(saved).toBe(JSON.stringify(expected));
+    expect(await run(getRecordings())).toEqual(expected);
   });
 
   it("retains the previous library and cleans up on failed replacement", async () => {

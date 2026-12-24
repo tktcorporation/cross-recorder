@@ -258,15 +258,48 @@ describe("useRecording lifecycle", () => {
       return actions;
     }
 
-    it.each(["up", "reset"] as const)("ends Fn dictation on %s without chord debounce", async (globe) => {
+    it("ends Fn dictation on release without chord debounce", async () => {
       mount();
       const toggle = fixtures.handlers.get("toggle-recording");
       toggle?.({ globe: "down" });
       await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
-      toggle?.({ globe });
+      toggle?.({ globe: "up" });
       toggle?.({ globe: "up" });
       await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
+    });
+
+    it.each([true, false])("saves without insertion when Fn monitoring stops (locked=%s)", async (locked) => {
+      vi.stubGlobal("window", new EventTarget());
+      try {
+        mount();
+        const toggle = fixtures.handlers.get("toggle-recording");
+        toggle?.({ globe: "down" });
+        if (locked) {
+          toggle?.({ globe: "lock" });
+          toggle?.({ globe: "up" });
+        }
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        toggle?.({ globe: "reset" });
+        toggle?.({ globe: "up" });
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+        expect(useRecordingStore.getState().recordings[0]?.id).toBe("saved-s1");
+        expect(fixtures.request.discardDictation).toHaveBeenCalledOnce();
+        expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("cancels startup when Fn monitoring stops during acquisition", async () => {
+      mount();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      toggle?.({ globe: "down" });
+      expect(useRecordingStore.getState().sessionState.type).toBe("acquiring");
+      toggle?.({ globe: "reset" });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(fixtures.request.finalizeRecording).not.toHaveBeenCalled();
     });
 
     it("keeps Fn + Space hands-free through release until the next press", async () => {

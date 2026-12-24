@@ -73,6 +73,7 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
     // Registered combinations may arrive as native commands instead of DOM
     // key events. Consume them before useRecording can start the microphone.
     const intercept = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail?.globe === "reset") return;
       event.stopImmediatePropagation();
       pendingKey.current = null;
       const command =

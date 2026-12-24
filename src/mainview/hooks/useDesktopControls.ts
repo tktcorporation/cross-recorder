@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { shortcutFromEvent, type ShortcutTarget } from "@shared/shortcuts.js";
 import type { DesktopControls as Snapshot } from "@shared/types.js";
+import { useWindowEvent } from "./useWindowEvent.js";
 import { useRpc } from "./useRpc.js";
 
 type Change =
@@ -49,18 +50,20 @@ export function useDesktopControls() {
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef<Promise<Snapshot> | null>(null);
 
+  const refreshAfterChange = useRef(false);
+
   // Every response describes all controls. Serialize changes to prevent a
   // delayed reply from restoring stale shortcut settings.
-  const apply = useCallback((change: Change) => {
+  const apply = useCallback(function applyChange(change: Change) {
     if (inFlight.current) return;
     setPending(true);
-    setError(null);
+    if (change.type !== "load") setError(null);
     const operation = sendChange(request, change);
     inFlight.current = operation;
     void operation.then((snapshot) => {
       if (inFlight.current !== operation) return;
       setControls(snapshot);
-      setError(getWarning(change, snapshot));
+      if (change.type !== "load") setError(getWarning(change, snapshot));
     }, (cause) => {
       if (inFlight.current !== operation) return;
       console.error("Desktop controls request failed", cause);
@@ -69,7 +72,10 @@ export function useDesktopControls() {
     }).finally(() => {
       if (inFlight.current !== operation) return;
       inFlight.current = null;
-      setPending(false);
+      if (refreshAfterChange.current) {
+        refreshAfterChange.current = false;
+        applyChange({ type: "load" });
+      } else setPending(false);
     });
   }, [request]);
 
@@ -93,6 +99,12 @@ export function useDesktopControls() {
     window.addEventListener("keydown", preventReload, true);
     return () => window.removeEventListener("keydown", preventReload, true);
   }, [controls]);
+
+  useWindowEvent("toggle-recording", ({ globe }) => {
+    if (globe !== "reset") return;
+    if (inFlight.current) refreshAfterChange.current = true;
+    else apply({ type: "load" });
+  }, [apply]);
 
   const setShortcutKey = useCallback((target: ShortcutTarget, accelerator: string) => {
     apply({ type: "key", target, accelerator });

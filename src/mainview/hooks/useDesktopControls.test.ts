@@ -38,6 +38,7 @@ const initial: DesktopControls = {
 describe("desktop controls", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubGlobal("window", new EventTarget());
     fixture.effects = [];
     fixture.controls = undefined;
     fixture.request.getDesktopControls.mockResolvedValue(initial);
@@ -55,6 +56,22 @@ describe("desktop controls", () => {
     expect(fixture.request.setGlobalShortcut).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(fixture.setPending).toHaveBeenLastCalledWith(false));
     expect(fixture.setControls).toHaveBeenLastCalledWith(initial);
+  });
+
+  it("reloads Fn availability after a reset without racing a pending shortcut edit", async () => {
+    const controls = useDesktopControls();
+    for (const effect of fixture.effects) effect();
+    await vi.waitFor(() => expect(fixture.setPending).toHaveBeenLastCalledWith(false));
+    const edited = { ...initial, shortcutEnabled: true, globeEnabled: true };
+    const stopped = { ...edited, globeEnabled: false, globeAvailable: false };
+    fixture.request.setGlobalShortcut.mockResolvedValue(edited);
+    fixture.request.getDesktopControls.mockResolvedValue(stopped);
+    controls.setGlobalShortcut(true);
+    window.dispatchEvent(new CustomEvent("toggle-recording", { detail: { globe: "reset" } }));
+    expect(fixture.request.getDesktopControls).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(fixture.setControls).toHaveBeenLastCalledWith(stopped));
+    expect(fixture.setControls).toHaveBeenCalledWith(edited);
+    expect(fixture.setPending).toHaveBeenLastCalledWith(false);
   });
 
   it("supports retry after a shortcut conflict and clears the previous warning", async () => {

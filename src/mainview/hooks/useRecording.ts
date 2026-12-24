@@ -603,8 +603,12 @@ export function useRecording() {
       if (armed || meeting) return;
       if (globeMode.current) {
         if (globe === "lock") globeMode.current = "locked";
-        else if (globe === "reset" ||
-          (globe === "up" && globeMode.current === "held") ||
+        else if (globe === "reset") {
+          // Losing the monitor is not consent to paste into the current app.
+          if (sessionRef.current?.getState().type === "recording" &&
+              useDictationStore.getState().phase === "recording") saveDictationAudioOnly();
+          else stopRecording();
+        } else if ((globe === "up" && globeMode.current === "held") ||
           (globe === "down" && globeMode.current === "locked")) stopRecording();
         return;
       }
@@ -656,7 +660,7 @@ export function useRecording() {
         break;
       // The session owns its cleanup until cancellation or saving finishes.
     }
-  }, [request, startWithSources, stopRecording, setRecordingError]);
+  }, [request, startWithSources, stopRecording, saveDictationAudioOnly, setRecordingError]);
 
   const recordingState = selectRecordingState(sessionState);
 

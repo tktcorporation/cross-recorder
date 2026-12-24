@@ -197,7 +197,8 @@ export function useFloatingRecorder() {
             ? { phase: "copy", mode: "dictation",
                 copyStatus: copiedToClipboard === undefined ? undefined : copiedToClipboard ? "copied" : "failed" }
             : { phase: status, mode: "dictation" });
-          if (completing && next.result.text.trim() && (status === "inserted" || status === "paste-sent" ||
+          // The Mac helper already cued paste-sent at dispatch, before clipboard cleanup.
+          if (completing && next.result.text.trim() && (status === "inserted" ||
               (status === "copy" && copiedToClipboard === true))) cueDictation("complete");
         }
       } else if (notice?.phase === "copy" && next.manualCopy && next.manualCopy !== prev.manualCopy) {

@@ -32,7 +32,7 @@ Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 ## Recording while you work
 
 - The app opens in **Library**. Choose **Recorder** to open the recording controls above your history. Select **Voice** or **Meeting**, then press **Space** with the recorder focused to start or stop. Open a saved recording in the library to listen back.
-- A small floating bar shows the live audio level and elapsed time. Drag it to move it. Stop with the same shortcut or use **Recorder**. During dictation, a soft rising tone marks the start of recording. After you stop, a small spinner replaces the waveform while the app prepares your text. A falling tone means the app inserted the text, sent the paste shortcut, or copied the text. Check the destination after a paste request. If you need to paste manually, a brief message appears on the bar.
+- A small floating bar shows the live audio level and elapsed time. Drag it to move it. Stop with the same shortcut or use **Recorder**. During dictation, a soft rising tone marks the start of recording. After you stop, a small spinner replaces the waveform while the app prepares your text. A falling tone means the app inserted the text, sent the paste shortcut, or copied the text. On macOS the tone plays when the paste shortcut is sent, before clipboard restoration. Check the destination after a paste request. If you need to paste manually, a brief message appears on the bar.
 - In **Settings** (top right), enable **Global shortcut** to start or stop from another app. The default is **Cmd+Shift+R** on macOS or **Ctrl+Shift+R** on Windows and Linux. This shortcut is off by default. When enabled, it can override another app’s shortcut.
 - Expand a saved recording and choose **Transcribe**. For a meeting, select **Both sources** to transcribe the microphone and system audio together. The app processes each track separately and combines timed turns into one conversation. Choose **Copy minutes** or **Export minutes** to save the notes and conversation. Export writes a UTF-8 text file to Downloads. Labels identify the audio source, not individual participants. If earlier transcripts lack timing, transcribe both tracks again with Apple Speech or whisper-1 while audio is still available. If only one succeeds, the missing track is selected for retry. You can close the card while recognition runs. When API transcription is selected, the app sends each requested track to the configured service.
 
@@ -54,9 +54,13 @@ Reopen from the tray menu or the macOS Dock. On systems without a usable tray or
 
 ## Customize shortcuts
 
+On macOS, turn on **Dictation** and **Hold Fn to dictate** in Settings. Hold the Globe (Fn) key while speaking and release it to finish. For hands-free dictation, press Space while holding Fn, release both keys, and press Fn again to finish. Your usual recording shortcut still works.
+
+This option needs Accessibility access. If the Globe key also opens emoji, changes input sources or starts Apple Dictation, set **System Settings → Keyboard → Press 🌐 key to** to **Do Nothing**. Avoid assigning the same key to another dictation app.
+
 In the desktop app, open **Settings**. Select the key combination for recording or meetings, then press and release the new combination. Press **Esc** to cancel or **Reset** to restore that action’s default. Changes are saved across restarts, even if you turn a shortcut off.
 
-Open **Settings → Permissions & shortcut help** to check shortcut registration and access for each feature. On macOS the app checks microphone, Accessibility, speech recognition and screen recording permissions without starting a recording. Use the gear beside a blocked permission to open its settings, then return to the app or choose **Check again**. Unknown means the app could not verify the status. On macOS, binding a shortcut requires neither Input Monitoring nor Accessibility. Text insertion uses Accessibility. On Linux, global shortcuts use X11 and may be limited under Wayland.
+Open **Settings → Permissions & shortcut help** to check shortcut registration and access for each feature. On macOS the app checks microphone, Accessibility, speech recognition and screen recording permissions without starting a recording. Use the gear beside a blocked permission to open its settings, then return to the app or choose **Check again**. Unknown means the app could not verify the status. On macOS, standard key combinations require neither Input Monitoring nor Accessibility. Holding Fn to dictate and inserting text both use Accessibility. On Linux, global shortcuts use X11 and may be limited under Wayland.
 
 If macOS already shows access as enabled, open **Permissions & shortcut help**.
 

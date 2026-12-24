@@ -4,6 +4,7 @@ import * as path from "node:path";
 import type { DictationPreferences } from "../../shared/dictationPreferences.js";
 import { formatDictation } from "../../shared/formatDictation.js";
 import type { DictationResult, TranscriptionResult } from "../../shared/types.js";
+import { playDictationCue } from "./DictationCue.js";
 import { startTranscription, type TranscriptionOptions } from "./TranscriptionService.js";
 
 type Target = {
@@ -13,7 +14,7 @@ type Target = {
   cancel: (signal: "SIGKILL" | "SIGTERM") => void;
 };
 
-function hostHelperPath(): string | null {
+export function hostHelperPath(): string | null {
   const file = process.platform === "darwin" ? "dictation-target"
     : process.platform === "win32" ? "dictation-target.exe"
     : process.platform === "linux" ? "dictation-target.py" : null;
@@ -28,6 +29,16 @@ function hostHelperPath(): string | null {
   return existsSync(helper) ? helper : null;
 }
 
+// macOS reports dispatch before restoring the clipboard. Keep waiting for
+// cleanup before allowing another paste, but do not delay the sound with it.
+export async function insertionResult(
+  statusLine: Promise<string>, exited: Promise<number>, onPasteSent?: () => void,
+): Promise<string> {
+  const status = await statusLine;
+  if (status === "paste-sent") onPasteSent?.();
+  return await exited === 0 ? status : "failed";
+}
+
 function openHostTarget(pasteLast = false): Target | null {
   const helper = hostHelperPath();
   if (!helper) return null;
@@ -38,6 +49,7 @@ function openHostTarget(pasteLast = false): Target | null {
   });
   // The helper emits one line after taking a focus snapshot, then blocks on
   // stdin. Do not send any transcription until that snapshot is accepted.
+  let cancelled = false;
   const reader = child.stdout.getReader();
   async function readStatus(): Promise<string> {
     let line = "";
@@ -59,10 +71,12 @@ function openHostTarget(pasteLast = false): Target | null {
       if (child.exitCode !== null) return "failed";
       child.stdin.write(text);
       await child.stdin.end();
-      const [code, status] = await Promise.all([child.exited, readStatus()]);
-      return code === 0 ? status : "failed";
+      return insertionResult(readStatus(), child.exited, () => {
+        if (process.platform === "darwin" && !pasteLast && !cancelled) playDictationCue("complete");
+      });
     },
     cancel(signal) {
+      cancelled = true;
       if (child.exitCode !== null) return;
       child.kill(signal);
       if (signal === "SIGTERM") {

@@ -10,6 +10,7 @@ import type {
   DesktopControls,
   DictationResult,
   ExportFormat,
+  GlobeGesture,
   MeetingNotes,
   NativeMicrophone,
   RecordingConfig,
@@ -47,6 +48,10 @@ export type CrossRecorderRPC = {
       };
       setShortcutKey: {
         params: { target: ShortcutTarget; accelerator: string };
+        response: DesktopControls;
+      };
+      setGlobeShortcut: {
+        params: { enabled: boolean };
         response: DesktopControls;
       };
       setGlobalShortcut: {
@@ -238,7 +243,7 @@ export type CrossRecorderRPC = {
       showRecorder: Record<string, never>;
       dictationResult: DictationResult;
       promoteMeeting: Record<string, never>;
-      toggleRecording: Record<string, never>;
+      toggleRecording: { globe?: GlobeGesture };
       recordingStatus: {
         state: RecordingState;
         elapsedMs: number;

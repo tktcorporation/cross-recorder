@@ -45,12 +45,14 @@ export function setupStatus(
   speech: string | null,
   desktop: Pick<
     DesktopControls,
-    "accelerator" | "shortcutAvailable" | "shortcutEnabled"
+    "globeEnabled" | "accelerator" | "shortcutAvailable" | "shortcutEnabled"
   >,
   enabled: boolean,
   microphone: PermissionState | null,
 ) {
-  const shortcut = !desktop.accelerator
+  const shortcut = desktop.globeEnabled
+    ? null
+    : !desktop.accelerator
     ? "Check desktop controls"
     : !desktop.shortcutAvailable
     ? "Resolve shortcut conflict"

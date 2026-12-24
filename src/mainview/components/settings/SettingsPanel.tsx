@@ -110,7 +110,14 @@ export function SettingsPanel({
   const heading = useRef<HTMLHeadingElement>(null);
   const platform = useRecordingStore((s) => s.platform);
   const enabled = useDictationStore((s) => s.enabled);
-  const setEnabled = useDictationStore((s) => s.setEnabled);
+  const setDictationEnabled = useDictationStore((s) => s.setEnabled);
+  function setEnabled(value: boolean) {
+    if (!value && (desktop.globeEnabled || desktop.globeAvailable === false)) {
+      // A failed restore can still have a saved opt-in.
+      desktop.setGlobeShortcut(false);
+    }
+    setDictationEnabled(value);
+  }
   const busy = useDictationStore((s) => s.phase !== "idle");
   const [saved, setSaved] = useState<TranscriptionConfig | null>(null);
   const [config, setConfig] = useState(defaults);
@@ -213,7 +220,7 @@ export function SettingsPanel({
   }, [setup, chosenStep, blocked]);
   useEffect(() => {
     setTested(false);
-  }, [desktop.accelerator, desktop.shortcutEnabled, enabled, saved]);
+  }, [desktop.accelerator, desktop.shortcutEnabled, desktop.globeEnabled, enabled, saved]);
 
   const speechLoading = error ? (
     <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -285,6 +292,20 @@ export function SettingsPanel({
         disabled={disabled}
       />
     </SettingRow>
+  );
+  const globeRow = platform === "darwin" && !preview && (
+    <SettingRow
+      id="globe-shortcut"
+      label="Hold Fn to dictate"
+      hint={desktop.globeAvailable === false
+        ? "Check Accessibility access, then try turning Fn on again."
+        : !enabled && desktop.globeEnabled
+        ? "Turn on dictation to use Fn."
+        : "Release to finish. Fn + Space for hands-free, then Fn to stop."}
+      checked={Boolean(desktop.globeEnabled)}
+      disabled={disabled}
+      onChange={desktop.setGlobeShortcut}
+    />
   );
   const dictationRow = (
     <SettingRow
@@ -485,7 +506,8 @@ export function SettingsPanel({
         ? !languageError && (preview || (saved && (!api || apiReady(config))))
         : preview || (step === 1 ? status.completed[1] : enabled && !setupHint);
     const needsSave = !preview && step === 0 && dirty;
-    const chord = formatShortcut(desktop.accelerator, mac);
+    const chord = desktop.globeEnabled && !desktop.shortcutEnabled
+      ? "Fn" : formatShortcut(desktop.accelerator, mac);
     async function advance() {
       if (step === 3) {
         window.dispatchEvent(new Event("show-recorder"));
@@ -564,7 +586,7 @@ export function SettingsPanel({
           </div>
         )}
         {step === 0 && !preview && (speechFields || speechLoading)}
-        {step === 1 && shortcutRow}
+        {step === 1 && <>{shortcutRow}{globeRow}</>}
         {step === 2 && dictationRow}
         {step === 3 && (
           <DictationTest
@@ -653,6 +675,7 @@ export function SettingsPanel({
       )}
       <div className="divide-y divide-border">
         {shortcutRow}
+        {globeRow}
         {dictationRow}
         <SettingRow
           id="meeting-shortcut"

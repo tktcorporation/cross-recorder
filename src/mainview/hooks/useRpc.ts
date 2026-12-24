@@ -30,6 +30,7 @@ export function useRpc() {
       setPasteLastShortcut: (enabled: boolean) => rpc.request.setPasteLastShortcut({ enabled }),
       setShortcutKey: (target: ShortcutTarget, accelerator: string) =>
         rpc.request.setShortcutKey({ target, accelerator }),
+      setGlobeShortcut: (enabled: boolean) => rpc.request.setGlobeShortcut({ enabled }),
       setGlobalShortcut: (enabled: boolean) => rpc.request.setGlobalShortcut({ enabled }),
       getPlatform: (params: Parameters<typeof rpc.request.getPlatform>[0]) =>
         rpc.request.getPlatform(params),

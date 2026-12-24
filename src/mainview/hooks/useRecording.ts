@@ -378,8 +378,14 @@ export function useRecording() {
     window.dispatchEvent(new CustomEvent("dictation-audio-saved", { detail: { recordingId: savedDictationId } }));
   }
 
+  // A release can only stop the session started by this key.
+  const globeMode = useRef<"held" | "locked" | null>(null);
+
   // Handle side effects for state transitions
   function handleStateTransition(state: SessionState) {
+    if (state.type !== "acquiring" && state.type !== "recording" && state.type !== "degraded") {
+      globeMode.current = null;
+    }
     setSessionState(state);
 
     switch (state.type) {
@@ -591,10 +597,29 @@ export function useRecording() {
   // Global shortcut callbacks have no key-up or repeat flag. Measure from
   // every notification so a held key cannot keep starting new recordings.
   const lastShortcut = useRef(-Infinity);
-  useWindowEvent("toggle-recording", () => {
+  useWindowEvent("toggle-recording", ({ globe }) => {
+    if (globe) {
+      const { armed, meeting } = useMeetingStore.getState();
+      if (armed || meeting) return;
+      if (globeMode.current) {
+        if (globe === "lock") globeMode.current = "locked";
+        else if (globe === "reset") {
+          // Losing the monitor is not consent to paste into the current app.
+          if (sessionRef.current?.getState().type === "recording" &&
+              useDictationStore.getState().phase === "recording") saveDictationAudioOnly();
+          else stopRecording();
+        } else if ((globe === "up" && globeMode.current === "held") ||
+          (globe === "down" && globeMode.current === "locked")) stopRecording();
+        return;
+      }
+      if (globe !== "down" || !useDictationStore.getState().enabled) return;
+      const type = sessionRef.current?.getState().type;
+      if (type !== "idle" && type !== "error") return;
+    }
+
     const now = performance.now();
-    const repeated = now - lastShortcut.current < shortcutGuardMs;
-    lastShortcut.current = now;
+    const repeated = !globe && now - lastShortcut.current < shortcutGuardMs;
+    if (!globe) lastShortcut.current = now;
     clearTimeout(retryTimer.current);
     if (repeated) {
       // Only suggest another press once the guard has expired. Never queue audio.
@@ -619,6 +644,7 @@ export function useRecording() {
             setRecordingError(DICTATION_MIC_ERROR);
             return;
           }
+          globeMode.current = globe ? "held" : null;
           backgroundStart.current = true;
           dictation.begin(request);
           sessionRef.current?.dispatch({ type: "START", requestedTracks: ["mic"] });
@@ -634,7 +660,7 @@ export function useRecording() {
         break;
       // The session owns its cleanup until cancellation or saving finishes.
     }
-  }, [request, startWithSources, stopRecording, setRecordingError]);
+  }, [request, startWithSources, stopRecording, saveDictationAudioOnly, setRecordingError]);
 
   const recordingState = selectRecordingState(sessionState);
 

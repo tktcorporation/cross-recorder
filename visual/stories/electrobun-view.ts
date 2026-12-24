@@ -60,6 +60,10 @@ const requests: RequestFixtures = {
   async getPermissionStatus() {
     return { microphone: "granted", accessibility: "granted", speech: "granted", screen: "granted" };
   },
+  async setGlobeShortcut({ enabled }) {
+    controls = { ...controls, globeEnabled: enabled, globeAvailable: true };
+    return controls;
+  },
   async setPasteLastShortcut({ enabled }) {
     controls = { ...controls, pasteLastShortcutEnabled: enabled };
     return controls;

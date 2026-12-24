@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Carbon
 import ApplicationServices
 import Foundation
@@ -863,6 +864,15 @@ struct ClipboardGeneration {
     }
 }
 
+// Send the one status line before the clipboard grace period. A closed host
+// pipe must never terminate this process while it owns the pasteboard.
+private func reportPasteSent() {
+    let previous = signal(SIGPIPE, SIG_IGN)
+    defer { signal(SIGPIPE, previous) }
+    let line = "paste-sent\n"
+    line.withCString { _ = Darwin.write(STDOUT_FILENO, $0, line.utf8.count) }
+}
+
 // Build the entire chord before touching the clipboard. Once dispatch starts
 // always release both keys on the same PID. Posting offers no receipt.
 func shortcutPaste(_ text: String, in app: ForegroundApplication, clipboard: ClipboardGeneration,
@@ -875,7 +885,8 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication, clipboard: Cli
                        try TemporaryPaste.prepare($0, validate: $1)
                    },
                    resolveKey: @escaping () -> CGKeyCode? = currentPasteKey,
-                   post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) -> String {
+                   post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) },
+                   onSent: () -> Void = reportPasteSent) -> String {
     guard clipboard.unchanged else { return "pasteboard-changed" }
     guard app.pid > 0, app.bundleIdentifier != "dev.crossrecorder.app", foreground() == app else {
         return clipboard.rejection("focus-changed")
@@ -935,10 +946,107 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication, clipboard: Cli
     guard pasteCancelled == 0 else { return "pasteboard-changed" }
     for event in [command, down, up, release] { post(event, app.pid) }
     sent = true
+    onSent()
     return "paste-sent"
 }
 
+// Only the physical Fn/Globe flags change starts a hold. Arrow and function
+// key events can also carry secondaryFn. Never forward typed keys to the host.
+struct GlobeGesture {
+    private(set) var held = false
+    private var consumedSpace = false
+
+    func plain(_ flags: CGEventFlags) -> Bool {
+        flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty
+    }
+
+    mutating func handle(_ type: CGEventType, key: Int64, flags: CGEventFlags,
+                         repeated: Bool, send: (String) -> Void) -> Bool {
+        if type == .flagsChanged && key == 63 {
+            if flags.contains(.maskSecondaryFn) {
+                guard !held && plain(flags) else { return held }
+                held = true
+                send("down")
+            } else {
+                guard held else { return false }
+                held = false
+                send("up")
+            }
+            return true
+        }
+        guard key == 49 else { return false }
+        if type == .keyUp {
+            let swallow = consumedSpace
+            consumedSpace = false
+            return swallow
+        }
+        guard type == .keyDown else { return false }
+        if repeated { return consumedSpace }
+        consumedSpace = held && flags.contains(.maskSecondaryFn) && plain(flags)
+        if consumedSpace { send("lock") }
+        return consumedSpace
+    }
+}
+
 #if !DICTATION_TARGET_TEST
+private final class GlobeMonitor {
+    var gesture = GlobeGesture()
+    var tap: CFMachPort?
+
+    func send(_ message: String) {
+        print(message)
+        fflush(stdout)
+    }
+
+    func reset() {
+        gesture = GlobeGesture()
+        send("reset")
+    }
+
+    func run() -> Never {
+        guard AXIsProcessTrusted() else { exit(1) }
+        let mask = [CGEventType.flagsChanged, .keyDown, .keyUp].reduce(CGEventMask(0)) {
+            $0 | (CGEventMask(1) << $1.rawValue)
+        }
+        tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+            options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, context in
+                let monitor = Unmanaged<GlobeMonitor>.fromOpaque(context!).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    monitor.reset()
+                    if let tap = monitor.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                } else if monitor.gesture.handle(type, key: event.getIntegerValueField(.keyboardEventKeycode),
+                            flags: event.flags, repeated: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+                            send: monitor.send) {
+                    return nil
+                }
+                return Unmanaged.passUnretained(event)
+            }, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        guard let tap = tap, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { exit(1) }
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        guard CGEvent.tapIsEnabled(tap: tap) else { exit(1) }
+        // A closed pipe also covers an abrupt host exit.
+        DispatchQueue.global().async {
+            _ = FileHandle.standardInput.readDataToEndOfFile()
+            exit(0)
+        }
+        // Sleep or Secure Input can swallow key-up without disabling the tap.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,
+            object: nil, queue: .main) { [self] _ in reset() }
+        Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [self] _ in
+            if gesture.held && !CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn) {
+                reset()
+            }
+        }
+        send("ready")
+        CFRunLoopRun()
+        exit(1)
+    }
+}
+
+if CommandLine.arguments.dropFirst().elementsEqual(["--watch-fn"]) {
+    GlobeMonitor().run()
+}
 let trusted = AXIsProcessTrusted()
 // Checking access must not inspect the focused field or wait for text.
 if CommandLine.arguments.dropFirst().elementsEqual(["--permission-status"]) {
@@ -1011,12 +1119,15 @@ guard AXIsProcessTrusted() else { reject("permission") }
 guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
 else { reject("failed") }
+func reportShortcut(_ status: String) {
+    if status != "paste-sent" { print(status) }
+}
 guard let (target, method, caret) = bound else {
-    print(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: { snapshot.stillUnidentified(in: originalApp) }))
+    reportShortcut(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: { snapshot.stillUnidentified(in: originalApp) }))
     exit(0)
 }
 if method != .selectedText {
-    print(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: {
+    reportShortcut(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: {
         guard case .success(let current) = focusedTarget(in: originalApp, binding: false),
               current.matches(target), try eligibility(current, in: originalApp).get() == method
         else { return false }

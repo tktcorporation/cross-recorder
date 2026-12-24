@@ -5,6 +5,26 @@ func expect(_ result: @autoclosure () -> Bool, _ message: String) {
     if !result() { fatalError(message) }
 }
 
+var globe = GlobeGesture()
+var gestures: [String] = []
+func keyEvent(_ type: CGEventType, _ key: Int64, _ flags: CGEventFlags = [], repeatKey: Bool = false) -> Bool {
+    globe.handle(type, key: key, flags: flags, repeated: repeatKey, send: { gestures.append($0) })
+}
+expect(!keyEvent(.keyDown, 123, .maskSecondaryFn), "Arrow keys are not Globe")
+expect(!keyEvent(.flagsChanged, 63, [.maskCommand, .maskSecondaryFn]), "Leave modified Fn alone")
+expect(!keyEvent(.keyDown, 49), "Allow normal spaces")
+expect(keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Start with Fn")
+expect(keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Ignore duplicate Fn")
+expect(!keyEvent(.keyDown, 9, [.maskCommand, .maskSecondaryFn]), "Allow Paste while held")
+expect(keyEvent(.flagsChanged, 63), "Release ends a hold")
+expect(keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Start another hold")
+expect(keyEvent(.keyDown, 49, .maskSecondaryFn), "Consume Fn Space")
+expect(keyEvent(.flagsChanged, 63), "Release Fn first")
+expect(keyEvent(.keyDown, 49, repeatKey: true), "Suppress space repeat after Fn release")
+expect(keyEvent(.keyUp, 49), "Consume matching space release")
+expect(!keyEvent(.keyDown, 49), "Leave subsequent spaces alone")
+expect(gestures == ["down", "up", "down", "lock", "up"], "Forward only the requested gestures")
+
 let customRoles = [kAXGroupRole, "AXWebArea", kAXComboBoxRole]
 for role in [kAXTextAreaRole, kAXTextFieldRole] + customRoles {
     expect(reportsEnabledField(role: role, status: .attributeUnsupported, enabled: nil),
@@ -760,6 +780,7 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
     var prepares = 0
     var events: [CGEvent] = []
     var finishes: [Bool] = []
+    var dispatches = 0
     var activated = false
     let snapshot = ClipboardGeneration(count: { generation })
     if copyDuringBinding { generation += 1 }
@@ -800,7 +821,11 @@ func checkShortcut(app: ForegroundApplication = front, allowed: Bool = true, cli
         post: { event, pid in
             expect(pid == front.pid, "Address only the original process")
             events.append(event)
+        }, onSent: {
+            expect(events.count == 4 && finishes.isEmpty, "Cue after key release and before clipboard cleanup")
+            dispatches += 1
         })
+    expect(dispatches == (expected == "paste-sent" ? 1 : 0), "Only dispatched pastes signal the host")
     expect(result == expected && prepares <= 1, "Report dispatch separately from confirmed insertion")
     expect(pauses == min(releaseAfter, 75), "Stop polling immediately on release or after 750 ms")
     if !allowed || app == own || app.pid <= 0 || key == nil || secure || releaseAfter > 75 ||

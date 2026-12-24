@@ -22,10 +22,14 @@ import * as RecordingManager from "./services/RecordingManager.js";
 import * as TranscriptionService from "./services/TranscriptionService.js";
 import * as UpdateService from "./services/UpdateService.js";
 import { NativeSystemAudioCapture } from "./services/NativeSystemAudioCapture.js";
+import { GlobeShortcut } from "./services/GlobeShortcut.js";
+import { APP_DATA_DIR } from "../shared/constants.js";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { DesktopControlsService } from "./services/DesktopControls.js";
 import { createMacAudioStorage, resolvePlaybackPath } from "./services/AudioStorage.js";
 import { playDictationCue } from "./services/DictationCue.js";
-import { dictation } from "./services/DictationService.js";
+import { dictation, hostHelperPath } from "./services/DictationService.js";
 import { LibrarySessions } from "./services/LibrarySessions.js";
 import { openLibraryAudio } from "./services/LibraryAudio.js";
 import { exportLibraryMp3 } from "./services/LibraryMp3.js";
@@ -75,6 +79,7 @@ function copyDictationText(text: string): boolean {
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 let shortcutAt = -Infinity;
+let globePress = false;
 let retainForPasteLast = false;
 let pending: { token: string; startupSettled?: Promise<void>; sessionId?: string; saved?: boolean } | undefined;
 
@@ -82,10 +87,11 @@ export function canPromoteMeeting(): boolean {
   return Boolean(pending?.sessionId && !pending.saved);
 }
 
-export function onRecordingShortcut() {
+export function onRecordingShortcut(globe?: "down") {
+  globePress = globe === "down";
   shortcutAt = performance.now();
   retainForPasteLast = desktopControls.getState().pasteLastShortcutEnabled === true;
-  rpc.send.toggleRecording({});
+  rpc.send.toggleRecording(globe ? { globe } : {});
 }
 
 export function onPasteLastShortcut() {
@@ -104,7 +110,7 @@ export function disposeDictation() {
   dictation.discardCurrentSession();
 }
 
-let floating: Pick<FloatingWindow, "publish" | "publishLevel"> | undefined;
+let floating: (Pick<FloatingWindow, "publish" | "publishLevel"> & Partial<Pick<FloatingWindow, "watchShortcut">>) | undefined;
 export function setFloatingPublisher(publisher: typeof floating) {
   floating = publisher;
 }
@@ -113,7 +119,13 @@ export const desktopControls = new DesktopControlsService(undefined, () => {
   // The renderer may still be responding to a keypress from before opt-out.
   retainForPasteLast = false;
   dictation.revokePasteLast();
-});
+}, process.platform === "darwin" ? new GlobeShortcut(
+  join(homedir(), APP_DATA_DIR, "globe-shortcut.enabled"), hostHelperPath(), (globe) => {
+    floating?.watchShortcut?.();
+    if (globe === "down") onRecordingShortcut(globe);
+    else rpc.send.toggleRecording({ globe });
+  },
+) : undefined);
 const nativeCaptures = {
   system: new NativeSystemAudioCapture(),
   mic: new NativeSystemAudioCapture(),
@@ -294,7 +306,9 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         success: copyDictationText(text),
       }),
       beginDictation: async ({ nativeMic }: { nativeMic?: boolean }) => {
-        if (!desktopControls.getState().shortcutEnabled || performance.now() - shortcutAt > 2500) {
+        const controls = desktopControls.getState();
+        const enabled = globePress ? controls.globeEnabled : controls.shortcutEnabled;
+        if (!enabled || performance.now() - shortcutAt > 2500) {
           throw new Error("Start dictation with the global recording shortcut.");
         }
         const pressedAt = shortcutAt;
@@ -353,7 +367,9 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         dictation.discard(token);
         return { success: true };
       },
-      getDesktopControls: async () => desktopControls.getState(),
+      getDesktopControls: async () => desktopControls.initialState(),
+      setGlobeShortcut: async ({ enabled }: { enabled: boolean }) =>
+        desktopControls.setGlobeShortcut(enabled),
       setShortcutKey: async ({ target, accelerator }: { target: "recording" | "meeting" | "pasteLast"; accelerator: string }) =>
         desktopControls.setShortcutKey(target, accelerator),
       setGlobalShortcut: async ({ enabled }: { enabled: boolean }) =>

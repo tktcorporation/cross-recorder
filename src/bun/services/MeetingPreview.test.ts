@@ -65,6 +65,8 @@ it("aborts an in-flight local request and removes its temporary WAV on stop", as
   if (typeof run !== "function") throw new Error("Missing preview timer");
   run();
   const { file, signal } = await started.promise;
+  preview.quiesce("b");
+  expect(signal.aborted).toBe(false);
   preview.finish("b");
   expect(signal.aborted).toBe(true);
   expect(preview.has("b")).toBe(false);
@@ -92,6 +94,40 @@ async function startHour(context: TestContext, preview: ReturnType<typeof create
   clearInterval(timer.mock.results.at(-1)?.value);
   return { run, file: join(dir, "system.wav") };
 }
+
+it("keeps a result completed during save without starting another track or tick", async context => {
+  const started = Promise.withResolvers<void>();
+  const result = Promise.withResolvers<string>();
+  const recognize = vi.fn(() => {
+    started.resolve();
+    return result.promise;
+  });
+  const preview = createMeetingPreview({ recognize, onRelease: vi.fn() });
+  const { run } = await startHour(context, preview);
+  const pending = run();
+  await started.promise;
+  preview.quiesce("hour");
+  result.resolve("opening");
+  await pending;
+  await run();
+  expect(recognize).toHaveBeenCalledOnce();
+  expect(preview.take("hour", "mic", "en")).toBeUndefined();
+  preview.finish("hour");
+  expect(preview.take("hour", "mic", "en")?.get(0)?.result).toBe("opening");
+  expect(preview.has("hour")).toBe(false);
+});
+
+it("does not start recognition if saving begins during the file read", async context => {
+  const recognize = vi.fn(async () => "late");
+  const preview = createMeetingPreview({ recognize, onRelease: vi.fn() });
+  const { run } = await startHour(context, preview);
+  const pending = run();
+  preview.quiesce("hour");
+  await pending;
+  preview.finish("hour");
+  expect(recognize).not.toHaveBeenCalled();
+  expect(preview.has("hour")).toBe(false);
+});
 
 it("stops both inputs when local recognition is unavailable", async context => {
   const recognize = vi.fn().mockRejectedValue(new Error("Not authorized"));

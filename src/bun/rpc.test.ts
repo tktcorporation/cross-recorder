@@ -34,7 +34,7 @@ const mocks = vi.hoisted(() => ({
   updateRecording: vi.fn(),
   audioMaintenance: vi.fn(),
   loadConfig: vi.fn(),
-  preview: { start: vi.fn(), finish: vi.fn(), discard: vi.fn(), take: vi.fn(), has: vi.fn() },
+  preview: { start: vi.fn(), quiesce: vi.fn(), finish: vi.fn(), discard: vi.fn(), take: vi.fn(), has: vi.fn() },
   resetReceipt: vi.fn(),
   startCapture: vi.fn(),
   stopCapture: vi.fn(),
@@ -71,7 +71,7 @@ vi.mock("./services/NativeSystemAudioCapture.js", () => ({
   },
 }));
 vi.mock("./services/RecordingManager.js", () => ({
-  addRecording: (row: unknown) => { mocks.addRecording(row); return Effect.void; },
+  addRecording: (row: unknown) => mocks.addRecording(row) ?? Effect.void,
   updateRecording: (id: string, update: object, durable: boolean) => {
     return mocks.updateRecording(id, update, durable) ?? Effect.void;
   },
@@ -300,7 +300,7 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.stopCapture.mock.contexts[0]).toBe(mocks.startCapture.mock.contexts[0]);
   });
 
-  it.for(["insert", "promote", "cancel", "manual", "whisper", "short", "save failure"])(
+  it.for(["insert", "promote", "cancel", "manual", "whisper", "short", "save failure", "revoked"])(
     "defers local shortcut recognition and scopes it to capture (%s)", async (scenario, { onTestFinished }) => {
       vi.useFakeTimers();
       const platform = pinPlatform("darwin");
@@ -346,16 +346,36 @@ describe("RPC WAV track limit notifications", () => {
       expect(mocks.preview.start).toHaveBeenCalledExactlyOnceWith(sessionId, "/tmp/fake-session", config, tracks, "ja");
       mocks.finalizeRecording.mockReturnValueOnce(scenario === "save failure"
         ? Effect.fail(new Error("disk full")) : Effect.succeed({ id: sessionId }));
+      const saving = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      if (scenario !== "save failure") {
+        mocks.addRecording.mockReturnValueOnce(Effect.promise(() => {
+          saving.resolve();
+          return release.promise;
+        }));
+      }
       const saved = requests.finalizeRecording({
         sessionId, config, totalChunks: { mic: 0, system: 0 },
         meeting: scenario === "promote" ? { startedAtMs: 12000, notes: [] } : undefined,
       });
+      expect(mocks.preview.quiesce).toHaveBeenCalledExactlyOnceWith(sessionId);
+      expect(mocks.preview.quiesce).toHaveBeenCalledBefore(mocks.stopCapture);
       if (scenario === "save failure") {
+        expect(mocks.preview.finish).not.toHaveBeenCalled();
         await expect(saved).rejects.toThrow("disk full");
         expect(mocks.preview.discard).toHaveBeenCalledWith(sessionId);
         return;
       }
+      await saving.promise;
+      expect(mocks.preview.finish).not.toHaveBeenCalled();
+      if (scenario === "revoked") await requests.discardDictation({ token });
+      release.resolve();
       await saved;
+      if (scenario === "revoked") {
+        expect(mocks.preview.discard).toHaveBeenCalledWith(sessionId);
+        expect(mocks.preview.finish).not.toHaveBeenCalled();
+        return;
+      }
       expect(mocks.preview.finish).toHaveBeenCalledExactlyOnceWith(sessionId);
       expect(mocks.preview.discard).not.toHaveBeenCalled();
       if (scenario === "promote") {
@@ -505,6 +525,8 @@ describe("RPC WAV track limit notifications", () => {
       sessionId: mixed.sessionId, config, totalChunks: { mic: 0, system: 0 },
     });
     expect(saved).toEqual({ ...original, incompleteAudio: true });
+    expect(mocks.preview.discard).toHaveBeenCalledWith(mixed.sessionId);
+    expect(mocks.preview.finish).not.toHaveBeenCalled();
     expect(original).not.toHaveProperty("incompleteAudio");
     expect(mocks.addRecording).toHaveBeenLastCalledWith(saved);
     expect(discard).toHaveBeenCalledExactlyOnceWith("late");

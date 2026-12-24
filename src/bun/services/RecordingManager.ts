@@ -36,7 +36,7 @@ export function writeMetadataFile(recordings: RecordingMetadata[], durable = fal
   const temporaryPath = `${metadataPath}.${crypto.randomUUID()}.tmp`;
   // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- synchronous cleanup only, callers map errors to FileWriteError
   try {
-    fs.writeFileSync(temporaryPath, JSON.stringify(recordings, null, 2), { flag: "wx" });
+    fs.writeFileSync(temporaryPath, JSON.stringify(recordings), { flag: "wx" });
     if (durable) syncPath(temporaryPath);
     fs.renameSync(temporaryPath, metadataPath);
     if (durable) syncPath(recordingsDir);

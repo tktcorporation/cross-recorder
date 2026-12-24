@@ -5,6 +5,7 @@ import type { RPCSchema } from "electrobun/main";
 export type FloatingState = {
   phase: "idle" | "starting" | "recording" | "saving" | "transcribing" | "error" | "copy" | "inserted" | "paste-sent" | "retry" | "saved" | "local-saved";
   checkField?: boolean;
+  retryKey?: "Fn";
   copyStatus?: "pending" | "copied" | "failed";
   mode: "recorder" | "dictation" | "meeting";
   elapsedMs: number;

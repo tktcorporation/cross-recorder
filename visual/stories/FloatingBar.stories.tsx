@@ -44,6 +44,16 @@ export const MeetingAudio: Story = {
 
 const dictation = { ...overlay, mode: "dictation", level: 0 } as const;
 
+export const EarlyFnRelease: Story = {
+  args: { state: { ...dictation, phase: "retry", retryKey: "Fn" } },
+  play: async ({ canvas }) => {
+    const status = canvas.getByRole("status");
+    await expect(status).toBeVisible();
+    await expect(status).toHaveTextContent("Hold Fn longer");
+    await expect(canvas.queryByRole("timer")).not.toBeInTheDocument();
+  },
+};
+
 export const DictationRecording: Story = {
   args: { state: dictation },
   play: async ({ canvas }) => {

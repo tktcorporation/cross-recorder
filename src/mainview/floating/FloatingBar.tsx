@@ -108,7 +108,7 @@ export function FloatingBar({ state }: { state: FloatingState }) {
   const status = partial ? "Partial audio · No paste"
     : issue ? issue
     : phase === "error" ? "Error · Check Library"
-    : phase === "retry" ? "Press shortcut again"
+    : phase === "retry" ? (state.retryKey === "Fn" ? "Hold Fn longer" : "Press shortcut again")
     : phase === "saving" ? "Saving…"
     : phase === "transcribing" ? "Transcribing…"
     : phase === "copy" ? copyNotice(state)

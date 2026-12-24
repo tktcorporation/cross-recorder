@@ -416,6 +416,19 @@ describe("floating recorder", () => {
     expect(latest()?.phase).toBe("copy");
   });
 
+  it("shows the brief Fn retry hint without forwarding arbitrary key data", () => {
+    useFloatingRecorder();
+    window.dispatchEvent(new CustomEvent("shortcut-retry", { detail: { key: "Fn" } }));
+    expect(fixture.send.mock.lastCall?.[0]).toMatchObject({ phase: "retry", mode: "dictation", retryKey: "Fn" });
+    vi.advanceTimersByTime(1400);
+    expect(latest()?.phase).toBe("idle");
+    expect(latest()?.retryKey).toBeUndefined();
+    window.dispatchEvent(new CustomEvent("shortcut-retry", { detail: { key: "private" } }));
+    expect(latest()?.phase).toBe("retry");
+    expect(latest()?.retryKey).toBeUndefined();
+    expect(JSON.stringify(fixture.send.mock.calls)).not.toContain("private");
+  });
+
   it("prompts for another shortcut only while idle or after success and never retries automatically", () => {
     useFloatingRecorder();
     const retry = () => window.dispatchEvent(new Event("shortcut-retry"));

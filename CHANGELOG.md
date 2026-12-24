@@ -1,5 +1,43 @@
 # cross-recorder
 
+## 0.20.0
+
+### Minor Changes
+
+- [#157](https://github.com/tktcorporation/cross-recorder/pull/157) [`017136c`](https://github.com/tktcorporation/cross-recorder/commit/017136c866158271cdd4c81a6a215d187e997dce) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 会議の発言を音源と時刻付きで一つの議事録にまとめ、コピーやテキスト保存ができるようにしました。対応するMacでは録音中に端末内で認識した区間を再利用します。音声入力はマイク専用になりました。
+
+### Patch Changes
+
+- [#155](https://github.com/tktcorporation/cross-recorder/pull/155) [`f9c2145`](https://github.com/tktcorporation/cross-recorder/commit/f9c21450bc0cfd035c231dd0368e722ecdefc4ba) Thanks [@tktcorporation](https://github.com/tktcorporation)! - マイクや画面共有の選択待ちでも録音開始を取り消せるようにしました。取り消した後に許可した入力はすぐに解放します。
+
+- [#154](https://github.com/tktcorporation/cross-recorder/pull/154) [`317276f`](https://github.com/tktcorporation/cross-recorder/commit/317276f47438a3f01379ab08ea702f7e2f49e4e1) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 議事録の録音開始時にシステム音声の権限確認が応答しなくても、停止してすぐに録音をやり直せるようにしました。
+
+- [#170](https://github.com/tktcorporation/cross-recorder/pull/170) [`fc461e1`](https://github.com/tktcorporation/cross-recorder/commit/fc461e1d2d7f753e380c1684edcec53f155aaaf6) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 録音履歴の保存時に JSON のインデントを省き、音声入力の停止から貼り付けまでに読み書きするデータ量を減らしました。
+
+- [#163](https://github.com/tktcorporation/cross-recorder/pull/163) [`27b9e98`](https://github.com/tktcorporation/cross-recorder/commit/27b9e98fc46b40488c3e4c86a03fc7adbae1a6aa) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Apple Speech の音声入力で途中の発言が抜けたと疑われる区間を再認識し、欠落の疑いが残る場合は不完全な文章の自動貼り付けを止めるようにしました。
+
+- [#164](https://github.com/tktcorporation/cross-recorder/pull/164) [`d6de28c`](https://github.com/tktcorporation/cross-recorder/commit/d6de28c9c15b6e31e48e5756424a17bf6aa2aedd) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Apple Speech で音声入力や会議を文字起こしするとき、発話の合間に短い打鍵音が点在しても、不要な再認識が起きにくくなりました。
+
+- [#158](https://github.com/tktcorporation/cross-recorder/pull/158) [`8bfd610`](https://github.com/tktcorporation/cross-recorder/commit/8bfd610095d643ad66a8b29f6a303ab6f631b9e4) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 会議の録音中、マイク側で発話を検出できなくても、同じ時間帯のシステム音声の先行認識を続けるようにしました。
+
+- [#168](https://github.com/tktcorporation/cross-recorder/pull/168) [`5922aa9`](https://github.com/tktcorporation/cross-recorder/commit/5922aa9eb8fc61f7e1e9c5d62df7cc07e15a1366) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の音声入力と会議で、録音の保存中に完了した Apple Speech の認識結果を再利用し、停止後の重複処理を減らしました。
+
+- [#166](https://github.com/tktcorporation/cross-recorder/pull/166) [`259e572`](https://github.com/tktcorporation/cross-recorder/commit/259e57262dcdf286b3294e25a3e0343965b09d05) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS で「Paste last dictation」を有効にしていると、時間切れのあとに文字起こしが完了しても、時間切れから5分以内ならショートカットで貼り付けられるようになりました。
+
+- [#171](https://github.com/tktcorporation/cross-recorder/pull/171) [`e0c665b`](https://github.com/tktcorporation/cross-recorder/commit/e0c665be87027062e069a4bfd6eb18d71323c6ce) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の音声入力で、録音の追加と文字起こし待ちの記録を一度の保存にまとめ、貼り付け前に履歴全体を書き直す回数を減らしました。
+
+- [#160](https://github.com/tktcorporation/cross-recorder/pull/160) [`6ada5e0`](https://github.com/tktcorporation/cross-recorder/commit/6ada5e008169b25a8597ff78510045bba22582fb) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 議事録で発言や未認識区間の時刻を選ぶと、その位置からすぐに会議の音声を再生できるようにしました。
+
+- [#161](https://github.com/tktcorporation/cross-recorder/pull/161) [`ff3d57c`](https://github.com/tktcorporation/cross-recorder/commit/ff3d57cf7ff023404c0a0c5a6806bcde14605715) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS のショートカット音声入力でも、録音中に端末内で認識した区間を停止後に再利用できるようにしました。貼り付けは全文の確定後に一度だけ行います。
+
+- [#165](https://github.com/tktcorporation/cross-recorder/pull/165) [`b1db00e`](https://github.com/tktcorporation/cross-recorder/commit/b1db00ea60cac444ec8f83317acbd5aab90b1acb) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Apple Speech で音声入力や会議を文字起こしするとき、発話に一瞬だけ大きな音が混ざっても、小声で話した部分の認識漏れを見つけやすくしました。
+
+- [#159](https://github.com/tktcorporation/cross-recorder/pull/159) [`a454ab3`](https://github.com/tktcorporation/cross-recorder/commit/a454ab30f61819364d0d38fb7579a87d3ab676f3) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Apple Speech で新しく文字起こしした議事録に「未認識」の区間がある場合、再文字起こしでその区間だけを再処理し、前後の発言と時刻を残せるようにしました。
+
+- [#167](https://github.com/tktcorporation/cross-recorder/pull/167) [`6a0c1db`](https://github.com/tktcorporation/cross-recorder/commit/6a0c1db38e7f9d6e30c664efb519e798bc93419b) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の長い音声入力で、録音中に認識した区間の後に短い無音だけが残る場合、停止後の不要な再認識を減らしました。
+
+- [#169](https://github.com/tktcorporation/cross-recorder/pull/169) [`3bc843e`](https://github.com/tktcorporation/cross-recorder/commit/3bc843e0d20ebbe477ba86a1cf4a9080c262ce7e) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS の音声入力と会議で、Apple Speech が発話の区切りを判定できる44秒分の音声がそろった時点から、録音中の文字起こしを始められるようにしました。
+
 ## 0.19.1
 
 ### Patch Changes

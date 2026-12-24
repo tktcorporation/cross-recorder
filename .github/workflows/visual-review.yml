@@ -3,8 +3,15 @@ name: Visual review
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+    paths-ignore: &non_visual
+      - 'docs/**'
+      - '.changeset/**'
+      - 'src/bun/**'
+      - 'src/native/**'
+      - 'README.md'
   push:
     branches: [main]
+    paths-ignore: *non_visual
 
 permissions:
   contents: read

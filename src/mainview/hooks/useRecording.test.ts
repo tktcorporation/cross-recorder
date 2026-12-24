@@ -291,6 +291,45 @@ describe("useRecording lifecycle", () => {
       }
     });
 
+    it.each(["held", "locked", "reset", "unmount"])("retries early Fn only after mic cleanup (%s)", async (mode) => {
+      vi.stubGlobal("window", new EventTarget());
+      try {
+        const retry = vi.fn(() => useRecordingStore.getState().sessionState.type);
+        window.addEventListener("shortcut-retry", retry);
+        let acquire!: (id: string) => void;
+        let release!: () => void;
+        fixtures.manager.start.mockImplementationOnce(() => new Promise((resolve) => { acquire = resolve; }));
+        fixtures.manager.cancel.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+        mount();
+        const toggle = fixtures.handlers.get("toggle-recording");
+        toggle?.({ globe: "down" });
+        await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledOnce());
+        if (mode === "locked") {
+          toggle?.({ globe: "lock" });
+          toggle?.({ globe: "up" });
+          toggle?.({ globe: "down" });
+        }
+        toggle?.({ globe: "up" });
+        expect(useRecordingStore.getState().sessionState.type).toBe("cancelling");
+        acquire("s1");
+        await vi.waitFor(() => expect(fixtures.manager.cancel).toHaveBeenCalledOnce());
+        expect(retry).not.toHaveBeenCalled();
+        if (mode === "reset") toggle?.({ globe: "reset" });
+        if (mode === "unmount") unmount();
+        release();
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+        if (mode === "held" || mode === "locked") {
+          expect(retry).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: { key: "Fn" } }));
+          expect(retry).toHaveReturnedWith("idle");
+        } else expect(retry).not.toHaveBeenCalled();
+        expect(fixtures.manager.start).toHaveBeenCalledOnce();
+        expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+        expect(fixtures.request.finalizeRecording).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("cancels startup when Fn monitoring stops during acquisition", async () => {
       mount();
       const toggle = fixtures.handlers.get("toggle-recording");

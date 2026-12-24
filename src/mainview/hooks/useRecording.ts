@@ -50,6 +50,7 @@ export function useRecording() {
   const finalization = useRef<{ meeting?: MeetingNotes }>({});
   const stopIntent = useRef<StopIntent>({ type: "automatic" });
   const captureStopped = useRef(false);
+  const earlyFnRelease = useRef(false);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingNativeRef = useRef<NativeNotification[]>([]);
@@ -123,6 +124,7 @@ export function useRecording() {
   }
 
   function cleanupResources() {
+    earlyFnRelease.current = false;
     stopStatusTimer();
     useMeetingStore.getState().clearMeetingAndRestoreVoice();
     acquisitionRef.current?.abort();
@@ -427,10 +429,17 @@ export function useRecording() {
         setRecordingError(state.message);
         cleanupResources();
         break;
-      case "idle":
-        // If we were recording/stopping, this means we completed
+      case "idle": {
+        // A late mic grant can keep cancellation busy. Only invite another
+        // hold once this session has released its devices.
+        const retryFn = earlyFnRelease.current;
         cleanupResources();
+        if (retryFn && sessionRef.current?.getState().type === "idle" &&
+            useDictationStore.getState().phase === "idle" && !useRecordingStore.getState().recordingError) {
+          window.dispatchEvent(new CustomEvent("shortcut-retry", { detail: { key: "Fn" } }));
+        }
         break;
+      }
     }
   }
 
@@ -599,6 +608,7 @@ export function useRecording() {
   const lastShortcut = useRef(-Infinity);
   useWindowEvent("toggle-recording", ({ globe }) => {
     if (globe) {
+      if (globe === "reset") earlyFnRelease.current = false;
       const { armed, meeting } = useMeetingStore.getState();
       if (armed || meeting) return;
       if (globeMode.current) {
@@ -609,7 +619,10 @@ export function useRecording() {
               useDictationStore.getState().phase === "recording") saveDictationAudioOnly();
           else stopRecording();
         } else if ((globe === "up" && globeMode.current === "held") ||
-          (globe === "down" && globeMode.current === "locked")) stopRecording();
+          (globe === "down" && globeMode.current === "locked")) {
+          earlyFnRelease.current = sessionRef.current?.getState().type === "acquiring";
+          stopRecording();
+        }
         return;
       }
       if (globe !== "down" || !useDictationStore.getState().enabled) return;

@@ -334,22 +334,29 @@ async function transcribe(
         // the original PCM before trusting an entry, including its byte length.
         const target = cache?.size ? 40 * second :
           Math.min(40 * second, remaining / Math.ceil(remaining / limit));
-        let length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
-        // A tiny final clip can fail an entire dictation. Prefer two fresh,
-        // balanced requests over a preview that leaves under 8 s of context.
-        if (mode === "strict" && cache?.size && remaining > limit && remaining - length < 8 * second) {
-          length = cutAtPause(pcm, remaining / 2, rate, frame);
-        }
-        const chunk = pcm.subarray(0, length);
+        const length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
+        let chunk = pcm.subarray(0, length);
         const entry = cache?.get(offset);
-        const reused = entry?.bytes === length && createHash("sha256").update(chunk).digest("hex") === entry.digest
+        let reused = entry?.bytes === length && createHash("sha256").update(chunk).digest("hex") === entry.digest
           ? entry.result : undefined;
+        // A short final clip needs more context unless processPart would skip
+        // it as silence. Check through the end, beyond the 45 s read window.
+        let silentTail = false;
+        if (mode === "strict" && cache?.size && remaining > limit && remaining - length < 8 * second) {
+          silentTail = reused !== undefined && nearSilence(pcm.subarray(length)) &&
+            nearSilence(await readExactly(input, pcmOffset + offset + limit, remaining - limit));
+          if (!silentTail) {
+            chunk = pcm.subarray(0, cutAtPause(pcm, remaining / 2, rate, frame));
+            reused = undefined;
+          }
+        }
         if (await processPart(chunk, offset, false, reused) === "split") {
-          const cut = cutAtPause(chunk, length / 2, rate, frame);
+          const cut = cutAtPause(chunk, chunk.length / 2, rate, frame);
           await processPart(chunk.subarray(0, cut), offset, true);
           await processPart(chunk.subarray(cut), offset + cut, true);
         }
-        offset += length;
+        if (silentTail) return;
+        offset += chunk.length;
       }
     }
 

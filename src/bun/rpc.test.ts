@@ -422,7 +422,9 @@ describe("RPC WAV track limit notifications", () => {
     mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: mixed.sessionId }));
     await requests.finalizeRecording({ sessionId: mixed.sessionId, config, totalChunks: { mic: 0, system: 0 } });
     if (process.platform === "darwin") {
-      expect(mocks.addRecording).toHaveBeenLastCalledWith(expect.objectContaining({ formattedDictationPending: true }));
+      expect(mocks.addRecording).toHaveBeenLastCalledWith(expect.objectContaining({
+        formattedDictationPending: true, pendingTranscripts: { mic: true },
+      }));
       if (condition === "disk-write failure") mocks.updateRecording.mockReturnValueOnce(Effect.fail("Synthetic storage failure"));
     }
     expect(clipboard).toBe("copied while speaking");

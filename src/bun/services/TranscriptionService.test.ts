@@ -83,6 +83,42 @@ it("acknowledges once, sends the WAV with its basename and persists a retry afte
   expect((await run(getRecordings())).find((item) => item.id === id)?.transcription).toEqual(updates[3]);
 });
 
+it("reuses the saved dictation marker until success and protects later retries", async (context) => {
+  const manager = await import("./RecordingManager.js");
+  const update = vi.spyOn(manager, "updateRecording");
+  context.onTestFinished(() => update.mockRestore());
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("hello") });
+  context.onTestFinished(() => server.stop(true));
+  const id = "pending-dictation";
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null,
+  };
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(4)));
+  await run(addRecording({
+    ...await run(finalizeRecording(id, config, { mic: 1, system: 0 })),
+    audioStorage: "wav", formattedDictationPending: true, pendingTranscripts: { mic: true },
+  }));
+  const settings = { apiKey: "", apiBaseUrl: server.url.href, model: "whisper-1", language: "ja", useNative: false };
+  async function attempt(status: "error" | "done") {
+    const updates: TranscriptionResult[] = [];
+    startTranscription(id, "mic", result => updates.push(result));
+    await vi.waitFor(() => expect(updates[1]?.status).toBe(status));
+    return (await run(getRecordings())).find(row => row.id === id);
+  }
+
+  await run(saveConfig(settings));
+  expect((await attempt("error"))?.pendingTranscripts).toEqual({ mic: true });
+  expect(update).not.toHaveBeenCalled();
+  await run(saveConfig({ ...settings, apiKey: "local-test" }));
+  expect(await attempt("done")).toMatchObject({ pendingTranscripts: {}, transcripts: { mic: "hello" } });
+  expect(update).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({ pendingTranscripts: {} }), true);
+  await run(saveConfig(settings));
+  expect((await attempt("error"))?.pendingTranscripts).toEqual({ mic: true });
+  expect(update).toHaveBeenLastCalledWith(id, { pendingTranscripts: { mic: true } }, true);
+});
+
 it("delivers completion to the library after cancelling insertion without a second upload", async (context) => {
   const upload = vi.fn(() => new Response("saved text"));
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: upload });

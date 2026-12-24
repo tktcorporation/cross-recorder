@@ -1,5 +1,7 @@
 # Storybook と PR の画像差分
 
+変更が `docs/`、`.changeset/`、`src/bun/`、`src/native/`、ルートの `README.md` に収まる場合は、PR と main への push で撮影と Argos への送信を省く。画面、共有コード、設定など対象外のファイルが一つでも含まれる場合は、[スタック](stack-ci.md) の途中でも画像を比較する。
+
 PR の **Checks → Visual review → Summary** を開き、`visual-review` 成果物をダウンロードする。展開した `index.html` で代表状態の Before / After と差分を確認できる。色付きの差分画像を選ぶと原寸が開く。全状態の PNG と機械読取用の `report.json` も同梱する。成果物は 7 日間保管される。ダウンロードには GitHub へのサインインが必要になる場合がある。
 
 Before は PR イベントの base SHA、After は head SHA。main 向け PR では main を使い、積み重ねた PR では直下のブランチを使う。親を更新したら子のブランチも最新の親へ更新し、新しい PR 実行の SHA を確認する。基準コミットにカタログがまだ無い場合は `Uncompared` と表示する。同梱の `comparison-proof/index.html` では、撮影時だけ録音バーの枠線色を変えた Before / After を使い、比較処理を確認できる。新規・削除された Story と寸法変更も個別に表示する。画像が変わった場合はレビューで判断し、ワークフローは差分だけを理由に失敗させたり基準を自動承認したりしない。
@@ -38,9 +40,9 @@ Storybook 11 の React ドキュメント生成は専用パッケージの TypeS
 
 ## 任意の Argos 接続
 
-リポジトリを既存の Argos プロジェクトに接続し、プロジェクト設定の **Authentication → GitHub OIDC** を有効にする。Argos のプロジェクト設定で自動承認を無効にし、基準画像はレビューして承認する。GitHub の **Settings → Secrets and variables → Actions → Variables** に変数 `ARGOS_PROJECT` を追加し、値を Argos の `owner/project` にする。OIDC はアップロード用ジョブでだけ有効で、認証用のシークレット登録は不要。外部 fork の PR は GitHub 成果物でレビューできる。Argos は接続後に main と同一リポジトリの PR へ動作し、直下の PR に撮影結果があればそれを比較に使う。PR に表示される Argos のチェックから差分を開く。PR の OIDC 認証は GitHub が発行したマージ SHA に紐づく。Argos SDK は撮影対象の PR head も別のフィールドで送る。
+リポジトリを既存の Argos プロジェクトに接続し、プロジェクト設定の **Authentication → GitHub OIDC** を有効にする。Argos のプロジェクト設定で自動承認を無効にし、基準画像はレビューして承認する。GitHub の **Settings → Secrets and variables → Actions → Variables** に変数 `ARGOS_PROJECT` を追加し、値を Argos の `owner/project` にする。OIDC はアップロード用ジョブでだけ有効で、認証用のシークレット登録は不要。外部 fork の PR は GitHub 成果物でレビューできる。接続後は main と同一リポジトリの PR で撮影した画像を Argos に送り、直下の PR に撮影結果があればそれを比較に使う。PR に表示される Argos のチェックから差分を開く。PR の OIDC 認証は GitHub が発行したマージ SHA に紐づく。Argos SDK は撮影対象の PR head も別のフィールドで送る。
 
-GitHub 成果物には画像リンク付きの HTML を同梱する。PR 本文への画像の直接添付はこのワークフローで行わない。Argos の Media Sharing は個別の共有リンクを発行する別操作として扱う。公開リポジトリでは合成した画像だけを共有する。無料枠の 5,000 枚/月を計算する場合、main の実行、PR の更新、再実行をそれぞれ 11 枚として数える。利用枠は [Argos の料金ページ](https://argos-ci.com/pricing) で確認する。
+GitHub 成果物には画像リンク付きの HTML を同梱する。PR 本文への画像の直接添付はこのワークフローで行わない。Argos の Media Sharing は個別の共有リンクを発行する別操作として扱う。公開リポジトリでは合成した画像だけを共有する。無料枠の 5,000 枚/月を計算する場合、main や PR で実際に画像を送信した回数に、再実行分も含めて 11 枚を掛ける。利用枠は [Argos の料金ページ](https://argos-ci.com/pricing) で確認する。
 
 - [Storybook 11 移行ガイド](https://storybook.js.org/docs/releases/migration-guide)
 - [Storybook AI スキル](https://storybook.js.org/docs/ai/connect)

@@ -4,23 +4,22 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: build-check-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    name: Build (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos
-            os: macos-latest
-            target: macos-arm64
-            installer: macos-arm64-CrossRecorder.dmg
-          - platform: windows
-            os: windows-latest
-            target: win-x64
-            installer: win-x64-CrossRecorder-Setup.zip
-    runs-on: ${{ matrix.os }}
-    steps:
+  # Static job names preserve both required checks even when the jobs are skipped.
+  # Build the full stack and the PR ready to land. Missing metadata runs both builds.
+  macos:
+    name: Build (macos)
+    if: &run_build >-
+      ${{ !(github.event.pull_request.base.ref &&
+           github.event.pull_request.base.ref != 'main' &&
+           github.event.pull_request.stack.position > 1 &&
+           github.event.pull_request.stack.position < github.event.pull_request.stack.size) }}
+    runs-on: macos-latest
+    steps: &build_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -46,8 +45,8 @@ jobs:
       - name: Verify stable installer and update metadata
         shell: bash
         env:
-          TARGET: ${{ matrix.target }}
-          INSTALLER: ${{ matrix.installer }}
+          TARGET: ${{ runner.os == 'macOS' && 'macos-arm64' || 'win-x64' }}
+          INSTALLER: ${{ runner.os == 'macOS' && 'macos-arm64-CrossRecorder.dmg' || 'win-x64-CrossRecorder-Setup.zip' }}
         run: |
           node <<'NODE'
           const assert = require("node:assert/strict");
@@ -76,7 +75,7 @@ jobs:
           NODE
 
       - name: Verify unsigned macOS bundle layout and privacy usage text
-        if: matrix.platform == 'macos'
+        if: runner.os == 'macOS'
         shell: bash
         run: bash scripts/verify-macos-release.sh --layout-only
 
@@ -90,3 +89,9 @@ jobs:
               -e 's|type="module" src="[.]/floating/main[.]tsx"|src="check-floating-bar.js"|' \
               src/mainview/floating.html > "$fixture/floating.html"
           swift scripts/check-floating-bar.swift "$fixture/floating.html"
+
+  windows:
+    name: Build (windows)
+    if: *run_build
+    runs-on: windows-latest
+    steps: *build_steps

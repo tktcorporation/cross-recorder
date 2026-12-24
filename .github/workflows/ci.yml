@@ -6,6 +6,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint-and-typecheck:
     runs-on: ubuntu-latest
@@ -38,7 +42,13 @@ jobs:
       - name: Type check
         run: pnpm typecheck
 
+      # Match Build Check. Only known interior layers skip the full suite and bundle.
       - name: Test
+        if: &run_full >-
+          ${{ !(github.event.pull_request.base.ref &&
+               github.event.pull_request.base.ref != 'main' &&
+               github.event.pull_request.stack.position > 1 &&
+               github.event.pull_request.stack.position < github.event.pull_request.stack.size) }}
         run: pnpm test
 
       - name: Test macOS updater manifest and archive integrity checks
@@ -54,6 +64,7 @@ jobs:
         run: pnpm test:bats
 
       - name: Vite build
+        if: *run_full
         run: pnpm build:vite
 
       - name: Agent adapter drift check

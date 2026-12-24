@@ -3,7 +3,7 @@ import type { DictationResult, GlobeGesture, RecordingTrackLimit } from "@shared
 
 const fixtures = vi.hoisted(() => ({
   effects: [] as Array<() => void | (() => void)>,
-  handlers: new Map<string, (notification: { globe?: GlobeGesture } | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void>(),
+  handlers: new Map<string, (notification: { globe?: GlobeGesture; shortcutToken?: string } | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void>(),
   sessionId: "s1",
   request: {
     startRecordingSession: vi.fn(),
@@ -44,7 +44,7 @@ vi.mock("./useRpc.js", () => ({
   useRpc: () => ({ request: fixtures.request }),
 }));
 vi.mock("./useWindowEvent.js", () => ({
-  useWindowEvent: (name: string, handler: (notification: { globe?: GlobeGesture } | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void) => {
+  useWindowEvent: (name: string, handler: (notification: { globe?: GlobeGesture; shortcutToken?: string } | DictationResult | RecordingTrackLimit | { sessionId: string; status: "gap" | "receiving" } | { sessionId: string; reason: string } | { sessionId: string; level: number }) => void) => {
     fixtures.handlers.set(name, handler);
   },
 }));
@@ -258,6 +258,26 @@ describe("useRecording lifecycle", () => {
       fixtures.handlers.get("toggle-recording")?.({});
       return actions;
     }
+
+    it.each(["Fn", "chord", "web", "unknown"])("uses a shortcut token only for a known native Mac mic (%s)", async (mode) => {
+      const fast = mode === "Fn" || mode === "chord";
+      fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: mode !== "web" });
+      const actions = mount();
+      if (mode !== "unknown") await vi.waitFor(() => expect(useRecordingStore.getState().platform).toBe("darwin"));
+      fixtures.handlers.get("toggle-recording")?.({ globe: mode === "Fn" ? "down" : undefined, shortcutToken: "press" });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      expect(fixtures.request.beginDictation).toHaveBeenCalledTimes(fast ? 0 : 1);
+      const manager = fixtures.manager.start.mock.contexts[0] as {
+        transport: { startRecordingSession: (p: { sessionId: string }) => void };
+      };
+      manager.transport.startRecordingSession({ sessionId: "s1" });
+      const token = fast ? "press" : "target";
+      expect(fixtures.request.startRecordingSession).toHaveBeenCalledExactlyOnceWith({ sessionId: "s1", dictationToken: token });
+      actions.stopRecording();
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledWith(
+        expect.objectContaining({ token, recordingId: "saved-s1" }),
+      ));
+    });
 
     it("ends Fn dictation on release without chord debounce", async () => {
       mount();

@@ -78,24 +78,50 @@ function copyDictationText(text: string): boolean {
 
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
-let shortcutAt = -Infinity;
-let globePress = false;
-let retainForPasteLast = false;
+let shortcut: { at: number; globe?: "down"; token?: string; retainForPasteLast: boolean } | undefined;
 let pending: { token: string; startupSettled?: Promise<void>; sessionId?: string; saved?: boolean } | undefined;
 
 export function canPromoteMeeting(): boolean {
   return Boolean(pending?.sessionId && !pending.saved);
 }
 
+function captureBusy() {
+  return opening.size > 0 || FileService.hasActiveRecording();
+}
+
 export function onRecordingShortcut(globe?: "down") {
-  globePress = globe === "down";
-  shortcutAt = performance.now();
-  retainForPasteLast = desktopControls.getState().pasteLastShortcutEnabled === true;
-  rpc.send.toggleRecording(globe ? { globe } : {});
+  // A stop gesture should never authorize a delayed start.
+  if (captureBusy()) {
+    shortcut = undefined;
+    rpc.send.toggleRecording(globe ? { globe } : {});
+    return;
+  }
+  const token = process.platform === "darwin" ? crypto.randomUUID() : undefined;
+  shortcut = {
+    at: performance.now(), globe, token,
+    retainForPasteLast: desktopControls.getState().pasteLastShortcutEnabled === true,
+  };
+  rpc.send.toggleRecording({ ...(globe && { globe }), ...(token && { shortcutToken: token }) });
+}
+
+// Consume synchronously before either path can open files or start the mic.
+function beginFromShortcut(token?: string) {
+  const press = shortcut;
+  if (!press || (token !== undefined && press.token !== token)) {
+    throw new Error("Start dictation with the global recording shortcut.");
+  }
+  shortcut = undefined;
+  const controls = desktopControls.getState();
+  const enabled = press.globe ? controls.globeEnabled : controls.shortcutEnabled;
+  if (!enabled || performance.now() - press.at > 2500 || captureBusy()) {
+    throw new Error("Start dictation with the global recording shortcut.");
+  }
+  pending = dictation.begin(press.at, press.retainForPasteLast, token);
+  return pending;
 }
 
 export function onPasteLastShortcut() {
-  if (pending || opening.size || FileService.hasActiveRecording()) return;
+  if (pending || captureBusy()) return;
   dictation.pasteLast();
 }
 
@@ -105,7 +131,7 @@ export function disposeDictation() {
     preview.discard(pending.sessionId);
   }
   pending = undefined;
-  shortcutAt = -Infinity;
+  shortcut = undefined;
   dictation.clearLast();
   dictation.discardCurrentSession();
 }
@@ -117,13 +143,16 @@ export function setFloatingPublisher(publisher: typeof floating) {
 
 export const desktopControls = new DesktopControlsService(undefined, () => {
   // The renderer may still be responding to a keypress from before opt-out.
-  retainForPasteLast = false;
+  if (shortcut) shortcut.retainForPasteLast = false;
   dictation.revokePasteLast();
 }, process.platform === "darwin" ? new GlobeShortcut(
   join(homedir(), APP_DATA_DIR, "globe-shortcut.enabled"), hostHelperPath(), (globe) => {
     floating?.watchShortcut?.();
     if (globe === "down") onRecordingShortcut(globe);
-    else rpc.send.toggleRecording({ globe });
+    else {
+      if (globe === "reset" && shortcut?.globe) shortcut = undefined;
+      rpc.send.toggleRecording({ globe });
+    }
   },
 ) : undefined);
 const nativeCaptures = {
@@ -306,15 +335,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         success: copyDictationText(text),
       }),
       beginDictation: async ({ nativeMic }: { nativeMic?: boolean }) => {
-        const controls = desktopControls.getState();
-        const enabled = globePress ? controls.globeEnabled : controls.shortcutEnabled;
-        if (!enabled || performance.now() - shortcutAt > 2500) {
-          throw new Error("Start dictation with the global recording shortcut.");
-        }
-        const pressedAt = shortcutAt;
-        shortcutAt = -Infinity;
-        const { token, startupSettled } = dictation.begin(pressedAt, retainForPasteLast);
-        pending = { token, startupSettled };
+        const { token, startupSettled } = beginFromShortcut();
         // Only the native mic can defer its permission prompt independently
         // of hardware startup. WebView prompts must still wait here.
         if (nativeMic && process.platform === "darwin") return { token };
@@ -358,6 +379,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         return { success: accepted };
       },
       discardDictation: async ({ token }: { token: string }) => {
+        if (shortcut?.token === token) shortcut = undefined;
         if (pending?.token === token) {
           // A live capture can be promoted to a meeting. Revoke insertion now,
           // but keep its audio preview until cancellation or finalization.
@@ -408,13 +430,22 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         // A cancelled shortcut may still be awaiting its token when a manual
         // recording starts. Only its explicit owner can bind that token.
         if (params.dictationToken !== undefined) {
-          if (!pending || pending.token !== params.dictationToken || pending.sessionId ||
-              (pending.startupSettled && !params.nativeMic) || params.meeting || params.nativeSystemAudio ||
+          const token = params.dictationToken;
+          if (!token || !sessionId || params.meeting || params.nativeSystemAudio ||
               tracks.length !== 1 || tracks[0]?.trackKind !== "mic") {
+            throw new Error("This recording does not belong to the current dictation.");
+          }
+          if (shortcut?.token === token && process.platform === "darwin" && params.nativeMic &&
+              !config.systemAudioEnabled) {
+            beginFromShortcut(token);
+          }
+          if (!pending || pending.token !== token || pending.sessionId || (pending.startupSettled && !params.nativeMic)) {
             throw new Error("This recording does not belong to the current dictation.");
           }
           pending.sessionId = sessionId;
         }
+        // Manual recording and meeting starts supersede any unused press.
+        shortcut = undefined;
         dictation.clearLast();
 
         // Cancellation can arrive between file creation and the helper handshake.
@@ -440,7 +471,13 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
                 Effect.ignore,
               )
             : Effect.void),
-          Effect.tapError(() => Effect.sync(() => incompleteAudio.delete(sessionId))),
+          Effect.tapError(() => Effect.sync(() => {
+            incompleteAudio.delete(sessionId);
+            if (pending?.sessionId === sessionId && pending.token === params.dictationToken) {
+              dictation.discard(pending.token);
+              pending = undefined;
+            }
+          })),
           Effect.ensuring(Effect.sync(() => opening.delete(sessionId))),
         ));
       },

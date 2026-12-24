@@ -313,10 +313,80 @@ describe("RPC WAV track limit notifications", () => {
     onRecordingShortcut();
     await expect(requests.beginDictation({})).rejects.toThrow("shortcut");
     onRecordingShortcut("down");
-    expect(mocks.send.toggleRecording).toHaveBeenLastCalledWith({ globe: "down" });
+    expect(mocks.send.toggleRecording).toHaveBeenLastCalledWith(expect.objectContaining({ globe: "down" }));
     await expect(requests.beginDictation({})).resolves.toEqual({ token: "globe" });
     await expect(requests.beginDictation({})).rejects.toThrow("shortcut");
   });
+
+  it.for(["regular", "Fn", "expired", "cancelled", "shutdown", "disabled", "busy", "manual", "retry"])(
+    "binds a fresh shortcut directly to one native microphone start (%s)", async (mode, { onTestFinished }) => {
+      const platform = pinPlatform("darwin");
+      const controls = { ...desktopControls.getState(), shortcutEnabled: true, globeEnabled: true };
+      const state = vi.spyOn(desktopControls, "getState").mockReturnValue(controls);
+      const begin = vi.spyOn(dictation, "begin");
+      const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+      onTestFinished(() => {
+        clock.mockRestore();
+        state.mockRestore();
+        begin.mockRestore();
+        disposeDictation();
+        restorePlatform(platform);
+      });
+      function press() {
+        onRecordingShortcut(mode === "Fn" ? "down" : undefined);
+        const token: string = mocks.send.toggleRecording.mock.calls.at(-1)?.[0].shortcutToken;
+        expect(token).toBeTruthy();
+        return token;
+      }
+      const stale = press();
+      const token = press();
+      expect(begin).not.toHaveBeenCalled();
+      const mic = {
+        ...mixed, tracks: [{ trackKind: "mic" as const, channels: 1 }],
+        config: { ...mixed.config, systemAudioEnabled: false }, nativeSystemAudio: false,
+      };
+      const start = { ...mic, dictationToken: token };
+      await expect(requests.startRecordingSession({ ...start, dictationToken: stale })).rejects.toThrow();
+      await requests.discardDictation({ token: stale });
+      await expect(requests.startRecordingSession({ ...start, nativeMic: undefined })).rejects.toThrow();
+      await expect(requests.startRecordingSession({ ...mixed, dictationToken: token })).rejects.toThrow();
+      if (mode === "expired") clock.mockReturnValue(3501);
+      if (mode === "cancelled") await requests.discardDictation({ token });
+      if (mode === "shutdown") disposeDictation();
+      if (mode === "disabled") controls.shortcutEnabled = false;
+      if (mode === "busy") mocks.hasActiveRecording.mockReturnValueOnce(true);
+      if (mode === "manual") {
+        await requests.startRecordingSession(mic);
+        await expect(requests.startRecordingSession(start)).rejects.toThrow();
+        expect(begin).not.toHaveBeenCalled();
+        expect(mocks.startCapture).toHaveBeenCalledOnce();
+        return;
+      }
+      if (mode === "retry") {
+        mocks.startSession.mockReturnValueOnce(Effect.fail(new Error("disk full")));
+        await expect(requests.startRecordingSession(start)).rejects.toThrow();
+        await expect(requests.startRecordingSession(start)).rejects.toThrow();
+        await requests.startRecordingSession({ ...start, dictationToken: press() });
+        expect(mocks.startCapture).toHaveBeenCalledOnce();
+        return;
+      }
+      if (mode !== "regular" && mode !== "Fn") {
+        await expect(requests.startRecordingSession(start)).rejects.toThrow();
+        expect(begin).not.toHaveBeenCalled();
+        expect(mocks.startSession).not.toHaveBeenCalled();
+        expect(mocks.startCapture).not.toHaveBeenCalled();
+        return;
+      }
+      await requests.startRecordingSession(start);
+      await expect(requests.startRecordingSession(start)).rejects.toThrow();
+      mocks.hasActiveRecording.mockReturnValueOnce(true);
+      onRecordingShortcut();
+      expect(mocks.send.toggleRecording).toHaveBeenLastCalledWith({});
+      await expect(requests.beginDictation({})).rejects.toThrow();
+      expect(begin).toHaveBeenCalledExactlyOnceWith(1000, controls.pasteLastShortcutEnabled === true, token);
+      expect(mocks.startCapture).toHaveBeenCalledOnce();
+    },
+  );
 
   it("rejects stale and replayed dictation tokens before opening files or microphone", async ({ onTestFinished }) => {
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });

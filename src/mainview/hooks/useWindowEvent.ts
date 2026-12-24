@@ -5,7 +5,7 @@ import type { DictationResult, GlobeGesture, RecordingTrackLimit } from "@shared
 type WindowEventDetailMap = {
   "dictation-result": DictationResult;
   "promote-meeting": Record<string, never>;
-  "toggle-recording": { globe?: GlobeGesture };
+  "toggle-recording": { globe?: GlobeGesture; shortcutToken?: string };
   "recording-status": {
     state: string;
     elapsedMs: number;

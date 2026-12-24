@@ -244,7 +244,7 @@ export type CrossRecorderRPC = {
       showRecorder: Record<string, never>;
       dictationResult: DictationResult;
       promoteMeeting: Record<string, never>;
-      toggleRecording: { globe?: GlobeGesture };
+      toggleRecording: { globe?: GlobeGesture; shortcutToken?: string };
       recordingStatus: {
         state: RecordingState;
         elapsedMs: number;

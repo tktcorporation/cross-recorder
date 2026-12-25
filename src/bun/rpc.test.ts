@@ -570,6 +570,72 @@ describe("RPC WAV track limit notifications", () => {
     }
   });
 
+  it.for(["Fn", "legacy", "off", "manual", "cancel", "failure", "broken log"])(
+    "times only the first stored native dictation samples (%s)", async (mode, { onTestFinished }) => {
+      const platform = pinPlatform("darwin");
+      const state = vi.spyOn(desktopControls, "getState").mockReturnValue({
+        ...desktopControls.getState(), shortcutEnabled: true, globeEnabled: true,
+      });
+      const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+      const log = vi.spyOn(console, "info").mockImplementation(() => {
+        if (mode === "broken log") throw new Error("sink closed");
+      });
+      vi.stubEnv("CROSS_RECORDER_TRACE_MIC_START", mode === "off" ? undefined : "1");
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+        log.mockRestore();
+        clock.mockRestore();
+        state.mockRestore();
+        disposeDictation();
+        restorePlatform(platform);
+      });
+      let dictationToken: string | undefined;
+      if (mode !== "manual") {
+        onRecordingShortcut(mode === "Fn" ? "down" : undefined);
+        clock.mockReturnValue(9);
+        dictationToken = mode === "legacy" ? (await requests.beginDictation({})).token
+          : mocks.send.toggleRecording.mock.calls.at(-1)?.[0].shortcutToken;
+      }
+      clock.mockReturnValue(25);
+      mocks.startSession.mockReturnValueOnce(Effect.sync(() => {
+        clock.mockReturnValue(30);
+        return { success: true, filePath: "/tmp/secret" };
+      }));
+      const head = Buffer.from([12, 34]);
+      mocks.writeChunkSync.mockImplementation((_id, _track, data: Buffer) => ({
+        success: true, chunkSizeBytes: data.length, limitReached: false,
+      }));
+      const samples = (write: (buffer: Buffer) => void) => {
+        write(Buffer.alloc(0));
+        clock.mockReturnValue(120);
+        write(head);
+        clock.mockReturnValue(140);
+        write(Buffer.from([56, 78]));
+      };
+      if (mode === "Fn" || mode === "failure") {
+        mocks.startCapture.mockImplementationOnce(async (_id, _rate, write) => {
+          samples(write);
+          if (mode === "failure") throw new Error("helper failed");
+        });
+      }
+      const job = requests.startRecordingSession({
+        ...mixed, dictationToken, config: { ...mixed.config, systemAudioEnabled: false },
+        tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+      });
+      if (mode === "failure") await expect(job).rejects.toThrow("helper failed");
+      else await job;
+      if (mode === "cancel") await requests.cancelRecording({ sessionId: mixed.sessionId });
+      if (mode !== "Fn" && mode !== "failure") samples(mocks.startCapture.mock.calls[0]?.[2]);
+      await Promise.resolve();
+      expect(mocks.writeChunkSync).toHaveBeenNthCalledWith(2, mixed.sessionId, "mic", head);
+      if (mode === "Fn" || mode === "legacy" || mode === "broken log") {
+        expect(log).toHaveBeenCalledExactlyOnceWith('[MicStart] {"requestMs":25,"fileMs":5,"captureMs":90,"totalMs":120}');
+      } else {
+        expect(log).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("stores first native microphone PCM while dictation startup is pending", async ({ onTestFinished }) => {
     const snapshot = desktopControls.getState();
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });

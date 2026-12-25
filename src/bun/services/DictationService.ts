@@ -140,6 +140,7 @@ type Session = {
   unavailable?: string;
   phase: "recording" | "transcribing" | "preparing" | "inserting";
   writeStartDeadline: number;
+  operationDeadline?: { wall: number; monotonic: number };
 };
 
 // Resolve the active field only after recognition. Allow for Electron’s
@@ -152,6 +153,18 @@ const WRITE_START_WINDOW_MS = 300_000;
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;
 const INSERT_TIMEOUT_MS = 5_000;
 const unsafeForAutomaticInsertion = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+
+// A helper reply can beat an overdue timer after sleep or an event loop stall.
+// Check both clocks at each write, including fallback after target cleanup.
+function operationDeadline(ms: number) {
+  return { wall: Date.now() + ms, monotonic: performance.now() + ms };
+}
+
+function operationTimeLeft(session: Session): number {
+  const deadline = session.operationDeadline;
+  if (!deadline) return Infinity; // Unsafe text goes straight to manual paste.
+  return Math.min(deadline.wall - Date.now(), deadline.monotonic - performance.now());
+}
 
 // A fallback copy starts a new write, even if insertion began on time.
 function canStartWrite(session: Session): boolean {
@@ -195,16 +208,15 @@ export class DictationService {
     return { token, startupSettled: Promise.resolve() };
   }
 
-  private async bind(session: Session, bindingStatus: Promise<string>, deadline: number): Promise<void> {
-    // Check the monotonic clock as well as the timer in case Bun was busy.
+  private async bind(session: Session, bindingStatus: Promise<string>): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<string>((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), Math.max(0, deadline - performance.now()));
+      timer = setTimeout(() => resolve("timeout"), Math.max(0, operationTimeLeft(session)));
     });
     const status = await Promise.race([bindingStatus.catch(() => "failed"), timeout]);
     clearTimeout(timer);
     if (this.current !== session) return;
-    if (status !== "ready" || performance.now() >= deadline) {
+    if (status !== "ready") {
       session.unavailable = bindingFailure(status, this.platform);
       this.closeTarget(session);
     }
@@ -316,7 +328,7 @@ export class DictationService {
       const feedback: DictationResult = { token, recordingId, ...result };
       // After lookup starts, only an explicit rejection permits automatic copy.
       // A timeout or lost reply can hide a newer clipboard change or a completed write.
-      if (result.status === "copy" && result.text.trim() && copyToClipboard && canStartWrite(session) &&
+      if (result.status === "copy" && result.text.trim() && copyToClipboard && canStartWrite(session) && operationTimeLeft(session) > 0 &&
           (session.phase === "transcribing" || publicTargetFailures.has(result.reason))) {
         const copied = Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text)));
         feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
@@ -392,11 +404,11 @@ export class DictationService {
     const requireManualInsertion = (reason: string) => complete({ status: "copy", text, raw, reason });
     const write = () => this.writeToTarget(session, text, raw, complete, requireManualInsertion);
     const budget = this.platform === "darwin" ? MAC_BIND_TIMEOUT_MS : BIND_TIMEOUT_MS;
-    const deadline = performance.now() + Math.min(budget, session.writeStartDeadline - Date.now());
+    session.operationDeadline = operationDeadline(Math.min(budget, session.writeStartDeadline - Date.now()));
     const opened = Effect.runSyncExit(Effect.sync(() => this.open(pasteLast)));
     session.target = opened._tag === "Success" ? opened.value : null;
     if (session.target?.bindingStatus) {
-      void this.bind(session, session.target.bindingStatus, deadline).then(write);
+      void this.bind(session, session.target.bindingStatus).then(write);
       return;
     }
     write();
@@ -415,7 +427,9 @@ export class DictationService {
     const target = session.target;
     if (!target) return requireManualInsertion(session.unavailable ?? "unsupported");
 
+    if (operationTimeLeft(session) <= 0) return requireManualInsertion(bindingFailure("timeout", this.platform));
     session.phase = "inserting";
+    session.operationDeadline = operationDeadline(INSERT_TIMEOUT_MS);
     // The write may have landed before the timeout. The UI asks users to check before pasting.
     session.timer = setTimeout(() => requireManualInsertion("timeout"), INSERT_TIMEOUT_MS);
     void target.insert(text).then((status) => {

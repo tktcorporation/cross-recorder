@@ -22,7 +22,7 @@ function setup(status = "inserted", preferences?: DictationPreferences, recordin
   function done(text: string) {
     callbacks[0]?.({ status: "done", trackKind: "mic", text });
   }
-  return { service, target, token, notify, done, callbacks, library, copyToClipboard };
+  return { service, open, target, token, notify, done, callbacks, library, copyToClipboard };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -431,7 +431,48 @@ it.each([
   expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
 });
 
-it("does not start a fallback copy after sleeping through the delivery window", async () => {
+it.each([
+  [2_999, "permission", "permission", true],
+  [3_000, "permission", "permission", false],
+  [3_001, "ready", "bind-timeout", false],
+] as const)("checks %s ms of sleep before acting on lookup %s", async (elapsed, status, reason, copied) => {
+  const mac = macFixture("A");
+  mac.done();
+  vi.setSystemTime(Date.now() + elapsed);
+  mac.ready(status);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).not.toHaveBeenCalled();
+  expect(mac.copy).toHaveBeenCalledTimes(copied ? 1 : 0);
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason }));
+  if (!copied) expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+  expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "hello" });
+});
+
+it("counts synchronous helper startup against the Linux lookup budget without a handshake", () => {
+  vi.useFakeTimers();
+  const job = setup();
+  job.open.mockImplementationOnce(() => {
+    vi.setSystemTime(Date.now() + 200);
+    return job.target;
+  });
+  job.done("hello");
+  expect(job.target.insert).not.toHaveBeenCalled();
+  expect(job.copyToClipboard).not.toHaveBeenCalled();
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+});
+
+it("rechecks monotonic time after helper cleanup before copying", async () => {
+  const mac = macFixture("A");
+  mac.done();
+  mac.cancel.mockImplementationOnce(() => vi.advanceTimersByTime(3_000));
+  vi.setSystemTime(Date.now() - 10_000);
+  mac.ready("permission");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.copy).not.toHaveBeenCalled();
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: "permission" }));
+});
+
+it.each([4_999, 5_000, 300_000])("checks %s ms of sleep before copying after an insertion rejection", async (elapsed) => {
   const mac = macFixture("A");
   const pending = Promise.withResolvers<string>();
   mac.insert.mockReturnValueOnce(pending.promise);
@@ -439,10 +480,11 @@ it("does not start a fallback copy after sleeping through the delivery window", 
   mac.ready();
   await vi.advanceTimersByTimeAsync(0);
   expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", "hello");
-  vi.setSystemTime(Date.now() + 300_000);
+  vi.setSystemTime(Date.now() + elapsed);
   pending.resolve("focus-changed");
   await vi.advanceTimersByTimeAsync(0);
-  expect(mac.copy).not.toHaveBeenCalled();
+  expect(mac.copy).toHaveBeenCalledTimes(elapsed < 5_000 ? 1 : 0);
+  if (elapsed >= 5_000) expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
   expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     status: "copy", text: "hello", reason: "focus-changed",
   }));

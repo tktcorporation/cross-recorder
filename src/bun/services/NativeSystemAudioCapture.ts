@@ -545,6 +545,16 @@ export class NativeSystemAudioCapture {
     const levelReportInterval = Math.max(1, Math.floor(sampleRate / (capture.microphone ? 25 : 10)));
     let squareSum = 0;
     let sampleCount = 0;
+    let levelWarningSent = false;
+    const warnOnce = () => {
+      if (levelWarningSent) return;
+      levelWarningSent = true;
+      try {
+        console.warn("[NativeSystemAudioCapture] Level notification failed");
+      } catch {
+        // A closed log sink cannot report its own failure. Keep recording.
+      }
+    };
 
     return (async () => {
       try {
@@ -577,9 +587,15 @@ export class NativeSystemAudioCapture {
             const rms = Math.sqrt(squareSum / sampleCount);
             // rms * 2 で見やすい範囲にスケール（macOS Swift 実装と同じ）
             const level = Math.min(1, rms * 2);
-            capture.onLevel?.(level);
             squareSum = 0;
             sampleCount = 0;
+            // The meter may disappear while recording continues. Retry at the
+            // next interval without treating a UI failure as a failed write.
+            try {
+              capture.onLevel?.(level);
+            } catch {
+              warnOnce();
+            }
           }
         }
       } catch (err) {

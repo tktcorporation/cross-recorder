@@ -346,7 +346,7 @@ async function transcribe(
         // A short final clip needs more context unless processPart would skip
         // it as silence. Check through the end, beyond the 45 s read window.
         let silentTail = false;
-        if (mode === "strict" && cache?.size && remaining > limit && remaining - length < 8 * second) {
+        if (cache?.size && remaining > limit && remaining - length < 8 * second) {
           silentTail = reused !== undefined && nearSilence(pcm.subarray(length)) &&
             nearSilence(await readExactly(input, pcmOffset + offset + limit, remaining - limit));
           if (!silentTail) {

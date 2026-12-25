@@ -286,6 +286,14 @@ export function transcribe(
       );
     }
 
+    // A successful request can still return no text. Preserve the previous
+    // transcript and keep the audio marked for retry in that case.
+    if (!text.trim()) {
+      return yield* Effect.fail(new TranscriptionError({
+        reason: "No transcript returned. Retry in Library.",
+      }));
+    }
+
     // 結果を .txt ファイルに保存
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);

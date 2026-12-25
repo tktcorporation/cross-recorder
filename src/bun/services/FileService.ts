@@ -147,6 +147,57 @@ function writeWavHeader(
   writeFully(fd, buf, 0);
 }
 
+// Preserve the setup error and continue closing the other tracks even if
+// one cleanup step fails. No PCM is accepted until the session is published.
+function rollbackStart(sessionDir: string, tracks: Map<TrackKind, TrackState>) {
+  const attempt = (operation: () => void) => {
+    // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- synchronous cleanup must not mask the original failure
+    try {
+      operation();
+    } catch {
+      // Leave anything we cannot safely remove for recovery.
+    }
+  };
+  for (const { fd, filePath } of tracks.values()) {
+    let owned = false;
+    attempt(() => {
+      const opened = fs.fstatSync(fd);
+      const current = fs.lstatSync(filePath);
+      owned = opened.dev === current.dev && opened.ino === current.ino && current.size <= WAV_HEADER_SIZE;
+    });
+    attempt(() => fs.closeSync(fd));
+    if (owned) attempt(() => fs.unlinkSync(filePath));
+  }
+  attempt(() => fs.rmdirSync(sessionDir));
+}
+
+function openTracks(
+  sessionId: string,
+  sessionDir: string,
+  config: RecordingConfig,
+  tracks: Array<{ trackKind: TrackKind; channels: number }>,
+) {
+  if (sessions.has(sessionId)) throw new Error("Recording session already active");
+  const trackMap = new Map<TrackKind, TrackState>();
+  // Never reuse a folder left by a failed save. Roll back only after
+  // this start has successfully claimed its own new directory.
+  fs.mkdirSync(sessionDir);
+  // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- close partial tracks before returning a failed start
+  try {
+    for (const { trackKind, channels } of tracks) {
+      if (trackMap.has(trackKind)) throw new Error("Duplicate recording track");
+      const filePath = path.join(sessionDir, `${trackKind}.wav`);
+      const fd = fs.openSync(filePath, "wx");
+      trackMap.set(trackKind, { fd, filePath, bytesWritten: 0, channels, sizeLimitReached: false });
+      writeWavHeader(fd, channels, config.sampleRate, config.bitDepth, 0);
+    }
+  } catch (error) {
+    rollbackStart(sessionDir, trackMap);
+    throw error;
+  }
+  return trackMap;
+}
+
 export function startSession(
   sessionId: string,
   config: RecordingConfig,
@@ -173,25 +224,7 @@ export function startSession(
       fs.mkdirSync(recordingsDir, { recursive: true });
 
       const sessionDir = path.join(recordingsDir, sessionId);
-      fs.mkdirSync(sessionDir, { recursive: true });
-
-      const trackMap = new Map<TrackKind, TrackState>();
-
-      for (const track of tracks) {
-        const filePath = path.join(sessionDir, `${track.trackKind}.wav`);
-        const fd = fs.openSync(filePath, "w");
-
-        writeWavHeader(fd, track.channels, config.sampleRate, config.bitDepth, 0);
-
-        trackMap.set(track.trackKind, {
-          fd,
-          filePath,
-          bytesWritten: 0,
-          channels: track.channels,
-          sizeLimitReached: false,
-        });
-      }
-
+      const trackMap = openTracks(sessionId, sessionDir, config, tracks);
       sessions.set(sessionId, {
         sessionDir,
         tracks: trackMap,

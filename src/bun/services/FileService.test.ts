@@ -32,6 +32,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...actual,
     closeSync: vi.fn(actual.closeSync),
+    writeSync: vi.fn(actual.writeSync),
     renameSync: vi.fn(actual.renameSync),
     rmSync: vi.fn(actual.rmSync),
   };
@@ -166,6 +167,69 @@ describe("FileService — session lifecycle (real filesystem)", () => {
     for (const dir of createdDirs.splice(0)) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  const both = [{ trackKind: "mic" as const, channels: 1 }, { trackKind: "system" as const, channels: 2 }];
+  const dual = { ...config, systemAudioEnabled: true };
+
+  it.each([1, 2])("releases tracks and allows retry after header %i fails", async (index) => {
+    const id = crypto.randomUUID();
+    const dir = path.join(recordingsDir, id);
+    const close = vi.mocked(fs.closeSync).mockClear();
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const write = vi.mocked(fs.writeSync);
+    if (index === 2) write.mockImplementationOnce(actual.writeSync);
+    write.mockImplementationOnce(() => { throw new Error("disk full"); });
+
+    await expect(runOrThrow(startSession(id, dual, both))).rejects.toThrow("FileWriteError");
+    expect(hasActiveRecording()).toBe(false);
+    expect(close).toHaveBeenCalledTimes(index);
+    expect(new Set(close.mock.calls.map(([fd]) => fd)).size).toBe(index);
+    expect(fs.existsSync(dir)).toBe(false);
+
+    await runOrThrow(startSession(id, dual, both));
+    expect(writeChunkSync(id, "mic", Buffer.alloc(2)).chunkSizeBytes).toBe(2);
+    await runOrThrow(cancelSession(id));
+  });
+
+  it("keeps an unexpected file when the next track cannot open, even if close fails", async () => {
+    const id = crypto.randomUUID();
+    const dir = path.join(recordingsDir, id);
+    const other = path.join(dir, "system.wav");
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(fs.writeSync).mockImplementationOnce(() => {
+      actual.writeFileSync(other, "existing audio");
+      return 44;
+    });
+    const close = vi.mocked(fs.closeSync).mockClear().mockImplementationOnce((fd) => {
+      actual.closeSync(fd);
+      throw new Error("close failed");
+    });
+
+    const result = await runOrThrow(Effect.flip(startSession(id, dual, both)));
+    expect(result.reason).toContain("EEXIST");
+    expect(close).toHaveBeenCalledOnce();
+    expect(hasActiveRecording()).toBe(false);
+    expect(fs.existsSync(path.join(dir, "mic.wav"))).toBe(false);
+    expect(fs.readFileSync(other, "utf8")).toBe("existing audio");
+  });
+
+  it("rejects duplicate tracks and protects previous and active recordings", async () => {
+    const id = crypto.randomUUID();
+    const dir = path.join(recordingsDir, id);
+    await expect(runOrThrow(startSession(id, dual, [...both, ...both]))).rejects.toThrow("FileWriteError");
+    expect(fs.existsSync(dir)).toBe(false);
+    await runOrThrow(startSession(id, dual, both));
+    writeChunkSync(id, "mic", Buffer.from([1, 2]));
+    await expect(runOrThrow(startSession(id, dual, both))).rejects.toThrow("FileWriteError");
+    writeChunkSync(id, "mic", Buffer.from([3, 4]));
+    expect(fs.readFileSync(path.join(dir, "mic.wav")).subarray(44)).toEqual(Buffer.from([1, 2, 3, 4]));
+    await runOrThrow(cancelSession(id));
+
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "mic.wav"), "recovered");
+    await expect(runOrThrow(startSession(id, dual, both))).rejects.toThrow("FileWriteError");
+    expect(fs.readFileSync(path.join(dir, "mic.wav"), "utf8")).toBe("recovered");
   });
 
   it.each(["rename", "remove", "close"])("releases every track exactly once on %s failure", async (failure) => {

@@ -674,7 +674,7 @@ describe("RPC WAV track limit notifications", () => {
     expect(started).toHaveBeenCalledOnce();
   });
 
-  it.for(["write failure", "gap", "recovery"])("revokes backend insertion after %s", async (condition, { onTestFinished }) => {
+  it.for(["write failure", "gap", "recovery", "Web Audio timeout"])("revokes backend insertion after %s", async (condition, { onTestFinished }) => {
     const snapshot = desktopControls.getState();
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...snapshot, shortcutEnabled: true });
     const begin = vi.spyOn(dictation, "begin").mockReturnValue({ token: "late", startupSettled: Promise.resolve() });
@@ -688,12 +688,15 @@ describe("RPC WAV track limit notifications", () => {
     onRecordingShortcut();
     const { token } = await requests.beginDictation({});
     const config = { ...mixed.config, systemAudioEnabled: false };
+    const web = condition === "Web Audio timeout";
     await requests.startRecordingSession({
-      ...mixed, config, dictationToken: token, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+      ...mixed, nativeMic: web ? undefined : mixed.nativeMic, config, dictationToken: token, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
     });
     const mic = mocks.startCapture.mock.calls[0];
-    if (!mic) throw new Error("Expected a native microphone");
-    if (condition === "write failure") {
+    if (web) {
+      expect(mic).toBeUndefined();
+    } else if (!mic) throw new Error("Expected a native microphone");
+    else if (condition === "write failure") {
       mocks.stopCapture.mockImplementationOnce(async () => mic[4]("Disk full"));
     } else {
       mic[5]("gap");
@@ -706,6 +709,7 @@ describe("RPC WAV track limit notifications", () => {
     const original = { id: mixed.sessionId };
     mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed(original));
     const saved = await requests.finalizeRecording({
+      ...(web && { incompleteAudio: true as const }),
       sessionId: mixed.sessionId, config, totalChunks: { mic: 0, system: 0 },
     });
     expect(saved).toEqual({ ...original, incompleteAudio: true });
@@ -715,6 +719,19 @@ describe("RPC WAV track limit notifications", () => {
     expect(mocks.addRecording).toHaveBeenLastCalledWith(saved);
     expect(discard).toHaveBeenCalledExactlyOnceWith("late");
     await expect(requests.finishDictation({ token: "late", recordingId: saved.id })).rejects.toThrow("current dictation");
+  });
+
+  it.each([true, false])("protects a mixed meeting with a Web Audio timeout (native gap: %s)", async (gap) => {
+    const { sessionId, config } = mixed;
+    await requests.startRecordingSession({ ...mixed, nativeMic: undefined });
+    if (gap) mocks.startCapture.mock.calls[0]?.[5]("gap");
+    const meeting = { startedAtMs: 0, notes: [] };
+    const request = { sessionId, config, totalChunks: { mic: 1, system: 0 } };
+    mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: sessionId }));
+    const saved = await requests.finalizeRecording({ ...request, meeting, incompleteAudio: true });
+    expect(saved).toEqual({ id: sessionId, meeting, incompleteAudio: true });
+    expect(mocks.addRecording).toHaveBeenLastCalledWith(saved);
+    expect(mocks.preview.finish).not.toHaveBeenCalled();
   });
 
   it("waits for both final pipe reads before sealing either WAV file", async () => {

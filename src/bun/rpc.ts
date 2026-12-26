@@ -52,7 +52,8 @@ const preview = createMeetingPreview({
   onRelease: () => { void audioStorage?.schedule(); },
 });
 const audioStorage = process.platform === "darwin" ? createMacAudioStorage(
-  (id) => preview.has(id) || TranscriptionService.isTranscribing(id) || library.busy(id),
+  (id) => (pending?.sessionId === id && (!pending.saved || performance.now() < pending.saved.compactAfter)) ||
+    preview.has(id) || TranscriptionService.isTranscribing(id) || library.busy(id),
   (recording) => rpc.send.recordingStorageUpdated({
     id: recording.id,
     audioStorage: recording.audioStorage,
@@ -83,7 +84,7 @@ let pending: {
   requestAt?: number;
   startupSettled?: Promise<void>;
   sessionId?: string;
-  saved?: boolean;
+  saved?: { compactAfter: number };
 } | undefined;
 
 export function canPromoteMeeting(): boolean {
@@ -401,14 +402,17 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
               .catch(() => console.warn("[Dictation] Could not send result to the Library."));
           },
           (result) => {
-            rpc.send.transcriptionStatus({ recordingId, result });
             if (result.status === "done" || result.status === "error") void audioStorage?.schedule();
+            rpc.send.transcriptionStatus({ recordingId, result });
           },
           preferences,
           copyDictationText,
           preview.take,
         );
-        if (!accepted) preview.discard(recordingId);
+        if (!accepted) {
+          preview.discard(recordingId);
+          void audioStorage?.schedule();
+        }
         return { success: accepted };
       },
       discardDictation: async ({ token }: { token: string }) => {
@@ -416,7 +420,10 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (pending?.token === token) {
           // A live capture can be promoted to a meeting. Revoke insertion now,
           // but keep its audio preview until cancellation or finalization.
-          if (pending.saved && pending.sessionId) preview.discard(pending.sessionId);
+          if (pending.saved && pending.sessionId) {
+            preview.discard(pending.sessionId);
+            void audioStorage?.schedule();
+          }
           pending = undefined;
         }
         dictation.discard(token);
@@ -580,8 +587,13 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           if (params.meeting || owner === pending) preview.finish(params.sessionId);
           else preview.discard(params.sessionId);
         }
-        if (pending && pending.sessionId === metadata.id) pending.saved = true;
-        void audioStorage?.schedule();
+        if (pending && pending.sessionId === metadata.id) {
+          // Give finishDictation first use of the WAV. If the renderer disappears,
+          // a later storage pass may compact it even without a finish/discard RPC.
+          pending.saved = { compactAfter: performance.now() + 30_000 };
+        } else {
+          void audioStorage?.schedule();
+        }
         return metadata;
       },
 

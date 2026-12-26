@@ -79,7 +79,14 @@ function copyDictationText(text: string): boolean {
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 let shortcut: { at: number; globe?: "down"; token?: string; retainForPasteLast: boolean } | undefined;
-let pending: { token: string; startupSettled?: Promise<void>; sessionId?: string; saved?: boolean } | undefined;
+let pending: {
+  token: string;
+  shortcutAt: number;
+  requestAt?: number;
+  startupSettled?: Promise<void>;
+  sessionId?: string;
+  saved?: boolean;
+} | undefined;
 
 export function canPromoteMeeting(): boolean {
   return Boolean(pending?.sessionId && !pending.saved);
@@ -116,7 +123,7 @@ function beginFromShortcut(token?: string) {
   if (!enabled || performance.now() - press.at > 2500 || captureBusy()) {
     throw new Error("Start dictation with the global recording shortcut.");
   }
-  pending = dictation.begin(press.at, press.retainForPasteLast, token);
+  pending = { ...dictation.begin(press.at, press.retainForPasteLast, token), shortcutAt: press.at };
   return pending;
 }
 
@@ -206,7 +213,10 @@ export function disposeNativeTracks() {
   void stopNativeTracks().catch((error) => console.error("[RPC] Native shutdown failed:", error));
 }
 
-function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => boolean, beforePrompt?: Promise<void>) {
+function startNativeTrack(
+  params: StartRequest, track: TrackKind, ready: () => boolean, beforePrompt?: Promise<void>,
+  firstWrite?: (at: number) => void,
+) {
   const { sessionId } = params;
   const capture = nativeCaptures[track];
   const stopProducer = () => {
@@ -220,6 +230,10 @@ function startNativeTrack(params: StartRequest, track: TrackKind, ready: () => b
     (buffer) => {
       if (!ready()) return;
       const written = FileService.writeChunkSync(sessionId, track, buffer);
+      if (firstWrite && written.chunkSizeBytes > 0) {
+        firstWrite(performance.now());
+        firstWrite = undefined;
+      }
       notifyTrackLimit(sessionId, track, written);
       if (written.limitReached) stopProducer();
     },
@@ -265,13 +279,33 @@ function startNativeTracks(params: StartRequest, signal: AbortSignal) {
       const ready = () => !waiting && !signal.aborted;
       // Keep the first PCM even if dictation startup is still pending.
       // Wait for startup to settle before notifying the UI. Mac focus is checked later.
-      const startupSettled = pending?.sessionId === sessionId ? pending.startupSettled : undefined;
+      const owner = pending?.sessionId === sessionId ? pending : undefined;
+      const startupSettled = owner?.startupSettled;
+      // PCM may arrive either side of the startup handshake. Capture the time
+      // at the write, but publish only after successful startup, without waiting
+      // for audio or logging in the writer.
+      const trace = owner?.requestAt === undefined ? undefined :
+        { first: Promise.withResolvers<number>(), captureAt: performance.now() };
       await Promise.all([
         startupSettled,
-        params.nativeMic && startNativeTrack(params, "mic", ready, startupSettled),
+        params.nativeMic && startNativeTrack(params, "mic", ready, startupSettled, trace?.first.resolve),
         params.nativeSystemAudio && startNativeTrack(params, "system", ready),
       ]);
       signal.throwIfAborted();
+      if (trace && owner) {
+        void trace.first.promise.then((writtenAt) => {
+          if (signal.aborted || pending !== owner || owner.requestAt === undefined || owner.saved ||
+              incompleteAudio.has(sessionId)) return;
+          const requestAt = owner.requestAt;
+          // A broken diagnostic sink must never interrupt audio capture.
+          Effect.runSyncExit(Effect.sync(() => console.info("[MicStart] " + JSON.stringify({
+            requestMs: Math.round(requestAt - owner.shortcutAt),
+            fileMs: Math.round(trace.captureAt - requestAt),
+            captureMs: Math.round(writtenAt - trace.captureAt),
+            totalMs: Math.round(writtenAt - owner.shortcutAt),
+          }))));
+        });
+      }
       if (waiting) {
         for (const capture of Object.values(nativeCaptures)) capture.resetReceipt(sessionId);
         waiting = false;
@@ -443,6 +477,9 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
             throw new Error("This recording does not belong to the current dictation.");
           }
           pending.sessionId = sessionId;
+          if (params.nativeMic && process.platform === "darwin" && process.env.CROSS_RECORDER_TRACE_MIC_START === "1") {
+            pending.requestAt = performance.now();
+          }
         }
         // Manual recording and meeting starts supersede any unused press.
         shortcut = undefined;
@@ -555,6 +592,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       cancelRecording: async (params: { sessionId: string }) => {
+        if (pending?.sessionId === params.sessionId) pending.requestAt = undefined;
         opening.get(params.sessionId)?.abort();
         cancelPreviewStart(params.sessionId);
         preview.discard(params.sessionId);

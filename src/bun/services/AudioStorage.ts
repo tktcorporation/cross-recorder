@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { APP_DATA_DIR, RECORDINGS_DIR } from "../../shared/constants.js";
 import type { AudioFileIdentity, RecordingMetadata, TrackInfo } from "../../shared/types.js";
 import { COMPACT_AUDIO_EXT, encodeCompactAudio, type AudioCodec } from "./MacAudioCodec.js";
@@ -197,10 +198,23 @@ export function createAudioStorage(deps: StorageDependencies) {
     }
   }
 
-  function update(row: RecordingMetadata) {
+  function updateExpiry(expected: RecordingMetadata, row: RecordingMetadata) {
     const rows = deps.read();
     const index = rows.findIndex((item) => item.id === row.id);
-    if (index < 0) return false;
+    // A previous encode can yield long enough for a new transcript or notes to be saved.
+    // Leave changed rows for the next pass before touching their audio or metadata.
+    if (!isDeepStrictEqual(rows[index], expected)) return false;
+    if (row.audioStorage === "expired") {
+      if (!hasExpectedTracks(expected, COMPACT_AUDIO_EXT)) return false;
+      for (const track of expected.tracks) {
+        const current = fs.lstatSync(track.filePath, { throwIfNoEntry: false });
+        if (current && !sameFile(track.filePath, expected.audioCompaction?.[track.trackKind]?.compact)) return false;
+      }
+      for (const track of expected.tracks) {
+        if (regularFile(track.filePath)) fs.unlinkSync(track.filePath);
+      }
+      syncPath(expected.filePath);
+    }
     rows[index] = row;
     deps.save(rows);
     deps.publish(row);
@@ -222,20 +236,11 @@ export function createAudioStorage(deps: StorageDependencies) {
             !fs.lstatSync(join(recording.filePath, source + ".wav"), { throwIfNoEntry: false });
         })) return;
     const expiring: RecordingMetadata = { ...recording, audioStorage: "expiring" };
-    if (update(expiring)) finishExpiry(expiring);
+    if (updateExpiry(recording, expiring)) finishExpiry(expiring);
   }
 
   function finishExpiry(recording: RecordingMetadata) {
-    if (!hasExpectedTracks(recording, COMPACT_AUDIO_EXT)) return;
-    for (const track of recording.tracks) {
-      const current = fs.lstatSync(track.filePath, { throwIfNoEntry: false });
-      if (current && !sameFile(track.filePath, recording.audioCompaction?.[track.trackKind]?.compact)) return;
-    }
-    for (const track of recording.tracks) {
-      if (regularFile(track.filePath)) fs.unlinkSync(track.filePath);
-    }
-    syncPath(recording.filePath);
-    update({ ...recording, audioStorage: "expired", fileSizeBytes: 0 });
+    updateExpiry(recording, { ...recording, audioStorage: "expired", fileSizeBytes: 0 });
   }
 
   function schedule() {

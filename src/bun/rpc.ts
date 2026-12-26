@@ -243,8 +243,9 @@ function startNativeTrack(
     },
     (reason) => {
       incompleteAudio.add(sessionId);
-      // A failed writer must release its input even while another track is live.
-      stopProducer();
+      // A live failure needs a stop, but a save already sent SIGTERM. Another
+      // stop would detach stdout before the remaining audio reaches the WAV.
+      if (!capture.isDraining(sessionId)) stopProducer();
       if (track === "mic") rpc.send.nativeMicError({ sessionId, reason });
       else rpc.send.nativeSystemAudioError({ sessionId, reason });
     },

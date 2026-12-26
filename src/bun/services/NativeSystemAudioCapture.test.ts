@@ -806,6 +806,41 @@ describe("macOS native microphone", () => {
     }
   });
 
+  it.each([false, true])("receives a helper error before the last PCM during save (cancel=%s)", async (cancel) => {
+    installHelper("exit 0");
+    // Drive the two pipes independently so stderr is handled before the final write.
+    let audio!: ReadableStreamDefaultController<Uint8Array>;
+    let status!: ReadableStreamDefaultController<Uint8Array>;
+    const stdout = new ReadableStream<Uint8Array>({ start(controller) { audio = controller; } });
+    const stderr = new ReadableStream<Uint8Array>({ start(controller) { status = controller; } });
+    const spawned = vi.spyOn(Bun, "spawn").mockReturnValueOnce({
+      stdout, stderr, kill: vi.fn(), exited: Promise.resolve(0), exitCode: 0,
+    } as unknown as ReturnType<typeof Bun.spawn>);
+    const capture = new NativeSystemAudioCapture();
+    const chunks: Buffer[] = [];
+    const failure = vi.fn();
+    try {
+      status.enqueue(Buffer.from('{"status":"started","source":"mic"}\n'));
+      await capture.start("mic", 48000, (data) => chunks.push(data), undefined, failure, undefined, { label: null });
+      expect(capture.isDraining("mic")).toBe(false);
+      const saving = capture.stopIfActive("mic", true);
+      status.enqueue(Buffer.from('{"error":"disconnected"}\n'));
+      status.close();
+      await vi.waitFor(() => expect(failure).toHaveBeenCalledExactlyOnceWith("disconnected"));
+      expect(capture.isDraining("mic")).toBe(true);
+      expect(capture.isDraining("other")).toBe(false);
+      if (cancel) await capture.stopIfActive("mic");
+      audio.enqueue(Buffer.from("tail"));
+      audio.close();
+      await saving;
+      expect(Buffer.concat(chunks).toString()).toBe(cancel ? "" : "tail");
+      expect(capture.isDraining("mic")).toBe(false);
+    } finally {
+      await capture.stop();
+      spawned.mockRestore();
+    }
+  });
+
   it.each([true, false])("reads the final microphone frames only on save (flush=%s)", async (flush) => {
     installHelper([
       'trap \'printf "tail"; exit 0\' TERM',

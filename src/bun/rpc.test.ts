@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   resetReceipt: vi.fn(),
   startCapture: vi.fn(),
   stopCapture: vi.fn(),
+  isDraining: vi.fn(),
 }));
 
 vi.mock("electrobun/main", () => ({
@@ -68,6 +69,7 @@ vi.mock("./services/NativeSystemAudioCapture.js", () => ({
     resetReceipt = mocks.resetReceipt;
     start = mocks.startCapture;
     stopIfActive = mocks.stopCapture;
+    isDraining = mocks.isDraining;
   },
 }));
 vi.mock("./services/RecordingManager.js", () => ({
@@ -731,6 +733,34 @@ describe("RPC WAV track limit notifications", () => {
     const saved = await requests.finalizeRecording({ ...request, meeting, incompleteAudio: true });
     expect(saved).toEqual({ id: sessionId, meeting, incompleteAudio: true });
     expect(mocks.addRecording).toHaveBeenLastCalledWith(saved);
+    expect(mocks.preview.finish).not.toHaveBeenCalled();
+  });
+
+  it.each(["mic", "system"] as const)("keeps the %s save drain open after a helper error", async (track) => {
+    await requests.startRecordingSession(mixed);
+    const capture = mocks.startCapture.mock.calls[track === "mic" ? 0 : 1];
+    if (!capture) throw new Error("Missing native track");
+    const { sessionId, config } = mixed;
+    const tail = Buffer.from("tail");
+    mocks.writeChunkSync.mockReturnValueOnce({ success: true, chunkSizeBytes: tail.length, limitReached: false });
+    mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: sessionId }));
+    mocks.isDraining.mockReturnValueOnce(true);
+    const drain = Promise.withResolvers<void>();
+    mocks.stopCapture.mockReturnValueOnce(drain.promise).mockReturnValueOnce(drain.promise);
+    const saved = requests.finalizeRecording({
+      sessionId, config, totalChunks: { mic: 0, system: 0 }, meeting: { startedAtMs: 0, notes: [] },
+    });
+    await vi.waitFor(() => expect(mocks.stopCapture).toHaveBeenCalledTimes(2));
+    capture[4]("disconnected");
+    capture[2](tail);
+    drain.resolve();
+    await expect(saved).resolves.toMatchObject({ incompleteAudio: true });
+    expect(mocks.stopCapture.mock.calls).toEqual([[sessionId, true], [sessionId, true]]);
+    expect(mocks.isDraining).toHaveBeenCalledExactlyOnceWith(sessionId);
+    const error = track === "mic" ? mocks.send.nativeMicError : mocks.send.nativeSystemAudioError;
+    expect(error).toHaveBeenCalledExactlyOnceWith({ sessionId, reason: "disconnected" });
+    expect(mocks.writeChunkSync).toHaveBeenCalledWith(sessionId, track, tail);
+    expect(mocks.preview.discard).toHaveBeenCalledWith(sessionId);
     expect(mocks.preview.finish).not.toHaveBeenCalled();
   });
 

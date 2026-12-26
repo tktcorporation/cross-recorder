@@ -224,6 +224,10 @@ export class NativeSystemAudioCapture {
     return true;
   }
 
+  isDraining(sessionId: string): boolean {
+    return this.capture?.sessionId === sessionId && this.capture.draining === true;
+  }
+
   /**
    * Start native system audio capture.
    *

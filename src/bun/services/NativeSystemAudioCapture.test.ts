@@ -703,6 +703,45 @@ describe("macOS native microphone", () => {
     await capture.stop();
   });
 
+  it.each(["mic", "system"])("keeps %s PCM and reports real write errors when the meter disconnects", async (source) => {
+    // Release one sample per callback so the pipe cannot coalesce the RMS windows.
+    installHelper([
+      `echo '{"status":"started","source":"${source}"}' >&2`,
+      "printf '\\x00\\x40'",
+      "while ! test -f next1; do sleep 0.01; done",
+      "printf '\\x00\\x00'",
+      "while ! test -f next2; do sleep 0.01; done",
+      "printf '\\x00\\x20'",
+      "while ! test -f next3; do sleep 0.01; done",
+      "printf '\\x00\\x10'",
+    ].join("\n"));
+    const capture = new NativeSystemAudioCapture();
+    const chunks: Buffer[] = [];
+    const levels: number[] = [];
+    const failure = vi.fn();
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {
+      if (source === "mic") throw new Error("log sink closed");
+    });
+    try {
+      await capture.start("meter", 10, (data) => {
+        if (chunks.length === 3) throw new Error("disk full");
+        chunks.push(data);
+      }, (level) => {
+        levels.push(level);
+        fs.writeFileSync(`next${levels.length}`, "");
+        if (levels.length <= 2) throw new Error("private window name");
+      }, failure, undefined, source === "mic" ? { label: null } : undefined);
+      await vi.waitFor(() => expect(failure).toHaveBeenCalled());
+      expect(Buffer.concat(chunks)).toEqual(Buffer.from([0, 64, 0, 0, 0, 32]));
+      expect(levels).toEqual([1, 0, 0.5]);
+      expect(failure).toHaveBeenCalledExactlyOnceWith("disk full");
+      expect(warning).toHaveBeenCalledExactlyOnceWith("[NativeSystemAudioCapture] Level notification failed");
+    } finally {
+      await capture.stop();
+      warning.mockRestore();
+    }
+  });
+
   it("reports a mic attack from just 40 ms of PCM", async () => {
     installHelper([
       'echo \'{"status":"started","source":"mic"}\' >&2',

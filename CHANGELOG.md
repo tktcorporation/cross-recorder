@@ -1,5 +1,35 @@
 # cross-recorder
 
+## 0.21.1
+
+### Patch Changes
+
+- [#180](https://github.com/tktcorporation/cross-recorder/pull/180) [`cbd2f20`](https://github.com/tktcorporation/cross-recorder/commit/cbd2f203d62457182c4eb44f061e6ad4d202de5f) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Release partially opened tracks when recording setup fails so retries do not exhaust file handles or overwrite existing audio.
+
+- [#186](https://github.com/tktcorporation/cross-recorder/pull/186) [`e161c35`](https://github.com/tktcorporation/cross-recorder/commit/e161c35ac87aface95eccd6a2cc28927134fbbcb) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep the previous transcript and timing information when a transcription retry returns empty text.
+
+- [#185](https://github.com/tktcorporation/cross-recorder/pull/185) [`70b4b66`](https://github.com/tktcorporation/cross-recorder/commit/70b4b66c7c5ead638de11a1e7fa3c20a4cdee3fa) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep late dictation replies from overwriting the clipboard after the input target times out.
+
+- [#188](https://github.com/tktcorporation/cross-recorder/pull/188) [`433aced`](https://github.com/tktcorporation/cross-recorder/commit/433aced4ebdfe81387a7394e9f73300b37388809) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep the surrounding meeting transcript and allow retrying suspected missing audio between recognized words.
+
+- [#189](https://github.com/tktcorporation/cross-recorder/pull/189) [`fae768d`](https://github.com/tktcorporation/cross-recorder/commit/fae768d70d3a11132dbfb5f48d69772be1f3c419) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Exclude long pauses between recognized words when checking for missing speech at the start and end of a clip.
+
+- [#187](https://github.com/tktcorporation/cross-recorder/pull/187) [`dc4ff93`](https://github.com/tktcorporation/cross-recorder/commit/dc4ff93fd41b1bc91532fd18c3509ecf820810ec) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Give the final words of a meeting more context when live transcription would leave a clip shorter than eight seconds.
+
+- [#181](https://github.com/tktcorporation/cross-recorder/pull/181) [`bdfb561`](https://github.com/tktcorporation/cross-recorder/commit/bdfb561632a2ab004888a060dc9eb9f92cf79b9d) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Add opt-in macOS diagnostics for the time from a dictation shortcut to the first microphone audio written.
+
+- [#184](https://github.com/tktcorporation/cross-recorder/pull/184) [`dcfa652`](https://github.com/tktcorporation/cross-recorder/commit/dcfa652a96a71137da49d5b825835fd5c2cf5bb3) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep queued microphone and system audio when a native capture error arrives during save. The recording is still marked incomplete.
+
+- [#183](https://github.com/tktcorporation/cross-recorder/pull/183) [`4e0e329`](https://github.com/tktcorporation/cross-recorder/commit/4e0e329fcdde585264e7dd069a558d165e1efec4) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep the original audio and prevent automatic insertion when Web Audio cannot finish saving a recording.
+
+- [#179](https://github.com/tktcorporation/cross-recorder/pull/179) [`635ac98`](https://github.com/tktcorporation/cross-recorder/commit/635ac98e72697241a17bf923bbce26081a824f53) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On macOS, Fn and the global shortcut can start dictation with one fewer round trip to the desktop process when native microphone support is ready.
+
+- [#190](https://github.com/tktcorporation/cross-recorder/pull/190) [`28c736b`](https://github.com/tktcorporation/cross-recorder/commit/28c736bdc2e3ebe02090a6ffa798d061ff0ae35f) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Reuse verified live transcripts when the last 44–45 seconds of a recording end in silence.
+
+- [#191](https://github.com/tktcorporation/cross-recorder/pull/191) [`849bbc3`](https://github.com/tktcorporation/cross-recorder/commit/849bbc3f1ff5b86c4a1c725ed61ace975f405a66) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Skip redundant disk checks for expired audio when maintaining the recording library after dictation.
+
+- [#182](https://github.com/tktcorporation/cross-recorder/pull/182) [`397bfc6`](https://github.com/tktcorporation/cross-recorder/commit/397bfc64076bfe29dd32c3fb25f1d92d6b2a1282) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep recording microphone and system audio if a volume meter update fails.
+
 ## 0.21.0
 
 ### Minor Changes

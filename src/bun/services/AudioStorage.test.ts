@@ -231,6 +231,24 @@ describe("30-day audio retention", () => {
     expect(f.list()[0]?.audioStorage).toBe("expired");
   });
 
+  it("skips expired history before checking audio but finishes interrupted expiry", async () => {
+    const f = fixture(["mic"]);
+    await f.storage().schedule();
+    const clip = f.list()[0];
+    if (clip?.audioStorage !== "compact") throw new Error("Expected a compact recording");
+    clip.audioStorage = "expiring";
+    const history: RecordingMetadata = {
+      ...clip, id: "old", fileName: "old", filePath: join(root, "old"), audioStorage: "expired", fileSizeBytes: 0,
+    };
+    f.list().unshift(history);
+    f.busy.mockClear();
+    await f.storage().schedule();
+    expect(f.busy).toHaveBeenCalledExactlyOnceWith(clip.id);
+    expect(f.list()[0]).toBe(history);
+    expect(f.list()[1]?.audioStorage).toBe("expired");
+    expect(clip.tracks.some(track => fs.existsSync(track.filePath))).toBe(false);
+  });
+
   it("resumes persisted cleanup after interruption and never deletes a replacement file", async () => {
     const f = fixture();
     complete(f.row);

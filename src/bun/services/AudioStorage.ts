@@ -96,7 +96,6 @@ export function createAudioStorage(deps: StorageDependencies) {
   async function processRow(recording: RecordingMetadata) {
     if (recording.incompleteAudio || !recording.audioStorage || deps.busy(recording.id) ||
         !eligibleDirectory(recording, deps.directory)) return;
-    if (recording.audioStorage === "expired") return;
     if (recording.audioStorage === "expiring") {
       finishExpiry(recording);
       return;
@@ -246,6 +245,8 @@ export function createAudioStorage(deps: StorageDependencies) {
       for (; requested;) {
         requested = false;
         for (const row of deps.read()) {
+          // Transcript-only history needs neither directory checks nor a worker turn.
+          if (row?.audioStorage === "expired") continue;
           await processRow(row).catch(deps.onFailure);
         }
       }

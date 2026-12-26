@@ -9,6 +9,7 @@ import {
   saveExport,
   saveMinutesDownload,
   startSession,
+  hasActiveRecording,
   writeChunkSync,
   writeChunk,
   finalizeRecording,
@@ -24,6 +25,16 @@ const testHome = await vi.hoisted(async () => {
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   return mkdtempSync(join(tmpdir(), "cross-recorder-fileservice-"));
+});
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    closeSync: vi.fn(actual.closeSync),
+    renameSync: vi.fn(actual.renameSync),
+    rmSync: vi.fn(actual.rmSync),
+  };
 });
 
 vi.mock("node:os", async (importOriginal) => ({
@@ -155,6 +166,36 @@ describe("FileService — session lifecycle (real filesystem)", () => {
     for (const dir of createdDirs.splice(0)) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it.each(["rename", "remove", "close"])("releases every track exactly once on %s failure", async (failure) => {
+    const id = crypto.randomUUID();
+    const { filePath } = await runOrThrow(startSession(id, { ...config, systemAudioEnabled: true }, [
+      { trackKind: "mic", channels: 1 }, { trackKind: "system", channels: 2 },
+    ]));
+    trackForCleanup(filePath);
+    writeChunkSync(id, "mic", Buffer.alloc(8, 1));
+    expect(hasActiveRecording()).toBe(true);
+    const fail = () => { throw new Error("disk error"); };
+    const close = vi.mocked(fs.closeSync).mockClear();
+    if (failure === "rename") vi.mocked(fs.renameSync).mockImplementationOnce(fail);
+    if (failure === "remove") vi.mocked(fs.rmSync).mockImplementationOnce(fail);
+    if (failure === "close") {
+      const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+      close.mockImplementationOnce(fd => {
+        actual.closeSync(fd);
+        fail();
+      });
+    }
+    const result = failure === "remove"
+      ? runOrThrow(cancelSession(id))
+      : runOrThrow(finalizeRecording(id, config, { mic: 1, system: 0 }));
+    await expect(result).rejects.toThrow("FileWriteError");
+    expect(hasActiveRecording()).toBe(false);
+    await runOrThrow(cancelSession(id));
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(close.mock.calls[0]?.[0]).not.toBe(close.mock.calls[1]?.[0]);
+    if (failure !== "remove") expect(readDataSizeFromHeader(path.join(filePath, "mic.wav"))).toBe(8);
   });
 
   it.each(["sync", "effect"] as const)("%s writes notify once at a small cap and preserve the other track", async (entry) => {

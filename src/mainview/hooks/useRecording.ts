@@ -609,7 +609,7 @@ export function useRecording() {
   // Global shortcut callbacks have no key-up or repeat flag. Measure from
   // every notification so a held key cannot keep starting new recordings.
   const lastShortcut = useRef(-Infinity);
-  useWindowEvent("toggle-recording", ({ globe }) => {
+  useWindowEvent("toggle-recording", ({ globe, shortcutToken }) => {
     if (globe) {
       if (globe === "reset") earlyFnRelease.current = false;
       const { armed, meeting } = useMeetingStore.getState();
@@ -662,7 +662,7 @@ export function useRecording() {
           }
           globeMode.current = globe ? "held" : null;
           backgroundStart.current = true;
-          dictation.begin(request);
+          dictation.begin(request, shortcutToken);
           sessionRef.current?.dispatch({ type: "START", requestedTracks: ["mic"] });
         } else {
           startWithSources("background");

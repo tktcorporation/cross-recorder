@@ -303,6 +303,28 @@ export function writeChunk(sessionId: string, trackKind: TrackKind, buffer: Buff
   });
 }
 
+// Detach before any fallible work. A late cancel must never close a reused
+// descriptor or delete the only recoverable audio after a failed finalize.
+function closeSession(sessionId: string, session: SessionState, finalize: boolean) {
+  sessions.delete(sessionId);
+  const errors: unknown[] = [];
+  // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- synchronous cleanup must attempt every descriptor
+  try {
+    if (finalize) checkpointHeaders(session);
+  } catch (error) {
+    errors.push(error);
+  }
+  for (const track of session.tracks.values()) {
+    // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- never retry close, even after an error
+    try {
+      fs.closeSync(track.fd);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length) throw errors[0];
+}
+
 export function finalizeRecording(
   sessionId: string,
   _config: RecordingConfig,
@@ -321,13 +343,7 @@ export function finalizeRecording(
 
     return yield* Effect.try({
       try: () => {
-        // 最終ヘッダーを書き直してから FD を閉じる（checkpointHeaders と
-        // 同じ関数を使うことで、途中のチェックポイントと最終ヘッダーが
-        // session.config という単一の情報源から常に一致するようにする）
-        checkpointHeaders(session);
-        for (const track of session.tracks.values()) {
-          fs.closeSync(track.fd);
-        }
+        closeSession(sessionId, session, true);
 
         // Rename session directory to timestamp-based name
         const now = new Date();
@@ -379,7 +395,6 @@ export function finalizeRecording(
           config,
         };
 
-        sessions.delete(sessionId);
         return metadata;
       },
       catch: (error) =>
@@ -522,22 +537,18 @@ export function cancelSession(sessionId: string) {
         return { success: true as const };
       }
 
-      // Close all FDs
-      for (const track of session.tracks.values()) {
-        fs.closeSync(track.fd);
-      }
+      closeSession(sessionId, session, false);
 
       // Delete session directory recursively
       if (fs.existsSync(session.sessionDir)) {
         fs.rmSync(session.sessionDir, { recursive: true });
       }
 
-      sessions.delete(sessionId);
       return { success: true as const };
     },
     catch: (error) =>
       new FileWriteError({
-        path: sessions.get(sessionId)?.sessionDir ?? sessionId,
+        path: path.join(recordingsDir, sessionId),
         reason: String(error),
       }),
   });

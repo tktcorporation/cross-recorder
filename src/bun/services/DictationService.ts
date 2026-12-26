@@ -182,10 +182,9 @@ export class DictationService {
   ) {}
 
   // Recording and recognition never reserve a target or touch the clipboard.
-  begin(_shortcutAt = performance.now(), retainForPasteLast = false): { token: string; startupSettled: Promise<void> } {
+  begin(_shortcutAt = performance.now(), retainForPasteLast = false, token: string = crypto.randomUUID()): { token: string; startupSettled: Promise<void> } {
     this.clearLast();
     this.discardCurrentSession();
-    const token = crypto.randomUUID();
     this.current = {
       token,
       target: null,

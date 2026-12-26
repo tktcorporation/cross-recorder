@@ -71,15 +71,14 @@ function meanSquare(pcm: Buffer, start: number, end: number) {
   return energy / ((end - start) / 2);
 }
 
-// Only strict dictation uses internal gaps. Reject the entire timing list if
-// any word is inconsistent, including entries after an apparent omission.
+// Reject inconsistent timing lists, even if the error follows a suspected gap.
 type TimedSpeech = Exclude<SpeechResult, string>;
 function internalGaps({ text, words, firstWord, lastWordEnd }: TimedSpeech, duration: number, rate: number, frame: number) {
   if (!Array.isArray(words) || words.length < 2) return [];
   // Swift adds timestamp + duration. Allow a few floating-point rounding
   // errors within this clip, far below one PCM frame.
   const tolerance = 2 * MAX_SECONDS * Number.EPSILON;
-  const gaps: { from: number; to: number }[] = [];
+  const gaps: { from: number; to: number; index: number }[] = [];
   let previousStart = firstWord;
   let previousEnd = firstWord;
   let previousOffset = -1;
@@ -93,7 +92,7 @@ function internalGaps({ text, words, firstWord, lastWordEnd }: TimedSpeech, dura
         time >= duration || end <= time || end > lastWordEnd ||
         (previousOffset === -1 && time !== firstWord)) return [];
     if (time - previousEnd >= 8 - tolerance) {
-      gaps.push({ from: Math.ceil(previousEnd * rate) * frame, to: Math.floor(time * rate) * frame });
+      gaps.push({ index, from: Math.ceil(previousEnd * rate) * frame, to: Math.floor(time * rate) * frame });
     }
     previousStart = time;
     previousEnd = end;
@@ -110,7 +109,8 @@ function missingSpeech(pcm: Buffer, result: SpeechResult, rate: number, frame: n
   const { firstWord, lastWordEnd } = result;
   const duration = pcm.length / (rate * frame);
   if (!(firstWord >= 0 && lastWordEnd > firstWord && lastWordEnd <= duration + 0.5)) return;
-  const gaps = strict ? internalGaps(result, duration, rate, frame) : [];
+  // Meetings slice the trimmed transcript at the supplied UTF-16 offsets.
+  const gaps = strict || result.text === result.text.trim() ? internalGaps(result, duration, rate, frame) : [];
   if (!gaps.length && firstWord < 8 && duration - lastWordEnd < 8) return;
   const start = Math.floor(firstWord * rate) * frame;
   const end = Math.min(pcm.length, Math.ceil(lastWordEnd * rate) * frame);
@@ -168,18 +168,13 @@ function missingSpeech(pcm: Buffer, result: SpeechResult, rate: number, frame: n
     }
     return false;
   }
-  if (firstWord >= 8 || duration - lastWordEnd >= 8) {
-    const reference = referencePower([]);
-    const prefixEnd = firstWord >= 8 && sustained(0, start - 2 * window, reference) ? start : undefined;
-    const suffixStart = duration - lastWordEnd >= 8 && sustained(end + 2 * window, pcm.length, reference) ? end : undefined;
-    if (prefixEnd !== undefined || suffixStart !== undefined) return { prefixEnd, suffixStart };
-  }
+  const edgePower = firstWord >= 8 || duration - lastWordEnd >= 8 ? referencePower([]) : 0;
+  const prefixEnd = firstWord >= 8 && sustained(0, start - 2 * window, edgePower) ? start : undefined;
+  const suffixStart = duration - lastWordEnd >= 8 && sustained(end + 2 * window, pcm.length, edgePower) ? end : undefined;
   // Exclude all long gaps so a second pause cannot dilute the words.
-  if (!gaps.length) return;
-  const reference = referencePower(gaps);
-  for (const { from, to } of gaps) {
-    if (sustained(from + 2 * window, to - 2 * window, reference)) return { prefixEnd: undefined, suffixStart: undefined };
-  }
+  const reference = gaps.length ? referencePower(gaps) : 0;
+  const internal = gaps.filter(({ from, to }) => sustained(from + 2 * window, to - 2 * window, reference));
+  if (prefixEnd !== undefined || suffixStart !== undefined || internal.length) return { prefixEnd, suffixStart, internal };
 }
 
 // Search 200 ms windows around a balanced cut, leaving room on both sides.
@@ -313,21 +308,34 @@ async function transcribe(
       const text = (typeof result === "string" ? result : result.text).trim();
       const at = Math.floor(offset / (rate * frame));
       if (!text) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
-      const speech = { text, segments: mode === "meeting"
-        ? turns(result, text, offset / second, pcm.length / second) : [] };
       const omission = missingSpeech(pcm, result, rate, frame, mode === "strict");
-      if (!omission) {
-        results.push(speech);
-        return;
+      if (omission && mode === "strict") {
+        if (!retry) return "split";
+        throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
       }
-      // Replace the suspect result entirely. Never append its tail twice.
-      if (!retry) return "split";
-      if (mode === "strict") throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
+      const { prefixEnd, suffixStart, internal = [] } = omission ?? {};
+      if (!retry && (prefixEnd !== undefined || suffixStart !== undefined)) return "split";
 
-      // Keep the retry's words and mark only the suspect edges on the meeting timeline.
-      if (omission.prefixEnd !== undefined) addGap(offset, offset + omission.prefixEnd);
-      results.push(speech);
-      if (omission.suffixStart !== undefined) addGap(offset + omission.suffixStart, offset + pcm.length);
+      // An internal gap already has words on both sides. Keep them and let
+      // Library retry only the intervening audio, even for cached results.
+      const segments = mode === "meeting" ? turns(result, text, offset / second, pcm.length / second) : [];
+      if (prefixEnd !== undefined) addGap(offset, offset + prefixEnd);
+      let position = 0;
+      for (const { index, from, to } of internal) {
+        // turns always breaks at a pause this long. Use a point inside the
+        // pause to avoid comparing rounded timestamps at a word boundary.
+        const middle = (offset + (from + to) / 2) * 1000 / second;
+        let count = 0;
+        for (const segment of segments) {
+          if (segment.atMs >= middle) break;
+          count++;
+        }
+        results.push({ text: text.slice(position, index), segments: segments.splice(0, count) });
+        addGap(offset + from, offset + to);
+        position = index;
+      }
+      results.push({ text: text.slice(position), segments });
+      if (suffixStart !== undefined) addGap(offset + suffixStart, offset + pcm.length);
     }
 
     async function processRange(offset: number, end: number, cache?: MeetingSpeechCache) {
@@ -393,7 +401,8 @@ async function transcribe(
       // Preserved slices already contain the original separators on both sides.
       const verbatim = "text" in part && part.verbatim;
       if (separate && !verbatim) text += separator;
-      separate = !verbatim;
+      // A cut at a word offset can leave the original space before a marker.
+      separate = !verbatim && !("text" in part && /\s$/.test(part.text));
       if ("text" in part) {
         for (const segment of part.segments) segments.push(segment);
         text += part.text;

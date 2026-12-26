@@ -652,6 +652,33 @@ it("does not use a second long pause to lower the threshold for background noise
   expect(recognize).toHaveBeenCalledOnce();
 });
 
+it.each(["prefix", "suffix"])("ignores soft %s noise even with a long pause between words", async edge => {
+  const second = rate * 2;
+  const samples = Buffer.alloc(36 * second);
+  samples.fill(8, 8 * second, 10 * second);
+  samples.fill(8, 26 * second, 28 * second);
+  const start = edge === "prefix" ? 0 : 28;
+  samples.fill(3, start * second, (start + 8) * second);
+  writeRecording(samples);
+  const result = { text: "one two", firstWord: 8, lastWordEnd: 28, words: [[0, 8, 10], [4, 26, 28]] };
+  const recognize = vi.fn(async (part: string) => part === file ? result : "retry");
+  expect(await transcribeWav(file, "en", recognize)).toBe(result.text);
+  expect(await transcribeMeetingWav(file, "en", recognize)).toMatchObject({ text: result.text, incomplete: false });
+  expect(recognize).toHaveBeenCalledTimes(2);
+});
+
+it("does not let loud unrecognized audio between words mask a missing meeting ending", async () => {
+  const second = rate * 2;
+  const samples = Buffer.alloc(28 * second, 8);
+  samples.fill(24, 2 * second, 18 * second);
+  samples.fill(6, 20 * second);
+  writeRecording(samples);
+  const result = { text: "one two", firstWord: 0, lastWordEnd: 20, words: [[0, 0, 2], [4, 18, 20]] };
+  const recognize = vi.fn(async (part: string) => part === file ? result : "retry");
+  expect(await transcribeMeetingWav(file, "en", recognize)).toMatchObject({ text: "retry retry", incomplete: false });
+  expect(recognize).toHaveBeenCalledTimes(3);
+});
+
 it("tolerates rounding at adjacent word boundaries and an eight-second gap only", async () => {
   writeRecording(Buffer.alloc(16 * rate * 2, 7));
   const run = (end: number, resume: number) => transcribeWav(file, "ja", async part => part === file

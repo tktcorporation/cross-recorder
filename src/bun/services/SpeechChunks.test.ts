@@ -352,6 +352,33 @@ it("aligns cached speech and fresh speech on the recording clock, preserving a s
   expect(recognize).toHaveBeenCalledOnce();
 });
 
+it.each([
+  [6, true, [23, 23]],
+  [6, false, []],
+  [8, true, [8]],
+] as const)("finishes a cached hour with a %ss tail (audible %s)", async (tail, audible, requests) => {
+  const second = 5 * 2;
+  const bytes = 40 * second;
+  const samples = Buffer.alloc((3600 + tail) * second, 7);
+  if (!audible) samples.fill(0, 3600 * second);
+  writeRecording(samples, 1, 5);
+  const digest = createHash("sha256").update(samples.subarray(0, bytes)).digest("hex");
+  const cache = new Map(Array.from({ length: 90 }, (_, i) =>
+    [i * bytes, { bytes, digest, result: String(i * 40) }] as const));
+  const durations: number[] = [];
+  const result = await transcribeMeetingWav(file, "en", async part => {
+    const length = (fs.statSync(part).size - 44) / second;
+    durations.push(length);
+    if (length < 8) throw new NoSpeechError("too short", true);
+    return `fresh${durations.length}`;
+  }, cache);
+  const expected = Array.from({ length: 90 }, (_, i) => ({ atMs: i * 40_000, text: String(i * 40) }));
+  if (requests.length === 2) expected.splice(89, 1, { atMs: 3_560_000, text: "fresh1" }, { atMs: 3_583_000, text: "fresh2" });
+  if (requests.length === 1) expected.push({ atMs: 3_600_000, text: "fresh1" });
+  expect(durations).toEqual(requests);
+  expect(result).toEqual({ incomplete: false, segments: expected, text: expected.map(s => s.text).join(" ") });
+});
+
 it("rechecks cached incomplete results and does not reuse them for a retry", async () => {
   const second = 5 * 2;
   writeRecording(Buffer.alloc(80 * second, 7), 1, 5);

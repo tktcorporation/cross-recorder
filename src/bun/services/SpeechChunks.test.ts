@@ -551,7 +551,58 @@ it.each([false, true])("replaces a dictation missing speech between words once (
   expect(text).toBe("冒頭。はい、はい。末尾。");
   expect(accepted).toHaveLength(2);
   expect(Buffer.concat(accepted).equals(samples)).toBe(true);
-  expect(await transcribeMeetingWav(file, "ja", async () => partial)).toMatchObject({ text: partial.text });
+  const recognize = vi.fn(async () => partial);
+  const meeting = await transcribeMeetingWav(file, "ja", recognize, preview);
+  expect(meeting).toMatchObject({ text: "冒頭。[00:16–00:24 未認識]末尾。", incomplete: true });
+  expect(recognize).toHaveBeenCalledTimes(cached ? 0 : 1);
+});
+
+it("repairs only the audible gaps inside a meeting turn at 520s", async () => {
+  const second = 5 * 4;
+  const samples = Buffer.alloc(560 * second, 7);
+  samples.fill(9, 544 * second, 555 * second);
+  writeRecording(samples, 2, 5);
+  const partial = { text: "🎙Hi!  One. End", firstWord: 0, lastWordEnd: 40,
+    words: [[0, 0, 4], [7, 15, 24], [12, 35, 40]] };
+  const digest = createHash("sha256").update(samples.subarray(0, 40 * second)).digest("hex");
+  const preview = new Map(Array.from({ length: 13 }, (_, i) =>
+    [i * 40 * second, { bytes: 40 * second, digest, result: String(i) }] as const));
+  const first = await transcribeMeetingWav(file, "en", async () => partial, preview);
+  ok(first.plan && first.segments);
+  expect(first.segments.slice(13)).toEqual([
+    { atMs: 520000, text: "🎙Hi!" },
+    { atMs: 524000, text: "[08:44–08:55 Unrecognized]" },
+    { atMs: 535000, text: "One." },
+    { atMs: 544000, text: "[09:04–09:15 Unrecognized]" },
+    { atMs: 555000, text: "End" },
+  ]);
+  const audio: Buffer[] = [];
+  const done = await transcribeMeetingWav(file, "en", async path => {
+    audio.push(fs.readFileSync(path).subarray(44));
+    return audio.length === 1 ? "yes" : "no";
+  }, undefined, { text: first.text, plan: first.plan, segments: first.segments });
+  expect(audio).toEqual([samples.subarray(524 * second, 535 * second), samples.subarray(544 * second, 555 * second)]);
+  expect(done.text).toBe("0 1 2 3 4 5 6 7 8 9 10 11 12 🎙Hi!  yes One. no End");
+  expect(done.incomplete).toBe(false);
+  expect(done.segments?.map(s => s.atMs)).toEqual(first.segments.map(s => s.atMs));
+});
+
+it("keeps internal gaps alongside a missing edge on a split meeting retry", async () => {
+  writeRecording(Buffer.alloc(40 * 5 * 2, 7), 1, 5);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => "後")
+    .mockResolvedValueOnce({ text: "部分", firstWord: 9, lastWordEnd: 40 })
+    .mockResolvedValueOnce({ text: "甲乙", firstWord: 8, lastWordEnd: 20, words: [[0, 8, 10], [1, 18, 20]] });
+  const result = await transcribeMeetingWav(file, "ja", recognize);
+  expect(result.text).toBe("[00:00–00:08 未認識]甲[00:10–00:18 未認識]乙後");
+  expect(recognize).toHaveBeenCalledTimes(3);
+});
+
+it("does not slice meeting text at offsets that could have shifted during trimming", async () => {
+  writeRecording(Buffer.alloc(18 * rate * 2, 7));
+  const partial = { text: " A🎙", firstWord: 0, lastWordEnd: 18, words: [[1, 0, 2], [2, 16, 18]] };
+  const recognize = async (part: string) => part === file ? partial : "再";
+  expect((await transcribeMeetingWav(file, "ja", recognize)).text).toBe("A🎙");
+  expect(await transcribeWav(file, "ja", recognize)).toBe("再再");
 });
 
 it("rejects persistent internal gaps without another split or partial dictation", async () => {
@@ -575,6 +626,7 @@ it("leaves pauses, brief transients and unreliable word timing alone", async () 
     const recognize = vi.fn(async () => partial);
     expect(await transcribeWav(file, "ja", recognize)).toBe(partial.text);
     expect(recognize).toHaveBeenCalledOnce();
+    expect((await transcribeMeetingWav(file, "ja", recognize)).incomplete).toBe(false);
   }
   writeRecording(samples.fill(8));
   for (const words of [
@@ -584,6 +636,7 @@ it("leaves pauses, brief transients and unreliable word timing alone", async () 
     const recognize = vi.fn(async () => ({ ...partial, words }));
     expect(await transcribeWav(file, "ja", recognize)).toBe(partial.text);
     expect(recognize).toHaveBeenCalledOnce();
+    expect((await transcribeMeetingWav(file, "ja", recognize)).incomplete).toBe(false);
   }
 });
 

@@ -479,3 +479,52 @@ it("retries saved gaps only for matching audio and language and protects a diver
   expect(complete?.meetingRepairs?.mic).toBeUndefined();
   expect(complete?.pendingTranscripts?.mic).toBeUndefined();
 });
+
+it.for([
+  ["whisper-1", JSON.stringify({ text: "", segments: [] })],
+  ["other", " \n\t "],
+] as const)("preserves meeting text and retry state on an empty %s response", async ([model, body], context) => {
+  const id = `empty-${model}`;
+  const retry = model === "whisper-1" ? Response.json({ text: "complete" }) : new Response("complete");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(body)).mockResolvedValueOnce(retry));
+  context.onTestFinished(() => { vi.unstubAllGlobals(); });
+  await run(saveConfig({
+    apiKey: "local-test", apiBaseUrl: "https://example.invalid", model, language: "ja", useNative: false,
+  }));
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: true, micDeviceId: null,
+  };
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }, { trackKind: "system", channels: 1 }]));
+  for (const track of ["mic", "system"] as const) await run(writeChunk(id, track, Buffer.alloc(4)));
+  const recording = await run(finalizeRecording(id, config, { mic: 1, system: 1 }));
+  const txt = path.join(recording.filePath, "system-transcription.txt");
+  const source = fileIdentity(path.join(recording.filePath, "system.wav"));
+  if (!source) throw new Error("Missing system audio");
+  const gap = { startFrame: 1, endFrame: 2, textOffset: 6, segmentIndex: 1 };
+  const plan = { rate: 48000, channels: 1, frames: 2, gaps: [gap] };
+  const previous = {
+    transcripts: { mic: "local", system: "first [gap]" },
+    transcriptSegments: { system: [{ atMs: 0, text: "first" }, { atMs: 520000, text: "[gap]" }] },
+    meetingRepairs: { system: { source, language: "ja", plan } },
+  };
+  fs.writeFileSync(txt, previous.transcripts.system);
+  await run(addRecording({
+    ...recording, ...previous, audioStorage: "wav", meeting: { startedAtMs: 0, notes: [] },
+  }));
+  const updates: TranscriptionResult[] = [];
+  const attempt = async () => {
+    startTranscription(id, "system", result => updates.push(result));
+    await vi.waitFor(() => expect(updates.at(-1)?.status).not.toBe("transcribing"));
+    return (await run(getRecordings())).find(row => row.id === id);
+  };
+  expect(await attempt()).toMatchObject({ ...previous, pendingTranscripts: { system: true } });
+  expect(updates[1]).toMatchObject({ status: "error", error: expect.stringContaining("Retry") });
+  expect(fs.readFileSync(txt, "utf8")).toBe(previous.transcripts.system);
+  const saved = await attempt();
+  expect(saved?.transcripts).toEqual({ mic: "local", system: "complete" });
+  expect(saved?.pendingTranscripts).toEqual({});
+  expect(saved?.meetingRepairs?.system).toBeUndefined();
+  expect(updates.map(update => update.status)).toEqual(["transcribing", "error", "transcribing", "done"]);
+  expect(fs.readFileSync(txt, "utf8")).toBe("complete");
+});

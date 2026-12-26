@@ -134,6 +134,7 @@ type Complete = (result:
 type Session = {
   token: string;
   target: Target | null;
+  deliveryWaiters?: Set<() => void>;
   recordingId?: string;
   retainForPasteLast?: boolean;
   timer?: ReturnType<typeof setTimeout>;
@@ -238,6 +239,15 @@ export class DictationService {
     if (this.current?.token === token) this.discardCurrentSession();
   }
 
+  // Late recognition must never wait for a newer dictation or a Paste Last.
+  waitForDelivery(token: string): Promise<void> {
+    const session = this.current;
+    if (session?.token !== token) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      (session.deliveryWaiters ??= new Set()).add(resolve);
+    });
+  }
+
   // Release the insertion target. Recognition already underway continues for the Library.
   discardCurrentSession(): void {
     const session = this.current;
@@ -248,6 +258,8 @@ export class DictationService {
     this.current = null;
     clearTimeout(session.timer);
     this.closeTarget(session);
+    for (const resolve of session.deliveryWaiters ?? []) resolve();
+    session.deliveryWaiters?.clear();
   }
 
   revokePasteLast(): void {

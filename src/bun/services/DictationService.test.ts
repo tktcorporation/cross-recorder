@@ -302,7 +302,7 @@ function deliveryFixture(
   expect(service.requestTranscriptionAndInsertion(job.token, "clip", notify, library, undefined, copy)).toBe(true);
   expect(open).not.toHaveBeenCalled();
   return {
-    service, open, notify, cancel, insert, copy, library, startupSettled: job.startupSettled,
+    service, open, notify, cancel, insert, copy, library, token: job.token, startupSettled: job.startupSettled,
     focus: (field: string) => { focus = field; },
     done: (text = "hello") => recognize({ status: "done", trackKind: "mic", text }),
     ready: (status = "ready") => acknowledge(status),
@@ -313,6 +313,42 @@ function deliveryFixture(
 function macFixture(focus: string | null, retainForPasteLast = false) {
   return deliveryFixture("darwin", focus, retainForPasteLast);
 }
+
+it.each(["inserted", "fallback", "discard", "timeout"])("releases maintenance after Mac delivery (%s)", async (outcome) => {
+  const mac = macFixture("field");
+  const maintenance = vi.fn();
+  mac.library.mockImplementation(() => {
+    void mac.service.waitForDelivery(mac.token).then(maintenance);
+  });
+  mac.done();
+  await Promise.resolve();
+  expect(mac.library).toHaveBeenCalledOnce();
+  expect(maintenance).not.toHaveBeenCalled();
+  if (outcome === "discard") mac.discard();
+  else if (outcome === "timeout") await vi.advanceTimersByTimeAsync(3_001);
+  else if (outcome === "fallback") mac.ready("unsupported-focus");
+  else {
+    let finish!: (status: string) => void;
+    mac.insert.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    mac.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mac.insert).toHaveBeenCalledOnce();
+    expect(maintenance).not.toHaveBeenCalled();
+    finish("inserted");
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(maintenance).toHaveBeenCalledOnce();
+  expect(mac.cancel).toHaveBeenCalledBefore(maintenance);
+  if (outcome === "fallback") expect(mac.copy).toHaveBeenCalledBefore(maintenance);
+});
+
+it("does not hold late maintenance behind a replacement dictation", async () => {
+  const mac = macFixture("field");
+  mac.service.begin();
+  mac.done();
+  await mac.service.waitForDelivery(mac.token);
+  mac.service.discardCurrentSession();
+});
 
 for (const platform of ["darwin", "win32", "linux"] as const) {
   it.each(["ready", "unsupported-focus"])(`${platform} delivers only at completion after a long recording (%s)`, async (status) => {

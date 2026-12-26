@@ -129,6 +129,7 @@ export type CrossRecorderRPC = {
           sessionId: string;
           config: RecordingConfig;
           totalChunks: Record<TrackKind, number>;
+          incompleteAudio?: true;
           meeting?: MeetingNotes;
         };
         response: RecordingMetadata;

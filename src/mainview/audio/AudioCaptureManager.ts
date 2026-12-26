@@ -45,6 +45,7 @@ export class AudioCaptureManager {
   private onErrorCallback: ((reason: string) => void) | null = null;
   private usingNativeSystemAudio = false;
   private acceptingChunks = false;
+  private incompleteAudio = false;
   private stoppedTracks = new Set<TrackKind>();
 
   constructor(private rpcRequest: RpcRequest) {
@@ -69,12 +70,17 @@ export class AudioCaptureManager {
     this.activeTracks = [];
     this.usingNativeSystemAudio = config.nativeSystemAudio ?? false;
     this.acceptingChunks = true;
+    this.incompleteAudio = false;
     this.stoppedTracks.clear();
     const sessionId = this.sessionId;
 
     this.chunkWriter = new ChunkWriter({
       saveChunk: (data) => this.rpcRequest.saveRecordingChunk(data),
-      onError: (reason) => this.onErrorCallback?.(reason),
+      onError: (reason) => {
+        if (this.sessionId !== sessionId) return;
+        this.incompleteAudio = true;
+        this.onErrorCallback?.(reason);
+      },
     });
 
     let started = false;
@@ -293,6 +299,7 @@ export class AudioCaptureManager {
     try {
       const incomplete = await this.pipeline.finish();
       if (incomplete.length > 0) {
+        this.incompleteAudio = true;
         this.onErrorCallback?.(
           "Audio processing stopped responding. The end of the recording may be missing.",
         );
@@ -311,6 +318,8 @@ export class AudioCaptureManager {
       sessionId,
       config: currentConfig,
       totalChunks,
+      // The final queued write can still fail while flush() is pending.
+      ...(this.incompleteAudio && { incompleteAudio: true }),
     });
     this.chunkWriter = null;
     this.sessionId = null;

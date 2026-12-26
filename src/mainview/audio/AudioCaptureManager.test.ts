@@ -26,6 +26,7 @@ const { mockPipeline, mockMicCapture, mockSystemCapture, mockChunkWriter } =
       onTrackEnded: vi.fn(),
     },
     mockChunkWriter: {
+      onError: (_reason: string) => {},
       enqueue: vi.fn().mockResolvedValue(undefined),
       flush: vi.fn().mockResolvedValue(undefined),
       getTotalBytes: vi.fn().mockReturnValue(0),
@@ -72,6 +73,9 @@ vi.mock("./SystemAudioCapture.js", () => {
 vi.mock("./ChunkWriter.js", () => {
   return {
     ChunkWriter: class {
+      constructor({ onError }: { onError: (reason: string) => void }) {
+        mockChunkWriter.onError = onError;
+      }
       enqueue = mockChunkWriter.enqueue;
       flush = mockChunkWriter.flush;
       getTotalBytes = mockChunkWriter.getTotalBytes;
@@ -446,7 +450,7 @@ describe("AudioCaptureManager", () => {
     mockPipeline.finish.mockResolvedValueOnce(["mic"]);
     await manager.stop();
     expect(warning).toHaveBeenCalledWith(expect.stringContaining("end of the recording"));
-    expect(rpc.finalizeRecording).toHaveBeenCalledOnce();
+    expect(rpc.finalizeRecording).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ incompleteAudio: true }));
     expect(mockPipeline.stop).toHaveBeenCalledOnce();
   });
 
@@ -634,13 +638,22 @@ describe("AudioCaptureManager", () => {
     expect(trackEndedSpy).toHaveBeenCalledWith("mic");
   });
 
-  it("onError callback is invoked from ChunkWriter errors", () => {
+  it.each(["live", "flush"])("marks a %s chunk failure only on the affected recording", async (when) => {
     const manager = new AudioCaptureManager(rpc);
-    const errorSpy = vi.fn();
-    manager.onError(errorSpy);
+    const warning = vi.fn();
+    manager.onError(warning);
+    const options = { micEnabled: true, systemAudioEnabled: false };
+    await manager.start(options);
+    const fail = () => mockChunkWriter.onError("chunk_write_failed");
+    if (when === "live") fail();
+    else mockChunkWriter.flush.mockImplementationOnce(async () => fail());
+    await manager.stop();
+    expect(warning).toHaveBeenCalledExactlyOnceWith("chunk_write_failed");
+    expect(rpc.finalizeRecording).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ incompleteAudio: true }));
 
-    // The onError callback is set, verifying the method exists and works
-    expect(errorSpy).not.toHaveBeenCalled();
+    await manager.start(options);
+    await manager.stop();
+    expect(rpc.finalizeRecording.mock.calls[1]?.[0]).not.toHaveProperty("incompleteAudio");
   });
 
   it("getTotalBytes delegates to ChunkWriter", async () => {

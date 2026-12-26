@@ -11,8 +11,6 @@ import { Effect } from "effect";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 import type {
   ExportFormat,
-  MeetingNotes,
-  RecordingConfig,
   TrackKind,
   TranscriptionConfig,
   TranscriptionResult,
@@ -533,12 +531,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         return notifyTrackLimit(params.sessionId, params.trackKind, written);
       },
 
-      finalizeRecording: async (params: {
-        sessionId: string;
-        config: RecordingConfig;
-        totalChunks: Record<TrackKind, number>;
-        meeting?: MeetingNotes;
-      }) => {
+      finalizeRecording: async (params: CrossRecorderRPC["bun"]["requests"]["finalizeRecording"]["params"]) => {
         // Promotion revokes automatic insertion even if the renderer's
         // discard request arrives late or fails in transport.
         if (params.meeting && pending?.sessionId === params.sessionId) {
@@ -555,7 +548,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         };
         // Stop native capture first to flush remaining PCM data
         await stopNativeTracks(params.sessionId, true).catch(failed);
-        const partial = incompleteAudio.delete(params.sessionId);
+        const partial = incompleteAudio.delete(params.sessionId) || params.incompleteAudio === true;
         if (partial) preview.discard(params.sessionId);
         if (partial && pending?.sessionId === params.sessionId) {
           dictation.discard(pending.token);

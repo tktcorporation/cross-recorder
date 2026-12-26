@@ -348,19 +348,22 @@ async function transcribe(
         // an entry, including its byte length.
         const target = cache?.size ? CUT_TARGET_SECONDS * second :
           Math.min(CUT_TARGET_SECONDS * second, remaining / Math.ceil(remaining / limit));
-        const length = remaining <= limit ? remaining : cutAtPause(pcm, target, rate, frame);
-        let chunk = pcm.subarray(0, length);
         const entry = cache?.get(offset);
+        // Live recognition can finish before the last clip reaches the request
+        // limit. Reproduce its cut only if the entire search window is present.
+        const previewPrefix = entry && entry.bytes < remaining && remaining >= PREVIEW_WINDOW_SECONDS * second;
+        const length = remaining > limit || previewPrefix ? cutAtPause(pcm, target, rate, frame) : remaining;
+        let chunk = pcm.subarray(0, length);
         let reused = entry?.bytes === length && createHash("sha256").update(chunk).digest("hex") === entry.digest
           ? entry.result : undefined;
         // A short final clip needs more context unless processPart would skip
         // it as silence. Check through the end, beyond the 45 s read window.
         let silentTail = false;
-        if (cache?.size && remaining > limit && remaining - length < 8 * second) {
+        if (cache?.size && length < remaining && (remaining <= limit || remaining - length < 8 * second)) {
           silentTail = reused !== undefined && nearSilence(pcm.subarray(length)) &&
-            nearSilence(await readExactly(input, pcmOffset + offset + limit, remaining - limit));
+            (remaining <= limit || nearSilence(await readExactly(input, pcmOffset + offset + limit, remaining - limit)));
           if (!silentTail) {
-            chunk = pcm.subarray(0, cutAtPause(pcm, remaining / 2, rate, frame));
+            chunk = remaining <= limit ? pcm : pcm.subarray(0, cutAtPause(pcm, remaining / 2, rate, frame));
             reused = undefined;
           }
         }

@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   addRecording: vi.fn(),
   updateRecording: vi.fn(),
   audioMaintenance: vi.fn(),
+  storageBusy: undefined as undefined | ((id: string) => boolean),
   loadConfig: vi.fn(),
   preview: { start: vi.fn(), quiesce: vi.fn(), finish: vi.fn(), discard: vi.fn(), take: vi.fn(), has: vi.fn() },
   resetReceipt: vi.fn(),
@@ -50,7 +51,10 @@ vi.mock("electrobun/main", () => ({
 vi.mock("./services/LibraryMp3.js", () => ({ exportLibraryMp3: mocks.exportLibraryMp3 }));
 vi.mock("./services/DictationCue.js", () => ({ playDictationCue: mocks.playDictationCue }));
 vi.mock("./services/AudioStorage.js", () => ({
-  createMacAudioStorage: () => ({ schedule: mocks.audioMaintenance }),
+  createMacAudioStorage: (busy: (id: string) => boolean) => {
+    mocks.storageBusy = busy;
+    return { schedule: mocks.audioMaintenance };
+  },
   resolvePlaybackPath: (file: string) => file,
 }));
 vi.mock("./services/RunningApp.js", () => ({ revealRunningApp: mocks.revealRunningApp }));
@@ -79,7 +83,7 @@ vi.mock("./services/RecordingManager.js", () => ({
   },
 }));
 vi.mock("./services/MeetingPreview.js", () => ({ createMeetingPreview: () => mocks.preview }));
-vi.mock("./services/TranscriptionService.js", () => ({ startTranscription: vi.fn(), loadConfig: mocks.loadConfig }));
+vi.mock("./services/TranscriptionService.js", () => ({ isTranscribing: () => false, startTranscription: vi.fn(), loadConfig: mocks.loadConfig }));
 vi.mock("./services/UpdateService.js", () => ({}));
 
 import { rpc, canPromoteMeeting, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
@@ -502,6 +506,59 @@ describe("RPC WAV track limit notifications", () => {
       }
       await requests.finishDictation({ token, recordingId: sessionId });
       expect(insert.mock.calls[0]?.[6]).toBe(mocks.preview.take);
+    },
+  );
+
+  it.for(["done", "error", "reject", "discard", "orphan", "meeting"])(
+    "leaves the Mac WAV for immediate dictation before compression (%s)", async (outcome, { onTestFinished }) => {
+      // Audio storage is selected at module initialization, including on Linux CI.
+      vi.resetModules();
+      const platform = pinPlatform("darwin");
+      onTestFinished(() => restorePlatform(platform));
+      const mac = await import("./rpc.js");
+      const service = (await import("./services/DictationService.js")).dictation;
+      const handlers = (mac.rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
+      const state = vi.spyOn(mac.desktopControls, "getState").mockReturnValue({ ...mac.desktopControls.getState(), shortcutEnabled: true });
+      const insert = vi.spyOn(service, "requestTranscriptionAndInsertion").mockReturnValue(outcome !== "reject");
+      onTestFinished(() => {
+        state.mockRestore();
+        insert.mockRestore();
+        mac.disposeDictation();
+        mac.disposeNativeTracks();
+      });
+      const sessionId = mixed.sessionId;
+      const config = { ...mixed.config, systemAudioEnabled: false };
+      mac.onRecordingShortcut();
+      const { token } = await handlers.beginDictation({});
+      await handlers.startRecordingSession({
+        ...mixed, config, dictationToken: token, tracks: [{ trackKind: "mic", channels: 1 }], nativeSystemAudio: false,
+      });
+      mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: sessionId }));
+      await handlers.finalizeRecording({
+        sessionId, config, totalChunks: { mic: 0, system: 0 },
+        meeting: outcome === "meeting" ? { startedAtMs: 12000, notes: [] } : undefined,
+      });
+      if (outcome !== "meeting") {
+        expect(mocks.audioMaintenance).not.toHaveBeenCalled();
+        expect(mocks.storageBusy?.(sessionId)).toBe(true);
+        expect(mocks.storageBusy?.("other")).toBe(false);
+        if (outcome === "orphan") {
+          const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 60_000);
+          onTestFinished(() => clock.mockRestore());
+          expect(mocks.storageBusy?.(sessionId)).toBe(false);
+          return;
+        }
+        if (outcome === "discard") await handlers.discardDictation({ token });
+        else {
+          await handlers.finishDictation({ token, recordingId: sessionId });
+          if (outcome === "done" || outcome === "error") {
+            expect(mocks.audioMaintenance).not.toHaveBeenCalled();
+            insert.mock.calls[0]?.[3]?.({ status: outcome, trackKind: "mic" });
+          }
+        }
+      }
+      expect(mocks.storageBusy?.(sessionId)).toBe(false);
+      expect(mocks.audioMaintenance).toHaveBeenCalledOnce();
     },
   );
 

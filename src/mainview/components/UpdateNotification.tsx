@@ -1,7 +1,8 @@
-import { useEffect, useCallback, useRef } from "react";
+import { useEffect, useCallback, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { rpc } from "../rpc.js";
-import { fileTranscriptionBusy, useRecordingStore } from "../stores/recordingStore.js";
+import { useDictationStore } from "../stores/dictationStore.js";
+import { recordingBusy, useRecordingStore } from "../stores/recordingStore.js";
 import { useUpdateStore } from "../stores/updateStore.js";
 
 /**
@@ -31,8 +32,17 @@ export function UpdateNotification() {
     setCurrentVersion,
   } = useUpdateStore();
 
-  const fileBusy = useRecordingStore((s) => fileTranscriptionBusy(s.fileTranscription));
+  const dictating = useDictationStore((s) => s.phase !== "idle");
+  const busy = useRecordingStore((s) => updateStatus === "ready" && s.platform === "darwin" &&
+    (dictating || recordingBusy(s)));
+  const [postponed, setPostponed] = useState(false);
   const upToDateTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    if (!postponed) return;
+    const timer = setTimeout(() => setPostponed(false), 5000);
+    return () => clearTimeout(timer);
+  }, [postponed]);
 
   useEffect(() => {
     rpc.request
@@ -87,19 +97,21 @@ export function UpdateNotification() {
   }, []);
 
   const handleApply = useCallback(async () => {
-    if (fileTranscriptionBusy(useRecordingStore.getState().fileTranscription)) return;
+    if (busy) return;
+    setPostponed(false);
     try {
       const result = await rpc.request.applyUpdate({});
-      // A file job can start before the restart request reaches the host.
-      // Keep the downloaded update available for another attempt.
+      // A host-only export or a new recording can race the button. Keep
+      // the download ready and explain why the host didn't restart.
       if (!result.success) {
+        setPostponed(true);
         const snapshot = await rpc.request.getFileTranscription({}).catch(() => null);
         if (snapshot) useRecordingStore.getState().setFileTranscription(snapshot);
       }
     } catch (e) {
       useUpdateStore.getState().setStatus("error", String(e));
     }
-  }, []);
+  }, [busy]);
 
   const handleRetry = useCallback(async () => {
     await handleCheckForUpdate();
@@ -209,15 +221,15 @@ export function UpdateNotification() {
           transition={fadeTransition}
         >
           <button
-            disabled={fileBusy}
+            disabled={busy}
             onClick={handleApply}
             className="rounded bg-green-600 px-2 py-0.5 text-xs text-foreground enabled:hover:bg-green-500 disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             Restart to update
           </button>
-          {fileBusy && (
+          {(busy || postponed) && (
             <span role="status" className="ml-2 text-xs text-muted-foreground">
-              Wait for file transcription to finish.
+              {busy ? "Finish recording or transcription first." : "Recorder was busy. Try again."}
             </span>
           )}
         </motion.span>

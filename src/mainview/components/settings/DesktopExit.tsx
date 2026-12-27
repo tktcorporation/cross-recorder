@@ -1,21 +1,15 @@
 import { useEffect, useState } from "react";
 import { useRpc } from "../../hooks/useRpc.js";
 import { useDictationStore } from "../../stores/dictationStore.js";
-import { fileTranscriptionBusy, useRecordingStore } from "../../stores/recordingStore.js";
+import { recordingBusy, useRecordingStore } from "../../stores/recordingStore.js";
 import { Button } from "../ui/button.js";
 
 export function DesktopExit({ saving }: { saving: boolean }) {
   const { request } = useRpc();
   const [state, setState] = useState<"idle" | "closing" | "failed">("idle");
-  const capturing = useRecordingStore(
-    ({ sessionState }) =>
-      sessionState.type !== "idle" && sessionState.type !== "error",
-  );
-  const transcribing = useRecordingStore(({ recordings, fileTranscription }) =>
-    fileTranscriptionBusy(fileTranscription) || recordings.some((item) => item.transcription?.status === "transcribing"),
-  );
+  const jobActive = useRecordingStore(recordingBusy);
   const dictating = useDictationStore((s) => s.phase !== "idle");
-  const busy = capturing || transcribing || dictating || saving;
+  const busy = jobActive || dictating || saving;
 
   useEffect(() => {
     if (state !== "closing") return;

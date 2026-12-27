@@ -112,16 +112,20 @@ function captureBusy() {
   return opening.size > 0 || FileService.hasActiveRecording();
 }
 
-function permissionBusy(): boolean {
-  // Keep focus while a new shortcut is travelling to the WebView.
-  return pending !== undefined || (shortcut !== undefined && performance.now() - shortcut.at <= shortcutLifetimeMs) || captureBusy();
+function permissionBlocker() {
+  if (pending || captureBusy()) return "recording";
+  if (!shortcut) return;
+  // The renderer can ignore a shortcut during transcription. Wait until
+  // strictly after the last millisecond in which it can start recording.
+  const remaining = shortcutLifetimeMs - (performance.now() - shortcut.at);
+  if (remaining >= 0) return { retryAfterMs: Math.floor(remaining) + 1 };
 }
 
 type PromptKind = DictationAccessKind | "accessibility";
 let permissionRequest: { kind: PromptKind; result: Promise<boolean> } | undefined;
 
 async function requestPermission(kind: PromptKind) {
-  if (process.platform !== "darwin" || permissionBusy()) return { success: false };
+  if (process.platform !== "darwin" || permissionBlocker()) return { success: false };
   if (permissionRequest) {
     return { success: permissionRequest.kind === kind && await permissionRequest.result };
   }
@@ -415,7 +419,12 @@ function runRequest<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<A>
 export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {
-      getPermissionStatus: async () => process.platform !== "darwin" || permissionBusy() ? {} : getPermissionStatus(),
+      getPermissionStatus: async () => {
+        if (process.platform !== "darwin") return {};
+        const blocker = permissionBlocker();
+        if (blocker === "recording") return {};
+        return blocker ?? getPermissionStatus();
+      },
       revealRunningApp: async () => ({ success: await revealRunningApp() }),
       requestAccessibilityAccess: () => requestPermission("accessibility"),
       requestDictationAccess: async (params: { kind: DictationAccessKind }) => {
@@ -424,7 +433,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         return requestPermission(kind);
       },
       openPermissionSettings: async (params: { kind: PermissionKind }) => {
-        if (typeof params?.kind !== "string" || (process.platform === "darwin" && (permissionRequest || permissionBusy()))) {
+        if (typeof params?.kind !== "string" || (process.platform === "darwin" && (permissionRequest || permissionBlocker()))) {
           return { success: false };
         }
         const url = permissionSettingsUrl(process.platform, params.kind);

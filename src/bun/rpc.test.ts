@@ -243,6 +243,27 @@ describe("dictation setup", () => {
     expect(await request()).toEqual({ success: true });
   });
 
+  it("defers status only until an unused shortcut expires, without probing during capture", async ({ onTestFinished }) => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    onTestFinished(() => {
+      clock.mockRestore();
+      disposeDictation();
+    });
+    const check = () => withPlatform("darwin", () => requests.getPermissionStatus({}));
+    withPlatform("darwin", () => onRecordingShortcut());
+    mocks.hasActiveRecording.mockReturnValueOnce(true);
+    expect(await check()).toEqual({});
+    clock.mockReturnValue(1499.5);
+    expect(await check()).toEqual({ retryAfterMs: 2001 });
+    clock.mockReturnValue(3500);
+    expect(await check()).toEqual({ retryAfterMs: 1 });
+    expect(mocks.getPermissionStatus).not.toHaveBeenCalled();
+    clock.mockReturnValue(3501);
+    mocks.getPermissionStatus.mockResolvedValueOnce({ microphone: "granted" });
+    expect(await check()).toEqual({ microphone: "granted" });
+    expect(mocks.getPermissionStatus).toHaveBeenCalledOnce();
+  });
+
   it("shares an outstanding request and never queues a different dialog", async () => {
     const response = Promise.withResolvers<boolean>();
     mocks.requestDictationAccess.mockReturnValueOnce(response.promise);

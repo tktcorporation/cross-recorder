@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { PermissionReport } from "@shared/permissions.js";
 import { useDictationStore } from "../../stores/dictationStore.js";
 import { useRecordingStore } from "../../stores/recordingStore.js";
 import { watchPermission } from "./watchPermission.js";
@@ -79,4 +80,46 @@ it("drops delayed reports after a new focus check or leaving setup", async () =>
   await late.promise;
   expect(read).toHaveBeenCalledTimes(3);
   expect(apply).toHaveBeenCalledExactlyOnceWith("granted");
+});
+
+it("keeps the previous report until an unused shortcut expires and accepts a real unknown result", async () => {
+  const read = vi.fn<() => Promise<PermissionReport>>()
+    .mockResolvedValueOnce({ microphone: "granted" })
+    .mockResolvedValueOnce({ retryAfterMs: 501 })
+    .mockResolvedValueOnce({});
+  const apply = vi.fn();
+  const stop = watchPermission(read, apply);
+  await vi.runAllTimersAsync();
+  window.dispatchEvent(new Event("focus"));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ microphone: "granted" });
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(apply).toHaveBeenCalledTimes(2);
+  expect(apply).toHaveBeenLastCalledWith({});
+  stop();
+});
+
+it.each(["blur", "hide", "stop", "recording", "new check"])("drops a deferred check after %s", async (event) => {
+  const read = vi.fn<() => Promise<PermissionReport>>()
+    .mockResolvedValueOnce({ retryAfterMs: 501 })
+    .mockResolvedValue({ speech: "granted" });
+  const apply = vi.fn();
+  const stop = watchPermission(read, apply);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(read).toHaveBeenCalledOnce();
+  if (event === "blur") window.dispatchEvent(new Event("blur"));
+  if (event === "hide") {
+    Object.assign(document, { hidden: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Object.assign(document, { hidden: false });
+  }
+  if (event === "stop") stop();
+  if (event === "recording") useRecordingStore.getState().setSessionState({ type: "acquiring", requestedTracks: ["mic"] });
+  if (event === "new check") window.dispatchEvent(new Event("focus"));
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(event === "new check" ? 2 : 1);
+  expect(apply).toHaveBeenCalledTimes(event === "new check" ? 1 : 0);
+  stop();
 });

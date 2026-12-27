@@ -324,6 +324,58 @@ describe("RPC WAV track limit notifications", () => {
     await expect(requests.beginDictation({})).rejects.toThrow("shortcut");
   });
 
+  it.for(["promote", "repeat", "late start", "up", "reset", "expired", "disabled", "cancelled", "locked"])(
+    "keeps one native start while a hold switches to hands-free (%s)", async (mode, { onTestFinished }) => {
+      const platform = pinPlatform("darwin");
+      const controls = { ...desktopControls.getState(), shortcutEnabled: true, globeEnabled: true };
+      const state = vi.spyOn(desktopControls, "getState").mockReturnValue(controls);
+      const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+      onTestFinished(() => {
+        clock.mockRestore();
+        state.mockRestore();
+        disposeDictation();
+        restorePlatform(platform);
+      });
+      onRecordingShortcut("down");
+      const token: string = mocks.send.toggleRecording.mock.calls.at(-1)?.[0].shortcutToken;
+      const start = {
+        ...mixed, tracks: [{ trackKind: "mic" as const, channels: 1 }],
+        config: { ...mixed.config, systemAudioEnabled: false }, nativeSystemAudio: false, dictationToken: token,
+      };
+      clock.mockReturnValue(mode === "expired" ? 3501 : 1200);
+      if (mode === "locked") onRecordingShortcut("lock");
+      if (mode === "up" || mode === "locked") onRecordingShortcut("up");
+      if (mode === "reset") onRecordingShortcut("reset");
+      if (mode === "disabled") controls.globeEnabled = false;
+      if (mode === "cancelled") await requests.discardDictation({ token });
+      if (mode !== "locked") onRecordingShortcut();
+      if (mode === "promote" || mode === "repeat" || mode === "late start") {
+        expect(mocks.send.toggleRecording).toHaveBeenLastCalledWith({});
+        onRecordingShortcut("up");
+        if (mode !== "promote") {
+          clock.mockReturnValue(1400);
+          onRecordingShortcut();
+          expect(mocks.send.toggleRecording).toHaveBeenLastCalledWith({});
+        }
+      } else if (mode !== "locked") {
+        const fresh = mocks.send.toggleRecording.mock.calls.at(-1)?.[0].shortcutToken;
+        expect(fresh).toBeTruthy();
+        expect(fresh).not.toBe(token);
+        await expect(requests.startRecordingSession(start)).rejects.toThrow();
+        start.dictationToken = fresh;
+      }
+      if (mode === "late start") {
+        clock.mockReturnValue(3501);
+        await expect(requests.startRecordingSession(start)).rejects.toThrow();
+        expect(mocks.startCapture).not.toHaveBeenCalled();
+        return;
+      }
+      await requests.startRecordingSession(start);
+      expect(mocks.startCapture).toHaveBeenCalledOnce();
+      await expect(requests.beginDictation({})).rejects.toThrow();
+    },
+  );
+
   it.for(["regular", "Fn", "handsFree", "expired", "cancelled", "shutdown", "disabled", "busy", "manual", "retry"])(
     "binds a fresh shortcut directly to one native microphone start (%s)", async (mode, { onTestFinished }) => {
       const platform = pinPlatform("darwin");

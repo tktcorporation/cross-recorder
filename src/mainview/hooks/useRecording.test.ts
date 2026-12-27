@@ -431,6 +431,46 @@ describe("useRecording lifecycle", () => {
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
     });
 
+    it.each(["acquiring", "recording"] as const)("locks a hold with the global shortcut while %s", async (phase) => {
+      const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+      try {
+        mount();
+        const toggle = fixtures.handlers.get("toggle-recording");
+        toggle?.({ globe: "down" });
+        if (phase === "recording") {
+          await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        }
+        toggle?.({});
+        toggle?.({ globe: "up" });
+        expect(useRecordingStore.getState().sessionState.type).toBe(phase);
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        clock.mockReturnValue(600);
+        toggle?.({}); // Auto-repeat must not immediately finish the promoted hold.
+        expect(useRecordingStore.getState().sessionState.type).toBe("recording");
+        clock.mockReturnValue(1300);
+        if (phase === "acquiring") toggle?.({ globe: "down" });
+        else toggle?.({});
+        await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+        expect(fixtures.manager.start).toHaveBeenCalledOnce();
+        expect(fixtures.request.discardDictation).not.toHaveBeenCalled();
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it("still stops a hold promoted to a meeting with the global shortcut", async () => {
+      mount();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      toggle?.({ globe: "down" });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      fixtures.handlers.get("promote-meeting")?.({});
+      toggle?.({ globe: "up" });
+      toggle?.({});
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+      expect(useRecordingStore.getState().recordings[0]?.meeting).toBeDefined();
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+    });
+
     it.each(["down", "toggle"] as const)("finishes hands-free chord dictation on a fresh %s", async (stop) => {
       dictate();
       const toggle = fixtures.handlers.get("toggle-recording");

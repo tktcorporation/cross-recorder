@@ -11,6 +11,7 @@ import { Effect } from "effect";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 import type {
   ExportFormat,
+  GlobeGesture,
   TrackKind,
   TranscriptionConfig,
   TranscriptionResult,
@@ -77,7 +78,8 @@ function copyDictationText(text: string): boolean {
 
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
-let shortcut: { at: number; globe?: "down" | "toggle"; token?: string; retainForPasteLast: boolean } | undefined;
+const shortcutLifetimeMs = 2500;
+let shortcut: { at: number; globe?: Exclude<GlobeGesture, "reset">; token?: string; retainForPasteLast: boolean } | undefined;
 let pending: {
   token: string;
   shortcutAt: number;
@@ -95,17 +97,36 @@ function captureBusy() {
   return opening.size > 0 || FileService.hasActiveRecording();
 }
 
-export function onRecordingShortcut(globe?: "down" | "toggle") {
+export function onRecordingShortcut(globe?: GlobeGesture) {
+  if (globe === "up" || globe === "lock" || globe === "reset") {
+    // Release ends the physical hold, but a locked start can still be in flight.
+    if (globe !== "reset" && shortcut?.globe === "down") shortcut.globe = globe;
+    if (globe === "reset" && shortcut?.globe) shortcut = undefined;
+    rpc.send.toggleRecording({ globe });
+    return;
+  }
   // A stop gesture should never authorize a delayed start.
   if (captureBusy()) {
     shortcut = undefined;
     rpc.send.toggleRecording(globe ? { globe } : {});
     return;
   }
+  const at = performance.now();
+  const controls = desktopControls.getState();
+  // Switching to hands-free before the native mic request arrives must not
+  // replace the hold's token, extend its lifetime, or grant a second start.
+  if (!globe && (shortcut?.globe === "down" || shortcut?.globe === "lock") && shortcut.token &&
+      controls.globeEnabled && controls.shortcutEnabled && at - shortcut.at <= shortcutLifetimeMs) {
+    // Key repeat can outlast the physical hold. The renderer still needs
+    // every notification to distinguish a repeat from a later stop press.
+    shortcut.globe = "lock";
+    rpc.send.toggleRecording({});
+    return;
+  }
   const token = process.platform === "darwin" ? crypto.randomUUID() : undefined;
   shortcut = {
-    at: performance.now(), globe, token,
-    retainForPasteLast: desktopControls.getState().pasteLastShortcutEnabled === true,
+    at, globe, token,
+    retainForPasteLast: controls.pasteLastShortcutEnabled === true,
   };
   rpc.send.toggleRecording({ ...(globe && { globe }), ...(token && { shortcutToken: token }) });
 }
@@ -119,7 +140,7 @@ function beginFromShortcut(token?: string) {
   shortcut = undefined;
   const controls = desktopControls.getState();
   const enabled = press.globe ? controls.globeEnabled : controls.shortcutEnabled;
-  if (!enabled || performance.now() - press.at > 2500 || captureBusy()) {
+  if (!enabled || performance.now() - press.at > shortcutLifetimeMs || captureBusy()) {
     throw new Error("Start dictation with the global recording shortcut.");
   }
   pending = { ...dictation.begin(press.at, press.retainForPasteLast, token), shortcutAt: press.at };
@@ -154,11 +175,7 @@ export const desktopControls = new DesktopControlsService(undefined, () => {
 }, process.platform === "darwin" ? new GlobeShortcut(
   join(homedir(), APP_DATA_DIR, "globe-shortcut.enabled"), hostHelperPath(), (globe) => {
     floating?.watchShortcut?.();
-    if (globe === "down" || globe === "toggle") onRecordingShortcut(globe);
-    else {
-      if (globe === "reset" && shortcut?.globe) shortcut = undefined;
-      rpc.send.toggleRecording({ globe });
-    }
+    onRecordingShortcut(globe);
   },
 ) : undefined);
 const nativeCaptures = {

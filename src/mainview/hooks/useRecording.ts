@@ -679,7 +679,13 @@ export function useRecording() {
       case "acquiring":
       case "recording":
       case "degraded":
-        stopRecording();
+        // The additional hands-free shortcut locks a live hold just like
+        // Fn+Space. Promoting to a meeting already revoked dictation.
+        if (globeMode.current === "held" && useDictationStore.getState().phase === "recording") {
+          globeMode.current = "locked";
+        } else {
+          stopRecording();
+        }
         break;
       // The session owns its cleanup until cancellation or saving finishes.
     }

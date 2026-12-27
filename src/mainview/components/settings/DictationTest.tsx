@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { SAVED_DICTATION_MESSAGE } from "@shared/floating.js";
 import { isPartialDictation, PARTIAL_DICTATION_MESSAGE, useDictationStore } from "../../stores/dictationStore.js";
 import { useMeetingStore } from "../../stores/meetingStore.js";
 import { selectRecordingState, useRecordingStore } from "../../stores/recordingStore.js";
@@ -136,6 +137,8 @@ export function DictationTest({
       ? "Transcribing…"
       : isPartialDictation(result)
       ? PARTIAL_DICTATION_MESSAGE
+      : result?.status === "library-saved"
+      ? SAVED_DICTATION_MESSAGE
       : error || result?.status === "error"
       ? "Couldn’t dictate. Check speech settings and permission help below."
       : fallback && selected

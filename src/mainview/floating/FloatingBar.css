@@ -39,6 +39,7 @@
 }
 
 .fb-warning { color: var(--fb-warning); }
+.fb-saved { white-space: normal; text-align: center; text-wrap: balance; }
 .fb-progress {
   width: 1.8em;
   height: 1.8em;

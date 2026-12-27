@@ -1,10 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, waitFor } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import App from "../../src/mainview/App";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { resetRpc } from "./electrobun-view";
-import { expiredRecording, incompleteResult, longDictation, meeting, partialRecording, recording, shortDictation } from "./fixtures";
+import { dictation, expiredRecording, incompleteResult, longDictation, meeting, partialRecording, recording, shortDictation } from "./fixtures";
 
 const meta = {
   title: "Workspace/Main window",
@@ -260,6 +260,49 @@ export const LibraryDictation: Story = {
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Transcribe again" })).toBeEnabled();
     await expect(canvas.queryByRole("slider")).not.toBeInTheDocument();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
+  },
+};
+
+export const LibraryLateDictation: Story = {
+  beforeEach() {
+    resetRpc([{ ...recording, transcripts: undefined }, meeting], "desktop");
+    useDictationStore.setState({ enabled: true });
+  },
+  play: async ({ canvas, userEvent }) => {
+    const meetings = await canvas.findByRole("button", { name: "Meetings" });
+    await userEvent.click(meetings);
+    const { token, recordingId, text } = dictation;
+    const { begin, finish, bindPracticeField } = useDictationStore.getState();
+    const finishDictation = fn(async () => ({ success: true }));
+    const insert = fn(() => true);
+    begin({
+      beginDictation: async () => ({ token }),
+      finishDictation,
+      discardDictation: async () => ({ success: true }),
+    });
+    finish(recordingId);
+    bindPracticeField(insert);
+    await waitFor(() => expect(finishDictation).toHaveBeenCalledTimes(1));
+
+    // Library can receive the completed transcript before the timeout notification.
+    window.dispatchEvent(new CustomEvent("transcription-status", {
+      detail: { recordingId, result: { status: "done", trackKind: "mic", text } },
+    }));
+    window.dispatchEvent(new CustomEvent("dictation-result", {
+      detail: { token, recordingId, status: "error", reason: "timeout", text: "" },
+    }));
+    const notice = await canvas.findByRole("region", { name: "Dictation result" });
+    await expect(notice).toHaveTextContent("Saved in Library. Nothing was pasted.");
+    await expect(meetings).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.queryByRole("button", { name: /next rehearsal/ })).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Open recording" }));
+    await expect(canvas.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(text);
+    await expect(canvas.queryByRole("region", { name: "Dictation result" })).not.toBeInTheDocument();
+    await expect(canvas.queryByText("Partial transcript")).not.toBeInTheDocument();
+    await expect(insert).not.toHaveBeenCalled();
+    await expect(useDictationStore.getState().formattedById.has(recordingId)).toBe(false);
     await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
   },
 };

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, waitFor } from "storybook/test";
 import { DictationTest } from "../../src/mainview/components/settings/DictationTest";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
-import { incompleteResult } from "./fixtures";
+import { incompleteResult, librarySavedResult } from "./fixtures";
 
 const meta = {
   component: DictationTest,
@@ -21,17 +21,25 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const PartialTranscript: Story = {
-  play: async ({ args, canvas, userEvent }) => {
+function expectSavedTranscript(result: typeof incompleteResult | typeof librarySavedResult, message: string): Story["play"] {
+  return async ({ args, canvas, userEvent }) => {
     const field = canvas.getByRole("textbox", { name: "Practice field" });
     await userEvent.click(field);
     useDictationStore.setState({ phase: "recording" });
     await expect(await canvas.findByText(/Listening…/)).toBeVisible();
     useDictationStore.setState({ phase: "transcribing" });
-    useDictationStore.setState({ phase: "idle", result: incompleteResult });
-    await expect(await canvas.findByText(/Partial transcript saved in Library/)).toBeVisible();
+    useDictationStore.setState({ phase: "idle", result });
+    await expect(await canvas.findByText(message)).toBeVisible();
     await expect(field).toHaveValue("");
     await expect(canvas.queryByRole("button", { name: "Add transcript" })).not.toBeInTheDocument();
     await waitFor(() => expect(args.onTested).toHaveBeenCalledWith(false));
-  },
+  };
+}
+
+export const PartialTranscript: Story = {
+  play: expectSavedTranscript(incompleteResult, "Partial transcript saved in Library. Nothing was pasted."),
+};
+
+export const SavedInLibrary: Story = {
+  play: expectSavedTranscript(librarySavedResult, "Saved in Library. Nothing was pasted."),
 };

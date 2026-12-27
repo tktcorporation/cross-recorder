@@ -1,6 +1,7 @@
 import { DEFAULT_MEETING, DEFAULT_RECORDING } from "@shared/shortcuts.js";
 import type { FloatingState } from "@shared/floating.js";
 import type { DesktopControls, DictationResult, RecordingMetadata } from "@shared/types.js";
+import type { DictationFeedbackResult } from "../../src/mainview/stores/dictationStore";
 
 export const fixedTime = "2026-01-20T12:00:00Z";
 
@@ -68,6 +69,10 @@ export const dictation = {
 export const incompleteResult = {
   ...dictation, status: "error", text: "", reason: "incomplete",
 } satisfies DictationResult;
+
+export const librarySavedResult = {
+  ...dictation, status: "library-saved", text: "",
+} satisfies DictationFeedbackResult;
 
 const partialText = "The next rehearsal starts at ten. [00:12–00:21 Unrecognized] Please bring the revised script.";
 export const partialRecording = {

@@ -25,6 +25,8 @@ export type LibraryRecording = RecordingMetadata & {
   transcriptionErrors?: Partial<Record<TrackKind, string>>;
   /** The saved microphone text can outlive a pending or failed retry. */
   micIncomplete?: boolean;
+  /** A manual attempt supersedes dictation feedback even if the first attempt failed. */
+  micRetryStarted?: true;
 };
 
 export function hasPartialMic(recording: LibraryRecording) {
@@ -165,6 +167,7 @@ async function transcribeTrack(id: string, trackKind: TrackKind, request: Transc
     recordings: s.recordings.map((r) => r.id === id
       ? {
         ...r, transcripts: transcriptTexts(r), transcription: pending, micIncomplete: hasPartialMic(r),
+        ...(trackKind === "mic" && r.transcription?.trackKind === "mic" ? { micRetryStarted: true as const } : {}),
         transcriptionErrors: { ...r.transcriptionErrors, [trackKind]: undefined },
       }
       : r),

@@ -1,7 +1,7 @@
-import type { DictationResult } from "@shared/types.js";
+import { SAVED_DICTATION_MESSAGE } from "@shared/floating.js";
 import { SelectableText } from "../SelectableText.js";
 import { rpc } from "../../rpc.js";
-import { isPartialDictation, PARTIAL_DICTATION_MESSAGE, useDictationStore } from "../../stores/dictationStore.js";
+import { type DictationFeedbackResult, isPartialDictation, PARTIAL_DICTATION_MESSAGE, useDictationStore } from "../../stores/dictationStore.js";
 import { Button } from "../ui/button.js";
 
 const reasons: Record<string, string> = {
@@ -32,7 +32,7 @@ const reasons: Record<string, string> = {
   "unsafe-text": "Review the text before pasting.",
 };
 
-function ResultHeader({ result, label }: { result: DictationResult; label: string }) {
+function ResultHeader({ result, label }: { result: DictationFeedbackResult; label: string }) {
   const dismiss = useDictationStore((s) => s.dismiss);
   const { status, text, reason, copiedToClipboard } = result;
   const partial = isPartialDictation(result);
@@ -46,7 +46,7 @@ function ResultHeader({ result, label }: { result: DictationResult; label: strin
     : copied ? "Copied"
     : feedback === "failed" || copiedToClipboard === false ? "Copy failed"
     : null;
-  const heading = partial ? PARTIAL_DICTATION_MESSAGE : status === "copy"
+  const heading = status === "library-saved" ? SAVED_DICTATION_MESSAGE : partial ? PARTIAL_DICTATION_MESSAGE : status === "copy"
     ? copyStatus ?? (uncertain ? "Check field" : "Not inserted")
     : [status === "inserted" ? "Text inserted" : status === "paste-sent" ? "Paste sent" : "Dictation failed", copyStatus]
         .filter(Boolean).join(" · ");
@@ -114,6 +114,7 @@ export function DictationFeedback({
   if (!result || (library && (result.status === "inserted" || result.status === "paste-sent"))) return null;
   const { status, text, reason, raw } = result;
   const partial = isPartialDictation(result);
+  const canOpen = status === "error" || status === "library-saved";
   const permission =
     /permission|accessibility|denied|not allowed|not authorized/i.test(
       reason ?? "",
@@ -148,10 +149,14 @@ export function DictationFeedback({
             : "Couldn’t transcribe your voice."}
         </p>
       )}
-      {(permission || status === "error") && (
+      {(permission || canOpen) && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {status === "error" && onOpenRecording && (
-            <Button size="sm" variant="secondary" onClick={() => onOpenRecording(result.recordingId)}>
+          {canOpen && onOpenRecording && (
+            <Button size="sm" variant="secondary" onClick={() => {
+              const current = useDictationStore.getState();
+              if (current.result === result && (status === "library-saved" || reason === "timeout")) current.dismiss();
+              onOpenRecording(result.recordingId);
+            }}>
               Open recording
             </Button>
           )}

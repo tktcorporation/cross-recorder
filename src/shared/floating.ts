@@ -1,9 +1,11 @@
 import type { RPCSchema } from "electrobun/main";
 
+export const SAVED_DICTATION_MESSAGE = "Saved in Library. Nothing was pasted.";
+
 // The overlay sees only presentation data. Audio, notes, target tokens and
 // transcripts stay in the recorder window.
 export type FloatingState = {
-  phase: "idle" | "starting" | "recording" | "saving" | "transcribing" | "error" | "copy" | "inserted" | "paste-sent" | "retry" | "saved" | "local-saved";
+  phase: "idle" | "starting" | "recording" | "saving" | "transcribing" | "error" | "copy" | "inserted" | "paste-sent" | "retry" | "saved" | "local-saved" | "library-saved";
   checkField?: boolean;
   retryKey?: "Fn";
   copyStatus?: "pending" | "copied" | "failed";
@@ -39,6 +41,7 @@ export function shouldShowFloatingBar(state: FloatingState): boolean {
     case "recording":
     case "error":
     case "copy":
+    case "library-saved":
     case "retry":
       return true;
     case "saved":

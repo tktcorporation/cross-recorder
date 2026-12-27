@@ -134,10 +134,45 @@ describe("session dictation history", () => {
     if (partial) {
       expect(state().result).toEqual({ ...timeout, reason: "incomplete" });
       await library().transcribe(recordingId, "mic", async () => ({ status: "done", text: "Full transcript" }));
+      expect(state().result).toBeNull();
+    } else {
+      const saved = state().result;
+      expect(saved).toEqual({ recordingId, token, status: "library-saved", text: "" });
+      if (!saved) throw new Error("Missing late dictation notice");
+      const copyDictationText = vi.fn(async () => ({ success: true }));
+      await state().copyResult(saved, { copyDictationText });
+      expect(copyDictationText).not.toHaveBeenCalled();
+      library().addRecording(recording("unrelated"));
+      expect(state().result).toBe(saved);
     }
-    expect(state()).toMatchObject({ phase: "idle", result: null, manualCopy: null });
+    expect(state()).toMatchObject({ phase: "idle", manualCopy: null });
     expect(history().size).toBe(0);
     expect(insert).not.toHaveBeenCalled();
+  });
+
+  it.each(["before", "after"])("完了とタイムアウトの順序によらず閉じた通知を再表示しない（完了 %s）", async timing => {
+    const { recordingId, token } = await start("dismissed");
+    const finish = () => library().finishTranscription(recordingId, { status: "done", text: "Saved transcript" });
+    if (timing === "before") finish();
+    state().receive({ recordingId, token, status: "error", reason: "timeout", text: "" });
+    state().dismiss();
+    if (timing === "after") finish();
+    library().addRecording(recording("unrelated"));
+    expect(state().result).toBeNull();
+  });
+
+  it.each([
+    ["before", "done"], ["after", "done"], ["before", "error"], ["after", "error"],
+  ] as const)("手動の再認識を遅れた自動認識として通知しない（再試行 %s、初回 %s）", async (timing, status) => {
+    const { recordingId, token } = await start("retried");
+    const timeout = { recordingId, token, status: "error" as const, reason: "timeout", text: "" };
+    library().finishTranscription(recordingId, status === "done" ? { status, text: "Saved transcript" } : { status, error: "Offline" });
+    if (timing === "after") state().receive(timeout);
+    await library().transcribe(recordingId, "mic", async () => ({ status: "transcribing" }));
+    if (timing === "before") state().receive(timeout);
+    expect(state().result).toBeNull();
+    library().finishTranscription(recordingId, { status: "done", text: "Manual retry" });
+    expect(state().result).toBeNull();
   });
 
   it("keeps the current timeout separate from another recording and a possibly sent paste", async () => {

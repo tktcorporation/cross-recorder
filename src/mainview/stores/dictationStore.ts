@@ -8,20 +8,38 @@ import { hasPartialMic, type LibraryRecording, useRecordingStore } from "./recor
 
 export const PARTIAL_DICTATION_MESSAGE = "Partial transcript saved in Library. Nothing was pasted.";
 
-export function isPartialDictation(result: DictationResult | null) {
+// A late transcript belongs to Library. Its text never enters the delivery path.
+export type DictationFeedbackResult = DictationResult | {
+  status: "library-saved";
+  recordingId: string;
+  token: string;
+  text: "";
+  reason?: never;
+  raw?: never;
+  copiedToClipboard?: never;
+};
+
+export function isPartialDictation(result: DictationFeedbackResult | null) {
   return result?.status === "error" && result.reason === "incomplete";
 }
 
 // The saved transcript and the transcription timeout can arrive in either order.
 // Only update feedback. A saved transcript must never resume delivery.
-function reconcileFeedback(result: DictationResult, recordings: LibraryRecording[]): DictationResult | null {
+function reconcileFeedback(result: DictationFeedbackResult, recordings: LibraryRecording[]): DictationFeedbackResult | null {
   const recording = recordings.find(({ id }) => id === result.recordingId);
   if (!recording) return null;
-  if (result.status !== "error" || (result.reason !== "timeout" && result.reason !== "incomplete")) return result;
-  if (!transcriptTexts(recording).mic?.trim()) return result;
-  if (!hasPartialMic(recording)) return null;
-  return result.reason === "incomplete" ? result : {
-    token: result.token, recordingId: result.recordingId, status: "error", reason: "incomplete", text: "",
+  const late = result.status === "library-saved" || (result.status === "error" && result.reason === "timeout");
+  if (!late && !isPartialDictation(result)) return result;
+  if (late && (recording.micRetryStarted || recording.micRetranscribed)) return null;
+  if (!transcriptTexts(recording).mic?.trim()) return result.status === "library-saved" ? null : result;
+  if (hasPartialMic(recording)) {
+    return isPartialDictation(result) ? result : {
+      token: result.token, recordingId: result.recordingId, status: "error", reason: "incomplete", text: "",
+    };
+  }
+  if (!late) return null;
+  return result.status === "library-saved" ? result : {
+    token: result.token, recordingId: result.recordingId, status: "library-saved", text: "",
   };
 }
 
@@ -48,9 +66,9 @@ type Job = {
 type DictationState = {
   enabled: boolean;
   phase: "idle" | "recording" | "transcribing";
-  result: DictationResult | null;
+  result: DictationFeedbackResult | null;
   manualCopy: "pending" | "copied" | "failed" | null;
-  copyResult: (result: DictationResult, request: ClipboardRequest) => Promise<void>;
+  copyResult: (result: DictationFeedbackResult, request: ClipboardRequest) => Promise<void>;
   formattedById: ReadonlyMap<string, string>;
   setEnabled: (enabled: boolean) => void;
   begin: (request: Transport, shortcutToken?: string) => void;
@@ -188,7 +206,7 @@ export const useDictationStore = create<DictationState>((set, get) => {
       const { insertIntoPractice } = job;
       job = undefined;
       const feedback = reconcileFeedback(result, useRecordingStore.getState().recordings);
-      if (!feedback || feedback.status === "error" || !feedback.text.trim()) {
+      if (!feedback || feedback.status === "error" || feedback.status === "library-saved" || !feedback.text.trim()) {
         set({ phase: "idle", result: feedback });
         return;
       }

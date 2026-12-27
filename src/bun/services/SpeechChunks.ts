@@ -228,7 +228,7 @@ type Chunk = {
   ranges: AudioRange[];
   tokens: Token[];
   rejectedTiming?: boolean;
-  // Untimed text or a gap blocks a boundary check. Skipped silence has no parts.
+  // Only untimed text blocks a boundary check. A gap has known PCM bounds.
   untimedStart?: boolean;
   untimedEnd?: boolean;
 };
@@ -286,11 +286,9 @@ function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: numb
   const second = rate * frame;
   const tolerance = byteTolerance(second, offset + pcm.length);
   const threshold = 8 * second - tolerance;
-  const left = ranges[split - 1];
-  const right = ranges[split];
   const first = ranges[0];
   const last = ranges.at(-1);
-  if (!left || !right || !first || !last || right.start - left.end < threshold) return;
+  if (!first || !last) return;
   const gaps: WordGap[] = [];
   let previousEnd = first.end;
   for (const [index, range] of ranges.entries()) {
@@ -301,7 +299,14 @@ function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: numb
     previousEnd = range.end;
   }
   const timing = { firstWord: (first.start - offset) / second, lastWordEnd: (last.end - offset) / second };
-  const gap = missingSpeech(pcm, timing, rate, frame, gaps)?.internal.find(gap => gap.index === split);
+  const missing = missingSpeech(pcm, timing, rate, frame, gaps);
+  // An entirely missing request has no reference words. Compare the
+  // continuous gap against the timed side, without looking further back.
+  if (split === 0 && missing?.prefixEnd !== undefined) return { start: offset, end: offset + missing.prefixEnd };
+  if (split === ranges.length && missing?.suffixStart !== undefined) {
+    return { start: offset + missing.suffixStart, end: offset + pcm.length };
+  }
+  const gap = missing?.internal.find(gap => gap.index === split);
   if (gap) return { start: offset + gap.from, end: offset + gap.to };
 }
 
@@ -453,21 +458,40 @@ async function transcribe(
     // Two short unmarked pauses can add up to eight seconds across a cut.
     // Reuse retry PCM, or reread just the adjacent requests for a candidate gap.
     async function checkBoundary(
-      left: TranscriptPart[], ranges: AudioRange[], right: Chunk, offset: number, end: number, pcm?: Buffer,
+      left: Chunk, right: Chunk, offset: number, cut: number, end: number, pcm?: Buffer,
     ) {
-      const tail = left.at(-1);
+      const tail = left.parts.at(-1);
       const head = right.parts[0];
-      const before = ranges.at(-1);
+      const before = left.ranges.at(-1);
       const after = right.ranges[0];
-      if (!tail || !head || ("start" in tail && "start" in head) || !before || !after || right.untimedStart ||
-          after.start - before.end < 8 * second - byteTolerance(second, end)) return;
-      const audio = pcm ?? await readExactly(input, pcmOffset + offset, end - offset);
-      const gap = splitGap(audio, offset, ranges.concat(right.ranges), ranges.length, rate, frame);
-      if (gap) {
-        if ("start" in tail) tail.end = gap.end;
-        else if ("start" in head) head.start = gap.start;
-        else left.push(gap);
-      }
+      if (left.untimedEnd || right.untimedStart || (!before && !after) ||
+          (!before && tail && "text" in tail) || (!after && head && "text" in head)) return;
+
+      // A split can contain untimed text on the far side of a failed half.
+      // Only the marker itself is known to be unrecognized on that side.
+      const trailing = tail && "start" in tail ? tail : undefined;
+      const leading = head && "start" in head ? head : undefined;
+      const start = !before && trailing ? Math.max(offset, trailing.start) : offset;
+      const stop = !after && leading ? leading.end : end;
+      const from = before?.end ?? start;
+      const to = after?.start ?? stop;
+      if (to - from < 8 * second - byteTolerance(second, stop)) return;
+      if ((!before || from >= (trailing?.start ?? cut)) && (!after || to <= (leading?.end ?? cut))) return;
+      const audio = pcm?.subarray(start - offset, stop - offset) ?? await readExactly(input, pcmOffset + start, stop - start);
+      const gap = splitGap(audio, start, left.ranges.concat(right.ranges), left.ranges.length, rate, frame);
+      if (!gap) return;
+
+      // Empty parts mean digital silence. Keep any newly detected speech
+      // beside it retryable without including a whole silent request.
+      if (!tail) gap.start = cut;
+      if (!head) gap.end = cut;
+      if (gap.end <= gap.start) return;
+      if (trailing || leading) {
+        const first = trailing ?? leading;
+        const last = leading ?? trailing;
+        if (first) first.start = Math.min(first.start, gap.start);
+        if (last) last.end = Math.max(last.end, gap.end);
+      } else left.parts.push(gap);
     }
 
     async function splitPart(pcm: Buffer, offset: number, original?: Chunk): Promise<Chunk> {
@@ -475,7 +499,7 @@ async function transcribe(
       const left = await processPart(pcm.subarray(0, cut), offset, true);
       const right = await processPart(pcm.subarray(cut), offset + cut, true);
       if (original && (left.rejectedTiming || right.rejectedTiming)) return original;
-      if (mode === "dictation") await checkBoundary(left.parts, left.ranges, right, offset, offset + pcm.length, pcm);
+      if (mode === "dictation") await checkBoundary(left, right, offset, offset + cut, offset + pcm.length, pcm);
       const tail = left.parts.at(-1);
       const head = right.parts[0];
       if (original && !separator && tail && head && "text" in tail && "text" in head) {
@@ -487,8 +511,8 @@ async function transcribe(
       const combined = {
         parts, ranges: left.ranges.concat(right.ranges),
         tokens: left.tokens.concat(right.tokens),
-        untimedStart: left.parts.length > 0 && !left.ranges.length,
-        untimedEnd: right.parts.length > 0 && !right.ranges.length,
+        untimedStart: !left.ranges.length && left.parts.some(part => "text" in part),
+        untimedEnd: !right.ranges.length && right.parts.some(part => "text" in part),
       };
       return original && !preservesDictation(original, combined, offset, pcm.length, rate, frame) ? original : combined;
     }
@@ -572,7 +596,7 @@ async function transcribe(
 
     async function processRange(offset: number, end: number, cache?: MeetingSpeechCache) {
       const results: TranscriptPart[] = [];
-      let previousChunk: { offset: number; ranges: AudioRange[] } | undefined;
+      let previous: { offset: number; chunk: Chunk } | undefined;
       while (offset < end) {
         const remaining = end - offset;
         const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
@@ -600,14 +624,17 @@ async function transcribe(
           }
         }
         const current = await processPart(chunk, offset, false, reused);
-        if (mode === "dictation") {
-          if (previousChunk) await checkBoundary(results, previousChunk.ranges, current, previousChunk.offset, offset + chunk.length);
-          previousChunk = current.untimedEnd || !current.ranges.length ? undefined : { offset, ranges: current.ranges };
+        // Finalize each request only after checking its trailing edge.
+        // Keep metadata for one neighbor, never a whole pause in memory.
+        if (previous) {
+          if (mode === "dictation") await checkBoundary(previous.chunk, current, previous.offset, offset, offset + chunk.length);
+          appendParts(results, previous.chunk.parts);
         }
-        appendParts(results, current.parts);
+        previous = { offset, chunk: current };
         if (silentTail) break;
         offset += chunk.length;
       }
+      if (previous) appendParts(results, previous.chunk.parts);
       return results;
     }
 

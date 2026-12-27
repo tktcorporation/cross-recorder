@@ -2,7 +2,7 @@ import { ok } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
 import * as PcmWave from "./PcmWave.js";
@@ -971,6 +971,60 @@ it("再分割後の未認識区間と次の認識までの短い空白を一つ�
     text: "前中[00:30–00:45 未認識]後", incomplete: true,
     plan: { gaps: [{ startFrame: 150, endFrame: 225, textOffset: 2, segmentIndex: 2 }] },
   });
+});
+
+it.each([
+  ["先の末尾", 20, 45, 80],
+  ["次の冒頭", 35, 60, 80],
+  ["両方の内側", 18, 62, 80],
+  ["中央のリクエスト全体", 35, 85, 120],
+  ["連続するリクエスト全体", 35, 165, 200],
+] as const)("%sで発話検出に失敗しても隣の短い音声を含めて再試行する", async (_, from, to, duration) => {
+  const pcm = Buffer.alloc(duration * 10, 7);
+  writeRecording(pcm, 1, 5);
+  // Every 40-second request containing a failure splits once at its midpoint.
+  const first = await transcribeDictationWav(file, "ja", async path => {
+    const start = Number(basename(path, ".wav")) / 10;
+    const end = start + (fs.statSync(path).size - 44) / 10;
+    if (end <= from + 5) return { text: "前", firstWord: 0, lastWordEnd: from - start };
+    if (start >= to - 5) return { text: "後", firstWord: to - start, lastWordEnd: end - start };
+    throw new NoSpeechError("No speech", true);
+  });
+  expect(first).toMatchObject({ incomplete: true,
+    plan: { gaps: [{ startFrame: from * 5, endFrame: to * 5, textOffset: 1, segmentIndex: 1 }] } });
+  ok(first.plan && first.segments);
+  const retried: Buffer[] = [];
+  const result = await transcribeDictationWav(file, "ja", async path => {
+    retried.push(fs.readFileSync(path).subarray(44));
+    return "中";
+  }, undefined, { text: first.text, segments: first.segments, plan: first.plan });
+  expect(Buffer.concat(retried)).toEqual(pcm.subarray(from * 10, to * 10));
+  expect(result).toEqual({ text: "前" + "中".repeat(retried.length) + "後", incomplete: false, repaired: true });
+});
+
+it.each([true, false])("失敗した半分を拡張するとき、時刻のない反対側の発言を含めない（左側 %s）", async left => {
+  writeRecording(Buffer.alloc(800, 7), 1, 5);
+  const missing = new NoSpeechError("No speech", true);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => "後");
+  if (!left) recognize.mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: 35 });
+  recognize.mockRejectedValueOnce(missing);
+  if (left) recognize.mockResolvedValueOnce("前");
+  recognize.mockRejectedValueOnce(missing);
+  if (left) recognize.mockResolvedValueOnce({ text: "後", firstWord: 5, lastWordEnd: 40 });
+  const result = await transcribeDictationWav(file, "ja", recognize);
+  expect(result.text).toBe(left ? "前[00:20–00:45 未認識]後" : "前[00:35–01:00 未認識]後");
+});
+
+it("無音のリクエストに隣接する両端の音声だけを残し、長い無音を再試行に含めない", async () => {
+  writeRecording(Buffer.alloc(1200, 7).fill(0, 400, 800), 1, 5);
+  const recognize = vi.fn(async (path: string) => {
+    const start = Number(basename(path, ".wav")) / 10;
+    return start === 0 ? { text: "前", firstWord: 0, lastWordEnd: 35 }
+      : { text: "後", firstWord: 85 - start, lastWordEnd: 120 - start };
+  });
+  const result = await transcribeDictationWav(file, "ja", recognize);
+  expect(recognize).toHaveBeenCalledTimes(2);
+  expect(result.text).toBe("前[00:35–00:40 未認識][01:20–01:25 未認識]後");
 });
 
 it("別々の未認識区間を再認識するときは保存した中間の語をまたいで空白を作らない", async () => {

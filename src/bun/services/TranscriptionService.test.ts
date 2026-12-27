@@ -533,8 +533,7 @@ it.for([
   expect(fs.readFileSync(txt, "utf8")).toBe("complete");
 });
 
-it("keeps the previous transcript and retries after a partial disk write", async (context) => {
-  const id = "partial-write";
+async function savedTranscript(id: string) {
   const config = {
     sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true,
     systemAudioEnabled: false, micDeviceId: null,
@@ -542,14 +541,21 @@ it("keeps the previous transcript and retries after a partial disk write", async
   await run(saveConfig({
     apiKey: "local-test", apiBaseUrl: "https://example.invalid", model: "other", language: "ja", useNative: false,
   }));
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("新しい原文")));
-  context.onTestFinished(() => { vi.unstubAllGlobals(); });
+
   await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
   await run(writeChunk(id, "mic", Buffer.alloc(4)));
   const recording = await run(finalizeRecording(id, config, { mic: 1, system: 0 }));
   const txt = path.join(recording.filePath, "mic-transcription.txt");
   fs.writeFileSync(txt, "前の原文");
   await run(addRecording({ ...recording, audioStorage: "wav", transcripts: { mic: "前の原文" } }));
+  return { recording, txt };
+}
+
+it("keeps the previous transcript and retries after a partial disk write", async (context) => {
+  const id = "partial-write";
+  const { recording, txt } = await savedTranscript(id);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("新しい原文")));
+  context.onTestFinished(() => { vi.unstubAllGlobals(); });
   const files = fs.readdirSync(recording.filePath).sort();
   const updates: TranscriptionResult[] = [];
   const notify = (result: TranscriptionResult) => updates.push(result);
@@ -577,4 +583,46 @@ it("keeps the previous transcript and retries after a partial disk write", async
   await vi.waitFor(() => expect(updates[3]?.status).toBe("done"));
   expect(fs.readFileSync(txt, "utf8")).toBe("新しい原文");
   expect(fs.readdirSync(recording.filePath).sort()).toEqual(files);
+});
+
+it.for(["transient", "persistent"])("retries only the final history write on a %s failure", async (failure, context) => {
+  const id = "history-write-" + failure;
+  const { txt } = await savedTranscript(id);
+  const recognize = vi.fn(async () => new Response("新しい原文"));
+  vi.stubGlobal("fetch", recognize);
+  const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const write = vi.mocked(fs.writeFileSync);
+  context.onTestFinished(() => {
+    vi.unstubAllGlobals();
+    write.mockReset();
+  });
+  let historyWrites = 0;
+  let textWrites = 0;
+  write.mockImplementation((file, data, options) => {
+    if (data === "新しい原文") textWrites++;
+    if (typeof file === "string" && path.basename(file).startsWith("recordings.json.") &&
+        fs.readFileSync(txt, "utf8") === "新しい原文") {
+      historyWrites++;
+      if (historyWrites === 1 || failure === "persistent") throw new Error("EBUSY");
+    }
+    actual.writeFileSync(file, data, options);
+  });
+
+  const updates: TranscriptionResult[] = [];
+  startTranscription(id, "mic", (result) => updates.push(result));
+  await vi.waitFor(() => expect(updates).toHaveLength(2));
+  expect(historyWrites).toBe(2);
+  expect(recognize).toHaveBeenCalledOnce();
+  expect(textWrites).toBe(1);
+  expect(fs.readFileSync(txt, "utf8")).toBe("新しい原文");
+  const saved = (await run(getRecordings())).find(row => row.id === id);
+  if (failure === "transient") {
+    expect(updates[1]).toMatchObject({ status: "done", text: "新しい原文" });
+    expect(saved?.transcripts?.mic).toBe("新しい原文");
+    expect(saved?.pendingTranscripts).toEqual({});
+  } else {
+    expect(updates[1]).toMatchObject({ status: "error", error: expect.stringContaining("EBUSY") });
+    expect(saved?.transcripts?.mic).toBe("前の原文");
+    expect(saved?.pendingTranscripts?.mic).toBe(true);
+  }
 });

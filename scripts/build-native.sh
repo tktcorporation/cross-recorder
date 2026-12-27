@@ -85,6 +85,11 @@ case "$(uname -s)" in
       echo "Missing Accessibility request selector in dictation-target" >&2
       exit 1
     fi
+    if ! LC_ALL=C grep -aFq -- '--request-microphone' "$OUTPUT_DIR/capture-system-audio" ||
+       ! LC_ALL=C grep -aFq -- '--request-speech-access' "$OUTPUT_DIR/transcribe-audio"; then
+      echo "Missing dictation permission request selector in native helper" >&2
+      exit 1
+    fi
     if ! LC_ALL=C grep -aFq -- '--window-terms' "$OUTPUT_DIR/dictation-target" ||
        ! LC_ALL=C grep -aFq -- '--window-terms-stdin' "$OUTPUT_DIR/transcribe-audio"; then
       echo "Missing window term selector in native helper" >&2

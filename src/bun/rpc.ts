@@ -2,9 +2,9 @@ import type { FloatingUpdate } from "../shared/floating.js";
 import type { FloatingWindow } from "./services/FloatingWindow.js";
 import { pcmLevel } from "./services/pcmLevel.js";
 import { formatMeetingMinutes } from "../shared/meetingMinutes.js";
-import type { PermissionKind } from "../shared/permissions.js";
+import type { DictationAccessKind, PermissionKind } from "../shared/permissions.js";
 import { revealRunningApp } from "./services/RunningApp.js";
-import { getPermissionStatus, requestAccessibilityAccess } from "./services/PermissionStatus.js";
+import { getPermissionStatus, requestAccessibilityAccess, requestDictationAccess } from "./services/PermissionStatus.js";
 import { permissionSettingsUrl } from "./services/PermissionSettings.js";
 import { BrowserView, Utils } from "electrobun/main";
 import { Effect } from "effect";
@@ -110,6 +110,28 @@ export function canPromoteMeeting(): boolean {
 
 function captureBusy() {
   return opening.size > 0 || FileService.hasActiveRecording();
+}
+
+function permissionBusy(): boolean {
+  // Keep focus while a new shortcut is travelling to the WebView.
+  return pending !== undefined || (shortcut !== undefined && performance.now() - shortcut.at <= shortcutLifetimeMs) || captureBusy();
+}
+
+type PromptKind = DictationAccessKind | "accessibility";
+let permissionRequest: { kind: PromptKind; result: Promise<boolean> } | undefined;
+
+async function requestPermission(kind: PromptKind) {
+  if (process.platform !== "darwin" || permissionBusy()) return { success: false };
+  if (permissionRequest) {
+    return { success: permissionRequest.kind === kind && await permissionRequest.result };
+  }
+  if (kind === "speech") {
+    const settings = Effect.runSyncExit(TranscriptionService.loadConfig());
+    if (settings._tag === "Failure" || settings.value.useNative !== true) return { success: false };
+  }
+  const result = kind === "accessibility" ? requestAccessibilityAccess() : requestDictationAccess(kind);
+  permissionRequest = { kind, result };
+  return { success: await result.finally(() => { permissionRequest = undefined; }) };
 }
 
 export function onRecordingShortcut(globe?: GlobeGesture) {
@@ -393,16 +415,19 @@ function runRequest<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<A>
 export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {
-      getPermissionStatus: () => getPermissionStatus(),
+      getPermissionStatus: async () => process.platform !== "darwin" || permissionBusy() ? {} : getPermissionStatus(),
       revealRunningApp: async () => ({ success: await revealRunningApp() }),
-      requestAccessibilityAccess: async () => {
-        if (process.platform !== "darwin" || pending || opening.size || FileService.hasActiveRecording()) {
+      requestAccessibilityAccess: () => requestPermission("accessibility"),
+      requestDictationAccess: async (params: { kind: DictationAccessKind }) => {
+        const kind = params?.kind;
+        if (kind !== "microphone" && kind !== "speech") return { success: false };
+        return requestPermission(kind);
+      },
+      openPermissionSettings: async (params: { kind: PermissionKind }) => {
+        if (typeof params?.kind !== "string" || (process.platform === "darwin" && (permissionRequest || permissionBusy()))) {
           return { success: false };
         }
-        return { success: await requestAccessibilityAccess() };
-      },
-      openPermissionSettings: async ({ kind }: { kind: PermissionKind }) => {
-        const url = permissionSettingsUrl(process.platform, kind);
+        const url = permissionSettingsUrl(process.platform, params.kind);
         return { success: url !== null && Utils.openExternal(url) };
       },
       // A hidden recorder cannot rely on navigator.clipboard having focus.

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   defaults,
+  nextPermission,
+  permissionAction,
   serviceHost,
   setupStatus,
   speechAction,
@@ -12,6 +14,41 @@ const desktop = {
   shortcutAvailable: true,
   shortcutEnabled: true,
 };
+
+describe("macOS dictation permissions", () => {
+  const native = { nativeMic: true, appleSpeech: true };
+
+  it("offers one missing permission at a time, independent of system audio", () => {
+    const report = {
+      microphone: "prompt", speech: "denied", accessibility: "not-granted", screen: "denied",
+    } as const;
+    expect(nextPermission(report, native)).toEqual({ kind: "microphone", access: "prompt" });
+    const mic = { ...report, microphone: "granted" } as const;
+    expect(nextPermission(mic, native)).toEqual({ kind: "speech", access: "denied" });
+    const speech = { ...mic, speech: "granted" } as const;
+    expect(nextPermission(speech, native)).toEqual({ kind: "accessibility", access: "not-granted" });
+    expect(nextPermission({ ...speech, accessibility: "granted" }, native)).toBeNull();
+  });
+
+  it("checks only the active backends and still offers text insertion with a WebView mic", () => {
+    const report = { microphone: "denied", speech: "prompt", accessibility: "not-granted" } as const;
+    const web = { nativeMic: false, appleSpeech: true };
+    expect(permissionAction(nextPermission(report, web))).toBe("Allow speech recognition");
+    expect(permissionAction(nextPermission(report, { ...web, appleSpeech: false }))).toBe("Allow text insertion");
+    expect(permissionAction(nextPermission(report, { ...native, appleSpeech: false }))).toBe("Allow microphone access");
+    expect(nextPermission({ ...report, microphone: "granted", accessibility: "granted" },
+      { ...native, appleSpeech: false })).toBeNull();
+  });
+
+  it("keeps unknown results retryable in Test without a persistent Library reminder", () => {
+    const missing = nextPermission({}, native);
+    expect(missing).toEqual({ kind: "microphone", access: "unknown" });
+    expect(permissionAction(missing)).toBeNull();
+    const restricted = nextPermission({ microphone: "unknown", speech: "restricted" }, native);
+    expect(restricted).toEqual({ kind: "speech", access: "restricted" });
+    expect(permissionAction(restricted)).toBe("Review dictation permissions");
+  });
+});
 
 describe("dictation setup", () => {
   it("accepts configured native speech without checking the unused API", () => {

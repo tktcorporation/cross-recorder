@@ -1,41 +1,80 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { PermissionReport } from "@shared/permissions.js";
 import type { DesktopControls } from "../../hooks/useDesktopControls.js";
 import { useRpc } from "../../hooks/useRpc.js";
-import { setupStatus, speechAction, speechConfig } from "./setupStatus.js";
+import { useDictationStore } from "../../stores/dictationStore.js";
+import { selectRecordingState, useRecordingStore } from "../../stores/recordingStore.js";
+import { nextPermission, permissionAction, setupStatus, speechAction, speechConfig } from "./setupStatus.js";
+import { watchPermission } from "./watchPermission.js";
+
+function useIdle() {
+  const recorderIdle = useRecordingStore((s) => selectRecordingState(s.sessionState) === "idle");
+  const dictationIdle = useDictationStore((s) => s.phase === "idle");
+  return recorderIdle && dictationIdle;
+}
+
+// Only read status. A permission request always needs its own user gesture.
+export function usePermissionReport(active: boolean) {
+  const { request } = useRpc();
+  const idle = useIdle();
+  const [permissions, setPermissions] = useState<PermissionReport>();
+  const [checking, setChecking] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const afterRecording = useRef(false);
+  useEffect(() => {
+    if (!active) {
+      afterRecording.current = false;
+      setPermissions(undefined);
+      return;
+    }
+    if (!idle) {
+      afterRecording.current = true;
+      return;
+    }
+    const resumed = afterRecording.current;
+    afterRecording.current = false;
+    return watchPermission(() => {
+      setChecking(true);
+      return request.getPermissionStatus().catch(() => ({}));
+    }, (report) => {
+      setPermissions(report);
+      setChecking(false);
+    }, resumed);
+  }, [active, idle, request, revision]);
+  function refresh() {
+    setChecking(true);
+    setRevision((value) => value + 1);
+  }
+  return { permissions, idle, checking, refresh };
+}
 
 // Some embedded webviews do not implement Permissions.query for audio.
 // Unknown access is not a denial. Only explicit recording can request it.
 export function useMicrophonePermission(active: boolean) {
+  const nativeMic = useRecordingStore((s) => s.platform === "darwin" && s.nativeMicAvailable);
+  const idle = useIdle();
   const [state, setState] = useState<PermissionState | null>(null);
   useEffect(() => {
-    if (!active || !navigator.permissions?.query) return;
+    if (!active || nativeMic || !idle || !navigator.permissions?.query) return;
     let status: PermissionStatus | undefined;
-    let revision = 0;
     const update = () => setState(status?.state ?? null);
-    async function check() {
-      const current = ++revision;
-      try {
-        const next = await navigator.permissions.query({
-          name: "microphone" as PermissionName,
-        });
-        if (current !== revision) return;
+    const query = async () => navigator.permissions.query({ name: "microphone" as PermissionName });
+    const stop = watchPermission(
+      () => query().catch(() => undefined),
+      (next) => {
         status?.removeEventListener("change", update);
         status = next;
-        status.addEventListener("change", update);
+        status?.addEventListener("change", update);
         update();
-      } catch {
-        // Unsupported permission name. The recording error UI remains available.
-      }
-    }
-    void check();
-    window.addEventListener("focus", check);
+      },
+    );
     return () => {
-      revision++;
+      stop();
       status?.removeEventListener("change", update);
-      window.removeEventListener("focus", check);
     };
-  }, [active]);
-  return state;
+  }, [active, nativeMic, idle]);
+  // WebView site permissions don't apply to native AVFoundation capture.
+  return { microphone: nativeMic ? null : state, nativeMic };
 }
 
 export function useRecorderSetup(
@@ -44,25 +83,40 @@ export function useRecorderSetup(
   enabled: boolean,
 ) {
   const { request } = useRpc();
-  const [speech, setSpeech] = useState<string | null>();
-  const microphone = useMicrophonePermission(active);
+  const mac = useRecordingStore((s) => s.platform === "darwin");
+  const [speech, setSpeech] = useState<{ action: string | null; appleSpeech: boolean }>();
+  const { microphone, nativeMic } = useMicrophonePermission(active);
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setSpeech(undefined);
+      return;
+    }
     let current = true;
-    // Keep only the missing step in the recorder, never the API key.
+    // Keep only the selected backend and missing step, never the API key.
     request
       .getTranscriptionConfig({})
       .then(({ nativeAvailable, ...values }) => {
-        if (current)
-          setSpeech(speechAction(speechConfig(values), nativeAvailable));
+        if (!current) return;
+        const config = speechConfig(values);
+        setSpeech({
+          action: speechAction(config, nativeAvailable),
+          appleSpeech: nativeAvailable && config.useNative,
+        });
       })
       .catch(() => {
-        if (current) setSpeech("Check speech settings");
+        if (current) setSpeech({ action: "Check speech settings", appleSpeech: false });
       });
     return () => {
       current = false;
     };
   }, [active, request]);
-  if (!active || desktop.pending || speech === undefined) return null;
-  return setupStatus(speech, desktop, enabled, microphone);
+  const status = active && !desktop.pending && speech
+    ? setupStatus(speech.action, desktop, enabled, microphone)
+    : null;
+  const check = mac && status?.action === null;
+  const { permissions } = usePermissionReport(check);
+  if (!check || !status || !speech) return status;
+  if (!permissions) return null;
+  const next = nextPermission(permissions, { nativeMic, appleSpeech: speech.appleSpeech });
+  return { ...status, action: permissionAction(next) };
 }

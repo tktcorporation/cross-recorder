@@ -21,7 +21,10 @@ const mocks = vi.hoisted(() => ({
   quit: vi.fn(),
   playDictationCue: vi.fn(),
   revealRunningApp: vi.fn(),
+  getPermissionStatus: vi.fn(),
+  requestDictationAccess: vi.fn(),
   requestAccessibilityAccess: vi.fn(),
+  openExternal: vi.fn(),
   hasActiveRecording: vi.fn(),
   startSession: vi.fn(),
   saveExport: vi.fn(),
@@ -45,7 +48,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("electrobun/main", () => ({
-  Utils: { clipboardWriteText: mocks.clipboardWriteText, clipboardReadText: mocks.clipboardReadText, quit: mocks.quit },
+  Utils: {
+    clipboardWriteText: mocks.clipboardWriteText, clipboardReadText: mocks.clipboardReadText,
+    quit: mocks.quit, openExternal: mocks.openExternal,
+  },
   BrowserView: {
     defineRPC: (options: object) => ({ ...options, send: mocks.send }),
   },
@@ -60,7 +66,11 @@ vi.mock("./services/AudioStorage.js", () => ({
   resolvePlaybackPath: (file: string) => file,
 }));
 vi.mock("./services/RunningApp.js", () => ({ revealRunningApp: mocks.revealRunningApp }));
-vi.mock("./services/PermissionStatus.js", () => ({ requestAccessibilityAccess: mocks.requestAccessibilityAccess }));
+vi.mock("./services/PermissionStatus.js", () => ({
+  getPermissionStatus: mocks.getPermissionStatus,
+  requestDictationAccess: mocks.requestDictationAccess,
+  requestAccessibilityAccess: mocks.requestAccessibilityAccess,
+}));
 vi.mock("./services/FileService.js", () => ({
   hasActiveRecording: mocks.hasActiveRecording,
   startSession: mocks.startSession,
@@ -172,6 +182,84 @@ it("suppresses the accessibility prompt outside macOS and during capture", async
   mocks.hasActiveRecording.mockReturnValueOnce(true);
   expect(await withPlatform("darwin", () => requests.requestAccessibilityAccess({}))).toEqual({ success: false });
   expect(mocks.requestAccessibilityAccess).not.toHaveBeenCalled();
+});
+
+describe("dictation setup", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    return () => {
+      mocks.requestDictationAccess.mockReset();
+      mocks.hasActiveRecording.mockReset();
+      mocks.loadConfig.mockReset();
+    };
+  });
+
+  it("rejects forged permissions and forwards only the requested kind", async () => {
+    for (const params of [null, {}, { kind: "screen" }, { kind: "accessibility" }, { kind: ["speech"] }, { kind: "--check" }]) {
+      // @ts-expect-error The renderer may send invalid parameters.
+      expect(await withPlatform("darwin", () => requests.requestDictationAccess(params))).toEqual({ success: false });
+    }
+    const input = { kind: "microphone", path: "/tmp/other", flags: ["--check"] } as const;
+    mocks.requestDictationAccess.mockResolvedValueOnce(true);
+    expect(await withPlatform("linux", () => requests.requestDictationAccess(input))).toEqual({ success: false });
+    expect(await withPlatform("darwin", () => requests.requestDictationAccess(input))).toEqual({ success: true });
+    expect(mocks.requestDictationAccess).toHaveBeenCalledExactlyOnceWith("microphone");
+    expect(mocks.requestAccessibilityAccess).not.toHaveBeenCalled();
+    expect(mocks.startCapture).not.toHaveBeenCalled();
+    expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+  });
+
+  it("only requests Speech for a saved Apple transcription configuration", async () => {
+    const request = () => withPlatform("darwin", () => requests.requestDictationAccess({ kind: "speech" }));
+    mocks.loadConfig.mockReturnValueOnce(Effect.succeed({ useNative: false }))
+      .mockReturnValueOnce(Effect.fail("unavailable"))
+      .mockReturnValueOnce(Effect.succeed({ useNative: true }));
+    mocks.requestDictationAccess.mockResolvedValueOnce(true);
+    expect(await request()).toEqual({ success: false });
+    expect(await request()).toEqual({ success: false });
+    expect(await request()).toEqual({ success: true });
+    expect(mocks.requestDictationAccess).toHaveBeenCalledExactlyOnceWith("speech");
+  });
+
+  it("skips probes, prompts and settings while recording", async () => {
+    mocks.hasActiveRecording.mockReturnValue(true);
+    expect(await withPlatform("darwin", () => requests.getPermissionStatus({}))).toEqual({});
+    expect(await withPlatform("darwin", () => requests.requestDictationAccess({ kind: "microphone" }))).toEqual({ success: false });
+    expect(await withPlatform("darwin", () => requests.openPermissionSettings({ kind: "speech" }))).toEqual({ success: false });
+    expect(mocks.getPermissionStatus).not.toHaveBeenCalled();
+    expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("keeps permission dialogs out of a fresh recording shortcut", async ({ onTestFinished }) => {
+    onTestFinished(disposeDictation);
+    withPlatform("darwin", () => onRecordingShortcut());
+    const request = () => withPlatform("darwin", () => requests.requestDictationAccess({ kind: "microphone" }));
+    expect(await request()).toEqual({ success: false });
+    expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
+    const token = mocks.send.toggleRecording.mock.calls[0]?.[0].shortcutToken;
+    await requests.discardDictation({ token });
+    mocks.requestDictationAccess.mockResolvedValueOnce(true);
+    expect(await request()).toEqual({ success: true });
+  });
+
+  it("shares an outstanding request and never queues a different dialog", async () => {
+    const response = Promise.withResolvers<boolean>();
+    mocks.requestDictationAccess.mockReturnValueOnce(response.promise);
+    const request = () => withPlatform("darwin", () => requests.requestDictationAccess({ kind: "microphone" }));
+    const first = request();
+    const second = request();
+    expect(await withPlatform("darwin", () => requests.requestAccessibilityAccess({}))).toEqual({ success: false });
+    expect(mocks.requestAccessibilityAccess).not.toHaveBeenCalled();
+    expect(mocks.requestDictationAccess).toHaveBeenCalledTimes(1);
+    // Focus can return before the helper sends its completion.
+    mocks.getPermissionStatus.mockResolvedValueOnce({ microphone: "denied" });
+    expect(await withPlatform("darwin", () => requests.getPermissionStatus({}))).toEqual({ microphone: "denied" });
+    response.resolve(false);
+    expect(await Promise.all([first, second])).toEqual([{ success: false }, { success: false }]);
+    mocks.requestDictationAccess.mockResolvedValueOnce(true);
+    expect(await request()).toEqual({ success: true });
+  });
 });
 
 describe("dictation clipboard", () => {

@@ -38,6 +38,9 @@ const requests: PreviewHandlers = {
   async requestAccessibilityAccess() {
     return { success: false };
   },
+  async requestDictationAccess() {
+    return { success: false };
+  },
   async getPermissionStatus() {
     return {};
   },

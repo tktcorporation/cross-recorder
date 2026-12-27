@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withPlatform } from "./testHelpers/platformMock.js";
-import { getPermissionStatus, parsePermissionReport, requestAccessibilityAccess } from "./PermissionStatus.js";
+import { getPermissionStatus, parsePermissionReport, requestAccessibilityAccess, requestDictationAccess } from "./PermissionStatus.js";
 
 it("does not infer permission from a missing or malformed native check", () => {
   for (const invalid of ["", "null", "{}", "[]", "true", "permission", '{"screen":"yes","speech":false}']) {
@@ -127,4 +127,46 @@ exit 1`);
   write("dictation-target", `# --request-accessibility
 echo unexpected`);
   expect(await request()).toBe(false);
+});
+
+it.for([
+  ["microphone", "capture-system-audio", "--mic --check --request-microphone", "--mic --check --permission-status"],
+  ["speech", "transcribe-audio", "--request-speech-access", "--permission-status"],
+] as const)("requests %s only through its dedicated selector and rechecks separately", async ([kind, name, request, status], context) => {
+  const { dir, write, read, remove } = helpers();
+  context.onTestFinished(remove);
+  const asked = join(dir, "asked");
+  write(name, `case "$*" in
+  "${status}") echo '{"${kind}":"prompt"}' ;;
+  "${request}") touch "${asked}"; echo requested ;;
+  *) exit 1 ;;
+esac`);
+  expect(await withPlatform("linux", () => requestDictationAccess(kind, dir))).toBe(false);
+  expect(await read()).toEqual({ [kind]: "prompt" });
+  expect(existsSync(asked)).toBe(false);
+  expect(await withPlatform("darwin", () => requestDictationAccess(kind, dir))).toBe(true);
+  expect(existsSync(asked)).toBe(true);
+  expect(await read()).toEqual({ [kind]: "prompt" });
+});
+
+it("does not run older helpers or accept errors and unexpected request output", async (context) => {
+  const { dir, write, remove } = helpers();
+  context.onTestFinished(remove);
+  const unsafe = join(dir, "unsafe");
+  const request = (kind: "microphone" | "speech") => withPlatform("darwin", () => requestDictationAccess(kind, dir));
+  expect(await request("microphone")).toBe(false);
+  for (const name of ["capture-system-audio", "transcribe-audio"]) {
+    write(name, `# --permission-status --check
+touch "${unsafe}"`);
+  }
+  expect(await request("microphone")).toBe(false);
+  expect(await request("speech")).toBe(false);
+  expect(existsSync(unsafe)).toBe(false);
+  write("capture-system-audio", `# --request-microphone
+echo requested
+exit 1`);
+  write("transcribe-audio", `# --request-speech-access
+echo granted`);
+  expect(await request("microphone")).toBe(false);
+  expect(await request("speech")).toBe(false);
 });

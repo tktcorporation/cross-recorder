@@ -1,3 +1,4 @@
+import type { Access, DictationAccessKind, PermissionReport } from "@shared/permissions.js";
 import type { DesktopControls, TranscriptionConfig } from "@shared/types.js";
 import { omitNullishEntries } from "@/lib/utils.js";
 
@@ -39,6 +40,38 @@ export function speechAction(
 
 export function apiReady(config: TranscriptionConfig) {
   return speechAction(config, false) === null;
+}
+
+export type SetupPermission = {
+  kind: DictationAccessKind | "accessibility";
+  access: Exclude<Access, "granted">;
+};
+
+// An unavailable helper must not hide a permission we can actually request.
+export function nextPermission(
+  report: PermissionReport,
+  { nativeMic, appleSpeech }: { nativeMic: boolean; appleSpeech: boolean },
+): SetupPermission | null {
+  let unknown: SetupPermission | null = null;
+  for (const kind of ["microphone", "speech", "accessibility"] as const) {
+    if (kind === "microphone" && !nativeMic) continue;
+    if (kind === "speech" && !appleSpeech) continue;
+    const access = report[kind] ?? "unknown";
+    if (access === "granted") continue;
+    if (access !== "unknown") return { kind, access };
+    unknown ??= { kind, access };
+  }
+  return unknown;
+}
+
+export function permissionAction(permission: SetupPermission | null) {
+  if (!permission || permission.access === "unknown") return null;
+  if (permission.access === "restricted") return "Review dictation permissions";
+  switch (permission.kind) {
+    case "microphone": return "Allow microphone access";
+    case "speech": return "Allow speech recognition";
+    case "accessibility": return "Allow text insertion";
+  }
 }
 
 export function setupStatus(

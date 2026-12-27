@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { PermissionKind, PermissionReport } from "@shared/permissions.js";
+import type { PermissionKind } from "@shared/permissions.js";
 import type { DesktopControls } from "../../hooks/useDesktopControls.js";
 import { useRecordingStore } from "../../stores/recordingStore.js";
 import { useDictationStore } from "../../stores/dictationStore.js";
@@ -7,6 +7,7 @@ import { useRpc } from "../../hooks/useRpc.js";
 import { Button } from "../ui/button.js";
 import { ChevronDownIcon, SettingsIcon } from "../ui/icons.js";
 import { permissionRows, type Verification } from "./permissionRows.js";
+import { usePermissionReport } from "./useSetupStatus.js";
 
 type Action = "verify" | "request" | "reveal";
 
@@ -22,8 +23,7 @@ export function PermissionHelp({
   const { request } = useRpc();
   const blocked = useRecordingStore((s) => /permission|denied|notallowed|not allowed/i.test(s.recordingError ?? ""));
   const insertionBlocked = useDictationStore((s) => s.result?.reason === "permission");
-  const recorderIdle = useRecordingStore((s) => s.sessionState.type === "idle" || s.sessionState.type === "error");
-  const dictationIdle = useDictationStore((s) => s.phase === "idle");
+  const { permissions, idle, checking, refresh } = usePermissionReport(platform === "darwin");
   const [action, setAction] = useState<Action>();
   const [requestHint, setRequestHint] = useState<string>();
   const [finderFailed, setFinderFailed] = useState(false);
@@ -31,32 +31,14 @@ export function PermissionHelp({
   const panel = useRef<HTMLDetailsElement>(null);
   const [failed, setFailed] = useState<PermissionKind | null>(null);
   const [opening, setOpening] = useState<PermissionKind | null>(null);
-  const [permissions, setPermissions] = useState<PermissionReport>();
-  const [revision, refresh] = useState(0);
 
   useEffect(() => {
-    if (platform !== "darwin") return;
-    let generation = 0;
-    const check = () => {
-      const id = ++generation;
-      void request.getPermissionStatus().catch(() => ({})).then((report) => {
-        if (generation !== id) return;
-        setPermissions(report);
-        // A focus event from the system prompt can return after verification.
-        // Keep the explicit result when passive screen access is inconclusive.
-        if ("accessibility" in report && report.accessibility === "granted") setRequestHint(undefined);
-        if ("screen" in report && report.screen && report.screen !== "unknown" && report.screen !== "not-granted") {
-          setVerification(undefined);
-        }
-      });
-    };
-    check();
-    window.addEventListener("focus", check);
-    return () => {
-      generation++;
-      window.removeEventListener("focus", check);
-    };
-  }, [platform, request, revision, blocked, insertionBlocked]);
+    // Keep explicit verification when a focus check is inconclusive.
+    if (permissions?.accessibility === "granted") setRequestHint(undefined);
+    if (permissions?.screen && permissions.screen !== "unknown" && permissions.screen !== "not-granted") {
+      setVerification(undefined);
+    }
+  }, [permissions]);
 
   useEffect(() => {
     if (!panel.current || !(conflict || blocked || insertionBlocked)) return;
@@ -77,7 +59,7 @@ export function PermissionHelp({
     }
   }
 
-  const busy = !recorderIdle || !dictationIdle || Boolean(action);
+  const busy = !idle || checking || Boolean(action);
   async function runAction(next: Action) {
     if (busy) return;
     setAction(next);
@@ -93,7 +75,7 @@ export function PermissionHelp({
         setRequestHint(result.success
           ? "Allow Cross Recorder under Accessibility, then check again."
           : "Couldn’t request access. Open Accessibility settings manually.");
-        refresh((value) => value + 1);
+        refresh();
       } else {
         const result = await request.revealRunningApp().catch(() => ({ success: false }));
         setFinderFailed(!result.success);
@@ -145,7 +127,7 @@ export function PermissionHelp({
                 <Button
                   variant="ghost"
                   size="icon"
-                  disabled={opening !== null}
+                  disabled={busy || opening !== null}
                   aria-busy={opening === settings}
                   title={`Open settings for ${label}`}
                   aria-label={`Open settings for ${label}`}
@@ -179,14 +161,13 @@ export function PermissionHelp({
         {platform === "darwin" && (
           <div className="flex flex-wrap items-center justify-between gap-x-4">
             <span>System Settings → Privacy &amp; Security</span>
-            <Button variant="link" size="sm" className="px-0" disabled={Boolean(action)} onClick={() => {
+            <Button variant="link" size="sm" className="px-0" disabled={busy} onClick={() => {
               setVerification(undefined);
               setRequestHint(undefined);
               setFinderFailed(false);
               setFailed(null);
-              setPermissions(undefined);
-              refresh((value) => value + 1);
-            }}>Check again</Button>
+              refresh();
+            }}>{checking ? "Checking…" : "Check again"}</Button>
           </div>
         )}
       </div>

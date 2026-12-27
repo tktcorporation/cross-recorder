@@ -19,6 +19,7 @@ import { Button } from "../ui/button.js";
 import { ChevronDownIcon } from "../ui/icons.js";
 import { Switch } from "../ui/switch.js";
 import { DictionaryEditor } from "./DictionaryEditor.js";
+import { DictationAccess } from "./DictationAccess.js";
 import { DictationTest } from "./DictationTest.js";
 import { DEFAULT_HOLD, DEFAULT_HANDS_FREE, formatShortcut } from "@shared/shortcuts.js";
 import { PermissionHelp } from "./PermissionHelp.js";
@@ -185,7 +186,7 @@ export function SettingsPanel({
     saved.language !== config.language || saved.apiKey !== config.apiKey ||
     saved.apiBaseUrl !== config.apiBaseUrl || saved.model !== config.model
   );
-  const microphone = useMicrophonePermission(Boolean(platform));
+  const { microphone, nativeMic } = useMicrophonePermission(Boolean(platform));
   const permissionHelp = (
     <PermissionHelp
       platform={platform}
@@ -337,7 +338,7 @@ export function SettingsPanel({
   const holdKey = desktop.holdAccelerator ?? DEFAULT_HOLD;
   const handsFreeKey = desktop.handsFreeAccelerator ?? DEFAULT_HANDS_FREE;
   const holdWarning = desktop.globeAvailable === false
-    ? "Check Accessibility access, then try again."
+    ? setup ? "Try Hold again, or use Hands-free." : "Check Accessibility access, then try again."
     : !enabled && !setup
     ? "Turn on dictation to use Hold."
     : null;
@@ -684,7 +685,13 @@ export function SettingsPanel({
         )}
         {step === 0 && !preview && (speechFields || speechLoading)}
         {step === 1 && shortcutRows}
+        {step === 1 && macControls && desktop.globeAvailable === false && (
+          <DictationAccess hold />
+        )}
         {step === 2 && dictationRow}
+        {step === 3 && macControls && (
+          <DictationAccess nativeMic={nativeMic} appleSpeech={Boolean(native)} />
+        )}
         {step === 3 && (
           <DictationTest
             chord={chord}
@@ -720,6 +727,7 @@ export function SettingsPanel({
           )}
           <Button
             className="ml-auto"
+            variant={step === 3 && macControls ? "secondary" : "default"}
             disabled={!ready || busy || saving || desktop.pending}
             onClick={() => void advance()}
           >
@@ -732,7 +740,7 @@ export function SettingsPanel({
               : "Continue"}
           </Button>
         </div>
-        {(step === 1 || step === 3) && permissionHelp}
+        {!macControls && (step === 1 || step === 3) && permissionHelp}
       </section>
     );
   }

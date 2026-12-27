@@ -1,5 +1,31 @@
 # cross-recorder
 
+## 0.22.0
+
+### Minor Changes
+
+- [#201](https://github.com/tktcorporation/cross-recorder/pull/201) [`cef34af`](https://github.com/tktcorporation/cross-recorder/commit/cef34afef20345df06064d7acd0fb996b69cff9f) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Choose separate macOS shortcuts for hold-to-talk and hands-free dictation. Existing Fn and Fn+Space bindings continue to work.
+
+### Patch Changes
+
+- [#195](https://github.com/tktcorporation/cross-recorder/pull/195) [`29b6f7a`](https://github.com/tktcorporation/cross-recorder/commit/29b6f7abf7a4e9c9ed83de33fa98fd8207d93782) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Defer the macOS audio maintenance triggered by dictation until the paste attempt finishes.
+
+- [#194](https://github.com/tktcorporation/cross-recorder/pull/194) [`cf9bc88`](https://github.com/tktcorporation/cross-recorder/commit/cf9bc88dbd4199afe008a37d08c91aaaa41eaa30) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Give automatic dictation priority over audio compression when a recording is saved on macOS.
+
+- [#205](https://github.com/tktcorporation/cross-recorder/pull/205) [`892c496`](https://github.com/tktcorporation/cross-recorder/commit/892c496c98a16546bf000cdd696c5b5f78d44a37) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On macOS, pressing the additional hands-free shortcut while holding the dictation key now keeps recording when you release the keys, even while the microphone is starting.
+
+- [#198](https://github.com/tktcorporation/cross-recorder/pull/198) [`72c64ca`](https://github.com/tktcorporation/cross-recorder/commit/72c64ca38eafa3cc4a2f68142a5e52eec591ae41) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep the previous transcript file intact if saving a new transcription fails partway through.
+
+- [#197](https://github.com/tktcorporation/cross-recorder/pull/197) [`9584f81`](https://github.com/tktcorporation/cross-recorder/commit/9584f810cdef33b1750740114d3bb016b8533007) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep updated transcripts, notes and audio when a recording changes during background cleanup on macOS.
+
+- [#199](https://github.com/tktcorporation/cross-recorder/pull/199) [`692bf6b`](https://github.com/tktcorporation/cross-recorder/commit/692bf6bf726720caa1754dff3de1ae0840531156) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Retry a failed transcript history write once without repeating speech recognition or rewriting the saved text file.
+
+- [#200](https://github.com/tktcorporation/cross-recorder/pull/200) [`e5c1eae`](https://github.com/tktcorporation/cross-recorder/commit/e5c1eae2527b28e925b85bfb82353ea10aaa8aab) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Retry a failed history write once before starting transcription so a temporary file lock does not force a manual retry.
+
+- [#203](https://github.com/tktcorporation/cross-recorder/pull/203) [`e34fb06`](https://github.com/tktcorporation/cross-recorder/commit/e34fb065397d3eb001d03619836cb4313f096941) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Show Hold and Hands-free as the two ways to dictate on macOS and keep the global shortcut available under Hands-free.
+
+- [#202](https://github.com/tktcorporation/cross-recorder/pull/202) [`704f68b`](https://github.com/tktcorporation/cross-recorder/commit/704f68b8d459bdf0d510146503c93b1cead5636d) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Group macOS dictation shortcuts together in Settings and show how hands-free recording extends hold to talk.
+
 ## 0.21.1
 
 ### Patch Changes

@@ -30,8 +30,9 @@ function setup() {
   const floating = { background: vi.fn(), reopen: vi.fn() };
   const dispose = vi.fn();
   const openFileTranscription = vi.fn();
-  installResidentWindow({ on: app.on }, floating, dispose, { openFileTranscription, requestQuit: app.quit });
-  return { floating, dispose, openFileTranscription };
+  const fileBusy = vi.fn(() => false);
+  installResidentWindow({ on: app.on }, floating, dispose, { openFileTranscription, fileBusy, requestQuit: app.quit });
+  return { floating, dispose, openFileTranscription, fileBusy };
 }
 
 function emit(name: string, action?: string) {
@@ -82,6 +83,23 @@ describe("resident recording window", () => {
     expect(floating.reopen).toHaveBeenCalledTimes(2);
     expect(dispose).not.toHaveBeenCalled();
     expect(app.remove).not.toHaveBeenCalled();
+  });
+
+  it("vetoes native quit before teardown during a file job and allows a later restart", () => {
+    const { floating, dispose, fileBusy } = setup();
+    fileBusy.mockReturnValue(true);
+    expect(emit("before-quit").response).toEqual({ allow: false });
+    expect(floating.reopen).toHaveBeenCalledExactlyOnceWith("current");
+    expect(dispose).not.toHaveBeenCalled();
+    expect(app.remove).not.toHaveBeenCalled();
+    expect(emit("will-close").response).toEqual({ allow: false });
+    fileBusy.mockReturnValue(false);
+    expect(emit("before-quit").response).toBeUndefined();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(app.remove).toHaveBeenCalledOnce();
+    fileBusy.mockReturnValue(true);
+    expect(emit("before-quit").response).toBeUndefined();
+    expect(floating.reopen).toHaveBeenCalledOnce();
   });
 
   it.each(["tray-clicked", "application-menu-clicked"])("quits once via %s and allows native teardown", (event) => {

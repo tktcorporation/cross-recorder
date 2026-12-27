@@ -149,11 +149,12 @@ async function requestPermission(kind: PromptKind, source: "dictation" | "file" 
   return { success: await result.finally(() => { permissionRequest = undefined; }) };
 }
 
+let applyingUpdate: Promise<{ success: boolean; error: string }> | undefined;
 export const fileTranscription: FileTranscription = new FileTranscription({
   choose: () => Utils.openFileDialog({
     allowedFileTypes: "mp3,m4a,wav", canChooseFiles: true, canChooseDirectory: false, allowsMultipleSelection: false,
   }),
-  blocked: () => Boolean(permissionRequest || permissionBlocker()),
+  blocked: () => Boolean(applyingUpdate || permissionRequest || permissionBlocker()),
   requestSpeech: () => requestPermission("speech", "file"),
   reveal: (path) => Utils.showItemInFolder(path),
   publish: (state) => rpc.send.fileTranscriptionStatus(state),
@@ -806,7 +807,11 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       applyUpdate: async () => {
-        return runRequest(UpdateService.applyUpdate());
+        if (fileTranscription.isBusy()) return { success: false, error: "Restart postponed. Try again." };
+        // The updater requests quit approval asynchronously. Reserve the whole
+        // operation so a picker cannot start between validation and shutdown.
+        applyingUpdate ??= runRequest(UpdateService.applyUpdate()).finally(() => { applyingUpdate = undefined; });
+        return applyingUpdate;
       },
 
       getAppVersion: async () => {

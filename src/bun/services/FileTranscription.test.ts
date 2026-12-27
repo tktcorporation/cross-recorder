@@ -64,6 +64,16 @@ it("only accepts native choices for the current menu session and ignores delayed
   expect(recognize).not.toHaveBeenCalled();
 });
 
+it("ignores queued commands after quit approval without sending to a closing window", async () => {
+  const { job, host } = setup();
+  job.open("ja");
+  const revision = job.state.revision;
+  job.dispose();
+  expect((await job.command({ revision, action: "choose", language: "ja" })).phase).toBe("idle");
+  expect(host.publish).toHaveBeenCalledOnce();
+  expect(host.choose).not.toHaveBeenCalled();
+});
+
 it("rechecks recording activity before and after the synchronous picker", async () => {
   const { job, host, choose, waitFor } = setup();
   job.open();

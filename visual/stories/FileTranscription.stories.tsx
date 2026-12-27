@@ -3,6 +3,7 @@ import type { FileTranscriptionCommand, FileTranscriptionState } from "@shared/f
 import type { Access } from "@shared/permissions.js";
 import { expect, waitFor } from "storybook/test";
 import App from "../../src/mainview/App";
+import { useUpdateStore } from "../../src/mainview/stores/updateStore";
 import { resetRpc, savedSpeech } from "./electrobun-view";
 import { recording } from "./fixtures";
 
@@ -149,6 +150,31 @@ export const Partial: Story = {
     await expect(await canvas.findByText("Partial transcript saved in Downloads")).toBeVisible();
     await expect(canvas.getByText(/Timestamps mark missing speech/)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Show in Finder" })).toBeEnabled();
+  },
+};
+
+export const RestartToUpdate: Story = {
+  tags: ["!visual"],
+  beforeEach() {
+    mac(ready);
+    return () => useUpdateStore.getState().reset();
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    const choose = await canvas.findByRole("button", { name: "Choose audio…" });
+    window.dispatchEvent(new CustomEvent("update-status", { detail: { status: "ready", message: "" } }));
+    const restart = await canvas.findByRole("button", { name: "Restart to update" });
+    await expect(restart).toBeEnabled();
+    await userEvent.click(choose);
+    await canvas.findByText("Choosing audio…");
+    await expect(restart).toBeDisabled();
+    publish({ phase: "working", revision: 3 });
+    await canvas.findByText("Transcribing on this Mac…");
+    await expect(restart).toBeDisabled();
+    publish({ phase: "done", revision: 4, outputName: "Sample rehearsal.txt" });
+    await canvas.findByText("Transcript saved in Downloads");
+    await expect(restart).toBeEnabled();
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
   },
 };
 

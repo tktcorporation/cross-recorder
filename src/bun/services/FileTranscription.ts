@@ -42,6 +42,12 @@ export class FileTranscription {
     return this.current.phase === "choosing" || this.current.phase === "working";
   }
 
+  // Invalidate commands still in transit from the closing WebView.
+  dispose() {
+    this.output = undefined;
+    this.current = { revision: this.current.revision + 1, phase: "idle" };
+  }
+
   open(savedLanguage?: string) {
     if (this.current.phase !== "idle") {
       void this.publish();

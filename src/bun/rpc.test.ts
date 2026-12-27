@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   clipboardWriteText: vi.fn(),
   clipboardReadText: vi.fn(),
   quit: vi.fn(),
+  applyUpdate: vi.fn(),
   openFileDialog: vi.fn(),
   transcribeLocalFile: vi.fn(),
   playDictationCue: vi.fn(),
@@ -108,7 +109,7 @@ vi.mock("./services/NativeTranscription.js", () => ({
 vi.mock("./services/TranscriptionService.js", () => ({
   isTranscribing: () => false, startTranscription: vi.fn(), loadConfig: mocks.loadConfig, saveConfig: mocks.saveConfig,
 }));
-vi.mock("./services/UpdateService.js", () => ({}));
+vi.mock("./services/UpdateService.js", () => ({ applyUpdate: mocks.applyUpdate }));
 
 import {
   rpc, canPromoteMeeting, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation,
@@ -248,7 +249,29 @@ describe("File menu transcription", () => {
     expect(mocks.openFileDialog).not.toHaveBeenCalled();
   });
 
-  it("acknowledges before the picker, protects a pending file job on Quit and keeps recording shortcuts live", async () => {
+  it.each(["completed", "failed"])("blocks file starts until an update has %s", async (outcome) => {
+    const gate = Promise.withResolvers<void>();
+    mocks.applyUpdate.mockReturnValueOnce(Effect.promise(() => gate.promise).pipe(
+      Effect.flatMap(() => outcome === "failed"
+        ? Effect.fail(new Error("Update failed"))
+        : Effect.succeed({ success: true, error: "" })),
+    ));
+    openFileTranscription();
+    const choose = () => requests.fileTranscription({ action: "choose", language: "en", revision: fileTranscription.state.revision });
+    const applying = Promise.all([requests.applyUpdate({}), requests.applyUpdate({})]);
+    expect(await choose()).toMatchObject({ phase: "error", error: "busy" });
+    expect(mocks.applyUpdate).toHaveBeenCalledOnce();
+    expect(mocks.openFileDialog).not.toHaveBeenCalled();
+    gate.resolve();
+    if (outcome === "failed") await expect(applying).rejects.toThrow("Update failed");
+    else expect(await applying).toEqual([{ success: true, error: "" }, { success: true, error: "" }]);
+    mocks.openFileDialog.mockResolvedValueOnce([]);
+    expect((await choose()).phase).toBe("choosing");
+    await vi.waitFor(() => expect(fileTranscription.state.phase).toBe("ready"));
+    expect(mocks.openFileDialog).toHaveBeenCalledOnce();
+  });
+
+  it("protects the picker and recognition against Quit and update restarts while keeping shortcuts live", async () => {
     const reopen = vi.fn();
     setFloatingPublisher({ publish: vi.fn(), publishLevel: vi.fn(), reopen });
     const { messages } = (rpc as unknown as { handlers: { messages: { quitApp: () => void } } }).handlers;
@@ -259,12 +282,15 @@ describe("File menu transcription", () => {
     const state = await requests.fileTranscription({ action: "choose", language: "ja", revision: fileTranscription.state.revision });
     expect(state.phase).toBe("choosing");
     expect(mocks.openFileDialog).not.toHaveBeenCalled();
+    expect((await requests.applyUpdate({})).success).toBe(false);
     messages.quitApp();
     await vi.waitFor(() => expect(fileTranscription.state.phase).toBe("working"));
     expect(mocks.openFileDialog).toHaveBeenCalledExactlyOnceWith({
       allowedFileTypes: "mp3,m4a,wav", canChooseFiles: true, canChooseDirectory: false, allowsMultipleSelection: false,
     });
     expect(mocks.transcribeLocalFile).toHaveBeenCalledExactlyOnceWith("/tmp/one, two.mp3", "ja");
+    expect((await requests.applyUpdate({})).success).toBe(false);
+    expect(mocks.applyUpdate).not.toHaveBeenCalled();
     messages.quitApp();
     expect(reopen.mock.calls).toEqual([["current"], ["current"]]);
     expect(mocks.quit).not.toHaveBeenCalled();

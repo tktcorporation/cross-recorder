@@ -28,7 +28,7 @@ export function installResidentWindow(
   owner: Pick<BrowserWindow, "on">,
   floating: Pick<FloatingWindow, "background" | "reopen">,
   disposeControls: () => void,
-  commands: { openFileTranscription: () => void; requestQuit: () => void },
+  commands: { openFileTranscription: () => void; fileBusy: () => boolean; requestQuit: () => void },
 ) {
   let disposed = false;
   let tray: Tray | undefined;
@@ -70,7 +70,16 @@ export function installResidentWindow(
     background();
   });
   owner.on("close", dispose);
-  Electrobun.events.on("before-quit", dispose);
+  Electrobun.events.on("before-quit", (event) => {
+    if (disposed) return;
+    // Native quit approval also runs for update restarts, bypassing the menu.
+    if (commands.fileBusy()) {
+      (event as { response: { allow: boolean } }).response = { allow: false };
+      floating.reopen("current");
+      return;
+    }
+    dispose();
+  });
   Electrobun.events.on("reopen", reopen);
   ApplicationMenu.on("application-menu-clicked", handleCommand);
 

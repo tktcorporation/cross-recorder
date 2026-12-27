@@ -631,7 +631,9 @@ async function transcribe(
           appendParts(results, previous.chunk.parts);
         }
         previous = { offset, chunk: current };
-        if (silentTail) break;
+        // For dictation the silent neighbor still provides context for
+        // unrecognized speech at the end of the preview. It costs no ASR call.
+        if (silentTail && mode !== "dictation") break;
         offset += chunk.length;
       }
       if (previous) appendParts(results, previous.chunk.parts);

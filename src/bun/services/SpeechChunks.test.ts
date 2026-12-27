@@ -1334,6 +1334,18 @@ it.each([
   expect(recognize).toHaveBeenCalledTimes(calls);
 });
 
+it.each([44, 45, 46, 47, 48])("キャッシュ末尾の未認識音声を無音の長さにかかわらず保護する（%i 秒）", async duration => {
+  const pcm = Buffer.alloc(duration * 10, 7).fill(0, 400);
+  writeRecording(pcm, 1, 5);
+  const digest = createHash("sha256").update(pcm.subarray(0, 400)).digest("hex");
+  const cache = new Map([[0, { bytes: 400, digest, result: { text: "前", firstWord: 0, lastWordEnd: 35 } }]]);
+  const recognize = vi.fn(async () => "unexpected");
+  const result = await transcribeDictationWav(file, "ja", recognize, cache);
+  expect(recognize).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ text: "前[00:35–00:40 未認識]", incomplete: true,
+    plan: { gaps: [{ startFrame: 175, endFrame: 200 }] } });
+});
+
 it("rebalances dictation when the last preview would leave too little speech context", async () => {
   const bytes = 40 * 5 * 2;
   writeRecording(Buffer.alloc(46 * 5 * 2, 7), 1, 5);

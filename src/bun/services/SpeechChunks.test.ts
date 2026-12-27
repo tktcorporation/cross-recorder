@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
+import { createMeetingPreview } from "./MeetingPreview.js";
 import * as PcmWave from "./PcmWave.js";
 import { NoSpeechError, type SpeechResult, transcribeDictationWav, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
 
@@ -1357,6 +1358,40 @@ it.each([44, 45, 46, 47, 48])("キャッシュ末尾の未認識音声を無音�
   expect(recognize).not.toHaveBeenCalled();
   expect(result).toMatchObject({ text: "前[00:35–00:40 未認識]", incomplete: true,
     plan: { gaps: [{ startFrame: 175, endFrame: 200 }] } });
+});
+
+it("rebalances dictation when a taken preview is revoked during the silent tail read", async context => {
+  const second = 5 * 2;
+  writeRecording(Buffer.alloc(46 * second).fill(7, 0, 40 * second), 1, 5);
+  const scope = new AbortController();
+  const get = () => ["SyntheticTerm"];
+  const timer = vi.spyOn(globalThis, "setInterval");
+  const preview = createMeetingPreview({ recognize: async () => "preview", onRelease: vi.fn() });
+  context.onTestFinished(() => {
+    timer.mockRestore();
+    preview.discard("clip");
+  });
+  preview.start("clip", dir, { sampleRate: 5, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null }, [{ trackKind: "mic", channels: 1 }], "en",
+    { get, signal: scope.signal });
+  const tick = timer.mock.calls.at(-1)?.[0];
+  if (typeof tick !== "function") throw new Error("Missing preview timer");
+  await tick();
+  preview.finish("clip");
+  const cache = preview.take("clip", "mic", "en", get);
+  expect(cache?.get(0)?.result).toBe("preview");
+
+  const read = PcmWave.readExactly;
+  const spy = vi.spyOn(PcmWave, "readExactly").mockImplementation((input, position, size) => {
+    const pending = read(input, position, size);
+    if (position === 44 + 45 * second) scope.abort();
+    return pending;
+  });
+  context.onTestFinished(() => spy.mockRestore());
+  const duration = async (part: string) => String((fs.statSync(part).size - 44) / second);
+  const result = await transcribeDictationWav(file, "en", duration, cache);
+  expect(cache?.size).toBe(0);
+  expect(result.text).toBe("23 23");
 });
 
 it("rebalances dictation when the last preview would leave too little speech context", async () => {

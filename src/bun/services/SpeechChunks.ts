@@ -631,7 +631,9 @@ async function transcribe(
         let silentTail = false;
         if (cache?.size && length < remaining && (remaining <= limit || remaining - length < 8 * second)) {
           silentTail = reused !== undefined && nearSilence(pcm.subarray(length)) &&
-            (remaining <= limit || nearSilence(await readExactly(input, pcmOffset + offset + limit, remaining - limit)));
+            (remaining <= limit || nearSilence(await readExactly(input, pcmOffset + offset + limit, remaining - limit))) &&
+            // Revoking dictation terms can clear the preview during the tail read.
+            cache.get(offset) === entry;
           if (!silentTail) {
             chunk = remaining <= limit ? pcm : pcm.subarray(0, cutAtPause(pcm, remaining / 2, rate, frame));
             reused = undefined;

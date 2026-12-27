@@ -39,6 +39,8 @@ it("persists only a boolean opt-in and never enables it through missing settings
   // @ts-expect-error Malformed settings at the RPC boundary.
   await run(saveConfig(malformed));
   expect(fs.readFileSync(file, "utf8")).not.toContain("SyntheticTerm");
+  fs.writeFileSync(file, "null");
+  expect(await run(loadConfig())).toEqual(defaults);
   for (const saved of [{ language: "ja" }, { useNative: true }, malformed]) {
     fs.writeFileSync(file, JSON.stringify({ windowTerms: true, ...saved }));
     expect((await run(loadConfig())).windowTerms).toBe(false);

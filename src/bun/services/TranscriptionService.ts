@@ -70,8 +70,8 @@ export function loadConfig() {
         return defaultConfig;
       }
       const raw = fs.readFileSync(configPath, "utf-8");
-      const saved = JSON.parse(raw) as Partial<TranscriptionConfig>;
-      return speechSettings(saved);
+      const saved = JSON.parse(raw) as Partial<TranscriptionConfig> | null;
+      return speechSettings(saved ?? {});
     },
     catch: (error) =>
       new FileReadError({ path: configPath, reason: String(error) }),

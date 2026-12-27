@@ -262,7 +262,7 @@ it.each([
   ["🎙", "続き。", "[00:00–00:10 未認識]続き。", 0, 10],
 ] as const)("自動再試行で記号しか認識できない側を残す（%s、%s）", async (left, right, text, from, to) => {
   writeRecording(Buffer.alloc(20 * 5 * 2, 7), 1, 5);
-  const recognize = vi.fn(async () => right)
+  const recognize = vi.fn(async (): Promise<string> => right)
     .mockRejectedValueOnce(new NoSpeechError("No speech", true))
     .mockResolvedValueOnce(left);
   const partial = await transcribeDictationWav(file, "ja", recognize);

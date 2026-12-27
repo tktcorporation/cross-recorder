@@ -222,22 +222,27 @@ type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | A
 type Token = { text: string; range: AudioRange };
 type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[]; tokens: Token[] };
 
-// Compare the formatted text at the native UTF-16 offsets. Japanese fragments
-// can adjoin new words without spaces, even within one recognition segment.
-function timedTokens(text: string, ranges: WordRange[]) {
+// Japanese utterances join without spaces. Segment each side of a confirmed
+// gap separately so a number or Latin word cannot span two distant times.
+function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
   const tokens: Token[] = [];
+  const segmenter = new Intl.Segmenter("ja", { granularity: "word" });
   let word = 0;
-  for (const { segment, index } of new Intl.Segmenter("ja", { granularity: "word" }).segment(text)) {
-    if (!segment.trim()) continue;
-    const pieces = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(segment) ? [...segment] : [segment];
-    let position = index;
-    for (const piece of pieces) {
-      while ((ranges[word + 1]?.index ?? Infinity) <= position) word++;
-      const range = ranges[word];
-      if (!range) return [];
-      tokens.push({ text: piece, range });
-      position += piece.length;
+  let start = 0;
+  for (const { index: end } of [...internal, { index: text.length }]) {
+    for (const { segment, index } of segmenter.segment(text.slice(start, end))) {
+      if (!segment.trim()) continue;
+      const pieces = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(segment) ? [...segment] : [segment];
+      let position = start + index;
+      for (const piece of pieces) {
+        while ((ranges[word + 1]?.index ?? Infinity) <= position) word++;
+        const range = ranges[word];
+        if (!range) return [];
+        tokens.push({ text: piece, range });
+        position += piece.length;
+      }
     }
+    start = end;
   }
   return tokens;
 }
@@ -491,7 +496,7 @@ async function transcribe(
       parts.push({ text: source.slice(position, end), segments });
       if (suffixStart !== undefined) parts.push({ start: offset + suffixStart, end: offset + pcm.length });
       const ranges = timing?.ranges ?? [];
-      const tokens = mode === "dictation" && (retry || omission) ? timedTokens(raw, ranges) : [];
+      const tokens = mode === "dictation" && (retry || omission) ? timedTokens(raw, ranges, internal) : [];
       const chunk = { parts, ranges, tokens };
       if (!retry && mode === "dictation" && omission) return splitPart(pcm, offset, chunk);
       return chunk;

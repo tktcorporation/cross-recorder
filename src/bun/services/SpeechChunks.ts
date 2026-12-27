@@ -517,6 +517,10 @@ async function transcribe(
       const at = Math.floor(offset / (rate * frame));
       if (!text) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
       const timing = speechTiming(result, pcm.length, offset, rate, frame);
+      const rejectedTiming = typeof result !== "string" && !timing?.valid;
+      // Invalid word times cannot retire a known gap, even when only one
+      // half of a Library retry failed. Legacy text-only responses have no clock.
+      if (recovering && rejectedTiming) return { parts: [gap], ranges: [], tokens: [], rejectedTiming };
       // Meetings slice the trimmed transcript at the supplied UTF-16 offsets.
       const omission = timing && missingSpeech(pcm, result, rate, frame, mode === "meeting" && raw !== text ? [] : timing.gaps);
       if (omission && mode === "strict") {
@@ -561,7 +565,7 @@ async function transcribe(
       if (suffixStart !== undefined) parts.push({ start: offset + suffixStart, end: offset + pcm.length });
       const ranges = timing?.ranges ?? [];
       const tokens = mode === "dictation" && (retry || omission) ? timedTokens(raw, ranges, internal) : [];
-      const chunk = { parts, ranges, tokens, rejectedTiming: typeof result !== "string" && !timing?.valid };
+      const chunk = { parts, ranges, tokens, rejectedTiming };
       if (!retry && mode === "dictation" && omission) return splitPart(pcm, offset, chunk);
       return chunk;
     }

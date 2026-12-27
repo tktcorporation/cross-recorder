@@ -393,6 +393,76 @@ it.each(["Do it again.", "Do not"])("語の時刻が揃っても既存の文を�
   });
 });
 
+it.each([
+  ["Before", "Before,"],
+  ["Before", "Beforehand"],
+  ["Before", "Beforehand now"],
+  ["Before", "Earlier Before"],
+  ["Before", "Before 🎙"],
+  ["15", "150 now"],
+  ["15", "15.5 now"],
+  ["can", "can't wait"],
+  ["Do not", "Donot wait"],
+] as const)("分割後に元の語を置き換えたり、未認識部分の外だけを変えた場合は元の範囲を保つ（%s → %s）", async (first, left) => {
+  writeRecording(Buffer.alloc(10 * rate * 2, 7));
+  const recognize = vi.fn(async (path: string): Promise<SpeechResult> => {
+    const duration = (fs.statSync(path).size - 44) / (rate * 2);
+    return { text: "after.", firstWord: duration - 1.2, lastWordEnd: duration };
+  })
+    .mockResolvedValueOnce({ text: first + " after.", firstWord: 0, lastWordEnd: 10,
+      words: [[0, 0, 1], [first.length + 1, 9, 10]] })
+    .mockResolvedValueOnce({ text: left, firstWord: 0, lastWordEnd: 1.2 });
+  expect(await transcribeDictationWav(file, "en", recognize)).toMatchObject({
+    text: first + " [00:01–00:09 Unrecognized] after.", incomplete: true,
+    segments: [{ atMs: 0, text: first }, { atMs: 1000, text: "[00:01–00:09 Unrecognized]" }, { atMs: 9000, text: "after." }],
+    plan: { gaps: [{ startFrame: rate, endFrame: 9 * rate, textOffset: first.length + 1, segmentIndex: 1 }] },
+  });
+});
+
+it.each([0, 0.5, 1])("新しい語が元の未認識区間と一フレーム以上重なった場合だけ採用する（%s フレーム）", async frames => {
+  writeRecording(Buffer.alloc(10 * rate * 2, 7));
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "after.", firstWord: 3.7, lastWordEnd: 4.9 }))
+    .mockResolvedValueOnce({ text: "Before after.", firstWord: 0, lastWordEnd: 10, words: [[0, 0, 1], [7, 9, 10]] })
+    .mockResolvedValueOnce({ text: "Before, now", firstWord: 0, lastWordEnd: 1 + frames / rate,
+      words: [[0, 0, 0.5], [8, 0.5, 1 + frames / rate]] });
+  expect(await transcribeDictationWav(file, "en", recognize)).toMatchObject(frames === 1
+    ? { text: "Before, now after.", incomplete: false }
+    : { text: "Before [00:01–00:09 Unrecognized] after.", incomplete: true });
+});
+
+it.each([true, false])("分割で複数の未認識区間を埋めるには各区間に新しい語が必要（後半の追加 %s）", async recovered => {
+  writeRecording(Buffer.alloc(20 * 5 * 2, 7), 1, 5);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: recovered ? "乙後" : "後、", firstWord: 7.8, lastWordEnd: 10 }))
+    .mockResolvedValueOnce({ text: "前中後", firstWord: 0, lastWordEnd: 20, words: [[0, 0, 1], [1, 9, 10], [2, 18, 20]] })
+    .mockResolvedValueOnce({ text: "前甲中", firstWord: 0, lastWordEnd: 10, words: [[0, 0, 1], [1, 4, 5], [2, 9, 10]] });
+  expect(await transcribeDictationWav(file, "ja", recognize)).toMatchObject(recovered
+    ? { text: "前甲中乙後", incomplete: false }
+    : { text: "前[00:01–00:09 未認識]中[00:10–00:18 未認識]後", incomplete: true });
+});
+
+it("元の語が別の時刻に移り、その時刻を別の語が覆っている場合は元の結果を保つ", async () => {
+  writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({
+    text: "now after. Later.", firstWord: 1, lastWordEnd: 5, words: [[0, 1, 2], [4, 2, 3], [11, 4, 5]],
+  }))
+    .mockResolvedValueOnce({ text: "Before after.", firstWord: 0, lastWordEnd: 10, words: [[0, 0, 1], [7, 9, 10]] })
+    .mockResolvedValueOnce({ text: "Before", firstWord: 0, lastWordEnd: 1 });
+  expect(await transcribeDictationWav(file, "en", recognize)).toMatchObject({
+    text: "Before [00:01–00:09 Unrecognized] after.", incomplete: true,
+  });
+});
+
+it("冒頭が未認識のままならその範囲を残して回復した末尾を採用する", async () => {
+  writeRecording(Buffer.alloc(20 * 5 * 2, 7), 1, 5);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "後", firstWord: 2, lastWordEnd: 10 }))
+    .mockResolvedValueOnce({ text: "中", firstWord: 8, lastWordEnd: 12 })
+    .mockResolvedValueOnce({ text: "中", firstWord: 8, lastWordEnd: 10 });
+  expect(await transcribeDictationWav(file, "ja", recognize)).toMatchObject({
+    text: "[00:00–00:08 未認識]中後", incomplete: true,
+    plan: { gaps: [{ startFrame: 0, endFrame: 40, textOffset: 0, segmentIndex: 0 }] },
+  });
+});
+
 it.each([0, 0.5, 1])("元の語を保持したとみなすには一フレーム以上の重なりが必要（%s フレーム）", async frames => {
   writeRecording(Buffer.alloc(12 * rate * 2, 7));
   const next = frames ? 0.7 - frames / rate : 3;

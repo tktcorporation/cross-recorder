@@ -75,6 +75,7 @@ function meanSquare(pcm: Buffer, start: number, end: number) {
 // errors within this clip, far below one PCM frame.
 const TIMING_TOLERANCE = 2 * MAX_SECONDS * Number.EPSILON;
 type AudioRange = { start: number; end: number };
+type WordRange = AudioRange & { index: number };
 type WordGap = { from: number; to: number; index: number };
 
 // Reject inconsistent timing lists, even if the error follows a suspected gap.
@@ -84,13 +85,13 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
   const second = rate * frame;
   const duration = length / second;
   if (!(firstWord >= 0 && firstWord < duration && lastWordEnd > firstWord && lastWordEnd <= duration + 0.5)) return;
-  const range = (time: number, end: number) => ({
-    start: offset + time * second, end: offset + Math.min(length, end * second),
+  const range = (time: number, end: number, index = 0) => ({
+    start: offset + time * second, end: offset + Math.min(length, end * second), index,
   });
   const fallback = { ranges: [range(firstWord, lastWordEnd)], gaps: [] };
   if (!Array.isArray(words) || words.length < 2) return fallback;
   const gaps: WordGap[] = [];
-  const ranges: AudioRange[] = [];
+  const ranges: WordRange[] = [];
   let previousStart = firstWord;
   let previousEnd = firstWord;
   let previousOffset = -1;
@@ -106,7 +107,7 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
     if (time - previousEnd >= 8 - TIMING_TOLERANCE) {
       gaps.push({ index, from: Math.ceil(previousEnd * rate) * frame, to: Math.floor(time * rate) * frame });
     }
-    ranges.push(range(time, end));
+    ranges.push(range(time, end, index));
     previousStart = time;
     previousEnd = end;
     previousOffset = index;
@@ -218,7 +219,28 @@ export class NoSpeechError extends Error {
 
 type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
-type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[] };
+type Token = { text: string; range: AudioRange };
+type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[]; tokens: Token[] };
+
+// Compare the formatted text at the native UTF-16 offsets. Japanese fragments
+// can adjoin new words without spaces, even within one recognition segment.
+function timedTokens(text: string, ranges: WordRange[]) {
+  const tokens: Token[] = [];
+  let word = 0;
+  for (const { segment, index } of new Intl.Segmenter("ja", { granularity: "word" }).segment(text)) {
+    if (!segment.trim()) continue;
+    const pieces = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(segment) ? [...segment] : [segment];
+    let position = index;
+    for (const piece of pieces) {
+      while ((ranges[word + 1]?.index ?? Infinity) <= position) word++;
+      const range = ranges[word];
+      if (!range) return [];
+      tokens.push({ text: piece, range });
+      position += piece.length;
+    }
+  }
+  return tokens;
+}
 
 // Each half can have a short unmarked pause at its edge. Only recheck the
 // audio if those pauses together reach eight seconds. Exclude every long
@@ -254,19 +276,34 @@ function preservesDictation(original: Chunk, retry: Chunk, offset: number, lengt
   const overlaps = (a: AudioRange, b: AudioRange) => Math.min(a.end, b.end) - Math.max(a.start, b.start) >= minimum;
   const words = retry.ranges.filter(range => range.end - range.start >= minimum);
   const gaps = retry.parts.filter(part => "start" in part);
-  // Overlapping timestamps alone cannot prove a phrase survived. Require
-  // the same fragments, in order, plus new text. Never splice hypotheses.
-  const fragments = (chunk: Chunk) => chunk.parts.flatMap(part =>
-    "text" in part ? [part.text.replace(/\s+/g, "")] : []);
-  const known = fragments(original);
-  const candidate = fragments(retry).join("");
-  if (candidate === known.join("")) return false;
-  let position = 0;
-  for (const phrase of known) {
-    const at = candidate.indexOf(phrase, position);
-    if (at < 0) return false;
-    position = at + phrase.length;
+  const confirmed = original.parts.filter(part => "start" in part);
+  // Only count additions between the same original fragments, with timing
+  // inside that particular gap. An unchanged marker can stay in a partial retry.
+  let recovered = false;
+  function accountsForGap(gap: AudioRange, additions: Token[]) {
+    if (additions.some(({ text, range }) => /[\p{L}\p{N}]/u.test(text) && overlaps(gap, range))) {
+      recovered = true;
+      return true;
+    }
+    return gaps.some(marker => marker.start <= gap.start && marker.end >= gap.end);
   }
+  let position = 0;
+  let nextGap = 0;
+  for (const token of original.tokens) {
+    const matches = (candidate?: Token) => candidate?.text === token.text && overlaps(token.range, candidate.range);
+    const gap = confirmed[nextGap];
+    if (gap && gap.end <= token.range.start + tolerance) {
+      const start = position;
+      while (position < retry.tokens.length && !matches(retry.tokens[position])) position++;
+      if (!accountsForGap(gap, retry.tokens.slice(start, position))) return false;
+      nextGap++;
+    }
+    if (!matches(retry.tokens[position])) return false;
+    position++;
+  }
+  const suffix = confirmed[nextGap];
+  if (suffix && !accountsForGap(suffix, retry.tokens.slice(position))) return false;
+  if (!recovered) return false;
 
   let index = 0;
   for (const word of original.ranges) {
@@ -277,7 +314,6 @@ function preservesDictation(original: Chunk, retry: Chunk, offset: number, lengt
 
   // A retry may shift either edge past the original marker. Measure the
   // whole uncovered interval, including the part outside the original gap.
-  const confirmed = original.parts.filter(part => "start" in part);
   const covered = [...words, ...gaps].sort((a, b) => a.start - b.start);
   const threshold = 8 * second - tolerance;
   let cursor = offset;
@@ -397,13 +433,13 @@ async function transcribe(
           else left.parts.push(gap);
         }
       }
-      const combined = { parts: left.parts.concat(right.parts), ranges };
+      const combined = { parts: left.parts.concat(right.parts), ranges, tokens: left.tokens.concat(right.tokens) };
       return original && !preservesDictation(original, combined, offset, pcm.length, rate, frame) ? original : combined;
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {
       const gap = { start: offset, end: offset + pcm.length };
-      if (nearSilence(pcm)) return { parts: repair ? [gap] : [], ranges: [] };
+      if (nearSilence(pcm)) return { parts: repair ? [gap] : [], ranges: [], tokens: [] };
       let result: SpeechResult;
       try {
         result = reused ?? await recognizePart(pcm, offset);
@@ -414,7 +450,7 @@ async function transcribe(
         if (!retry && error.onDevice && pcm.length >= 16 * second) return splitPart(pcm, offset);
         if (mode === "strict") throw error;
         firstGap ??= error;
-        return { parts: [gap], ranges: [] };
+        return { parts: [gap], ranges: [], tokens: [] };
       }
       const raw = typeof result === "string" ? result : result.text;
       const text = raw.trim();
@@ -454,7 +490,9 @@ async function transcribe(
       }
       parts.push({ text: source.slice(position, end), segments });
       if (suffixStart !== undefined) parts.push({ start: offset + suffixStart, end: offset + pcm.length });
-      const chunk = { parts, ranges: timing?.ranges ?? [] };
+      const ranges = timing?.ranges ?? [];
+      const tokens = mode === "dictation" && (retry || omission) ? timedTokens(raw, ranges) : [];
+      const chunk = { parts, ranges, tokens };
       if (!retry && mode === "dictation" && omission) return splitPart(pcm, offset, chunk);
       return chunk;
     }

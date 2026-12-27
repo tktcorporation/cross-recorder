@@ -48,6 +48,7 @@ function SettingRow({
   onChange,
   children,
   setup,
+  compact,
 }: {
   id: string;
   label: string;
@@ -57,21 +58,22 @@ function SettingRow({
   onChange: (enabled: boolean) => void;
   children?: ReactNode;
   setup?: boolean;
+  compact?: boolean;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-y-1 py-3 @lg:py-4">
+    <div className={`grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-y-1 ${compact ? "" : "py-3 @lg:py-4"}`}>
       <label
         htmlFor={id}
-        className={setup ? "wrap-anywhere text-lg font-semibold" : "wrap-anywhere text-sm font-medium"}
+        className={`wrap-anywhere ${hint ? "" : "@lg:row-span-2"} ${setup ? "text-lg font-semibold" : "text-sm font-medium"}`}
       >
         {label}
       </label>
-      <p
+      {hint && <p
         id={id + "-help"}
         className="col-span-3 row-start-2 wrap-anywhere text-[13px] leading-5 text-muted-foreground @lg:col-span-1"
       >
         {hint}
-      </p>
+      </p>}
       {children && (
         <div className="col-span-3 row-start-3 @2xs:col-span-1 @2xs:col-start-2 @2xs:row-start-1 @2xs:ml-2 @lg:row-span-2 @lg:ml-5">
           {children}
@@ -83,7 +85,7 @@ function SettingRow({
         checked={checked}
         disabled={disabled}
         onCheckedChange={onChange}
-        aria-describedby={id + "-help"}
+        aria-describedby={hint ? id + "-help" : undefined}
       />
     </div>
   );
@@ -191,6 +193,7 @@ export function SettingsPanel({
     ? speechAction(saved, nativeAvailable)
     : "Check speech settings";
   const status = setupStatus(speech, desktop, enabled, microphone);
+  const macControls = platform === "darwin";
   const setupHint =
     dirty && saved
       ? "Save or cancel your speech changes first."
@@ -198,6 +201,8 @@ export function SettingsPanel({
       ? "Check speech settings below."
       : speech
       ? speech + " in Speech recognition."
+      : macControls && status.shortcut === "Enable global shortcut"
+      ? "Enable a shortcut below."
       : status.shortcut
       ? status.shortcut + "."
       : null;
@@ -265,20 +270,22 @@ export function SettingsPanel({
     return Boolean(result?.success);
   }
 
+  const toggleDictation = macControls && (enabled || setup);
   const shortcutRow = (
     <SettingRow
-      setup={setup}
+      setup={setup && !macControls}
+      compact={macControls}
       id="global-shortcut"
-      label={setup ? "Enable shortcut" : "Global shortcut"}
+      label={toggleDictation ? "Press to toggle" : setup ? "Enable shortcut" : "Global shortcut"}
       hint={
         setup && conflict
           ? "Shortcut unavailable. Select the keys and press a different combination."
           : setup && !desktop.accelerator
           ? "Restart Cross Recorder to reconnect desktop controls."
+          : toggleDictation
+          ? null
           : enabled && !preview
-          ? mac
-            ? "Press to dictate, then again to stop."
-            : "Press to dictate, then again to insert."
+          ? "Press to dictate, then again to insert."
           : "Start or stop recording in any app."
       }
       checked={desktop.shortcutEnabled}
@@ -295,37 +302,46 @@ export function SettingsPanel({
   );
   const holdKey = desktop.holdAccelerator ?? DEFAULT_HOLD;
   const handsFreeKey = desktop.handsFreeAccelerator ?? DEFAULT_HANDS_FREE;
-  const globeRow = platform === "darwin" && !preview && (
-    <div className="space-y-2 py-3 @lg:py-4">
-      <div className="flex items-center justify-between gap-3">
-        <label htmlFor="globe-shortcut" className="text-sm font-medium">Dictation shortcuts</label>
+  const holdWarning = desktop.globeAvailable === false
+    ? "Check Accessibility access, then try again."
+    : !enabled && desktop.globeEnabled
+    ? "Turn on dictation to use these shortcuts."
+    : null;
+  const shortcutRows = macControls ? (
+    <div className="grid gap-2 pb-4">
+      {shortcutRow}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-y-2">
+        <label htmlFor="globe-shortcut" className="wrap-anywhere text-sm font-medium">
+          Hold to talk<span className="sr-only"> and hands-free</span>
+        </label>
+        <div className="col-span-3 row-start-2 justify-self-end @2xs:col-span-1 @2xs:col-start-2 @2xs:row-start-1 @2xs:ml-2 @lg:ml-5">
+          <ShortcutEditor desktop={desktop} target="hold" mac disabled={disabled} />
+        </div>
         <Switch
           id="globe-shortcut"
+          className="col-start-3 row-start-1 ml-3 @lg:ml-5"
+          aria-describedby={holdWarning ? "globe-warning" : undefined}
           checked={Boolean(desktop.globeEnabled)}
           disabled={disabled}
           onCheckedChange={desktop.setGlobeShortcut}
         />
-      </div>
-      {desktop.globeAvailable === false ? (
-        <p className="text-[13px] text-muted-foreground">Check Accessibility access, then try again.</p>
-      ) : !enabled && desktop.globeEnabled && (
-        <p className="text-[13px] text-muted-foreground">Turn on dictation to use these shortcuts.</p>
-      )}
-      {(["hold", "handsFree"] as const).map((target) => (
-        <div key={target} className="flex flex-wrap items-center justify-between gap-2 border-l border-border pl-3 @lg:mr-[3.75rem]">
-          <div className="text-[13px]">
-            {target === "hold" ? "Hold" : "Hands-free"}
-            <span className="ml-2 text-muted-foreground">
-              {target === "hold" ? "Release to finish."
-                : holdKey === DEFAULT_HOLD && handsFreeKey === DEFAULT_HANDS_FREE
-                ? "Press Fn to finish." : "Press again to finish."}
-            </span>
-          </div>
-          <ShortcutEditor desktop={desktop} target={target} mac disabled={disabled} />
+        <div className="relative col-span-3 pl-6 text-[13px] @2xs:col-span-1">
+          <span aria-hidden className="absolute -top-3 left-1 h-[22px] w-3 rounded-bl-md border-b border-l border-muted-foreground/50" />
+          <span className="font-medium">Hands-free</span>{" "}
+          <span className="text-muted-foreground">
+            {holdKey === DEFAULT_HOLD && handsFreeKey === DEFAULT_HANDS_FREE
+              ? "Fn to stop." : "Press again to stop."}
+          </span>
         </div>
-      ))}
+        <div className="col-span-3 justify-self-end @2xs:col-span-1 @2xs:ml-2 @lg:ml-5">
+          <ShortcutEditor desktop={desktop} target="handsFree" mac disabled={disabled} />
+        </div>
+        {holdWarning && (
+          <p id="globe-warning" className="col-span-3 text-[13px] text-muted-foreground">{holdWarning}</p>
+        )}
+      </div>
     </div>
-  );
+  ) : shortcutRow;
   const dictationRow = (
     <SettingRow
       setup={setup}
@@ -343,14 +359,13 @@ export function SettingsPanel({
             (setup
               ? "The shortcut uses your mic to insert text in the active field."
               : mac && !preview
-              ? "Inserts text in the active field after transcription."
+              ? "Inserts text at the cursor."
               : "Inserts speech in the focused field.")}
           {!preview && saved && (native || apiReady(saved)) && (
             <>
               {" "}
-              {native
-                ? "Uses Apple speech recognition."
-                : `Audio goes to ${serviceHost(saved.apiBaseUrl)}.`}{" "}
+              {native ? (macControls && !setup ? "" : "Uses Apple speech recognition. ")
+                : `Audio goes to ${serviceHost(saved.apiBaseUrl)}. `}
               {mac ? "Transcripts" : "Recordings"} stay in Library until deleted.
             </>
           )}
@@ -605,7 +620,7 @@ export function SettingsPanel({
           </div>
         )}
         {step === 0 && !preview && (speechFields || speechLoading)}
-        {step === 1 && <>{shortcutRow}{globeRow}</>}
+        {step === 1 && shortcutRows}
         {step === 2 && dictationRow}
         {step === 3 && (
           <DictationTest
@@ -694,9 +709,12 @@ export function SettingsPanel({
         </p>
       )}
       <div className="divide-y divide-border">
-        {shortcutRow}
-        {globeRow}
-        {dictationRow}
+        {macControls ? (
+          <div role="group" aria-label="Dictation controls">
+            {dictationRow}
+            {shortcutRows}
+          </div>
+        ) : <>{shortcutRow}{dictationRow}</>}
         <SettingRow
           id="meeting-shortcut"
           label="Meeting shortcut"
@@ -704,7 +722,7 @@ export function SettingsPanel({
             preview || (enabled && desktop.shortcutEnabled)
               ? "Switch to a meeting without inserting text."
               : enabled
-              ? "Requires the global shortcut."
+              ? toggleDictation ? "Requires Press to toggle." : "Requires the global shortcut."
               : "Requires dictation."
           }
           checked={Boolean(desktop.meetingShortcutEnabled)}
@@ -729,7 +747,7 @@ export function SettingsPanel({
             label="Paste last dictation"
             hint={desktop.shortcutEnabled
               ? "Paste the last dictation within 5 minutes."
-              : "Requires the global shortcut."}
+              : toggleDictation ? "Requires Press to toggle." : "Requires the global shortcut."}
             checked={Boolean(desktop.pasteLastShortcutEnabled)}
             disabled={disabled || (!desktop.pasteLastShortcutEnabled && !desktop.shortcutEnabled)}
             onChange={desktop.setPasteLastShortcut}

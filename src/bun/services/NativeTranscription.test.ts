@@ -16,7 +16,7 @@
 
 import { createHash } from "node:crypto";
 import { ok } from "node:assert/strict";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -29,6 +29,17 @@ const BINARY_NAME = "transcribe-audio";
 
 let tempDir: string;
 let originalCwd: string;
+
+// Keep the app's own binaries separate from any helpers in the launch directory.
+vi.mock("node:path", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:path")>();
+  return { ...actual, resolve(...parts: string[]) {
+    if (parts[0] === (import.meta.dir ?? import.meta.dirname) && parts[1] === "../../../build/native") {
+      return actual.join(tempDir, "app", ...parts.slice(2));
+    }
+    return actual.resolve(...parts);
+  } };
+});
 
 beforeEach(() => {
   originalCwd = process.cwd();
@@ -44,11 +55,56 @@ afterEach(() => {
 });
 
 /** build/native/transcribe-audio としてスタブスクリプトを配置する。 */
-function writeStub(script: string): void {
-  const binDir = path.join(tempDir, "build", "native");
+function writeStub(script: string, name = BINARY_NAME, binDir = path.join(tempDir, "build", "native")): void {
   fs.mkdirSync(binDir, { recursive: true });
-  fs.writeFileSync(path.join(binDir, BINARY_NAME), script, { mode: 0o755 });
+  fs.writeFileSync(path.join(binDir, name), script, { mode: 0o755 });
 }
+
+function appStub(name: string, script: string): void {
+  writeStub(`#!/bin/sh\nset -eu\n${script}\n`, name, path.join(tempDir, "app"));
+}
+
+describe("captureWindowTerms", () => {
+  const probe = (signal = new AbortController().signal) =>
+    withPlatform("darwin", () => NativeTranscription.captureWindowTerms(signal));
+
+  it("uses only a compatible app helper on macOS and skips aborted requests", async () => {
+    writeStub("#!/bin/sh\n# --window-terms\ntouch unsafe\n", "dictation-target");
+    expect(await probe()).toEqual([]);
+    appStub("dictation-target", "touch unsafe");
+    expect(await probe()).toEqual([]);
+    appStub("dictation-target", `test "$*" = "--window-terms"
+touch launched
+printf '%s' '["pnpm","TypeScript","Node.js"]'`);
+    expect(await probe(AbortSignal.abort())).toEqual([]);
+    expect(await withPlatform("linux", () => NativeTranscription.captureWindowTerms(new AbortController().signal))).toEqual([]);
+    expect(fs.existsSync("launched")).toBe(false);
+    expect(await probe()).toEqual(["pnpm", "TypeScript", "Node.js"]);
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
+  it.each([
+    "echo invalid", "echo '[\"SQL\"]'; exit 1", "echo '[\"full window title\"]'",
+    "echo '[\"SQL\",\"sql\"]'", "echo '[\"AA\",\"BB\",\"CC\",\"DD\"]'",
+    "echo '[\"PrivateIdentifierThatIsTooLong\"]'", "printf '%256s' '[\"SQL\"]'",
+  ])("discards malformed or failed probe output (%s)", async (script) => {
+    appStub("dictation-target", `# --window-terms\n${script}`);
+    expect(await probe()).toEqual([]);
+  });
+
+  it.each([true, false])("kills a stalled probe and drains its output (cancel=%s)", async (cancel) => {
+    appStub("dictation-target", `# --window-terms
+echo $$ > pid
+echo '["SQL"]'
+exec sleep 5`);
+    const controller = new AbortController();
+    const pending = probe(controller.signal);
+    await vi.waitFor(() => expect(fs.existsSync("pid")).toBe(true), { interval: 5 });
+    if (cancel) controller.abort();
+    expect(await pending).toEqual([]);
+    expect(() => process.kill(Number(fs.readFileSync("pid", "utf8")), 0)).toThrow();
+  }, 2500);
+});
 
 describe("NativeTranscription.isAvailable", () => {
   it("is always false on non-darwin platforms, even with a binary present", () => {
@@ -113,6 +169,80 @@ describe("NativeTranscription.transcribe", () => {
   beforeEach(() => {
     const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize: 2 });
     fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.from([3, 1])]));
+  });
+
+  it("sends hints only over stdin to the app's helper for local previews and final dictation", async () => {
+    writeStub("#!/bin/sh\n# --window-terms-stdin\nexit 5\n");
+    appStub(BINARY_NAME, `test "$#" = 4
+test "$2 $3 $4" = "--language ja-JP --window-terms-stdin"
+if env | grep -q PrivateHint; then exit 7; fi
+test "$(cat)" = '["pnpm","PrivateHint","Node.js"]'
+case "$1" in
+  --local-only=audio.wav) echo preview ;;
+  audio.wav) echo final ;;
+  *) exit 8 ;;
+esac`);
+    const hints = () => ["pnpm", "PrivateHint", "Node.js"];
+    const preview = withPlatform("darwin", () =>
+      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, hints));
+    expect(await preview).toBe("preview");
+    const final = withPlatform("darwin", () =>
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, hints));
+    expect(await final).toMatchObject({ text: "final" });
+  });
+
+  it("never hands private data to a launch-directory helper when the app helper is outdated", async () => {
+    appStub(BINARY_NAME, "exit 5");
+    writeStub(`#!/bin/sh
+# --window-terms-stdin
+test "$#" = 3 && test -z "$(cat)" || exit 7
+echo plain`);
+    const hints = vi.fn(() => ["PrivateHint"]);
+    const preview = withPlatform("darwin", () =>
+      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, hints));
+    expect(await preview).toBe("plain");
+    expect(hints).not.toHaveBeenCalled();
+  });
+
+  it("checks consent again for each dictation chunk and omits revoked hints", async () => {
+    const dataSize = 80 * 16000 * 2;
+    const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+    appStub(BINARY_NAME, `if [ "$#" = 4 ]; then
+  test "$4" = "--window-terms-stdin"
+  test "$(cat)" = '["pnpm"]'
+  echo 冒頭
+else
+  test "$#" = 3 && test -z "$(cat)" || exit 7
+  echo 結論
+fi`);
+    const hints = vi.fn<NativeTranscription.WindowTerms>().mockReturnValueOnce(["pnpm"]);
+    const result = withPlatform("darwin", () =>
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, hints));
+    expect(await result).toMatchObject({ text: "冒頭結論" });
+    expect(hints).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves permission help without forwarding private diagnostics", async () => {
+    appStub(BINARY_NAME, `test "$4" = "--window-terms-stdin"
+echo '{"error":"PrivateHint","reason":"speech-permission"}' >&2
+exit 1`);
+    const result = withPlatform("darwin", () =>
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, () => ["PrivateHint"]));
+    await expect(result).rejects.toMatchObject({
+      message: "Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.",
+    });
+  });
+
+  it.each([false, true])("keeps private diagnostics out of recognition errors (no speech=%s)", async (silent) => {
+    appStub(BINARY_NAME, `test "$4" = "--window-terms-stdin"
+test "$(cat)" = '["PrivateHint"]'
+echo '{"error":"PrivateHint","reason":"${silent ? "no-speech" : "unavailable"}","onDevice":true}' >&2
+exit 1`);
+    const result = withPlatform("darwin", () =>
+      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, () => ["PrivateHint"]));
+    await expect(result).rejects.toThrow(silent ? "No speech detected" : "Native transcription failed");
+    if (silent) await expect(result).rejects.toBeInstanceOf(NoSpeechError);
   });
 
   it("runs the native helper for all parts and returns the entire ordered text", async () => {

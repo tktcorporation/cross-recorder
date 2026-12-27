@@ -178,7 +178,13 @@ export function SettingsPanel({
     (!desktop.shortcutAvailable ||
       (!setup && (desktop.meetingShortcutAvailable === false || desktop.pasteLastShortcutAvailable === false)) ||
       Boolean(desktop.error?.toLowerCase().includes("shortcut")));
-  const dirty = saved !== config;
+  const windowTermsChanged = (saved?.windowTerms === true) !== (config.windowTerms === true);
+  const reactivatingWindowTerms = saved?.useNative === false && config.windowTerms === true;
+  const dirty = saved !== null && (
+    windowTermsChanged || saved.useNative !== config.useNative ||
+    saved.language !== config.language || saved.apiKey !== config.apiKey ||
+    saved.apiBaseUrl !== config.apiBaseUrl || saved.model !== config.model
+  );
   const microphone = useMicrophonePermission(Boolean(platform));
   const permissionHelp = (
     <PermissionHelp
@@ -492,7 +498,21 @@ export function SettingsPanel({
           <Switch
             id="native-speech"
             checked={config.useNative}
-            onCheckedChange={(useNative) => edit({ useNative })}
+            // A hidden Apple-only draft must not be saved with API settings.
+            onCheckedChange={(useNative) => edit({ useNative, windowTerms: saved.windowTerms })}
+          />
+        </div>
+      )}
+      {macControls && !api && (!setup || windowTermsChanged || reactivatingWindowTerms) && (
+        <div className="sm:col-span-2">
+          <SettingRow
+            compact
+            id="window-terms"
+            label="Use window title hints"
+            hint="When dictation starts, use up to 3 terms from the active window title for on-device recognition only. Requires Accessibility access."
+            checked={config.windowTerms === true}
+            disabled={busy || saving}
+            onChange={(windowTerms) => edit({ windowTerms })}
           />
         </div>
       )}

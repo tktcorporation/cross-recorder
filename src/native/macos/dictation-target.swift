@@ -95,6 +95,62 @@ func foregroundApplication() -> ForegroundApplication? {
     return ForegroundApplication(pid: app.processIdentifier, bundleIdentifier: identifier)
 }
 
+// Only keep short identifiers and abbreviations. Never split an address,
+// path or credential into fragments that happen to look like words.
+func windowTerms(from title: String) -> [String] {
+    guard title.utf8.count <= 256,
+          title.rangeOfCharacter(from: .controlCharacters) == nil,
+          title.rangeOfCharacter(from: CharacterSet(charactersIn: "@/\\=:_%")) == nil,
+          title.range(of: #"(?i)password|passcode|secret|token|bearer|credential|(?:api|access|private)[ -]?key|パスワード|認証"#,
+                      options: .regularExpression) == nil else { return [] }
+
+    var terms: [String] = []
+    var seen = Set<String>()
+    // A Japanese particle can immediately follow a Latin term.
+    for word in title.split(whereSeparator: { !$0.isASCII || $0.isWhitespace || "()[]|,".contains($0) }) {
+        guard (2...16).contains(word.count) else { continue }
+        if word.hasSuffix(".js") {
+            guard word.count >= 5, word.first?.isUppercase == true,
+                  word.dropLast(3).allSatisfy({ $0.isLetter }) else { continue }
+        } else if !word.allSatisfy({ $0.isLetter }) {
+            continue
+        } else if word.allSatisfy({ $0.isUppercase }) {
+            guard word.count <= 6 else { continue }
+        } else if word.allSatisfy({ $0.isLowercase }) {
+            // Consonant abbreviations survive without admitting ordinary prose.
+            guard (3...7).contains(word.count), !word.contains(where: { "aeiou".contains($0) }) else { continue }
+        } else {
+            guard word.dropFirst().contains(where: { $0.isUppercase }) else { continue }
+        }
+        if seen.insert(word.lowercased()).inserted { terms.append(String(word)) }
+        if terms.count == 3 { break }
+    }
+    return terms
+}
+
+func focusedWindowTerms(
+    trusted: Bool,
+    foreground: () -> ForegroundApplication? = foregroundApplication,
+    secureInput: () -> Bool = { IsSecureEventInputEnabled() },
+    windows: WindowFocus = WindowFocus(read: { element, key in
+        // Three reads must fit within the host's 400 ms budget, including launch.
+        guard AXUIElementSetMessagingTimeout(element, 0.08) == .success else { throw FocusFailure.busy }
+        return try checkedAttribute(element, key)
+    })
+) -> [String] {
+    guard trusted, !secureInput(), let app = foreground(), app.pid > 0,
+          app.bundleIdentifier != "dev.crossrecorder.app" else { return [] }
+    do {
+        guard let window = try windows.current(app.pid), foreground() == app, !secureInput(),
+              let title = try windows.read(window, kAXTitleAttribute) as? String else { return [] }
+        try windows.check(window, pid: app.pid)
+        guard foreground() == app, !secureInput() else { return [] }
+        return windowTerms(from: title)
+    } catch {
+        return []
+    }
+}
+
 func readFocus(_ root: AXUIElement) -> (AXError, Target?) {
     var value: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &value)
@@ -1156,6 +1212,14 @@ if CommandLine.arguments.dropFirst().first == "--watch-fn" {
     GlobeMonitor(gesture).run()
 }
 let trusted = AXIsProcessTrusted()
+// A short String can become inline machine instructions. Keep the exact
+// selector available for the host's compatibility check before launch.
+let windowTermsFlag: StaticString = "--window-terms"
+if CommandLine.arguments.dropFirst().elementsEqual([windowTermsFlag.description]) {
+    let terms = focusedWindowTerms(trusted: trusted)
+    FileHandle.standardOutput.write((try? JSONEncoder().encode(terms)) ?? Data("[]".utf8))
+    exit(0)
+}
 // Checking access must not inspect the focused field or wait for text.
 if CommandLine.arguments.dropFirst().elementsEqual(["--permission-status"]) {
     let permissions = ["accessibility": trusted ? "granted" : "not-granted"]

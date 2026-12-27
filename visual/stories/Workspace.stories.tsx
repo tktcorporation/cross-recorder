@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, waitFor } from "storybook/test";
+import { expect, fn, spyOn, waitFor } from "storybook/test";
 import App from "../../src/mainview/App";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
-import { resetRpc } from "./electrobun-view";
+import { resetRpc, savedSpeech } from "./electrobun-view";
 import { dictation, expiredRecording, incompleteResult, longDictation, meeting, partialRecording, recording, shortDictation } from "./fixtures";
 
 const meta = {
@@ -43,6 +43,11 @@ export const Settings: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
     await expect(await canvas.findByText(/Shortcuts and dictation require the desktop app/)).toBeVisible();
+    await expect(canvas.queryByText("Use window title hints")).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: /Set up dictation/ }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Continue" }));
+    await expect(canvas.getByRole("button", { name: "Shortcut" })).toHaveAttribute("aria-current", "step");
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
     // The version control fades in after its RPC resolves; axe needs its final contrast.
     const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
     await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
@@ -118,6 +123,105 @@ export const GlobeShortcut: Story = {
     await expect(canvas.queryByText("Press to toggle")).not.toBeInTheDocument();
     const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
     await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
+  },
+};
+
+export const WindowTitleHints: Story = {
+  parameters: Settings.parameters,
+  beforeEach: GlobeShortcut.beforeEach,
+  play: async ({ canvas, userEvent }) => {
+    const hints = { name: "Use window title hints" };
+    const openSpeech = async () => {
+      await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+      await userEvent.click(await canvas.findByText("Speech recognition"));
+      return canvas.getByRole("switch", hints);
+    };
+    const saveAndReopen = async (windowTerms: boolean) => {
+      await userEvent.click(canvas.getByRole("button", { name: "Save" }));
+      await expect(await canvas.findByText("Saved")).toBeVisible();
+      await expect(savedSpeech).toMatchObject({ useNative: true, windowTerms });
+      await userEvent.click(canvas.getByRole("button", { name: "Library" }));
+      return openSpeech();
+    };
+
+    const toggle = await openSpeech();
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toHaveAccessibleDescription(/up to 3 terms.*on-device recognition only.*Accessibility/);
+    await userEvent.click(toggle);
+    await expect(toggle).toBeChecked();
+    await expect(savedSpeech.windowTerms).toBeUndefined();
+    await expect(await saveAndReopen(true)).toBeChecked();
+
+    await userEvent.click(canvas.getByRole("switch", { name: "Use Apple speech recognition" }));
+    await expect(canvas.getByLabelText("API key")).toBeVisible();
+    await expect(canvas.queryByRole("switch", hints)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Cancel" }));
+    const restored = canvas.getByRole("switch", hints);
+    await expect(restored).toBeChecked();
+    await userEvent.click(restored);
+    const reopened = await saveAndReopen(false);
+    await expect(reopened).not.toBeChecked();
+    reopened.scrollIntoView({ block: "center" });
+  },
+};
+
+export const ReviewWindowTitleHints: Story = {
+  parameters: Settings.parameters,
+  beforeEach() {
+    resetRpc([], "desktop");
+    const permission = spyOn(navigator.permissions, "query").mockResolvedValue(
+      Object.assign(new EventTarget(), { name: "microphone", state: "granted" as const, onchange: null }),
+    );
+    return () => permission.mockRestore();
+  },
+  play: async ({ canvas, userEvent }) => {
+    const hints = { name: "Use window title hints" };
+    const apple = { name: "Use Apple speech recognition" };
+    const editHints = async () => {
+      await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+      await userEvent.click(await canvas.findByText("Speech recognition"));
+      await userEvent.click(canvas.getByRole("switch", hints));
+    };
+    const save = async () => {
+      await userEvent.click(canvas.getByRole("button", { name: "Save" }));
+      await expect(await canvas.findByText("Saved")).toBeVisible();
+    };
+
+    await editHints();
+    await userEvent.click(canvas.getByRole("button", { name: "Review speech changes" }));
+    await expect(await canvas.findByRole("button", { name: "Save and continue" })).toBeEnabled();
+    const pending = canvas.getByRole("switch", hints);
+    await expect(pending).toBeChecked();
+    await userEvent.click(pending);
+    await expect(canvas.queryByRole("switch", hints)).not.toBeInTheDocument();
+    await expect(canvas.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await expect(savedSpeech.windowTerms).toBeUndefined();
+
+    await editHints();
+    await userEvent.click(canvas.getByRole("switch", apple));
+    await expect(canvas.queryByRole("switch", hints)).not.toBeInTheDocument();
+    await save();
+    await expect(savedSpeech.useNative).toBe(false);
+    await expect(savedSpeech.windowTerms).not.toBe(true);
+    await userEvent.click(canvas.getByRole("switch", apple));
+    const restored = canvas.getByRole("switch", hints);
+    await expect(restored).not.toBeChecked();
+    await userEvent.click(restored);
+    await save();
+    await expect(savedSpeech).toMatchObject({ useNative: true, windowTerms: true });
+
+    // Switching back to Apple from setup would reactivate the previous opt-in.
+    await userEvent.click(canvas.getByRole("switch", hints));
+    await userEvent.click(canvas.getByRole("switch", apple));
+    await save();
+    await expect(savedSpeech).toMatchObject({ useNative: false, windowTerms: true });
+    await userEvent.click(canvas.getByRole("button", { name: /Set up dictation/ }));
+    await userEvent.click(await canvas.findByRole("switch", apple));
+    const reactivated = canvas.getByRole("switch", hints);
+    await expect(reactivated).toBeChecked();
+    await userEvent.click(reactivated);
+    await expect(reactivated).not.toBeChecked();
+    await expect(savedSpeech).toMatchObject({ useNative: false, windowTerms: true });
   },
 };
 

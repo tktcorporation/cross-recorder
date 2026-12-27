@@ -28,12 +28,12 @@ vi.mock("electrobun/main", () => ({
   },
 }));
 vi.mock("./services/DictationService.js", async (original) => {
-  const { DictationService } = await original<typeof import("./services/DictationService.js")>();
-  const dictation = new DictationService(() => {
+  const service = await original<typeof import("./services/DictationService.js")>();
+  const dictation = new service.DictationService(() => {
     fixture.lookup();
     return { bindingStatus: Promise.resolve("ready"), insert: fixture.insert, cancel: vi.fn() };
   }, undefined, "darwin");
-  return { dictation };
+  return { ...service, dictation };
 });
 
 type Requests = CrossRecorderRPC["bun"]["requests"];

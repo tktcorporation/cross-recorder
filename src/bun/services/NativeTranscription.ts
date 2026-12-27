@@ -9,6 +9,7 @@
 // 呼び出し元: TranscriptionService.transcribe()（macOS でネイティブが利用可能な場合）
 
 import * as fs from "node:fs";
+import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
 import {
@@ -18,6 +19,62 @@ import {
 
 /** ネイティブ文字起こしバイナリの名前 */
 const BINARY_NAME = "transcribe-audio";
+const windowTermsFlag = "--window-terms";
+const stdinFlag = "--window-terms-stdin";
+
+/** Read at each recognizer launch so cancellation can revoke later chunks. */
+export type WindowTerms = () => readonly string[] | undefined;
+
+// Private input is only for the app's own helpers, including in development.
+function appHelper(name: string): string {
+  const dir = import.meta.dir ?? import.meta.dirname;
+  return path.resolve(dir, path.basename(dir) === "services" ? "../../../build/native" : "../native", name);
+}
+
+// An older dictation target could inspect the focused field on an unknown
+// flag. build-native.sh checks these selectors in each optimized binary.
+function supportsFlag(helper: string, flag: string, signal?: AbortSignal): Promise<boolean> {
+  return readFile(helper, { signal }).then((data) => data.includes(flag), () => false);
+}
+
+function validWindowTerms(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= 3 &&
+    value.every((term) => typeof term === "string" && /^(?:[A-Za-z]{2,16}|[A-Z][A-Za-z]{1,12}\.js)$/.test(term)) &&
+    new Set(value.map((term) => term.toLowerCase())).size === value.length;
+}
+
+/** Best-effort foreground title probe for an opted-in, live dictation. */
+export async function captureWindowTerms(signal: AbortSignal): Promise<readonly string[]> {
+  if (process.platform !== "darwin" || signal.aborted) return [];
+  const helper = appHelper("dictation-target");
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(400)]);
+  if (!await supportsFlag(helper, windowTermsFlag, deadline) || deadline.aborted) return [];
+  try {
+    const proc = Bun.spawn([helper, windowTermsFlag], {
+      stdin: "ignore", stdout: "pipe", stderr: "ignore",
+      signal: deadline, killSignal: "SIGKILL", maxBuffer: 128,
+    });
+    const [code, output] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+    if (code !== 0 || deadline.aborted || output.length > 128) return [];
+    const terms: unknown = JSON.parse(output);
+    return validWindowTerms(terms) ? terms : [];
+  } catch {
+    // Neither a subprocess error nor malformed JSON may expose a title.
+    return [];
+  }
+}
+
+type SpeechHelper = { binary: string; getTerms?: WindowTerms };
+
+async function speechHelper(allowBuild: boolean, getTerms?: WindowTerms): Promise<SpeechHelper> {
+  if (getTerms && process.platform === "darwin") {
+    const binary = appHelper(BINARY_NAME);
+    if (await supportsFlag(binary, stdinFlag)) return { binary, getTerms };
+  }
+  const binary = findBinaryPath(allowBuild);
+  if (!binary) throw new Error("Native transcription binary not found");
+  return { binary };
+}
 
 /** Swift ソースの相対パス（プロジェクトルートからの相対） */
 const SWIFT_SOURCE_REL = path.join(
@@ -208,9 +265,10 @@ export async function transcribeDictation(
   language: string,
   cached?: MeetingSpeechCache,
   retry?: MeetingRetry,
+  getTerms?: WindowTerms,
 ) {
   return transcribeAudio(audioFilePath, language, (file, locale, recognize) =>
-    transcribeDictationWav(file, locale, recognize, cached, retry));
+    transcribeDictationWav(file, locale, recognize, cached, retry), retry ? undefined : getTerms);
 }
 
 export async function transcribeMeeting(
@@ -224,39 +282,43 @@ export async function transcribeMeeting(
 }
 
 /** A legacy helper ignores the whole flag and gets no positional filename. */
-export async function pretranscribeMeetingPart(file: string, language: string, signal?: AbortSignal): Promise<SpeechResult> {
-  const binary = findBinaryPath(false);
-  if (!binary) throw new Error("Native transcription binary not found");
-  return recognizeFile(binary, file, toBcp47(language), true, signal);
+export async function pretranscribeMeetingPart(
+  file: string, language: string, signal?: AbortSignal, getTerms?: WindowTerms,
+): Promise<SpeechResult> {
+  return recognizeFile(await speechHelper(false, getTerms), file, toBcp47(language), true, signal);
 }
 
 async function transcribeAudio<T>(
   audioFilePath: string,
   language: string,
   processWave: (wave: string, locale: string, recognize: (file: string) => Promise<SpeechResult>) => Promise<T>,
+  getTerms?: WindowTerms,
 ): Promise<T> {
-  const binaryPath = findBinaryPath();
-  if (!binaryPath) {
-    throw new Error("Native transcription binary not found");
-  }
+  const helper = await speechHelper(true, getTerms);
 
   // ISO 639-1 (例: "ja") → BCP 47 (例: "ja-JP") に変換
   // SFSpeechRecognizer は BCP 47 ロケールを期待する
   const bcp47Language = toBcp47(language);
 
   const recognizeWave = (wave: string) => processWave(wave, bcp47Language, (file) =>
-    recognizeFile(binaryPath, file, bcp47Language),
+    recognizeFile(helper, file, bcp47Language),
   );
   return path.extname(audioFilePath) === COMPACT_AUDIO_EXT
     ? decodeCompactAudio(audioFilePath, recognizeWave)
     : recognizeWave(audioFilePath);
 }
 
-async function recognizeFile(binaryPath: string, file: string, language: string, localOnly = false, signal?: AbortSignal): Promise<SpeechResult> {
-  const proc = Bun.spawn(
-    [binaryPath, localOnly ? `--local-only=${file}` : file, "--language", language],
-    { stdout: "pipe", stderr: "pipe", ...(localOnly ? { signal, timeout: 30_000, killSignal: "SIGKILL" as const } : {}) },
-  );
+async function recognizeFile(
+  helper: SpeechHelper, file: string, language: string, localOnly = false, signal?: AbortSignal,
+): Promise<SpeechResult> {
+  const args = [helper.binary, localOnly ? `--local-only=${file}` : file, "--language", language];
+  const terms = helper.getTerms?.();
+  const stdin = validWindowTerms(terms) ? Buffer.from(JSON.stringify(terms)) : undefined;
+  if (stdin) args.push(stdinFlag);
+  const proc = Bun.spawn(args, {
+    stdin, stdout: "pipe", stderr: "pipe",
+    ...(localOnly ? { signal, timeout: 30_000, killSignal: "SIGKILL" as const } : {}),
+  });
 
   // Decode both streams independently and reject interrupted reads instead of
   // accepting a prefix as a complete transcription.
@@ -284,12 +346,15 @@ async function recognizeFile(binaryPath: string, file: string, language: string,
     if (!msg || typeof msg !== "object") continue;
     const status = msg as Record<string, unknown>;
     if (typeof status.error === "string") {
+      if (stdin && status.reason === "speech-permission") {
+        throw new Error("Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.");
+      }
       if (status.reason !== "no-speech" || typeof status.onDevice !== "boolean" ||
           proc.exitCode !== 1 || stdout !== "" || noSpeech) {
-        throw new Error(status.error);
+        throw new Error(stdin ? "Native transcription failed" : status.error);
       }
       // A later error or completion must still fail this request.
-      noSpeech = new NoSpeechError(status.error, status.onDevice);
+      noSpeech = new NoSpeechError(stdin ? "No speech detected" : status.error, status.onDevice);
     }
     if (status.status === "completed") completed = true;
     if (status.status === "completed" && typeof status.firstWord === "number" &&

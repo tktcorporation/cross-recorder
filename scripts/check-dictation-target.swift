@@ -119,6 +119,60 @@ expect(!reportsEnabledField(role: kAXTextAreaRole, status: .attributeUnsupported
 let front = ForegroundApplication(pid: 1234, bundleIdentifier: "test.editor")
 let other = ForegroundApplication(pid: 4321, bundleIdentifier: "test.other")
 let own = ForegroundApplication(pid: 1234, bundleIdentifier: "dev.crossrecorder.app")
+
+expect(windowTerms(from: "pnpmでTypeScriptを使う | GitHub") == ["pnpm", "TypeScript", "GitHub"],
+       "Preserve Latin terms next to Japanese text")
+expect(windowTerms(from: "New Tab — SQL sql CSS Node.js pnpm") == ["SQL", "CSS", "Node.js"],
+       "Deduplicate ignoring case and keep at most three terms")
+for title in ["", "Read the notes for our next meeting", "https://example.test/GitHub",
+              "UserName@example.test", "/Users/PrivateName/Notes", "ghp_PrivateValue",
+              "API key PrivateValue", "Password: PrivateValue", "Bearer PrivateValue",
+              "LongIdentifierThatShouldStayPrivate", String(repeating: "日本語", count: 100) + "SQL"] {
+    expect(windowTerms(from: title).isEmpty, "Ignore prose, sensitive tokens and long titles")
+}
+
+do {
+    let pinned = AXUIElementCreateApplication(5678)
+    var active = pinned
+    var app = front
+    var secure = false
+    var owned = true
+    var afterTitle: () -> Void = {}
+    var reads: [String] = []
+    let windows = WindowFocus(read: { element, key in
+        reads.append(key)
+        switch key {
+        case kAXFocusedWindowAttribute: return active
+        case kAXTitleAttribute:
+            expect(CFEqual(element, pinned), "Only read the pinned window title")
+            afterTitle()
+            return "pnpmの使い方" as CFString
+        default: fatalError("The title probe must not inspect fields or selections")
+        }
+    }, owned: { _, pid in owned && pid == front.pid })
+    func probe(trusted: Bool = true) -> [String] {
+        focusedWindowTerms(trusted: trusted, foreground: { app }, secureInput: { secure }, windows: windows)
+    }
+    expect(probe(trusted: false).isEmpty, "Skip the lookup without Accessibility access")
+    app = own
+    expect(probe().isEmpty, "Skip the recorder's own window")
+    app = front
+    secure = true
+    expect(probe().isEmpty && reads.isEmpty, "Skip AX reads during Secure Input")
+    secure = false
+    owned = false
+    expect(probe().isEmpty && reads == [kAXFocusedWindowAttribute], "Never inspect a foreign window")
+    owned = true
+    expect(probe() == ["pnpm"], "Read a stable foreground title")
+    afterTitle = { secure = true }
+    expect(probe().isEmpty, "Discard terms if Secure Input starts")
+    secure = false
+    afterTitle = { app = other }
+    expect(probe().isEmpty, "Discard terms on a foreground switch")
+    app = front
+    afterTitle = { active = AXUIElementCreateApplication(6789) }
+    expect(probe().isEmpty, "Discard terms on a same-app window switch")
+}
 let field = Target(element: AXUIElementCreateApplication(front.pid), pid: front.pid)
 let webArea = Target(element: AXUIElementCreateSystemWide(), pid: front.pid)
 let renderer = Target(element: AXUIElementCreateApplication(other.pid), pid: other.pid)

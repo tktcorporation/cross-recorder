@@ -35,7 +35,9 @@ const mocks = vi.hoisted(() => ({
   audioMaintenance: vi.fn(),
   storageBusy: undefined as undefined | ((id: string) => boolean),
   loadConfig: vi.fn(),
-  preview: { start: vi.fn(), quiesce: vi.fn(), finish: vi.fn(), discard: vi.fn(), take: vi.fn(), has: vi.fn() },
+  saveConfig: vi.fn(),
+  captureWindowTerms: vi.fn(),
+  preview: { start: vi.fn(), quiesce: vi.fn(), finish: vi.fn(), discard: vi.fn(), take: vi.fn(), has: vi.fn(), promote: vi.fn() },
   resetReceipt: vi.fn(),
   startCapture: vi.fn(),
   stopCapture: vi.fn(),
@@ -83,10 +85,15 @@ vi.mock("./services/RecordingManager.js", () => ({
   },
 }));
 vi.mock("./services/MeetingPreview.js", () => ({ createMeetingPreview: () => mocks.preview }));
-vi.mock("./services/TranscriptionService.js", () => ({ isTranscribing: () => false, startTranscription: vi.fn(), loadConfig: mocks.loadConfig }));
+vi.mock("./services/NativeTranscription.js", () => ({
+  pretranscribeMeetingPart: vi.fn(), captureWindowTerms: mocks.captureWindowTerms,
+}));
+vi.mock("./services/TranscriptionService.js", () => ({
+  isTranscribing: () => false, startTranscription: vi.fn(), loadConfig: mocks.loadConfig, saveConfig: mocks.saveConfig,
+}));
 vi.mock("./services/UpdateService.js", () => ({}));
 
-import { rpc, canPromoteMeeting, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation } from "./rpc.js";
+import { rpc, canPromoteMeeting, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation, loadDictationSettings } from "./rpc.js";
 import { dictation, DictationService } from "./services/DictationService.js";
 import { startTranscription } from "./services/TranscriptionService.js";
 import { pinPlatform, restorePlatform, withPlatform } from "./services/testHelpers/platformMock.js";
@@ -470,6 +477,126 @@ describe("RPC WAV track limit notifications", () => {
     })).rejects.toThrow("current dictation");
     expect(mocks.startSession).toHaveBeenCalledExactlyOnceWith(mic.sessionId, mic.config, mic.tracks);
     expect(mocks.startCapture).toHaveBeenCalledOnce();
+  });
+
+  describe("temporary window terms", () => {
+    const settings = { apiKey: "", apiBaseUrl: "", model: "whisper-1", useNative: true, language: "ja", windowTerms: true };
+    const mic = {
+      ...mixed, tracks: [{ trackKind: "mic" as const, channels: 1 }],
+      config: { ...mixed.config, systemAudioEnabled: false }, nativeSystemAudio: false,
+    };
+    const save = { sessionId: mic.sessionId, config: mic.config, totalChunks: { mic: 0, system: 0 } };
+    const press = (): string => {
+      onRecordingShortcut();
+      return mocks.send.toggleRecording.mock.calls.at(-1)?.[0].shortcutToken;
+    };
+
+    beforeEach(({ onTestFinished }) => {
+      vi.useFakeTimers();
+      const platform = pinPlatform("darwin");
+      const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });
+      mocks.loadConfig.mockReturnValue(Effect.succeed(settings));
+      mocks.saveConfig.mockReturnValue(Effect.void);
+      mocks.captureWindowTerms.mockResolvedValue(["SyntheticTerm"]);
+      mocks.finalizeRecording.mockReturnValue(Effect.succeed({ id: mic.sessionId }));
+      vi.mocked(startTranscription).mockReturnValue({ status: "transcribing", trackKind: "mic" });
+      loadDictationSettings();
+      mocks.loadConfig.mockClear();
+      onTestFinished(() => {
+        state.mockRestore();
+        disposeDictation();
+        mocks.loadConfig.mockReturnValueOnce(Effect.fail("unavailable"));
+        loadDictationSettings();
+        restorePlatform(platform);
+        vi.useRealTimers();
+      });
+    });
+
+    it.each(["shortcut", "Web Audio"])("shares only one scoped getter from %s through final recognition", async mode => {
+      const shortcutToken = press();
+      const web = mode === "Web Audio";
+      const token = web ? (await requests.beginDictation({})).token : shortcutToken;
+      await expect(requests.startRecordingSession({ ...mic, dictationToken: "stale" })).rejects.toThrow();
+      expect(mocks.captureWindowTerms).not.toHaveBeenCalled();
+      await requests.startRecordingSession({ ...mic, dictationToken: token, nativeMic: web ? undefined : mic.nativeMic });
+      expect(mocks.loadConfig).not.toHaveBeenCalled();
+      expect(mocks.captureWindowTerms).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
+      await vi.advanceTimersByTimeAsync(30_000);
+      const scope = mocks.preview.start.mock.calls[0]?.[5];
+      expect(scope?.get()).toEqual(["SyntheticTerm"]);
+      await requests.finalizeRecording(save);
+      await requests.finishDictation({ token, recordingId: mic.sessionId });
+      const options = vi.mocked(startTranscription).mock.calls[0]?.[3];
+      expect(options?.terms?.get).toBe(scope.get);
+      expect(options?.terms?.get()).toEqual(["SyntheticTerm"]);
+      expect(mocks.captureWindowTerms).toHaveBeenCalledOnce();
+      expect(JSON.stringify([mocks.startSession.mock.calls, mocks.addRecording.mock.calls,
+        ...Object.values(mocks.send).map(send => send.mock.calls)])).not.toContain("SyntheticTerm");
+      await requests.setTranscriptionConfig({ ...settings, windowTerms: false });
+      expect(scope.get()).toBeUndefined();
+      expect(scope.signal.aborted).toBe(true);
+    });
+
+    it.each([
+      { useNative: false }, { useNative: "true" }, { windowTerms: undefined }, { windowTerms: "true" },
+      { language: "" }, { language: " " }, { language: "bad locale" },
+    ])("does not probe for ineligible saved settings %o", async override => {
+      mocks.loadConfig.mockReturnValue(Effect.succeed({ ...settings, ...override }));
+      loadDictationSettings();
+      await requests.startRecordingSession({ ...mic, dictationToken: press() });
+      expect(mocks.captureWindowTerms).not.toHaveBeenCalled();
+    });
+
+    it("uses only successful saves after a failed preload and skips manual or meeting starts", async () => {
+      mocks.loadConfig.mockReturnValueOnce(Effect.fail("unavailable"));
+      loadDictationSettings();
+      mocks.saveConfig.mockReturnValueOnce(Effect.fail(new Error("disk full")));
+      await expect(requests.setTranscriptionConfig(settings)).rejects.toThrow("disk full");
+      await requests.startRecordingSession({ ...mic, dictationToken: press() });
+      await requests.cancelRecording(save);
+      await requests.setTranscriptionConfig(settings);
+      await requests.startRecordingSession(mic);
+      await requests.startRecordingSession({ ...mic, meeting: true });
+      expect(mocks.captureWindowTerms).not.toHaveBeenCalled();
+      await requests.startRecordingSession({ ...mic, dictationToken: press() });
+      expect(mocks.captureWindowTerms).toHaveBeenCalledOnce();
+    });
+
+    it.each(["stop", "cancel", "promotion", "gap", "shutdown", "start failure", "save failure", "settings"])(
+      "ignores even a successful late probe after %s", async outcome => {
+        const probe = Promise.withResolvers<readonly string[]>();
+        mocks.captureWindowTerms.mockReturnValueOnce(probe.promise);
+        const token = press();
+        if (outcome === "start failure") mocks.startCapture.mockRejectedValueOnce(new Error("denied"));
+        const started = requests.startRecordingSession({ ...mic, dictationToken: token });
+        const scope = dictation.terms;
+        expect(scope).toBeDefined();
+        if (outcome === "start failure") await expect(started).rejects.toThrow("denied");
+        else await started;
+        if (outcome === "stop") {
+          await requests.finalizeRecording(save);
+          await requests.finishDictation({ token, recordingId: mic.sessionId });
+          expect(startTranscription).toHaveBeenCalledOnce();
+          expect(vi.mocked(startTranscription).mock.calls[0]?.[3]?.terms).toBeUndefined();
+        }
+        if (outcome === "cancel") await requests.cancelRecording(save);
+        if (outcome === "promotion") {
+          await requests.discardDictation({ token });
+          expect(mocks.preview.promote).toHaveBeenCalledExactlyOnceWith(mic.sessionId);
+        }
+        if (outcome === "gap") mocks.startCapture.mock.calls[0]?.[5]("gap");
+        if (outcome === "shutdown") disposeDictation();
+        if (outcome === "save failure") {
+          mocks.addRecording.mockReturnValueOnce(Effect.fail(new Error("disk full")));
+          await expect(requests.finalizeRecording(save)).rejects.toThrow("disk full");
+        }
+        if (outcome === "settings") await requests.setTranscriptionConfig({ ...settings, language: "en" });
+        expect(scope?.signal.aborted).toBe(true);
+        probe.resolve(["SyntheticTerm"]);
+        await probe.promise;
+        expect(scope?.get()).toBeUndefined();
+      },
+    );
   });
 
   it.for(["insert", "promote", "cancel", "manual", "whisper", "short", "save failure", "revoked"])(

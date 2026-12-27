@@ -22,6 +22,7 @@ import type {
 } from "../../shared/types.js";
 import { transcriptTexts } from "../../shared/transcripts.js";
 import { fileIdentity, sameIdentity } from "./AudioStorage.js";
+import type { DictationTerms } from "./DictationService.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import * as RecordingManager from "./RecordingManager.js";
 
@@ -29,7 +30,8 @@ import type { MeetingSpeechCache } from "./SpeechChunks.js";
 
 export type TranscriptionOptions = {
   allowNativeFallback?: boolean;
-  takePreview?: (id: string, kind: TrackKind, language: string) => MeetingSpeechCache | undefined;
+  terms?: Pick<DictationTerms, "get" | "matches">;
+  takePreview?: (id: string, kind: TrackKind, language: string, getTerms?: NativeTranscription.WindowTerms) => MeetingSpeechCache | undefined;
 };
 
 const configPath = path.join(
@@ -44,21 +46,32 @@ const defaultConfig: TranscriptionConfig = {
   model: DEFAULT_WHISPER_MODEL,
   language: "ja",
   useNative: true,
+  windowTerms: false,
 };
+
+// A default for a missing field must never count as consent. Only the switch
+// crosses the settings boundary, including for old or malformed config files.
+function speechSettings(saved: Partial<TranscriptionConfig>): TranscriptionConfig {
+  const { apiKey, apiBaseUrl, model, language, useNative } = { ...defaultConfig, ...saved };
+  return {
+    apiKey, apiBaseUrl, model, language, useNative,
+    windowTerms: saved.windowTerms === true && typeof saved.useNative === "boolean" && typeof saved.language === "string",
+  };
+}
 
 /**
  * 文字起こし設定を読み込む。
  * 未設定の場合はデフォルト値（ネイティブ優先、API キー空）を返す。
  */
 export function loadConfig() {
-  return Effect.tryPromise({
-    try: async () => {
+  return Effect.try({
+    try: () => {
       if (!fs.existsSync(configPath)) {
         return defaultConfig;
       }
       const raw = fs.readFileSync(configPath, "utf-8");
-      const saved = JSON.parse(raw) as Partial<TranscriptionConfig>;
-      return { ...defaultConfig, ...saved };
+      const saved = JSON.parse(raw) as Partial<TranscriptionConfig> | null;
+      return speechSettings(saved ?? {});
     },
     catch: (error) =>
       new FileReadError({ path: configPath, reason: String(error) }),
@@ -73,7 +86,7 @@ export function saveConfig(config: TranscriptionConfig) {
     try: async () => {
       const dir = path.dirname(configPath);
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+      fs.writeFileSync(configPath, JSON.stringify(speechSettings(config), null, 2));
     },
     catch: (error) =>
       new FileWriteError({ path: configPath, reason: String(error) }),
@@ -265,7 +278,14 @@ export function transcribe(
         ? { text: previous, segments: turns, plan: saved.plan } : undefined;
       const recognition = yield* Effect.tryPromise({
         try: async () => {
-          const preview = options.takePreview?.(recording.id, trackKind, config.language);
+          const getTerms = premarked && !retry && !recording.incompleteAudio && options.terms?.matches(recording.id, config)
+            ? options.terms.get : undefined;
+          const preview = getTerms
+            ? options.takePreview?.(recording.id, trackKind, config.language, getTerms)
+            : options.takePreview?.(recording.id, trackKind, config.language);
+          if (getTerms) {
+            return NativeTranscription.transcribeDictation(track.filePath, config.language, preview, retry, getTerms);
+          }
           return recognize
             ? recognize(track.filePath, config.language, preview, retry)
             : {

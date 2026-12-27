@@ -118,8 +118,33 @@ final class FileTranscript {
     }
 }
 
-func recognitionFailure(_ error: NSError, onDevice: Bool) -> [String: Any] {
-    var status: [String: Any] = ["error": "Transcription failed: \(error.localizedDescription)"]
+// Speech can substitute a different locale. Don't even read the private
+// input unless the requested recognizer can run entirely on this Mac.
+func speechWindowTerms(requested: String, actual: String, supportsOnDevice: Bool,
+                       requiresOnDevice: Bool, input: () -> Data) -> [String] {
+    func localeKey(_ value: String) -> String {
+        value.replacingOccurrences(of: "_", with: "-").lowercased()
+    }
+    guard supportsOnDevice, requiresOnDevice, !requested.isEmpty,
+          localeKey(requested) == localeKey(actual) else { return [] }
+    let data = input()
+    guard data.count <= 128, let terms = try? JSONDecoder().decode([String].self, from: data),
+          terms.count <= 3, Set(terms.map { $0.lowercased() }).count == terms.count,
+          terms.allSatisfy({ $0.range(of: #"^(?:[A-Za-z]{2,16}|[A-Z][A-Za-z]{1,12}\.js)\z"#,
+                                      options: .regularExpression) != nil }) else { return [] }
+    return terms
+}
+
+func recognitionStarted(localOnly: Bool, windowTerms: Bool, withTerms: Bool) -> [String: Any] {
+    var status: [String: Any] = ["status": "started"]
+    if localOnly && windowTerms { status["windowTermsApplied"] = withTerms }
+    return status
+}
+
+func recognitionFailure(_ error: NSError, onDevice: Bool, withTerms: Bool = false) -> [String: Any] {
+    // A framework diagnostic can include request data.
+    let message = withTerms ? "Transcription failed" : "Transcription failed: \(error.localizedDescription)"
+    var status: [String: Any] = ["error": message]
     if error.domain == "kAFAssistantErrorDomain" && error.code == 1110 {
         status["reason"] = "no-speech"
         status["onDevice"] = onDevice
@@ -154,6 +179,7 @@ struct Config {
     var language: String = "ja-JP"
     var checkOnly: Bool = false
     var localOnly = false
+    var windowTerms = false
 }
 
 func parseArgs() -> Config {
@@ -169,6 +195,8 @@ func parseArgs() -> Config {
             }
         case "--check":
             config.checkOnly = true
+        case "--window-terms-stdin":
+            config.windowTerms = true
         case let option where option.hasPrefix("--local-only="):
             // Older helpers ignore the entire option and see no file.
             config.filePath = String(option.dropFirst("--local-only=".count))
@@ -197,7 +225,7 @@ func writeStatus(_ dict: [String: Any]) {
 /// macOS 13+ ではオンデバイスモデルが利用可能で、ネットワーク不要。
 /// それ以前のバージョンでは Apple のサーバーに音声が送信される。
 @available(macOS 10.15, *)
-func transcribeFile(filePath: String, language: String, localOnly: Bool) {
+func transcribeFile(filePath: String, language: String, localOnly: Bool, windowTerms: Bool) {
     let fileURL = URL(fileURLWithPath: filePath)
 
     guard FileManager.default.fileExists(atPath: filePath) else {
@@ -220,12 +248,16 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool) {
     let semaphore = DispatchSemaphore(value: 0)
     var authStatus: SFSpeechRecognizerAuthorizationStatus = .notDetermined
 
+    // A first-use permission request is for ordinary audio only.
+    let authorizedForTerms = windowTerms && SFSpeechRecognizer.authorizationStatus() == .authorized
     if localOnly {
         guard #available(macOS 13, *), recognizer.supportsOnDeviceRecognition else {
             writeStatus(["error": "On-device speech recognition unavailable"])
             exit(1)
         }
         authStatus = SFSpeechRecognizer.authorizationStatus()
+    } else if authorizedForTerms {
+        authStatus = .authorized
     } else {
         SFSpeechRecognizer.requestAuthorization { status in
             authStatus = status
@@ -246,7 +278,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool) {
         default:
             reason = "Speech recognition authorization failed."
         }
-        writeStatus(["error": reason])
+        writeStatus(["error": reason, "reason": "speech-permission"])
         exit(1)
     }
 
@@ -257,10 +289,18 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool) {
     if #available(macOS 13, *) {
         request.requiresOnDeviceRecognition = true
         request.addsPunctuation = true
+        if authorizedForTerms {
+            request.contextualStrings = speechWindowTerms(
+                requested: language, actual: recognizer.locale.identifier,
+                supportsOnDevice: recognizer.supportsOnDeviceRecognition,
+                requiresOnDevice: request.requiresOnDeviceRecognition
+            ) { FileHandle.standardInput.readData(ofLength: 129) }
+        }
     }
 
     let onDevice = request.requiresOnDeviceRecognition
-    writeStatus(["status": "started"])
+    let withTerms = !request.contextualStrings.isEmpty
+    writeStatus(recognitionStarted(localOnly: localOnly, windowTerms: windowTerms, withTerms: withTerms))
 
     let resultSemaphore = DispatchSemaphore(value: 0)
 
@@ -274,7 +314,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool) {
     let task = recognizer.recognitionTask(with: request) { result, error in
         guard !transcript.finished else { return }
         if let error = error {
-            writeStatus(recognitionFailure(error as NSError, onDevice: onDevice))
+            writeStatus(recognitionFailure(error as NSError, onDevice: onDevice, withTerms: withTerms))
             exit(1)
         }
 
@@ -370,7 +410,8 @@ func run() {
         exit(1)
     }
 
-    transcribeFile(filePath: config.filePath, language: config.language, localOnly: config.localOnly)
+    transcribeFile(filePath: config.filePath, language: config.language, localOnly: config.localOnly,
+                   windowTerms: config.windowTerms)
 }
 
 if #available(macOS 10.15, *) {

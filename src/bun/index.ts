@@ -1,5 +1,5 @@
 import { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/main";
-import { canPromoteMeeting, desktopControls, disposeDictation, disposeNativeTracks, onPasteLastShortcut, onRecordingShortcut, rpc, setFloatingPublisher } from "./rpc.js";
+import { canPromoteMeeting, desktopControls, disposeDictation, disposeNativeTracks, loadDictationSettings, onPasteLastShortcut, onRecordingShortcut, rpc, setFloatingPublisher } from "./rpc.js";
 import { FloatingWindow } from "./services/FloatingWindow.js";
 import { installResidentWindow } from "./services/ResidentWindow.js";
 import * as UpdateService from "./services/UpdateService.js";
@@ -46,6 +46,7 @@ const mainWindow = new BrowserWindow({
 
 const floating = new FloatingWindow(mainWindow, () => rpc.send.showRecorder({}));
 setFloatingPublisher(floating);
+loadDictationSettings();
 desktopControls.attach(floating, GlobalShortcut, () => {
   floating.watchShortcut();
   onRecordingShortcut();

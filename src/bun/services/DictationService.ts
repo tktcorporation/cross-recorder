@@ -3,8 +3,9 @@ import { existsSync } from "node:fs";
 import * as path from "node:path";
 import type { DictationPreferences } from "../../shared/dictationPreferences.js";
 import { formatDictation } from "../../shared/formatDictation.js";
-import type { DictationResult, TranscriptionResult } from "../../shared/types.js";
+import type { DictationResult, TranscriptionConfig, TranscriptionResult } from "../../shared/types.js";
 import { playDictationCue } from "./DictationCue.js";
+import { captureWindowTerms, type WindowTerms } from "./NativeTranscription.js";
 import { startTranscription, type TranscriptionOptions } from "./TranscriptionService.js";
 
 type Target = {
@@ -135,6 +136,7 @@ type Deadline = { wall: number; monotonic: number };
 
 type Session = {
   token: string;
+  terms?: DictationTerms;
   target: Target | null;
   deliveryWaiters?: Set<() => void>;
   recordingId?: string;
@@ -168,6 +170,64 @@ function timeLeft(deadline?: Deadline): number {
   return Math.min(deadline.wall - Date.now(), deadline.monotonic - performance.now());
 }
 
+// Retain only the eligible language between recordings. Custom Apple locales
+// can include a script and a region, with either hyphens or underscores.
+export function windowTermsLanguage(config: TranscriptionConfig) {
+  const { language } = config;
+  if (process.platform === "darwin" && config.useNative === true && config.windowTerms === true &&
+      typeof language === "string" && /^[a-z]{2,3}(?:[-_][a-z]{4})?(?:[-_](?:[a-z]{2}|[0-9]{3}))?$/i.test(language)) {
+    return language;
+  }
+}
+
+export type DictationTerms = ReturnType<typeof collectTerms>;
+
+function collectTerms(recordingId: string, language: string) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let terms: readonly string[] | undefined;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  let deadline: Deadline | undefined;
+  const discard = () => {
+    terms = undefined;
+    clearTimeout(expiry);
+    controller.abort();
+  };
+  void captureWindowTerms(signal).then(result => {
+    if (!result.length) return discard();
+    if (!signal.aborted) terms = result;
+  }, discard);
+
+  // A stable getter doubles as the preview owner. Helpers read it immediately
+  // before each local recognition request, even for a multi-part recording.
+  const get: WindowTerms = () => {
+    if (timeLeft(deadline) <= 0) discard();
+    return terms;
+  };
+  const matches = (id: string, config: TranscriptionConfig) =>
+    id === recordingId && windowTermsLanguage(config) === language && Boolean(get());
+  return {
+    get, signal, discard, recordingId, matches,
+    stop() {
+      // Seal at stop, before the WAV drain or metadata write can yield.
+      if (!get()) return discard();
+      if (deadline) return;
+      deadline = operationDeadline(30_000);
+      expiry = setTimeout(discard, 30_000);
+      expiry.unref();
+    },
+    transcribe(id: string, limit: Deadline) {
+      if (recordingId !== id || !get()) {
+        discard();
+        return;
+      }
+      clearTimeout(expiry);
+      deadline = limit;
+      return { get, matches };
+    },
+  };
+}
+
 // A fallback copy starts a new write, even if insertion began on time.
 function canStartWrite(session: Session): boolean {
   return timeLeft(session.writeStartDeadline) > 0;
@@ -195,6 +255,17 @@ export class DictationService {
     // Controls focus timing and failure reporting. The default helper always runs on the host OS.
     private readonly platform: NodeJS.Platform = process.platform,
   ) {}
+
+  get terms() {
+    return this.current?.terms;
+  }
+
+  collectTerms(token: string, recordingId: string, language: string) {
+    const session = this.current;
+    if (session?.token === token && session.phase === "recording" && !session.terms) {
+      session.terms = collectTerms(recordingId, language);
+    }
+  }
 
   // Recording and recognition never reserve a target or touch the clipboard.
   begin(_shortcutAt = performance.now(), retainForPasteLast = false, token: string = crypto.randomUUID()): { token: string; startupSettled: Promise<void> } {
@@ -257,6 +328,7 @@ export class DictationService {
       return;
     }
     this.current = null;
+    session.terms?.discard();
     clearTimeout(session.timer);
     this.closeTarget(session);
     for (const resolve of session.deliveryWaiters ?? []) resolve();
@@ -316,6 +388,7 @@ export class DictationService {
 
     let settled = false;
     const transcriptionDeadline = operationDeadline(TRANSCRIPTION_TIMEOUT_MS);
+    const terms = session.terms?.transcribe(recordingId, transcriptionDeadline);
     const remember = (deadline: Deadline, text?: string) => {
       const remaining = Math.min(WRITE_START_WINDOW_MS, timeLeft(deadline));
       if (remaining <= 0) return;
@@ -361,6 +434,7 @@ export class DictationService {
       // delivery first, leaving the same explicit recovery window as the timer.
       if (timeLeft(transcriptionDeadline) <= 0) expire();
       settled = true;
+      session.terms?.discard();
       session.writeStartDeadline = operationDeadline(WRITE_START_WINDOW_MS);
       // The recording outlives the insertion target. Publish its raw transcript
       // even when an earlier cancellation or timeout revoked automatic input.
@@ -392,7 +466,9 @@ export class DictationService {
     // If the selected native recognizer is unavailable, block automatic
     // fallback to the configured Whisper API. Explicit API use is unaffected.
     const started = Effect.runSyncExit(Effect.sync(() =>
-      this.transcribe(recordingId, "mic", onTranscription, { allowNativeFallback: false, takePreview }),
+      this.transcribe(recordingId, "mic", onTranscription, {
+        allowNativeFallback: false, takePreview, terms,
+      }),
     ));
     if (started._tag === "Failure") {
       onTranscription({ status: "error", trackKind: "mic", error: "Could not start transcription." });

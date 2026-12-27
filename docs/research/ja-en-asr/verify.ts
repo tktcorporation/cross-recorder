@@ -95,9 +95,10 @@ async function transcripts() {
 async function initials() {
   const models = [
     "cohere-auto", "qwen-ja", "qwen-1-ja", "qwen-3-ja", "haas-beam", "haas-kana",
+    "qwen-site-ja", "qwen-editor-ja", "qwen-near-ja", "qwen-other-ja",
     "zip", "qwen-auto", "qwen-1-auto", "qwen-3-auto", "turbo-auto",
   ];
-  assert.equal(new Set(models).size, 11, "Expected 11 distinct model configurations");
+  assert.equal(new Set(models).size, 15, "Expected 15 distinct model configurations");
   const trials = await load<Initial>("initials.jsonl", models);
   const readings: Record<string, string> = {
     pnpm: "ピーエヌピーエム", npm: "エヌピーエム", PM: "ピーエム", TNPM: "ティーエヌピーエム",

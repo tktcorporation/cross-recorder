@@ -27,6 +27,37 @@ function setup(status = "inserted", preferences?: DictationPreferences, recordin
 
 afterEach(() => { vi.useRealTimers(); });
 
+it.for(["late save", "timeout", "sleep", "replacement", "cancel", "error", "complete"])(
+  "revokes the original terms getter on %s", async (outcome, context) => {
+    const native = await import("./NativeTranscription.js");
+    const capture = vi.spyOn(native, "captureWindowTerms").mockResolvedValue(["SyntheticTerm"]);
+    context.onTestFinished(() => capture.mockRestore());
+    vi.useFakeTimers();
+    let finish: (update: TranscriptionResult) => void = () => { throw new Error("Missing recognition"); };
+    const service = new DictationService(() => null, (_id, _kind, publish) => {
+      finish = publish;
+      return { status: "transcribing" };
+    }, "darwin");
+    const { token } = service.begin();
+    service.collectTerms(token, "clip", "ja");
+    await Promise.resolve();
+    const terms = service.terms;
+    expect(terms?.get()).toEqual(["SyntheticTerm"]);
+    terms?.stop();
+    if (outcome === "late save") vi.advanceTimersByTime(30_000);
+    service.requestTranscriptionAndInsertion(token, "clip", vi.fn());
+    if (outcome === "timeout") vi.advanceTimersByTime(120_000);
+    if (outcome === "sleep") vi.setSystemTime(Date.now() + 120_000);
+    if (outcome === "replacement") service.begin();
+    if (outcome === "cancel") service.discard(token);
+    if (outcome === "error") finish({ status: "error" });
+    if (outcome === "complete") finish({ status: "done", text: "hello" });
+    expect(terms?.get()).toBeUndefined();
+    expect(terms?.signal.aborted).toBe(true);
+    service.discardCurrentSession();
+  },
+);
+
 it("sends cleaned text only once and keeps the raw transcript", async () => {
   const { service, target, token, notify, done, callbacks, copyToClipboard } = setup();
   service.requestTranscriptionAndInsertion(token, "clip", notify);

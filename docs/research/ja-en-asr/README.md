@@ -40,6 +40,8 @@ Cohere は文頭で4件とも `BNPM`、文中では4件とも `PNPM` と出し�
 
 - [Aqua Voice の Deep Context](https://aquavoice.com/guide/deep-context) は、既定でオフ。デスクトップで画面上の名前や用語を認識に使う。[Avalon 2 の開発記事](https://aquavoice.com/blog/building-avalon-2) によると、音声とテキストを一緒に扱うモデルを調整し、辞書や画面の情報なども渡して認識と整文を一度に行う。主話者の音声入力を想定している。[現在のガイド](https://aquavoice.com/guide/how-to-use-avalon) では、全ユーザーに Avalon 2 が有効で、通常の設定でモデルを選ぶ必要はない。過去の選択肢は確認できなかった。
 - [Typeless の Personalization](https://www.typeless.com/help/quickstart/personalization) は言い回しや文体の好みを反映する機能で、利用者が無効にできる。[辞書](https://www.typeless.com/help/quickstart/history-and-dictionary) もある。[Data Controls](https://www.typeless.com/data-controls) は大規模言語モデルの提供元の例に Microsoft と Google を挙げている。どの音声認識モデルをどの順番で使うかは、これらの資料から判断できない。
+- [Superwhisper](https://superwhisper.com/models) は音声認識と任意の言語モデルによる整文を分けている。[音声モデルの資料](https://superwhisper.com/docs/models/voice) は端末内の Whisper に whisper.cpp を使うと明記している。多言語版の Tiny は公称75 MB、Base は150 MB、Small は500 MB。以下の実測は別の配布形式で、数字をそのまま比較できない。
+- Superwhisper の [Vocabulary](https://superwhisper.com/docs/get-started/interface-vocabulary) では認識時の候補と認識後の置換を分け、多すぎる候補や他言語の単語が認識に影響すると説明している。[文脈の利用](https://superwhisper.com/docs/get-started/introduction) は選択中の文章やクリップボードも対象にする。Cross Recorder では候補の取得先をウィンドウ名に絞り、録音中のコピー操作に干渉しない。
 - Cross Recorder でまず試すのは用語を認識前に伝える方法。Apple Speech の [contextualStrings](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/contextualstrings) は候補を示すための仕組みで、特定の綴りを保証しない。候補を使って認識後の本文を置換したり、文体を書き換えたりする処理は加えない。
 
 ## 専門用語・漢字・日英混在で変わる結果

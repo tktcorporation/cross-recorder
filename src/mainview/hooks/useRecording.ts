@@ -615,20 +615,20 @@ export function useRecording() {
       const { armed, meeting } = useMeetingStore.getState();
       if (armed || meeting) return;
       if (globeMode.current) {
-        if (globe === "lock") globeMode.current = "locked";
+        if (globe === "lock" || (globe === "toggle" && globeMode.current === "held")) globeMode.current = "locked";
         else if (globe === "reset") {
           // Losing the monitor is not consent to paste into the current app.
           if (sessionRef.current?.getState().type === "recording" &&
               useDictationStore.getState().phase === "recording") saveDictationAudioOnly();
           else stopRecording();
         } else if ((globe === "up" && globeMode.current === "held") ||
-          (globe === "down" && globeMode.current === "locked")) {
+          ((globe === "down" || globe === "toggle") && globeMode.current === "locked")) {
           earlyFnRelease.current = sessionRef.current?.getState().type === "acquiring";
           stopRecording();
         }
         return;
       }
-      if (globe !== "down" || !useDictationStore.getState().enabled) return;
+      if ((globe !== "down" && globe !== "toggle") || !useDictationStore.getState().enabled) return;
       const type = sessionRef.current?.getState().type;
       if (type !== "idle" && type !== "error") return;
     }
@@ -660,7 +660,7 @@ export function useRecording() {
             setRecordingError(DICTATION_MIC_ERROR);
             return;
           }
-          globeMode.current = globe ? "held" : null;
+          globeMode.current = globe === "toggle" ? "locked" : globe ? "held" : null;
           backgroundStart.current = true;
           dictation.begin(request, shortcutToken);
           sessionRef.current?.dispatch({ type: "START", requestedTracks: ["mic"] });

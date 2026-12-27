@@ -26,6 +26,17 @@ type WindowEventDetailMap = {
   };
 };
 
+// Both the recorder and the shortcut editor listen on window itself. At the
+// event target, listener registration order must never start the microphone.
+let shortcutEditor: ((event: Event) => void) | null = null;
+
+export function captureShortcutEvents(editor: (event: Event) => void) {
+  shortcutEditor = editor;
+  return () => {
+    if (shortcutEditor === editor) shortcutEditor = null;
+  };
+}
+
 /**
  * Type-safe wrapper around window.addEventListener for CustomEvents
  * dispatched by the RPC message layer.
@@ -37,6 +48,12 @@ export function useWindowEvent<K extends keyof WindowEventDetailMap>(
 ): void {
   useEffect(() => {
     const listener = (e: Event) => {
+      if (shortcutEditor && (eventName === "toggle-recording" || eventName === "promote-meeting") &&
+          (e as CustomEvent).detail?.globe !== "reset") {
+        e.stopImmediatePropagation();
+        shortcutEditor(e);
+        return;
+      }
       handler((e as CustomEvent).detail as WindowEventDetailMap[K]);
     };
     window.addEventListener(eventName, listener);

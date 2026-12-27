@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MEETING, DEFAULT_PASTE_LAST, DEFAULT_RECORDING, formatShortcut, isReservedPasteShortcut,
-  normalizeShortcut, shortcutFromEvent,
+  normalizeDictationShortcut, normalizeShortcut, shortcutFromEvent,
 } from "./shortcuts.js";
 
 const plain = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
 
 describe("global shortcut accelerators", () => {
+  it("keeps physical Fn bindings separate from global accelerators and protects paste", () => {
+    expect(normalizeDictationShortcut(" fn ", "hold")).toBe("Fn");
+    expect(normalizeDictationShortcut("Fn", "handsFree")).toBeNull();
+    for (const action of ["hold", "handsFree"] as const) {
+      expect(normalizeDictationShortcut("fn + space", action)).toBe("Fn+Space");
+      expect(normalizeDictationShortcut("Option+I", action)).toBe("Alt+I");
+      expect(normalizeDictationShortcut("F15", action)).toBe("F15");
+      for (const input of ["Cmd+V", "Fn+A", "Space", "Alt", "Shift+I", "I"]) {
+        expect(normalizeDictationShortcut(input, action)).toBeNull();
+      }
+    }
+    expect(normalizeShortcut("Fn+Space")).toBeNull();
+  });
+
   it("reserves only the exact macOS Paste chord", () => {
     expect(isReservedPasteShortcut("CommandOrControl+V", true)).toBe(true);
     expect(isReservedPasteShortcut("CommandOrControl+V", false)).toBe(false);

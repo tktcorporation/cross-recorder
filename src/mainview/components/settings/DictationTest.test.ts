@@ -7,9 +7,10 @@ import { DictationTest, addAtCaret, enableVoiceMicForPractice, isPracticeTarget,
 
 describe("practice field", () => {
   it("describes the shortcut and retention on desktop without prompting preview users", () => {
-    const practice = (preview: boolean) => renderToStaticMarkup(createElement(DictationTest, {
-      chord: "Ctrl+Shift+R",
-      platform: preview ? "browser-preview" : "win32",
+    const practice = (preview: boolean, hold = false) => renderToStaticMarkup(createElement(DictationTest, {
+      chord: hold ? "Option+I" : "Ctrl+Shift+R",
+      hold,
+      platform: preview ? "browser-preview" : hold ? "darwin" : "win32",
       preview,
       promptForMic: true,
       onTested: vi.fn(),
@@ -21,6 +22,10 @@ describe("practice field", () => {
     expect(desktop).toContain("Allow microphone access");
     expect(desktop).toContain("Test recordings stay in Library until deleted.");
     expect(desktop).toContain("supported native text field");
+    const held = practice(false, true);
+    expect(held).toContain("Option+I");
+    expect(held).toContain("release it");
+    expect(held).not.toContain("press it again");
     const preview = practice(true);
     expect(preview).toContain("Voice input requires the desktop app.");
     expect(preview).not.toMatch(/Ctrl|Allow microphone access|Test recordings/);

@@ -77,7 +77,7 @@ function copyDictationText(text: string): boolean {
 
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
-let shortcut: { at: number; globe?: "down"; token?: string; retainForPasteLast: boolean } | undefined;
+let shortcut: { at: number; globe?: "down" | "toggle"; token?: string; retainForPasteLast: boolean } | undefined;
 let pending: {
   token: string;
   shortcutAt: number;
@@ -95,7 +95,7 @@ function captureBusy() {
   return opening.size > 0 || FileService.hasActiveRecording();
 }
 
-export function onRecordingShortcut(globe?: "down") {
+export function onRecordingShortcut(globe?: "down" | "toggle") {
   // A stop gesture should never authorize a delayed start.
   if (captureBusy()) {
     shortcut = undefined;
@@ -154,7 +154,7 @@ export const desktopControls = new DesktopControlsService(undefined, () => {
 }, process.platform === "darwin" ? new GlobeShortcut(
   join(homedir(), APP_DATA_DIR, "globe-shortcut.enabled"), hostHelperPath(), (globe) => {
     floating?.watchShortcut?.();
-    if (globe === "down") onRecordingShortcut(globe);
+    if (globe === "down" || globe === "toggle") onRecordingShortcut(globe);
     else {
       if (globe === "reset" && shortcut?.globe) shortcut = undefined;
       rpc.send.toggleRecording({ globe });
@@ -434,8 +434,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         return { success: true };
       },
       getDesktopControls: async () => desktopControls.initialState(),
-      setGlobeShortcut: async ({ enabled }: { enabled: boolean }) =>
-        desktopControls.setGlobeShortcut(enabled),
+      setGlobeShortcut: async ({ enabled, holdAccelerator, handsFreeAccelerator }: CrossRecorderRPC["bun"]["requests"]["setGlobeShortcut"]["params"]) =>
+        desktopControls.setGlobeShortcut(enabled, { holdAccelerator, handsFreeAccelerator }),
       setShortcutKey: async ({ target, accelerator }: { target: "recording" | "meeting" | "pasteLast"; accelerator: string }) =>
         desktopControls.setShortcutKey(target, accelerator),
       setGlobalShortcut: async ({ enabled }: { enabled: boolean }) =>

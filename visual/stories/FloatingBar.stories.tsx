@@ -49,7 +49,7 @@ export const EarlyFnRelease: Story = {
   play: async ({ canvas }) => {
     const status = canvas.getByRole("status");
     await expect(status).toBeVisible();
-    await expect(status).toHaveTextContent("Hold Fn longer");
+    await expect(status).toHaveTextContent("Hold longer");
     await expect(canvas.queryByRole("timer")).not.toBeInTheDocument();
   },
 };

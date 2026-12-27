@@ -20,7 +20,7 @@ import { ChevronDownIcon } from "../ui/icons.js";
 import { Switch } from "../ui/switch.js";
 import { DictionaryEditor } from "./DictionaryEditor.js";
 import { DictationTest } from "./DictationTest.js";
-import { formatShortcut } from "@shared/shortcuts.js";
+import { DEFAULT_HOLD, DEFAULT_HANDS_FREE, formatShortcut } from "@shared/shortcuts.js";
 import { PermissionHelp } from "./PermissionHelp.js";
 import { ShortcutEditor } from "./ShortcutEditor.js";
 
@@ -92,7 +92,7 @@ function SettingRow({
 const steps = ["Speech", "Shortcut", "Dictation", "Test"];
 const titles = [
   "Choose speech recognition",
-  "Turn on the global shortcut",
+  "Choose a dictation shortcut",
   "Turn on dictation",
   "Try your first dictation",
 ];
@@ -220,7 +220,7 @@ export function SettingsPanel({
   }, [setup, chosenStep, blocked]);
   useEffect(() => {
     setTested(false);
-  }, [desktop.accelerator, desktop.shortcutEnabled, desktop.globeEnabled, enabled, saved]);
+  }, [desktop.accelerator, desktop.shortcutEnabled, desktop.globeEnabled, desktop.holdAccelerator, desktop.handsFreeAccelerator, enabled, saved]);
 
   const speechLoading = error ? (
     <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -293,19 +293,38 @@ export function SettingsPanel({
       />
     </SettingRow>
   );
+  const holdKey = desktop.holdAccelerator ?? DEFAULT_HOLD;
+  const handsFreeKey = desktop.handsFreeAccelerator ?? DEFAULT_HANDS_FREE;
   const globeRow = platform === "darwin" && !preview && (
-    <SettingRow
-      id="globe-shortcut"
-      label="Hold Fn to dictate"
-      hint={desktop.globeAvailable === false
-        ? "Check Accessibility access, then try turning Fn on again."
-        : !enabled && desktop.globeEnabled
-        ? "Turn on dictation to use Fn."
-        : "Release to finish. Fn + Space for hands-free, then Fn to stop."}
-      checked={Boolean(desktop.globeEnabled)}
-      disabled={disabled}
-      onChange={desktop.setGlobeShortcut}
-    />
+    <div className="space-y-2 py-3 @lg:py-4">
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor="globe-shortcut" className="text-sm font-medium">Dictation shortcuts</label>
+        <Switch
+          id="globe-shortcut"
+          checked={Boolean(desktop.globeEnabled)}
+          disabled={disabled}
+          onCheckedChange={desktop.setGlobeShortcut}
+        />
+      </div>
+      {desktop.globeAvailable === false ? (
+        <p className="text-[13px] text-muted-foreground">Check Accessibility access, then try again.</p>
+      ) : !enabled && desktop.globeEnabled && (
+        <p className="text-[13px] text-muted-foreground">Turn on dictation to use these shortcuts.</p>
+      )}
+      {(["hold", "handsFree"] as const).map((target) => (
+        <div key={target} className="flex flex-wrap items-center justify-between gap-2 border-l border-border pl-3 @lg:mr-[3.75rem]">
+          <div className="text-[13px]">
+            {target === "hold" ? "Hold" : "Hands-free"}
+            <span className="ml-2 text-muted-foreground">
+              {target === "hold" ? "Release to finish."
+                : holdKey === DEFAULT_HOLD && handsFreeKey === DEFAULT_HANDS_FREE
+                ? "Press Fn to finish." : "Press again to finish."}
+            </span>
+          </div>
+          <ShortcutEditor desktop={desktop} target={target} mac disabled={disabled} />
+        </div>
+      ))}
+    </div>
   );
   const dictationRow = (
     <SettingRow
@@ -506,8 +525,8 @@ export function SettingsPanel({
         ? !languageError && (preview || (saved && (!api || apiReady(config))))
         : preview || (step === 1 ? status.completed[1] : enabled && !setupHint);
     const needsSave = !preview && step === 0 && dirty;
-    const chord = desktop.globeEnabled && !desktop.shortcutEnabled
-      ? "Fn" : formatShortcut(desktop.accelerator, mac);
+    const hold = Boolean(desktop.globeEnabled && !desktop.shortcutEnabled);
+    const chord = formatShortcut(hold ? holdKey : desktop.accelerator, mac);
     async function advance() {
       if (step === 3) {
         window.dispatchEvent(new Event("show-recorder"));
@@ -591,6 +610,7 @@ export function SettingsPanel({
         {step === 3 && (
           <DictationTest
             chord={chord}
+            hold={hold}
             promptForMic={microphone === "prompt"}
             preview={preview}
             platform={platform}

@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import {
+  DEFAULT_HOLD,
+  DEFAULT_HANDS_FREE,
   DEFAULT_MEETING,
   DEFAULT_PASTE_LAST,
   type ShortcutTarget,
@@ -9,13 +11,16 @@ import {
   isReservedPasteShortcut,
   shortcutFromEvent,
 } from "@shared/shortcuts.js";
+import { captureShortcutEvents } from "../../hooks/useWindowEvent.js";
 import type { DesktopControls } from "../../hooks/useDesktopControls.js";
 import { Button } from "../ui/button.js";
 import { cn } from "@/lib/utils.js";
 
+type EditorTarget = ShortcutTarget | "hold" | "handsFree";
+
 type Props = {
   desktop: DesktopControls;
-  target: ShortcutTarget;
+  target: EditorTarget;
   mac: boolean;
   disabled: boolean;
 };
@@ -24,10 +29,20 @@ const defaults = {
   recording: DEFAULT_RECORDING,
   meeting: DEFAULT_MEETING,
   pasteLast: DEFAULT_PASTE_LAST,
+  hold: DEFAULT_HOLD,
+  handsFree: DEFAULT_HANDS_FREE,
 };
 
-function duplicateMessage(target: ShortcutTarget) {
-  const action = target === "meeting" ? "meetings" : target === "pasteLast" ? "pasting the last dictation" : "recording";
+const actions = {
+  recording: "recording",
+  meeting: "meetings",
+  pasteLast: "pasting the last dictation",
+  hold: "hold",
+  handsFree: "hands-free",
+};
+
+function duplicateMessage(target: EditorTarget) {
+  const action = actions[target];
   return `Already used for ${action}. Choose a different shortcut.`;
 }
 
@@ -39,8 +54,11 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
     recording: desktop.accelerator || DEFAULT_RECORDING,
     meeting: desktop.meetingAccelerator || DEFAULT_MEETING,
     pasteLast: desktop.pasteLastAccelerator,
+    hold: desktop.holdAccelerator ?? DEFAULT_HOLD,
+    handsFree: desktop.handsFreeAccelerator ?? DEFAULT_HANDS_FREE,
   };
-  const label = target === "pasteLast" ? "paste last dictation" : target;
+  const dictation = target === "hold" || target === "handsFree";
+  const label = target === "pasteLast" ? "paste last dictation" : target === "handsFree" ? "hands-free" : target;
   const defaultKey = defaults[target];
   const current = keys[target] || defaultKey;
   const description = `${target}-key-help`;
@@ -53,7 +71,7 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
 
   function apply(accelerator: string) {
     pendingKey.current = null;
-    const other = (Object.keys(keys) as ShortcutTarget[]).find(
+    const other = (Object.keys(keys) as EditorTarget[]).find(
       (action) => action !== target && keys[action] === accelerator,
     );
     if (other) {
@@ -61,7 +79,11 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
       return;
     }
     cancel();
-    if (accelerator !== current) desktop.setShortcutKey(target, accelerator);
+    if (accelerator === current) return;
+    if (dictation) {
+      desktop.setGlobeShortcut(Boolean(desktop.globeEnabled), target === "hold"
+        ? { holdAccelerator: accelerator } : { handsFreeAccelerator: accelerator });
+    } else desktop.setShortcutKey(target, accelerator);
   }
 
   useLayoutEffect(() => {
@@ -72,30 +94,36 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
     }
     // Registered combinations may arrive as native commands instead of DOM
     // key events. Consume them before useRecording can start the microphone.
-    const intercept = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail?.globe === "reset") return;
-      event.stopImmediatePropagation();
+    const release = captureShortcutEvents((event) => {
+      const gesture = event instanceof CustomEvent && event.detail?.globe;
       pendingKey.current = null;
-      const command =
-        event.type === "toggle-recording" ? "recording" : "meeting";
+      if (gesture === "up") return;
+      const command = gesture === "down" ? "hold"
+        : gesture ? "handsFree"
+        : event.type === "toggle-recording" ? "recording" : "meeting";
       setMessage(
         command === target
           ? "Already assigned. Press Esc to cancel."
           : duplicateMessage(command),
       );
-    };
-    window.addEventListener("toggle-recording", intercept, true);
-    window.addEventListener("promote-meeting", intercept, true);
+    });
     window.addEventListener("blur", cancel);
     return () => {
-      window.removeEventListener("toggle-recording", intercept, true);
-      window.removeEventListener("promote-meeting", intercept, true);
+      release();
       window.removeEventListener("blur", cancel);
     };
   }, [listening, disabled, target]);
 
   return (
-    <div className="w-fit max-w-full @2xs:max-w-[9rem] @lg:max-w-[16rem]">
+    <div
+      className="w-fit max-w-full @2xs:max-w-[9rem] @lg:max-w-[16rem]"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) cancel();
+      }}
+      onKeyDown={(event) => {
+        if (listening && event.key === "Escape") cancel();
+      }}
+    >
       <div className="flex flex-wrap items-center justify-end gap-1">
         <button
           type="button"
@@ -116,7 +144,6 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
             setMessage("");
             setListening(true);
           }}
-          onBlur={cancel}
           onKeyDown={(event) => {
             if (!listening || event.key === "Tab") return;
             event.preventDefault();
@@ -128,7 +155,7 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
               pendingKey.current
             )
               return;
-            if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
+            if (["Control", "Alt", "Shift", "Meta", "Fn"].includes(event.key)) return;
             const accelerator = shortcutFromEvent(event, mac);
             if (accelerator && isReservedPasteShortcut(accelerator, mac)) {
               setMessage("Cmd+V is reserved for Paste. Choose a different shortcut.");
@@ -172,7 +199,20 @@ export function ShortcutEditor({ desktop, target, mac, disabled }: Props) {
             </kbd>
           )}
         </button>
-        {current !== defaultKey && (
+        {/* WebKit does not reliably expose the physical Globe key to the page. */}
+        {listening && dictation && (target === "hold" ? [DEFAULT_HOLD, DEFAULT_HANDS_FREE] : [DEFAULT_HANDS_FREE]).map((key) => (
+          <Button
+            key={key}
+            size="sm"
+            variant="secondary"
+            className="px-2 text-xs"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => apply(key)}
+          >
+            {key}
+          </Button>
+        ))}
+        {!listening && current !== defaultKey && (
           <Button
             size="sm"
             variant="ghost"

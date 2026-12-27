@@ -70,12 +70,14 @@ export function enableVoiceMicForPractice() {
 
 export function DictationTest({
   chord,
+  hold,
   promptForMic,
   preview,
   platform,
   onTested,
 }: {
   chord: string;
+  hold: boolean;
   promptForMic: boolean;
   preview: boolean;
   platform: string;
@@ -129,7 +131,7 @@ export function DictationTest({
     !testing
       ? null
       : phase === "recording"
-      ? chord === "Fn" ? "Listening… Release Fn to finish." : "Listening… Press the shortcut again to finish."
+      ? hold ? `Listening… Release ${chord} to finish.` : "Listening… Press the shortcut again to finish."
       : phase === "transcribing"
       ? "Transcribing…"
       : error || result?.status === "error"
@@ -179,8 +181,8 @@ export function DictationTest({
       <p id="practice-instructions" className="text-sm leading-7">
         {preview ? "Type here to try the field. Voice input requires the desktop app." : (
           <>
-            {chord === "Fn" ? "Hold" : "Press"} <kbd className="rounded-md border border-border bg-surface px-2 py-1 font-sans text-xs font-medium">{chord}</kbd>,
-            speak, then {chord === "Fn" ? "release it" : "press it again"}. Keep this field focused.
+            {hold ? "Hold" : "Press"} <kbd className="rounded-md border border-border bg-surface px-2 py-1 font-sans text-xs font-medium">{chord}</kbd>,
+            speak, then {hold ? "release it" : "press it again"}. Keep this field focused.
             {promptForMic && " Allow microphone access when prompted."}
           </>
         )}

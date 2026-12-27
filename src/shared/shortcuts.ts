@@ -1,3 +1,5 @@
+export const DEFAULT_HOLD = "Fn";
+export const DEFAULT_HANDS_FREE = "Fn+Space";
 export const DEFAULT_RECORDING = "CommandOrControl+Shift+R";
 export const DEFAULT_MEETING = "CommandOrControl+Alt+Shift+M";
 export const DEFAULT_PASTE_LAST = "CommandOrControl+Alt+Shift+P";
@@ -46,6 +48,16 @@ export function normalizeShortcut(input: string, mac = true): string | null {
   if (!functionKey && !modifiers.some((m) => m !== "Shift" && pressed.has(m))) return null;
   const ordered = modifiers.filter((m) => pressed.has(m));
   return [...ordered, key === "space" ? "Space" : key.toUpperCase()].join("+");
+}
+
+// Fn is a physical macOS key, not an Electrobun modifier.
+export function normalizeDictationShortcut(input: string, target: "hold" | "handsFree"): string | null {
+  if (typeof input !== "string") return null;
+  const value = input.trim();
+  if (target === "hold" && /^fn$/i.test(value)) return "Fn";
+  if (/^fn\s*\+\s*space$/i.test(value)) return "Fn+Space";
+  const normalized = normalizeShortcut(value);
+  return normalized && !isReservedPasteShortcut(normalized, true) ? normalized : null;
 }
 
 type ShortcutEvent = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;

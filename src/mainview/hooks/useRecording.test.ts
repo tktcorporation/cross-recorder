@@ -405,6 +405,18 @@ describe("useRecording lifecycle", () => {
       expect(fixtures.request.finalizeRecording).not.toHaveBeenCalled();
     });
 
+    it.each(["toggle", "down"] as const)("starts hands-free directly and stops on %s", async (stop) => {
+      mount();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      toggle?.({ globe: "toggle" });
+      toggle?.({ globe: "up" });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      toggle?.({ globe: stop });
+      toggle?.({ globe: "up" });
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+    });
+
     it("keeps Fn + Space hands-free through release until the next press", async () => {
       mount();
       const toggle = fixtures.handlers.get("toggle-recording");
@@ -425,6 +437,7 @@ describe("useRecording lifecycle", () => {
       else toggle?.(source === "meeting" ? { globe: "down" } : {});
       await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
       if (source === "meeting") fixtures.handlers.get("promote-meeting")?.({});
+      toggle?.({ globe: "toggle" });
       toggle?.({ globe: "up" });
       toggle?.({ globe: "down" });
       toggle?.({ globe: "reset" });

@@ -201,12 +201,13 @@ export class DesktopControlsService {
     else if (recording.enabled) meeting?.restore();
     if (pasteLast && !validPasteLast) pasteLast.markInvalid();
     else if (recording.enabled) pasteLast?.restore();
-    this.globe?.restore();
+    this.globe?.restore([recording.chord, meeting?.chord, pasteLast?.chord]);
   }
 
   getState(): DesktopControls {
     const { recording, meeting, pasteLast } = this.desktop ?? {};
     return {
+      ...this.globe?.bindings,
       globeEnabled: this.globe?.enabled,
       globeAvailable: this.globe?.available,
       accelerator: recording?.chord ?? DEFAULT_RECORDING,
@@ -237,7 +238,7 @@ export class DesktopControlsService {
       throw new Error("Include a modifier key. Cmd+V is reserved for Paste.");
     }
     const { recording, meeting, pasteLast } = this.desktop;
-    if ([recording, meeting, pasteLast].some((other) => other !== binding && other?.chord === normalized)) {
+    if (this.globe?.uses(normalized) || [recording, meeting, pasteLast].some((other) => other !== binding && other?.chord === normalized)) {
       throw new Error("Shortcuts must be different.");
     }
     binding.setKey(normalized);
@@ -249,9 +250,13 @@ export class DesktopControlsService {
     return this.getState();
   }
 
-  async setGlobeShortcut(enabled: boolean): Promise<DesktopControls> {
+  async setGlobeShortcut(
+    enabled: boolean,
+    changes: Pick<DesktopControls, "holdAccelerator" | "handsFreeAccelerator"> = {},
+  ): Promise<DesktopControls> {
     if (!this.desktop || !this.globe) throw new Error("Globe shortcut unavailable.");
-    await this.globe.setEnabled(enabled);
+    const { recording, meeting, pasteLast } = this.desktop;
+    await this.globe.setEnabled(enabled, changes, [recording.chord, meeting?.chord, pasteLast?.chord]);
     return this.getState();
   }
 

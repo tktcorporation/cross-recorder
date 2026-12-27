@@ -228,7 +228,7 @@ type Chunk = {
   ranges: AudioRange[];
   tokens: Token[];
   rejectedTiming?: boolean;
-  // A split can return timings for only one half. Never reach across an untimed half.
+  // Untimed text or a gap blocks a boundary check. Skipped silence has no parts.
   untimedStart?: boolean;
   untimedEnd?: boolean;
 };
@@ -474,7 +474,9 @@ async function transcribe(
       }
       const combined = {
         parts: left.parts.concat(right.parts), ranges: left.ranges.concat(right.ranges),
-        tokens: left.tokens.concat(right.tokens), untimedStart: !left.ranges.length, untimedEnd: !right.ranges.length,
+        tokens: left.tokens.concat(right.tokens),
+        untimedStart: left.parts.length > 0 && !left.ranges.length,
+        untimedEnd: right.parts.length > 0 && !right.ranges.length,
       };
       return original && !preservesDictation(original, combined, offset, pcm.length, rate, frame) ? original : combined;
     }

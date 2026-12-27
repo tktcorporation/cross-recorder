@@ -847,6 +847,46 @@ it.each([true, false])("境界に隣接する再分割結果の時刻がなけ�
   expect(await transcribeDictationWav(file, "ja", recognize)).toEqual({ text: "前中後", incomplete: false });
 });
 
+it.each([true, false])("再分割で末尾の無音を飛ばしても次の認識までの音声を確認する（音声 %s）", async audible => {
+  writeRecording(Buffer.alloc(800, 7).fill(0, 200, audible ? 410 : 450), 1, 5);
+  const recognize = vi.fn(async () => ({ text: "後", firstWord: 5, lastWordEnd: 40 }))
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true))
+    .mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: 20 });
+  const result = await transcribeDictationWav(file, "ja", recognize);
+  expect(recognize).toHaveBeenCalledTimes(3);
+  expect(result).toMatchObject(audible ? {
+    text: "前[00:20–00:45 未認識]後", incomplete: true,
+    plan: { gaps: [{ startFrame: 100, endFrame: 225, textOffset: 1, segmentIndex: 1 }] },
+  } : { text: "前後", incomplete: false });
+});
+
+it.each([true, false])("再分割で冒頭の無音を飛ばしても前の認識からの音声を確認する（音声 %s）", async audible => {
+  writeRecording(Buffer.alloc(800, 7).fill(0, audible ? 390 : 350, 610), 1, 5);
+  const recognize = vi.fn(async () => ({ text: "後", firstWord: 0, lastWordEnd: 20 }))
+    .mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: 35 })
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true));
+  const result = await transcribeDictationWav(file, "ja", recognize);
+  expect(recognize).toHaveBeenCalledTimes(3);
+  expect(result).toMatchObject(audible ? {
+    text: "前[00:35–01:00 未認識]後", incomplete: true,
+    plan: { gaps: [{ startFrame: 175, endFrame: 300, textOffset: 1, segmentIndex: 1 }] },
+  } : { text: "前後", incomplete: false });
+});
+
+it("再分割した区間の間に長い無音が続いても隣接する二区間を超えて再読しない", async context => {
+  writeRecording(Buffer.alloc(6000, 7).fill(0, 200, 5810), 1, 5);
+  const reads = vi.spyOn(PcmWave, "readExactly");
+  context.onTestFinished(() => reads.mockRestore());
+  const error = new NoSpeechError("No speech", true);
+  const recognize = vi.fn(async () => ({ text: "後", firstWord: 1, lastWordEnd: 20 }))
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: 20 })
+    .mockRejectedValueOnce(error);
+  expect(await transcribeDictationWav(file, "ja", recognize)).toEqual({ text: "前後", incomplete: false });
+  expect(recognize).toHaveBeenCalledTimes(4);
+  expect(reads.mock.calls.every(([, , size]) => size <= 2 * 45 * 5 * 2)).toBe(true);
+});
+
 it("再分割後の未認識区間と次の認識までの短い空白を一つの範囲にまとめる", async () => {
   writeRecording(Buffer.alloc(800, 7), 1, 5);
   const recognize = vi.fn(async () => ({ text: "後", firstWord: 5, lastWordEnd: 40 }))

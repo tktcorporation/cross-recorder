@@ -174,5 +174,8 @@ for error in [NSError(domain: "Other", code: 1110, userInfo: description),
               NSError(domain: assistant, code: 1101, userInfo: description)] {
     let status = recognitionFailure(error, onDevice: true)
     precondition(status.count == 1 && status["error"] as? String == "Transcription failed: 音声が検出されませんでした")
+    let local = recognitionFailure(error, onDevice: true, redact: true)
+    precondition(local["reason"] as? String == "recognition" && local["onDevice"] as? Bool == true)
+    precondition(local["error"] as? String == "Transcription failed")
 }
 print("Speech file callback checks passed")

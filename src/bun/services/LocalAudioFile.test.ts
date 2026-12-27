@@ -35,6 +35,7 @@ function wave(seconds = 1, sample = 8) {
 const complete = `echo '{"status":"completed"}' >&2`;
 const noSpeech = `echo '{"error":"private diagnostic","reason":"no-speech","onDevice":true}' >&2
 exit 1`;
+const recognitionFailure = noSpeech.replace("no-speech", "recognition");
 
 function helper(body: string) {
   fs.writeFileSync(join("app", "transcribe-audio"), `#!/bin/sh
@@ -109,6 +110,53 @@ ${complete}`);
     ["-f", "WAVE", "-d", "LEI16", input, decoded], expect.anything(), expect.anything());
   expect(fs.existsSync(dirname(decoded))).toBe(false);
   expect(fs.readFileSync(input, "utf8")).toBe("original");
+});
+
+it.each([
+  ["interrupted", `echo 'unfinished prefix'; kill -KILL $$`],
+  ["failed on device", recognitionFailure],
+])("retains both sides of a request (%s) without treating it as silence", async (_, failure) => {
+  fs.writeFileSync(file, wave(120));
+  helper(`echo call >> calls
+case "$(wc -l < calls | tr -d ' ')" in
+  1) echo 冒頭 ;;
+  2) ${failure} ;;
+  3) echo 結論 ;;
+  *) exit 5 ;;
+esac
+${complete}`);
+  await expect(transcribeLocalFile(file, "ja")).resolves.toEqual({
+    text: "冒頭[00:40–01:20 未認識]結論", incomplete: true,
+  });
+});
+
+it("reports failure rather than silence when no section completed", async () => {
+  fs.writeFileSync(file, wave(80));
+  helper(`echo call >> calls
+case "$(wc -l < calls | tr -d ' ')" in
+  1|2|3) ${noSpeech} ;;
+  4) ${recognitionFailure} ;;
+  *) exit 5 ;;
+esac`);
+  await expect(transcribeLocalFile(file, "ja")).rejects.toMatchObject({ code: "recognition" });
+  expect(fs.readFileSync("calls", "utf8")).toBe("call\n".repeat(4));
+});
+
+it.each([
+  ['echo \'{"error":"private diagnostic","reason":"speech-permission"}\' >&2; exit 1', "access"],
+  ['echo \'{"error":"private diagnostic","reason":"language"}\' >&2; exit 1', "language"],
+  ["echo 'unfinished prefix'", "recognition"],
+])("still stops the entire file on a fatal failure (%s)", async (failure, code) => {
+  fs.writeFileSync(file, wave(120));
+  helper(`echo call >> calls
+if test "$(wc -l < calls | tr -d ' ')" = 1; then
+  echo 冒頭
+  ${complete}
+else
+  ${failure}
+fi`);
+  await expect(transcribeLocalFile(file, "ja")).rejects.toMatchObject({ code });
+  expect(fs.readFileSync("calls", "utf8")).toBe("call\ncall\n");
 });
 
 it("does not launch a stale app helper or a launch-directory substitute", async () => {

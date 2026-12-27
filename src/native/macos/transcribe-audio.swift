@@ -161,6 +161,10 @@ func recognitionFailure(_ error: NSError, onDevice: Bool, redact: Bool = false) 
     if error.domain == "kAFAssistantErrorDomain" && error.code == 1110 {
         status["reason"] = "no-speech"
         status["onDevice"] = onDevice
+    } else if redact && onDevice {
+        // Distinguish a failed recognition task from a fatal setup error without exposing diagnostics.
+        status["reason"] = "recognition"
+        status["onDevice"] = true
     }
     return status
 }

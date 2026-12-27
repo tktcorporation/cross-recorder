@@ -13,7 +13,7 @@ import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
 import {
-  NoSpeechError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
+  NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
   type SpeechResult, type MeetingSpeechCache, type MeetingRetry,
 } from "./SpeechChunks.js";
 
@@ -305,7 +305,7 @@ export async function localFileRecognizer(language: string) {
     try {
       return await recognizeFile({ binary }, file, language, "file");
     } catch (error) {
-      if (error instanceof NoSpeechError || error instanceof FileSpeechError) throw error;
+      if (error instanceof NoSpeechError || error instanceof SpeechSectionError || error instanceof FileSpeechError) throw error;
       // Spawn and stream errors can include the private path.
       throw new FileSpeechError("recognition");
     }
@@ -377,6 +377,9 @@ async function recognizeFile(
         if (status.reason === "speech-permission") throw new FileSpeechError("access");
         if (status.reason === "language") throw new FileSpeechError("language");
         if (status.onDevice !== true) throw new FileSpeechError("recognition");
+        if (status.reason === "recognition" && proc.exitCode === 1 && !completed && !noSpeech && !stdout) {
+          throw new SpeechSectionError();
+        }
       }
       if (stdin && status.reason === "speech-permission") {
         throw new Error("Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.");
@@ -398,6 +401,8 @@ async function recognizeFile(
     }
   }
 
+  // The per-request deadline can kill the helper between writing text and reporting completion.
+  if (mode === "file" && proc.signalCode === "SIGKILL") throw new SpeechSectionError();
   if (noSpeech && !completed) throw noSpeech;
   if (mode === "file" && (!completed || !stdout.trim())) throw new FileSpeechError("recognition");
   if (proc.exitCode !== 0) {

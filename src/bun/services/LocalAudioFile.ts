@@ -3,7 +3,7 @@ import { extname, isAbsolute } from "node:path";
 import { fileSpeechLanguage } from "../../shared/fileTranscription.js";
 import { decodeCompactAudio } from "./MacAudioCodec.js";
 import { FileSpeechError, localFileRecognizer } from "./NativeTranscription.js";
-import { NoSpeechError, transcribeDictationWav } from "./SpeechChunks.js";
+import { NoSpeechError, SpeechSectionError, transcribeDictationWav } from "./SpeechChunks.js";
 
 export class LocalFileError extends Error {
   constructor(readonly code: "unsupported" | "language" | "recognition" | "access" | "no-speech" | "decode") {
@@ -37,6 +37,7 @@ export async function transcribeLocalFile(
   } catch (error) {
     // Only classified errors leave this boundary. Decoder diagnostics may contain the input path.
     if (error instanceof FileSpeechError) throw new LocalFileError(error.code);
+    if (error instanceof SpeechSectionError) throw new LocalFileError("recognition");
     if (error instanceof NoSpeechError) throw new LocalFileError("no-speech");
     throw new LocalFileError("decode");
   }

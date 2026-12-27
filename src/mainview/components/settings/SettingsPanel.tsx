@@ -64,7 +64,7 @@ function SettingRow({
     <div className={`grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-y-1 ${compact ? "" : "py-3 @lg:py-4"}`}>
       <label
         htmlFor={id}
-        className={setup ? "wrap-anywhere text-lg font-semibold" : "wrap-anywhere text-sm font-medium"}
+        className={`wrap-anywhere ${hint ? "" : "@lg:row-span-2"} ${setup ? "text-lg font-semibold" : "text-sm font-medium"}`}
       >
         {label}
       </label>

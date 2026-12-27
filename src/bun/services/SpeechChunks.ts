@@ -235,6 +235,16 @@ type Chunk = {
 const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
 const wordCharacter = /[\p{L}\p{N}]/u;
 
+// A missing interval can straddle a cut. Validate and store the same
+// contiguous ranges, without merging across recognized text or silence.
+function appendParts(parts: TranscriptPart[], next: TranscriptPart[]) {
+  for (const part of next) {
+    const previous = parts.at(-1);
+    if ("start" in part && previous && "end" in previous && previous.end === part.start) previous.end = part.end;
+    else parts.push(part);
+  }
+}
+
 // Separately recognized fragments can change a number or Latin word when
 // joined without a space, even when one fragment is just a decimal point.
 function joinsWord(words: Intl.Segments, boundary: number) {
@@ -471,8 +481,11 @@ async function transcribe(
       if (original && !separator && tail && head && "text" in tail && "text" in head) {
         if (joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) return original;
       }
+      const parts: TranscriptPart[] = [];
+      appendParts(parts, left.parts);
+      appendParts(parts, right.parts);
       const combined = {
-        parts: left.parts.concat(right.parts), ranges: left.ranges.concat(right.ranges),
+        parts, ranges: left.ranges.concat(right.ranges),
         tokens: left.tokens.concat(right.tokens),
         untimedStart: left.parts.length > 0 && !left.ranges.length,
         untimedEnd: right.parts.length > 0 && !right.ranges.length,
@@ -587,11 +600,7 @@ async function transcribe(
           if (previousChunk) await checkBoundary(results, previousChunk.ranges, current, previousChunk.offset, offset + chunk.length);
           previousChunk = current.untimedEnd || !current.ranges.length ? undefined : { offset, ranges: current.ranges };
         }
-        for (const part of current.parts) {
-          const previous = results.at(-1);
-          if ("start" in part && previous && "end" in previous && previous.end === part.start) previous.end = part.end;
-          else results.push(part);
-        }
+        appendParts(results, current.parts);
         if (silentTail) break;
         offset += chunk.length;
       }

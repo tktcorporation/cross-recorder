@@ -636,6 +636,32 @@ it.each([true, false])("分割で複数の未認識区間を埋めるには各�
     : { text: "前[00:01–00:09 未認識]中[00:10–00:18 未認識]後", incomplete: true });
 });
 
+it.each([true, false])("分割位置をまたいで未認識のままの区間があっても別の発言を復旧する（冒頭 %s）", async prefix => {
+  writeRecording(Buffer.alloc(40 * 5 * 2, 7), 1, 5);
+  const first = prefix
+    ? { text: "中後", firstWord: 8, lastWordEnd: 40, words: [[0, 8, 10], [1, 30, 40]] }
+    : { text: "前中", firstWord: 0, lastWordEnd: 32, words: [[0, 0, 10], [1, 30, 32]] };
+  const left = prefix
+    ? { text: "前中", firstWord: 0, lastWordEnd: 10, words: [[0, 0, 8], [1, 8, 10]] }
+    : { text: "前", firstWord: 0, lastWordEnd: 10 };
+  const right = prefix
+    ? { text: "後", firstWord: 10, lastWordEnd: 20 }
+    : { text: "中後", firstWord: 10, lastWordEnd: 20, words: [[0, 10, 12], [1, 12, 20]] };
+  const recognize = vi.fn(async (): Promise<SpeechResult> => right)
+    .mockResolvedValueOnce(first).mockResolvedValueOnce(left);
+  const partial = await transcribeDictationWav(file, "ja", recognize);
+  expect(partial).toMatchObject({
+    text: prefix ? "前中[00:10–00:30 未認識]後" : "前[00:10–00:30 未認識]中後",
+    incomplete: true, plan: { gaps: [{ startFrame: 50, endFrame: 150 }] },
+  });
+  ok(partial.plan && partial.segments);
+  const done = await transcribeDictationWav(file, "ja", async path => {
+    expect(fs.statSync(path).size).toBe(44 + 20 * 5 * 2);
+    return "甲";
+  }, undefined, { text: partial.text, segments: partial.segments, plan: partial.plan });
+  expect(done.text).toBe(prefix ? "前中甲後" : "前甲中後");
+});
+
 it("元の語が別の時刻に移り、その時刻を別の語が覆っている場合は元の結果を保つ", async () => {
   writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
   const recognize = vi.fn(async (): Promise<SpeechResult> => ({

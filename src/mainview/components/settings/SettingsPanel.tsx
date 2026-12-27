@@ -276,8 +276,29 @@ export function SettingsPanel({
   const needsShortcut = !dictationModes
     ? "Requires the global shortcut."
     : paired
-    ? "Enable an additional hands-free shortcut."
+    ? "Enable the additional shortcut under Hands-free (…)."
     : "Enable Hands-free.";
+  const showConflict = paired && (!desktop.shortcutAvailable || !desktop.accelerator || conflict);
+  const expanded = Boolean(showAdditional || showConflict);
+  const moreShortcuts = (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="h-8 w-10"
+      aria-label="More hands-free shortcuts"
+      title="More hands-free shortcuts"
+      aria-expanded={expanded}
+      aria-controls="more-hands-free-shortcuts"
+      disabled={showConflict}
+      onClick={() => setShowAdditional(!expanded)}
+    >
+      <svg aria-hidden viewBox="0 0 24 24" fill="currentColor" className="size-5">
+        <circle cx="5" cy="12" r="2" />
+        <circle cx="12" cy="12" r="2" />
+        <circle cx="19" cy="12" r="2" />
+      </svg>
+    </Button>
+  );
   const shortcutRow = (
     <SettingRow
       setup={setup && !macControls}
@@ -301,12 +322,10 @@ export function SettingsPanel({
       disabled={disabled || preview}
       onChange={desktop.setGlobalShortcut}
     >
-      <ShortcutEditor
-        desktop={desktop}
-        target="recording"
-        mac={mac}
-        disabled={disabled}
-      />
+      <div className="flex items-center gap-1">
+        {dictationModes && !paired && moreShortcuts}
+        <ShortcutEditor desktop={desktop} target="recording" mac={mac} disabled={disabled} />
+      </div>
     </SettingRow>
   );
   const holdKey = desktop.holdAccelerator ?? DEFAULT_HOLD;
@@ -316,6 +335,32 @@ export function SettingsPanel({
     : !enabled && !setup
     ? "Turn on dictation to use Hold."
     : null;
+  const pairedEditor = (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-y-1">
+      <div className="col-span-2 @2xs:col-span-1">
+        {paired ? (
+          <>
+            <p className="text-sm font-medium">Hands-free</p>
+            <p className="wrap-anywhere text-[13px] leading-5 text-muted-foreground">
+              {holdKey === DEFAULT_HOLD && handsFreeKey === DEFAULT_HANDS_FREE
+                ? "Fn to stop." : "Press again to stop."}
+              {desktop.shortcutEnabled && !expanded && ` Also ${formatShortcut(desktop.accelerator, true)}.`}
+            </p>
+          </>
+        ) : <p className="text-[13px] font-medium text-muted-foreground">With Hold</p>}
+      </div>
+      <div className="col-span-3 row-start-2 @2xs:col-span-1 @2xs:col-start-2 @2xs:row-start-1 @2xs:ml-2 @lg:ml-5">
+        <ShortcutEditor desktop={desktop} target="handsFree" mac disabled={disabled} />
+      </div>
+      <div className="col-start-3 row-start-1 ml-3 w-10 @lg:ml-5">{paired && moreShortcuts}</div>
+    </div>
+  );
+  const additionalRow = (
+    <div id="more-hands-free-shortcuts" hidden={!expanded} className="relative pl-6">
+      <span aria-hidden className="absolute -top-1 left-1 h-5 w-3 rounded-bl-md border-b border-l border-muted-foreground/50" />
+      {expanded && (paired ? shortcutRow : pairedEditor)}
+    </div>
+  );
   const shortcutRows = macControls ? (
     <div className="grid gap-3 pb-4">
       <SettingRow
@@ -330,35 +375,14 @@ export function SettingsPanel({
           desktop.setGlobeShortcut(value);
         }}
       >
-        <ShortcutEditor desktop={desktop} target="hold" mac disabled={disabled} />
-      </SettingRow>
-      {paired ? (
-        <div className="grid gap-1.5">
-          <div className="grid items-center gap-y-1 @2xs:grid-cols-[minmax(0,1fr)_auto] @2xs:gap-x-2 @2xs:pr-[52px] @lg:gap-x-5 @lg:pr-[60px]">
-            <div>
-              <p className="text-sm font-medium">Hands-free</p>
-              <p className="text-[13px] leading-5 text-muted-foreground">
-                {holdKey === DEFAULT_HOLD && handsFreeKey === DEFAULT_HANDS_FREE
-                  ? "Fn to stop." : "Press again to stop."}
-              </p>
-            </div>
-            <ShortcutEditor desktop={desktop} target="handsFree" mac disabled={disabled} />
-          </div>
-          <div className="relative pl-6">
-            <span aria-hidden className="absolute -top-1 left-1 h-5 w-3 rounded-bl-md border-b border-l border-muted-foreground/50" />
-            {desktop.shortcutEnabled || !desktop.shortcutAvailable || !desktop.accelerator || conflict || showAdditional
-              ? shortcutRow
-              : <Button
-                  variant="link"
-                  size="sm"
-                  className="h-8 px-0 text-[13px]"
-                  onClick={() => setShowAdditional(true)}
-                >
-                  Add shortcut
-                </Button>}
-          </div>
+        <div className="flex items-center gap-1">
+          {!dictationModes && moreShortcuts}
+          <ShortcutEditor desktop={desktop} target="hold" mac disabled={disabled} />
         </div>
-      ) : shortcutRow}
+      </SettingRow>
+      {!dictationModes && additionalRow}
+      {paired ? pairedEditor : shortcutRow}
+      {dictationModes && additionalRow}
     </div>
   ) : shortcutRow;
   const dictationRow = (

@@ -107,7 +107,14 @@ export const GlobeShortcut: Story = {
     const handsFree = canvas.getByRole("button", { name: "Change hands-free shortcut" });
     await expect(group).toContainElement(handsFree);
     await expect(handsFree).toHaveTextContent("Fn+Space");
+    const more = canvas.getByRole("button", { name: "More hands-free shortcuts" });
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await expect(canvas.queryByRole("button", { name: "Change recording shortcut" })).not.toBeInTheDocument();
+    await userEvent.click(more);
     await expect(canvas.getByRole("switch", { name: "Additional hands-free shortcut" })).toBeChecked();
+    await expect(canvas.getByRole("button", { name: "Change recording shortcut" })).toHaveTextContent("Cmd+Shift+R");
+    await userEvent.click(more);
+    await expect(more).toHaveAttribute("aria-expanded", "false");
     await expect(canvas.queryByText("Press to toggle")).not.toBeInTheDocument();
     const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
     await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
@@ -127,7 +134,7 @@ export const AdditionalHandsFreeShortcut: Story = {
     await userEvent.click(hold);
     await waitFor(() => expect(hold).toBeChecked());
     await expect(canvas.queryByRole("button", { name: "Change recording shortcut" })).not.toBeInTheDocument();
-    await userEvent.click(canvas.getByRole("button", { name: "Add shortcut" }));
+    await userEvent.click(canvas.getByRole("button", { name: "More hands-free shortcuts" }));
     await expect(canvas.getByRole("switch", { name: "Additional hands-free shortcut" })).not.toBeChecked();
     await expect(canvas.getByRole("button", { name: "Change recording shortcut" })).toHaveTextContent("Cmd+Shift+R");
     await expect(canvas.getByRole("button", { name: "Change hands-free shortcut" })).toHaveTextContent("Fn+Space");
@@ -174,12 +181,24 @@ export const CustomDictationShortcuts: Story = {
     await userEvent.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
     await expect(canvas.getByRole("switch", { name: "Hands-free" })).toBeChecked();
+    const globalEditor = canvas.getByRole("button", { name: "Change recording shortcut" });
+    await userEvent.click(globalEditor);
+    await userEvent.keyboard("{Alt>}j{/Alt}");
+    await expect(globalEditor).toHaveAccessibleDescription(/Already used for hands-free/);
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(canvas.getByRole("button", { name: "More hands-free shortcuts" }));
+    const pairedEditor = canvas.getByRole("button", { name: "Change hands-free shortcut" });
+    await expect(pairedEditor).toHaveTextContent("Option+J");
+    await userEvent.click(pairedEditor);
+    await userEvent.keyboard("{Alt>}k{/Alt}");
+    await waitFor(() => expect(pairedEditor).toHaveTextContent("Option+K"));
+    await expect(toggle).not.toBeChecked();
+    await expect(globalEditor).toHaveTextContent("Cmd+Shift+R");
     await userEvent.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
-    await expect(canvas.getByRole("switch", { name: "Additional hands-free shortcut" })).toBeChecked();
     await expect(hold).toHaveTextContent("Option+I");
-    await expect(canvas.getByRole("button", { name: "Change hands-free shortcut" })).toHaveTextContent("Option+J");
-    await expect(canvas.getByRole("button", { name: "Change recording shortcut" })).toHaveTextContent("Cmd+Shift+R");
+    await expect(canvas.getByRole("button", { name: "Change hands-free shortcut" })).toHaveTextContent("Option+K");
+    await expect(canvas.getByRole("button", { name: "More hands-free shortcuts" })).toHaveAttribute("aria-expanded", "false");
   },
 };
 

@@ -59,7 +59,7 @@ On macOS, choose how to dictate in **Settings**. Click a key combination to edit
 - **Hold** uses Fn (Globe) by default. Hold it while speaking and release to finish.
 - **Hands-free** uses your global recording shortcut when Hold is off. Press once to dictate and again to finish. With Hold on, use Fn+Space to start or to continue a hold after releasing the keys. Press Fn to finish. With custom bindings, press the hands-free shortcut again to finish.
 
-Enabling Hold also enables its paired hands-free shortcut. Assign each key separately, including Fn for Hold or Fn+Space for either action. Your global shortcut stays available as an additional hands-free shortcut. Select **Add shortcut** if it’s off. Meeting and Paste last dictation shortcuts require the global shortcut to be enabled. When Dictation is off, **Global shortcut** controls ordinary recording.
+Enabling Hold also enables its paired hands-free shortcut. Assign each key separately, including Fn for Hold or Fn+Space for either action. Open **…** beside **Hands-free** to edit your additional global shortcut. With Hold off, the same menu lets you edit the paired shortcut under **With Hold**. When Dictation is off, look for **…** beside **Hold**. Meeting and Paste last dictation shortcuts require the global shortcut to be enabled. When Dictation is off, **Global shortcut** controls ordinary recording.
 
 If the Globe key also opens emoji, changes input sources or starts Apple Dictation, set **System Settings → Keyboard → Press 🌐 key to** to **Do Nothing**. Avoid assigning the same key to another dictation app.
 

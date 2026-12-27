@@ -264,6 +264,28 @@ describe("dictation setup", () => {
     expect(mocks.getPermissionStatus).toHaveBeenCalledOnce();
   });
 
+  it("rechecks permissions after an abandoned startup without expiring a live recording", async ({ onTestFinished }) => {
+    const platform = pinPlatform("darwin");
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    const controls = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });
+    onTestFinished(() => {
+      clock.mockRestore();
+      controls.mockRestore();
+      restorePlatform(platform);
+      disposeDictation();
+    });
+    onRecordingShortcut();
+    await requests.beginDictation({});
+    clock.mockReturnValue(30999.5);
+    expect(await requests.getPermissionStatus({})).toEqual({ retryAfterMs: 1 });
+    clock.mockReturnValue(31000);
+    mocks.hasActiveRecording.mockReturnValueOnce(true);
+    expect(await requests.getPermissionStatus({})).toEqual({});
+    expect(mocks.getPermissionStatus).not.toHaveBeenCalled();
+    mocks.getPermissionStatus.mockResolvedValueOnce({ microphone: "prompt" });
+    expect(await requests.getPermissionStatus({})).toEqual({ microphone: "prompt" });
+  });
+
   it("shares an outstanding request and never queues a different dialog", async () => {
     const response = Promise.withResolvers<boolean>();
     mocks.requestDictationAccess.mockReturnValueOnce(response.promise);
@@ -831,9 +853,16 @@ describe("RPC WAV track limit notifications", () => {
         expect(mocks.storageBusy?.(sessionId)).toBe(true);
         expect(mocks.storageBusy?.("other")).toBe(false);
         if (outcome === "orphan") {
+          expect((await handlers.getPermissionStatus({})).retryAfterMs).toBeGreaterThan(0);
+          expect(await handlers.requestDictationAccess({ kind: "microphone" })).toEqual({ success: false });
+          expect(mocks.getPermissionStatus).not.toHaveBeenCalled();
           const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 60_000);
           onTestFinished(() => clock.mockRestore());
           expect(mocks.storageBusy?.(sessionId)).toBe(false);
+          mocks.getPermissionStatus.mockResolvedValueOnce({ speech: "granted" });
+          expect(await handlers.getPermissionStatus({})).toEqual({ speech: "granted" });
+          mocks.requestDictationAccess.mockResolvedValueOnce(true);
+          expect(await handlers.requestDictationAccess({ kind: "microphone" })).toEqual({ success: true });
           return;
         }
         if (outcome === "discard") await handlers.discardDictation({ token });

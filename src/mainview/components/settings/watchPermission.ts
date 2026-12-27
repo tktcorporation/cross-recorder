@@ -26,7 +26,7 @@ export function watchPermission<T>(
       if (!ready()) return;
       const value = await read();
       if (current !== revision || !ready()) return;
-      // Only the native shortcut guard schedules a retry. Empty reports and
+      // Only a bounded host handoff schedules a retry. Empty reports and
       // unavailable browser permissions are real results, not polling signals.
       if (value && typeof value === "object" && "retryAfterMs" in value &&
           typeof value.retryAfterMs === "number" && value.retryAfterMs > 0) {

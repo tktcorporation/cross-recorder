@@ -94,6 +94,7 @@ function termsFor(sessionId: string) {
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 const shortcutLifetimeMs = 2500;
+const rendererHandoffMs = 30_000;
 let shortcut: { at: number; globe?: Exclude<GlobeGesture, "reset">; token?: string; retainForPasteLast: boolean } | undefined;
 let pending: {
   token: string;
@@ -113,7 +114,15 @@ function captureBusy() {
 }
 
 function permissionBlocker() {
-  if (pending || captureBusy()) return "recording";
+  if (captureBusy()) return "recording";
+  // If the owner reloads before opening a file or after saving one, its
+  // finish/discard may never arrive. Never expire a recording in progress.
+  if (pending) {
+    if (pending.sessionId && !pending.saved) return "recording";
+    const until = pending.saved?.compactAfter ?? pending.shortcutAt + rendererHandoffMs;
+    const remaining = until - performance.now();
+    if (remaining > 0) return { retryAfterMs: Math.ceil(remaining) };
+  }
   if (!shortcut) return;
   // The renderer can ignore a shortcut during transcription. Wait until
   // strictly after the last millisecond in which it can start recording.
@@ -682,7 +691,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (pending && pending.sessionId === metadata.id) {
           // Give finishDictation first use of the WAV. If the renderer disappears,
           // a later storage pass may compact it even without a finish/discard RPC.
-          pending.saved = { compactAfter: performance.now() + 30_000 };
+          pending.saved = { compactAfter: performance.now() + rendererHandoffMs };
         } else {
           void audioStorage?.schedule();
         }

@@ -628,9 +628,16 @@ export function useRecording() {
         }
         return;
       }
-      if ((globe !== "down" && globe !== "toggle") || !useDictationStore.getState().enabled) return;
+      if (globe !== "down" && globe !== "toggle") return;
+      const dictation = useDictationStore.getState();
+      if (!dictation.enabled) return;
       const type = sessionRef.current?.getState().type;
-      if (type !== "idle" && type !== "error") return;
+      if (type !== "idle" && type !== "error") {
+        // A global shortcut also starts hands-free dictation. Only a fresh
+        // press can finish it, never a release or loss of the key monitor.
+        if (dictation.phase === "recording" && (type === "acquiring" || type === "recording")) stopRecording();
+        return;
+      }
     }
 
     const now = performance.now();

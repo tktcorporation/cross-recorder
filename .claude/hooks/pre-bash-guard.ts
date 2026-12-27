@@ -409,9 +409,10 @@ async function run(path: string, cwd?: string, capture = false): Promise<void> {
     notes.push(`WARNING: ${path} の出力を読めません: ${out.slice(0, 200)}`);
     return;
   }
-  const context = isRecord(parsed) && isRecord(parsed.hookSpecificOutput)
-    ? parsed.hookSpecificOutput.additionalContext
-    : undefined;
+  const context =
+    isRecord(parsed) && isRecord(parsed.hookSpecificOutput)
+      ? parsed.hookSpecificOutput.additionalContext
+      : undefined;
   if (typeof context === 'string' && context) notes.push(context);
 }
 // gh pr create は、対象（実行ディレクトリ・-R のリポジトリ・--head のブランチ）が実行前に確定する形だけを受け付け、
@@ -472,7 +473,10 @@ for (const entry of commands) {
     );
 }
 // `.claude/` 配下を辿るため dot: true が必要（Bun 1.2 系の Glob は既定で dotdir をスキップする）
-for await (const path of new Glob('.claude/hooks/project/*.{ts,sh}').scan({ cwd: root, dot: true })) {
+for await (const path of new Glob('.claude/hooks/project/*.{ts,sh}').scan({
+  cwd: root,
+  dot: true,
+})) {
   // フックのそばに置くテスト（bun で直接走らせると失敗し、ここで止めてしまう）と、
   // dot: true で拾ってしまう隠しファイル（macOS の ._* など）は実行しない
   if (/\.test\.ts$/u.test(path) || /(^|\/)\.[^/]*$/u.test(path)) continue;

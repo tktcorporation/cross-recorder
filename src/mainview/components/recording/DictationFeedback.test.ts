@@ -7,8 +7,10 @@ import { DictationFeedback } from "./DictationFeedback.js";
 
 // Server rendering reads Zustand’s initial snapshot. Select the live store as the client does.
 vi.mock("../../stores/dictationStore.js", async (original) => {
-  const { useDictationStore: store } = await original<typeof import("../../stores/dictationStore.js")>();
+  const module = await original<typeof import("../../stores/dictationStore.js")>();
+  const store = module.useDictationStore;
   return {
+    ...module,
     useDictationStore: Object.assign(
       (select: (state: ReturnType<typeof store.getState>) => unknown) => select(store.getState()),
       store,
@@ -180,5 +182,12 @@ describe("Library dictation recovery", () => {
     expect(output).toContain("Open recording");
     expect(output).not.toContain("Copy all");
     expect(output).not.toContain("Check field");
+  });
+
+  it.each([false, true])("points to the partial recording without suggesting paste or setup (library=%s)", (library) => {
+    const output = render("error", "incomplete", library);
+    expect(output).toContain('role="status">Partial transcript saved in Library. Nothing was pasted.');
+    expect(output).toContain("Open recording");
+    expect(output).not.toMatch(/Dictation failed|incomplete|Check settings|Paste sent|Text inserted|Copy|Original transcript/);
   });
 });

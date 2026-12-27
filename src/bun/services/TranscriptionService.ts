@@ -251,7 +251,9 @@ export function transcribe(
         try: () => fileIdentity(track.filePath),
         catch: (error) => new FileReadError({ path: track.filePath, reason: String(error) }),
       });
-      const source = recording.meeting ? yield* identity() : undefined;
+      const recognize = recording.meeting ? NativeTranscription.transcribeMeeting
+        : trackKind === "mic" ? NativeTranscription.transcribeDictation : undefined;
+      const source = recognize ? yield* identity() : undefined;
       const saved = recording.meetingRepairs?.[trackKind];
       const conversion = recording.audioCompaction?.[trackKind];
       const previous = transcripts[trackKind];
@@ -264,8 +266,8 @@ export function transcribe(
       const recognition = yield* Effect.tryPromise({
         try: async () => {
           const preview = options.takePreview?.(recording.id, trackKind, config.language);
-          return recording.meeting
-            ? NativeTranscription.transcribeMeeting(track.filePath, config.language, preview, retry)
+          return recognize
+            ? recognize(track.filePath, config.language, preview, retry)
             : {
                 text: await NativeTranscription.transcribe(track.filePath, config.language, preview),
                 incomplete: false,
@@ -276,8 +278,9 @@ export function transcribe(
           new TranscriptionError({ reason: String(error) }),
       });
       text = recognition.text;
-      segments = recognition.segments;
       incomplete = recognition.incomplete;
+      // A complete dictation needs only the text. Keep timings for gap repair.
+      segments = recording.meeting || incomplete ? recognition.segments : undefined;
       repaired = Boolean(retry && "repaired" in recognition && recognition.repaired === true);
       if (source && !sameIdentity(source, yield* identity())) {
         return yield* Effect.fail(new TranscriptionError({
@@ -354,7 +357,7 @@ export function transcribe(
 
     const result: TranscriptionResult = {
       status: "done",
-      ...(segments ? { segments } : {}),
+      ...(incomplete ? { incomplete: true } : {}),
       text,
       trackKind,
     };
@@ -362,12 +365,13 @@ export function transcribe(
     // メタデータを更新
     // A displayed transcript with gaps still needs its audio for a retry.
     if (!incomplete) delete pendingTranscripts[trackKind];
+    const transcriptSegments = { ...recording.transcriptSegments };
+    if (segments) transcriptSegments[trackKind] = segments;
+    else delete transcriptSegments[trackKind];
     yield* updateHistory(recording.id, {
-      transcription: { status: "done", text, trackKind },
-      ...(recording.meeting ? {
-        transcriptSegments: { ...recording.transcriptSegments, [trackKind]: segments },
-        meetingRepairs,
-      } : {}),
+      transcription: result,
+      transcriptSegments: Object.keys(transcriptSegments).length ? transcriptSegments : undefined,
+      meetingRepairs: Object.keys(meetingRepairs).length ? meetingRepairs : undefined,
       transcripts: { ...transcripts, [trackKind]: text },
       ...(protectedAudio ? {
         pendingTranscripts,
@@ -376,7 +380,7 @@ export function transcribe(
       } : {}),
     }, protectedAudio);
 
-    return result;
+    return segments ? { ...result, segments } : result;
   });
 }
 

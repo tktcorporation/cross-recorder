@@ -111,7 +111,11 @@ On macOS, Apple Speech processes long recordings in order, in sections of up to 
 
 For dictation, the app also checks for gaps of at least eight seconds between words with valid timings. Both checks look for sustained audio comparable in volume to the recognized speech. Brief volume spikes in the recognized speech carry less weight in this comparison, making quieter omissions easier to detect. Brief, isolated sounds such as keystrokes during a pause are less likely to trigger a retry. Prolonged noise can still trigger one, and some omissions may go undetected.
 
-If the app suspects missed speech, it splits the affected section in two and retries each part once. If the dictation still appears incomplete, the app skips pasting and keeps the original recording in **Library**. Select the recording and choose **Transcribe** or **Transcribe again** on the microphone track. The [two-minute Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
+If the app suspects missed speech, it splits the affected section in two and retries each part once. When Apple Speech reports no speech, only on-device recognition retries sections of at least 16 seconds.
+
+If a gap remains, Cross Recorder keeps reading to the end. Open the recording in **Library** to see the words it recognized on either side of a time range such as `[00:40–01:20 Unrecognized]`. The original audio stays available. The app never pastes, copies or queues an incomplete transcript for **Paste Last** automatically. If no section returned text, Library shows an error.
+
+Choose **Transcribe again** to retry just the marked audio with the same language and Apple Speech. If no new speech is found, the previous transcript remains available. The [Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
 
 For **meetings**, Apple Speech handles the microphone and system audio separately. When it reports no speech in a section of at least 16 seconds, on-device recognition retries that section once in two shorter parts. If some speech was recognized, the transcript marks unresolved sections with approximate time ranges, such as `[00:40–01:20 Unrecognized]`. These ranges identify what to replay. They do not prove that the audio was silent. A partial result never replaces an existing transcript for that source. The original audio stays available for retry. If nothing was recognized on a track, the app still reports an error for that track.
 

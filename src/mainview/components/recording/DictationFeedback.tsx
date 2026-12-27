@@ -1,7 +1,7 @@
 import type { DictationResult } from "@shared/types.js";
 import { SelectableText } from "../SelectableText.js";
 import { rpc } from "../../rpc.js";
-import { useDictationStore } from "../../stores/dictationStore.js";
+import { isPartialDictation, PARTIAL_DICTATION_MESSAGE, useDictationStore } from "../../stores/dictationStore.js";
 import { Button } from "../ui/button.js";
 
 const reasons: Record<string, string> = {
@@ -35,6 +35,7 @@ const reasons: Record<string, string> = {
 function ResultHeader({ result, label }: { result: DictationResult; label: string }) {
   const dismiss = useDictationStore((s) => s.dismiss);
   const { status, text, reason, copiedToClipboard } = result;
+  const partial = isPartialDictation(result);
   const feedback = useDictationStore((s) => s.manualCopy);
   const copyResult = useDictationStore((s) => s.copyResult);
   const copying = feedback === "pending";
@@ -45,7 +46,7 @@ function ResultHeader({ result, label }: { result: DictationResult; label: strin
     : copied ? "Copied"
     : feedback === "failed" || copiedToClipboard === false ? "Copy failed"
     : null;
-  const heading = status === "copy"
+  const heading = partial ? PARTIAL_DICTATION_MESSAGE : status === "copy"
     ? copyStatus ?? (uncertain ? "Check field" : "Not inserted")
     : [status === "inserted" ? "Text inserted" : status === "paste-sent" ? "Paste sent" : "Dictation failed", copyStatus]
         .filter(Boolean).join(" · ");
@@ -64,9 +65,9 @@ function ResultHeader({ result, label }: { result: DictationResult; label: strin
             </svg>
           </span>
         )}
-        <span className={inserted ? "sr-only" : undefined} role="status">{heading}</span>
+        <span className={inserted ? "sr-only" : partial ? "text-amber-300" : undefined} role="status">{heading}</span>
       </h3>
-      {text && (
+      {!partial && text && (
         <Button
           variant={compact ? "ghost" : "secondary"}
           size={compact ? "icon" : "sm"}
@@ -112,6 +113,7 @@ export function DictationFeedback({
   const result = useDictationStore((s) => s.result);
   if (!result || (library && (result.status === "inserted" || result.status === "paste-sent"))) return null;
   const { status, text, reason, raw } = result;
+  const partial = isPartialDictation(result);
   const permission =
     /permission|accessibility|denied|not allowed|not authorized/i.test(
       reason ?? "",
@@ -132,7 +134,7 @@ export function DictationFeedback({
           {reasons[reason]}
         </p>
       )}
-      {status === "error" && (
+      {status === "error" && !partial && (
         <p
           role="alert"
           className="mt-1 wrap-break-word text-xs leading-relaxed text-destructive"
@@ -155,6 +157,7 @@ export function DictationFeedback({
           )}
           {(permission ||
             (status === "error" &&
+              !partial &&
               reason !== "empty" &&
               reason !== "timeout")) && (
             <Button size="sm" variant="ghost" onClick={onSettings}>
@@ -163,12 +166,12 @@ export function DictationFeedback({
           )}
         </div>
       )}
-      {text && (
+      {!partial && text && (
         <div className="border-t border-border">
           <SelectableText key={result.recordingId} text={text} label="Dictated text" />
         </div>
       )}
-      {!library && raw && raw !== text && (
+      {!partial && !library && raw && raw !== text && (
         <details className="mt-2 text-xs text-muted-foreground">
           <summary className="cursor-pointer py-1">Original transcript</summary>
           <SelectableText key={result.recordingId} text={raw} label="Original transcript" />

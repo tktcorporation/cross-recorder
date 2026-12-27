@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecordingMetadata, TranscriptionResult } from "@shared/types.js";
-import { useRecordingStore } from "./recordingStore.js";
+import { hasPartialMic, useRecordingStore } from "./recordingStore.js";
 
 const recording: RecordingMetadata = {
   id: "clip",
@@ -55,6 +55,30 @@ describe("library transcription", () => {
     expect(current()).toEqual(pending);
     state().finishTranscription("clip", done);
     expect(current()).toEqual(done);
+  });
+
+  it("keeps a saved partial transcript through retries until all gaps are filled", async () => {
+    const text = "Before [00:02–00:05 Unrecognized] after.";
+    const partial = { ...done, text, incomplete: true as const };
+    state().setRecordings([{ ...recording, transcription: partial, transcripts: { mic: text } }]);
+    const row = () => {
+      const [item] = state().recordings;
+      if (!item) throw new Error("Missing partial recording");
+      return item;
+    };
+    expect(hasPartialMic(row())).toBe(true);
+    await state().transcribe("clip", "mic", async () => pending);
+    expect(hasPartialMic(row())).toBe(true);
+    state().finishTranscription("clip", { status: "error", error: "offline" });
+    expect(row().transcripts?.mic).toBe(text);
+    expect(hasPartialMic(row())).toBe(true);
+    await state().transcribe("clip", "mic", async () => ({ ...partial, text: "Before [00:02–00:03 Unrecognized] and after." }));
+    expect(hasPartialMic(row())).toBe(true);
+    expect(row().micRetranscribed).toBeFalsy();
+    await state().transcribe("clip", "mic", async () => done);
+    expect(hasPartialMic(row())).toBe(false);
+    expect(row().micRetranscribed).toBe(true);
+    expect(row().transcripts?.mic).toBe(done.text);
   });
 
   it("does not overwrite a completion event with a late acknowledgement", async () => {

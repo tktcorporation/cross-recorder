@@ -91,6 +91,29 @@ describe("session dictation history", () => {
     expect(history().size).toBe(0);
   });
 
+  it.each(["before", "after"])("clears partial feedback when the retry finishes %s the dictation event", async (timing) => {
+    library().setPlatform("darwin");
+    const { recordingId, token } = await start("partial");
+    const insert = vi.fn(() => true);
+    state().bindPracticeField(insert);
+    library().finishTranscription(recordingId, {
+      status: "done", trackKind: "mic", incomplete: true, text: "Before [00:02–00:05 Unrecognized] after.",
+    });
+    const result = { recordingId, token, status: "error" as const, text: "", reason: "incomplete" };
+    if (timing === "after") {
+      state().receive(result);
+      expect(state().result).toBe(result);
+      const copyDictationText = vi.fn(async () => ({ success: true }));
+      await state().copyResult(result, { copyDictationText });
+      expect(copyDictationText).not.toHaveBeenCalled();
+    }
+    await library().transcribe(recordingId, "mic", async () => ({ status: "done", text: "Full transcript" }));
+    if (timing === "before") state().receive(result);
+    expect(state()).toMatchObject({ phase: "idle", result: null, manualCopy: null });
+    expect(insert).not.toHaveBeenCalled();
+    expect(history().size).toBe(0);
+  });
+
   it("forgets removed recordings and ignores their late results even if IDs reappear", async () => {
     state().receive(await start("removed"));
     library().removeRecording("removed");

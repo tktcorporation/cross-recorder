@@ -65,6 +65,17 @@ export const dictation = {
   text: "The next rehearsal will start at ten.",
 } satisfies Omit<DictationResult, "status">;
 
+export const incompleteResult = {
+  ...dictation, status: "error", text: "", reason: "incomplete",
+} satisfies DictationResult;
+
+const partialText = "The next rehearsal starts at ten. [00:12–00:21 Unrecognized] Please bring the revised script.";
+export const partialRecording = {
+  ...recording,
+  transcripts: { mic: partialText },
+  transcription: { status: "done", trackKind: "mic", text: partialText, incomplete: true },
+} satisfies RecordingMetadata;
+
 export const shortDictation = {
   ...recording,
   durationMs: 8_000,

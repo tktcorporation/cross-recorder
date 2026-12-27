@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useDictationStore } from "../../stores/dictationStore.js";
+import { isPartialDictation, PARTIAL_DICTATION_MESSAGE, useDictationStore } from "../../stores/dictationStore.js";
 import { useMeetingStore } from "../../stores/meetingStore.js";
 import { selectRecordingState, useRecordingStore } from "../../stores/recordingStore.js";
 import { Button } from "../ui/button.js";
@@ -134,6 +134,8 @@ export function DictationTest({
       ? hold ? `Listening… Release ${chord} to finish.` : "Listening… Press the shortcut again to finish."
       : phase === "transcribing"
       ? "Transcribing…"
+      : isPartialDictation(result)
+      ? PARTIAL_DICTATION_MESSAGE
       : error || result?.status === "error"
       ? "Couldn’t dictate. Check speech settings and permission help below."
       : fallback && selected

@@ -23,6 +23,13 @@ final class FileTranscript {
         let first: Double?
         let end: Double?
         let words: [Word]
+
+        // Only an empty aggregate confirms no speech. A final callback alone
+        // can be empty after earlier utterances have already supplied words.
+        func noSpeechFailure(onDevice: Bool) -> [String: Any]? {
+            guard text.isEmpty else { return nil }
+            return ["error": "No speech detected", "reason": "no-speech", "onDevice": onDevice]
+        }
     }
 
     private let separator: String
@@ -287,6 +294,10 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool) {
         }
         guard let complete = transcript.receive(best.formattedString, start, end, final: result.isFinal, words: words)
         else { return }
+        if let failure = complete.noSpeechFailure(onDevice: onDevice) {
+            writeStatus(failure)
+            exit(1)
+        }
         FileHandle.standardOutput.write(Data(complete.text.utf8))
         var completion: [String: Any] = ["status": "completed"]
         // Permit a local retry only with on-device recognition. Keep words off stderr.

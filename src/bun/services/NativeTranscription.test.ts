@@ -212,6 +212,42 @@ echo 結論
       segments: [{ atMs: 0, text: "冒頭" }, { atMs: 39_900, text: "結論" }] });
   });
 
+  it("keeps later dictation after a remote no-speech result and repairs it only on request", async () => {
+    const dataSize = 80 * 16000 * 2;
+    const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+    writeStub(`#!/usr/bin/env bash
+[[ "$2" = "--language" && "$3" = "ja-JP" ]] || exit 3
+if [ ! -f first ]; then
+  touch first
+  echo '{"error":"No speech detected","reason":"no-speech","onDevice":false}' >&2
+  exit 1
+fi
+echo 結論
+`);
+    const first = await NativeTranscription.transcribeDictation("audio.wav", "ja");
+    expect(first).toMatchObject({ text: "[00:00–00:40 未認識]結論", incomplete: true });
+    ok(first.segments && first.plan);
+    writeStub("#!/usr/bin/env bash\necho 冒頭\n");
+    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, {
+      text: first.text, segments: first.segments, plan: first.plan,
+    })).resolves.toEqual({ text: "冒頭結論", incomplete: false, repaired: true });
+  });
+
+  it.each([
+    ['echo \'{"status":"completed"}\' >&2', /No speech recognized/],
+    ['echo \'{"error":"Unavailable"}\' >&2; exit 1', /Unavailable/],
+  ] as const)("aborts dictation on unclassified helper output %s", async (failure, reason) => {
+    const dataSize = 80 * 16000 * 2;
+    const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+    writeStub(`#!/usr/bin/env bash
+if [ ! -f first ]; then touch first; echo 冒頭; exit 0; fi
+${failure}
+`);
+    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja")).rejects.toThrow(reason);
+  });
+
   it("returns the trimmed stdout on success even when stderr is empty", async () => {
     writeStub("#!/usr/bin/env bash\nprintf '  hello world  \\n'\nexit 0\n");
     const result = await NativeTranscription.transcribe(

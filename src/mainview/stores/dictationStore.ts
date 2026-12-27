@@ -3,7 +3,17 @@ import type { DictationResult } from "@shared/types.js";
 import type { rpc } from "../rpc.js";
 import type { useRpc } from "../hooks/useRpc.js";
 import { readPreferences } from "../lib/dictationPreferences.js";
-import { useRecordingStore } from "./recordingStore.js";
+import { hasPartialMic, type LibraryRecording, useRecordingStore } from "./recordingStore.js";
+
+export const PARTIAL_DICTATION_MESSAGE = "Partial transcript saved in Library. Nothing was pasted.";
+
+export function isPartialDictation(result: DictationResult | null) {
+  return result?.status === "error" && result.reason === "incomplete";
+}
+
+function recovered(result: DictationResult, recording: LibraryRecording) {
+  return isPartialDictation(result) && !hasPartialMic(recording) && Boolean(recording.transcripts?.mic?.trim());
+}
 
 type Transport = Pick<ReturnType<typeof useRpc>["request"],
   "beginDictation" | "finishDictation" | "discardDictation">;
@@ -68,7 +78,10 @@ export const useDictationStore = create<DictationState>((set, get) => {
     if (!formattedById.size && !result && !job?.pending) return;
     const ids = new Set(recordings.map(({ id }) => id));
     if (job?.pending && !ids.has(job.pending.recordingId)) get().cancel();
-    if (result && !ids.has(result.recordingId)) get().dismiss();
+    if (result) {
+      const recording = recordings.find(({ id }) => id === result.recordingId);
+      if (!recording || recovered(result, recording)) get().dismiss();
+    }
     const retained = new Map([...formattedById].filter(([id]) => ids.has(id)));
     if (retained.size !== formattedById.size) set({ formattedById: retained });
   });
@@ -164,7 +177,8 @@ export const useDictationStore = create<DictationState>((set, get) => {
           job.pending.recordingId !== result.recordingId) return;
       const { insertIntoPractice } = job;
       job = undefined;
-      if (!useRecordingStore.getState().recordings.some(({ id }) => id === result.recordingId)) {
+      const recording = useRecordingStore.getState().recordings.find(({ id }) => id === result.recordingId);
+      if (!recording || recovered(result, recording)) {
         set({ phase: "idle", result: null });
         return;
       }

@@ -23,7 +23,14 @@ type AudioMode = "voice" | "meeting";
 
 export type LibraryRecording = RecordingMetadata & {
   transcriptionErrors?: Partial<Record<TrackKind, string>>;
+  /** The saved microphone text can outlive a pending or failed retry. */
+  micIncomplete?: boolean;
 };
+
+export function hasPartialMic(recording: LibraryRecording) {
+  return !recording.meeting && (recording.micIncomplete ??
+    (recording.transcription?.incomplete === true || Boolean(recording.meetingRepairs?.mic)));
+}
 
 type StorageUpdate = Pick<RecordingMetadata, "id" | "audioStorage" | "tracks" | "fileSizeBytes">;
 const pendingStorage = new Map<string, StorageUpdate>();
@@ -157,7 +164,7 @@ async function transcribeTrack(id: string, trackKind: TrackKind, request: Transc
   set((s) => ({
     recordings: s.recordings.map((r) => r.id === id
       ? {
-        ...r, transcripts: transcriptTexts(r), transcription: pending,
+        ...r, transcripts: transcriptTexts(r), transcription: pending, micIncomplete: hasPartialMic(r),
         transcriptionErrors: { ...r.transcriptionErrors, [trackKind]: undefined },
       }
       : r),
@@ -274,11 +281,14 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
         const transcriptionErrors = transcription.status === "error" && transcription.trackKind
           ? { ...r.transcriptionErrors, [transcription.trackKind]: transcription.error || "Transcription failed. Try again." }
           : r.transcriptionErrors;
-        if (transcription.status === "done" && transcription.trackKind === "mic" &&
-            transcription.text?.trim() && r.transcripts?.mic !== undefined) {
-          return { ...r, transcription, transcripts, transcriptSegments, transcriptionErrors, micRetranscribed: true as const };
+        const updated = { ...r, transcription, transcripts, transcriptSegments, transcriptionErrors };
+        if (transcription.status === "done" && transcription.trackKind === "mic") {
+          updated.micIncomplete = transcription.incomplete === true;
+          if (!transcription.incomplete && transcription.text?.trim() && r.transcripts?.mic !== undefined) {
+            updated.micRetranscribed = true;
+          }
         }
-        return { ...r, transcription, transcripts, transcriptSegments, transcriptionErrors };
+        return updated;
       }),
     }));
     const job = queued.get(id);

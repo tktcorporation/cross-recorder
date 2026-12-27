@@ -31,6 +31,7 @@ it("reuses only the completed local prefix and still recognizes the end of a mee
   run();
   run();
   await vi.waitFor(() => expect(recognize).toHaveResolvedWith("opening"), { timeout: 10000 });
+  preview.promote("a");
   preview.finish("a");
   const cache = preview.take("a", "mic", "en");
   expect(cache?.size).toBe(1);
@@ -114,6 +115,57 @@ it("aborts an in-flight local request and removes its temporary WAV on stop", as
   expect(signal.aborted).toBe(true);
   expect(preview.has("b")).toBe(false);
   await vi.waitFor(() => expect(existsSync(file)).toBe(false), { timeout: 10000 });
+});
+
+it.for(["promotion", "revocation", "take"])("scopes a hinted preview through %s", async (outcome, context) => {
+  const dir = await mkdtemp(join(tmpdir(), "preview-dictation-"));
+  const timer = vi.spyOn(globalThis, "setInterval");
+  const recognize = vi.fn().mockResolvedValueOnce("opening").mockResolvedValueOnce("meeting");
+  const onRelease = vi.fn();
+  const preview = createMeetingPreview({ recognize, onRelease });
+  context.onTestFinished(async () => {
+    timer.mockRestore();
+    preview.discard("clip");
+    await rm(dir, { recursive: true, force: true });
+  });
+  const scope = new AbortController();
+  const get = () => ["SyntheticTerm"];
+  await writeFile(join(dir, "mic.wav"), Buffer.alloc(46 * 100 * 2, 8));
+  preview.start("clip", dir, { sampleRate: 100, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null }, [{ trackKind: "mic", channels: 1 }], "en",
+    { get, signal: scope.signal });
+  const run = timer.mock.calls.at(-1)?.[0];
+  if (typeof run !== "function") throw new Error("Missing preview timer");
+  await run();
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), "en", expect.any(AbortSignal), get);
+  if (outcome === "promotion") {
+    preview.promote("clip");
+    scope.abort();
+    const next = timer.mock.calls.at(-1)?.[0];
+    if (typeof next !== "function" || next === run) throw new Error("Missing meeting timer");
+    await next();
+    expect(recognize).toHaveBeenLastCalledWith(expect.any(String), "en", expect.any(AbortSignal), undefined);
+    preview.finish("clip");
+    expect(preview.take("clip", "mic", "en")?.get(0)?.result).toBe("meeting");
+    return;
+  }
+  preview.quiesce("clip");
+  preview.promote("clip");
+  expect(timer.mock.calls.at(-1)?.[0]).toBe(run);
+  preview.finish("clip");
+  if (outcome === "revocation") {
+    scope.abort();
+    expect(preview.has("clip")).toBe(false);
+    expect(onRelease).toHaveBeenCalledOnce();
+    return;
+  }
+  expect(preview.take("clip", "mic", "en")).toBeUndefined();
+  expect(preview.take("clip", "mic", "en", () => get())).toBeUndefined();
+  const cache = preview.take("clip", "mic", "en", get);
+  expect(cache?.get(0)?.result).toBe("opening");
+  scope.abort();
+  expect(cache?.size).toBe(0);
+  expect(onRelease).not.toHaveBeenCalled();
 });
 
 async function startHour(context: TestContext, preview: ReturnType<typeof createMeetingPreview>) {

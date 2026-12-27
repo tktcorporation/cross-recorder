@@ -2,9 +2,9 @@
 
 ## 文頭の pnpm が別の文字になるとき
 
-**Mac ではまず、同じ録音を Apple Speech に渡し、認識前に登録語を伝えると誤りが減るかを試したい。** `P N P M` と `pnpm` は同じ4文字なので、登録した綴りにそろえられる。一方、`BNPM` の最初の文字を機械的に変えると、別の略語まで書き換えてしまう。
+**Mac ではまず、同じ録音を Apple Speech に渡し、ウィンドウ名から拾った語を認識前に伝えると誤りが減るかを試したい。** `P N P M` と `pnpm` は同じ4文字なので、登録した綴りにそろえられる。一方、`BNPM` の最初の文字を機械的に変えると、別の略語まで書き換えてしまう。
 
-Cross Recorder の [Apple Speech へのリクエスト](../../../src/native/macos/transcribe-audio.swift) には辞書を渡していない。[音声入力の辞書](../../../src/shared/formatDictation.ts) は文字起こしの後で表記を置換する。同じ誤記が続く場合は、Library でその部分を選び、[Add to dictionary](../../../src/mainview/components/SelectableText.tsx) の Write に `pnpm` と入れて Save を押すと、次の音声入力から同じ表記に適用できる。履歴の原文は残る。
+Mac の音声入力で用語のヒントを有効にすると、開始時のウィンドウ名から最大3語を[端末内の Apple Speech](../../../src/native/macos/transcribe-audio.swift) に渡せる。事前の登録は不要。初期設定はオフ。[音声入力の辞書](../../../src/shared/formatDictation.ts) は文字起こしの後で表記を置換する。同じ誤記が続く場合は、Library でその部分を選び、[Add to dictionary](../../../src/mainview/components/SelectableText.tsx) の Write に `pnpm` と入れて Save を押すと、次の音声入力から同じ表記に適用できる。履歴の原文は残る。
 
 ### 略語だけでも、ほかの言葉が変わらないかを見る
 
@@ -17,9 +17,30 @@ Cross Recorder の [Apple Speech へのリクエスト](../../../src/native/maco
 | さらに `npm`、`PM` も提示 | 1 | 3 | 8 | 7 | 8 |
 | Cohere Transcribe 2 Nano 自動 | 0 | 0 | 4 | 4 | 6 |
 
-**追試した11設定すべてで、文頭の綴りと文全体が両方合った例は0/4件だった（`start_correct`）。** 3語を提示したときに文頭の綴りが合った1件は、「pnpmのバージョンを確認します」が「pnpm npm PM 版本を確認します」になった。3語を提示した同じ条件で、文中は3/4件で綴りも文全体も合った（`middle_correct`）。上の4条件で対照が `pnpm` に化けた例はなかった。
+**下の追加比較を含む15設定すべてで、文頭の綴りと文全体が両方合った例は0/4件だった（`start_correct`）。** 3語を提示したときに文頭の綴りが合った1件は、「pnpmのバージョンを確認します」が「pnpm npm PM 版本を確認します」になった。3語を提示した同じ条件で、文中は3/4件で綴りも文全体も合った（`middle_correct`）。上の4条件で対照が `pnpm` に化けた例はなかった。
 
 Cohere は文頭で4件とも `BNPM`、文中では4件とも `PNPM` と出した。録音開始処理のない合成データでも先頭を誤ることがある。実録では最初の音が残っているかを再生で確認し、同じ音源を再認識させて切り分ける。
+
+### いま開いているウィンドウから語を拾う場合
+
+**画面の語は、発話と関係があるとは限らない。** 同じ16件に対して Qwen3-ASR 0.6B の日本語指定で候補だけを変えた。候補はすべて合成したタイトルを想定した固定の語列で、画面を読んだ結果ではない。全件に同じ候補を渡した。最初の2行は再実行して既存の出力と一致した。`pnpm` の8件は文頭で発音する4件と文中の4件。`P N P M` は大小文字・空白・句読記号を無視する全文採点では正解になるが、綴りの採点では不正解になる。対照8件では `npm`、`PM`、`TNPM` を発音した。
+
+| 出力キー | 認識器に渡した候補（順序どおり） | `pnpm` の綴りと全文が両方一致 /8 | 表記ゆれを許す全文一致 /8 | 対照の全文一致 /8 |
+|---|---|---:|---:|---:|
+| `qwen-ja` | なし | 0 | 8 | 8 |
+| `qwen-1-ja` | `pnpm` | 1 | 8 | 7 |
+| `qwen-site-ja` | `pnpm,GitHub` | 2 | 8 | 7 |
+| `qwen-editor-ja` | `pnpm,README,Visual,Studio,Code` | 2 | 5 | 7 |
+| `qwen-near-ja` | `npm` | 0 | 7 | 8 |
+| `qwen-other-ja` | `GitHub,TypeScript` | 0 | 7 | 8 |
+
+5語を渡すと文頭の4件中3件で綴りが合ったが、3件とも文が変わった。無関係な2語を渡すと「pnpmのバージョンを確認します」が「GitHub TypeScript」だけになった例もある。候補の数と内容が一緒に変わるため、語数の影響だけを切り分けることはできない。実際の Mac で Apple Speech の候補あり・なしを比較するときも、数字、前後の文、似た略語を含めて確認する。ここで測ったのは Qwen であり、Apple Speech での改善率はまだ分からない。
+
+### 公開情報から分かる範囲
+
+- [Aqua Voice の Deep Context](https://aquavoice.com/guide/deep-context) は、既定でオフ。デスクトップで画面上の名前や用語を認識に使う。[Avalon 2 の開発記事](https://aquavoice.com/blog/building-avalon-2) によると、音声とテキストを一緒に扱うモデルを調整し、辞書や画面の情報なども渡して認識と整文を一度に行う。主話者の音声入力を想定している。[現在のガイド](https://aquavoice.com/guide/how-to-use-avalon) では、全ユーザーに Avalon 2 が有効で、通常の設定でモデルを選ぶ必要はない。過去の選択肢は確認できなかった。
+- [Typeless の Personalization](https://www.typeless.com/help/quickstart/personalization) は言い回しや文体の好みを反映する機能で、利用者が無効にできる。[辞書](https://www.typeless.com/help/quickstart/history-and-dictionary) もある。[Data Controls](https://www.typeless.com/data-controls) は大規模言語モデルの提供元の例に Microsoft と Google を挙げている。どの音声認識モデルをどの順番で使うかは、これらの資料から判断できない。
+- Cross Recorder でまず試すのは用語を認識前に伝える方法。Apple Speech の [contextualStrings](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/contextualstrings) は候補を示すための仕組みで、特定の綴りを保証しない。候補を使って認識後の本文を置換したり、文体を書き換えたりする処理は加えない。
 
 ## 専門用語・漢字・日英混在で変わる結果
 
@@ -51,11 +72,11 @@ Cohere は文頭で4件とも `BNPM`、文中では4件とも `PNPM` と出し�
 
 **最初に、同じ Mac の同じ音声で、用語のヒントだけを変える。** モデルを入れ替える前に、録音・認識・表記のどこで直るかを確認できる。
 
-1. **Mac の標準認識**。指定した[言語](https://developer.apple.com/documentation/speech/sfspeechrecognizer/init%28locale%3A%29)が実際に選ばれ、[端末内認識](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition)が使えると確認した上で、[contextualStrings](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/contextualstrings) に本人が登録した短い用語だけを渡す。Apple の目安は1項目1〜2語、合計100件以内。長い置換先やクリップボードの中身は渡さない。効かなければ日本語の音素対応を確認して[語句の頻度と発音の指定](https://developer.apple.com/videos/play/wwdc2023/10101/)を試す。
+1. **Mac の標準認識**。指定した[言語](https://developer.apple.com/documentation/speech/sfspeechrecognizer/init%28locale%3A%29)が実際に選ばれ、[端末内認識](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition)が使えると確認した上で、[contextualStrings](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/contextualstrings) にウィンドウ名の短い候補を渡す。Apple の目安は1項目1〜2語、合計100件以内。長い置換先やクリップボードの中身は渡さない。効かなければ日本語の音素対応を確認して[語句の頻度と発音の指定](https://developer.apple.com/videos/play/wwdc2023/10101/)を試す。
 2. **容量を抑えた日本語用**。[chibi-tts](https://github.com/simulacra-inc/chibi-tts) は音声合成。同じ開発元の [chibi-asr](https://nyosegawa.com/posts/chibi-asr/) は読みと漢字かな交じり文を出す。ブラウザ用モデルは公称18 MB（int4）または30 MB（int8）。[Haas-ja-v1.5](https://github.com/third-intelligence/Haas-ASR/blob/main/ondevice/gguf/README.md) は公称344 MB（GGUF Q4_K）で、逐語モードと `--word "pnpm=ピーエヌピーエム"` のような表記と読みの指定ができる。どちらも未測定で、表の Haas v1.0 とは別に評価する。
 3. **複数の OS と言語**。[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) は macOS・Windows・Linux に対応する。日英混在は [Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)（30言語）、逐語の議事録は [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)（14言語）を優先して試す。発言の時刻は Cohere の単語ごとの時刻、または Qwen の別モデルで求める方法を検証する。各言語の精度や、実行環境が時刻を返せるかは個別に確かめる。
 
-[Typeless](https://www.typeless.com/help/quickstart/history-and-dictionary) や [Aqua Voice](https://aquavoice.com/guide/deep-context) のように、本人が語を登録できる入口を使う。普段は辞書を一度直せば済み、設定で必要なモデルだけを追加できる形を提案する。クラウドの[専門語指定](https://docs.soniox.com/stt/concepts/context)は、音声と語彙の送信を本人が選んだ場合だけ比較する。
+毎回同じ表記にしたい語には既存の辞書も使える。クラウドの[専門語指定](https://docs.soniox.com/stt/concepts/context)は、音声と語彙の送信を本人が選んだ場合だけ比較する。
 
 ### 採用の条件
 
@@ -93,11 +114,26 @@ script=docs/research/ja-en-asr/synthesize.py
 "$work/venv/bin/python" "$script" /path/to/vits-piper-en_US-ljspeech-medium "$work/main"
 ```
 
-認識には [sherpa-onnx の配布モデル](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) と Python 版 2.0.4 を使った。Cohere のみ C++ nightly `a6201488`。各 WAV は独立に処理し、指定がなければ `greedy_search` で各段階の最有力候補を選んだ。以下は再推論する場合の設定で、上記コマンドは音声生成までを行う。
+macOS 13 以降で音声認識が許可済みなら、上で作った同じ WAV を Apple Speech で比較できる。リポジトリのルートでネイティブヘルパーをビルドし、候補なし、関連語、別の略語、無関係な語の順で試す。実際のウィンドウは読まない。
+
+```sh
+bash scripts/build-native.sh
+for terms in '[]' '["pnpm"]' '["npm"]' '["GitHub","TypeScript"]'
+do
+  printf '%s\n' "$terms"
+  printf '%s' "$terms" | build/native/transcribe-audio \
+    "--local-only=$work/initials/start1_normal.wav" --language ja-JP --window-terms-stdin
+  printf '\n'
+done
+```
+
+標準出力の全文を比べる。端末内認識が使えない場合は処理が失敗し、認識器が別の言語を選んだ場合は候補を使わない。文頭の1件で違いがあっても、残る15件で前後の語や別の略語が変わらないかを確かめる。
+
+認識には [sherpa-onnx の配布モデル](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) と Python 版 2.0.4 を使った。Cohere のみ C++ nightly `a6201488`。各 WAV は独立に処理し、指定がなければ `greedy_search` で各段階の最有力候補を選んだ。以下は Linux で再推論する場合の設定。Apple Speech の比較とは別に実行する。
 
 | 出力キー | 配布名の `sherpa-onnx-` に続く部分と指定 |
 |---|---|
-| `qwen` | `qwen3-asr-0.6B-int8-2026-03-25`。言語は自動、`-ja` は `language=Japanese`。主試験の `-hints` は辞書の `to` を順にカンマで連結して `hotwords` に渡す。追試の `-auto` は自動、`-1` は `pnpm`、`-3` は `pnpm,npm,PM`。生成上限128トークン、入力との合計上限512、温度0.000001、乱数シード42。 |
+| `qwen` | `qwen3-asr-0.6B-int8-2026-03-25`。言語は自動、`-ja` は `language=Japanese`。主試験の `-hints` は辞書の `to` を順にカンマで連結して `hotwords` に渡す。追試の `-site`、`-editor`、`-near`、`-other` は追加比較表の「認識器に渡した候補」を `hotwords` に渡す。`-auto` は自動、`-1` は `pnpm`、`-3` は `pnpm,npm,PM`。生成上限128トークン、入力との合計上限512、温度0.000001、乱数シード42。 |
 | `cohere-auto`、`cohere-ja` | `cohere-transcribe-2.0-nano-int8`。言語は `auto` または `ja`、`transcript_mode=verbatim`。 |
 | `zip`、`sense`、`para` | 順に `zipformer-ja-en-reazonspeech-2025-01-17` の int8、`sense-voice-zh-en-ja-ko-yue-int8-2024-07-17` の言語自動・数字などの表記変換（ITN）有効、`nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8` の CTC。 |
 | `haas` | `nemo-haas-ja-v1.0-int8`。`-beam` と `-kana` は `modified_beam_search`、4候補、BPE。`-kana` は辞書の `from`（追試は3語の読み）を1行1件で指定し、重み1.5。 |

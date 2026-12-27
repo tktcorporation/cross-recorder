@@ -170,6 +170,8 @@ export type TranscriptionConfig = {
    * ネイティブが使えない場合（非 macOS、権限なし等）は API にフォールバック。
    */
   useNative: boolean;
+  /** Allow on-device macOS dictation to use temporary terms from the focused window. */
+  windowTerms?: boolean;
 };
 
 export type UpdateStatus =

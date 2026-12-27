@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WAV_HEADER_SIZE } from "../../shared/constants.js";
 import type { RecordingConfig, TrackKind } from "../../shared/types.js";
+import type { DictationTerms } from "./DictationService.js";
+import type { WindowTerms } from "./NativeTranscription.js";
 import {
   CUT_TARGET_SECONDS, cutAtPause, nearSilence, NoSpeechError, PREVIEW_WINDOW_SECONDS, type SpeechResult,
 } from "./SpeechChunks.js";
@@ -12,7 +14,7 @@ import { pcmWaveHeader, readExactly } from "./PcmWave.js";
 type Track = { trackKind: TrackKind; channels: number };
 type Entry = { bytes: number; result: SpeechResult; digest: string };
 type Options = {
-  recognize: (file: string, language: string, signal: AbortSignal) => Promise<SpeechResult>;
+  recognize: (file: string, language: string, signal: AbortSignal, getTerms?: WindowTerms) => Promise<SpeechResult>;
   onRelease: () => void;
 };
 
@@ -22,7 +24,9 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
   const sessions = new Map<string, {
     quiesce: () => void;
     stop: () => void;
+    promote?: () => void;
     language: string;
+    getTerms?: WindowTerms;
     caches: Map<TrackKind, Map<number, Entry>>;
     expiry?: ReturnType<typeof setTimeout>;
   }>();
@@ -36,7 +40,8 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     sessions.delete(id);
   }
 
-  function start(id: string, directory: string, config: RecordingConfig, tracks: Track[], language: string) {
+  function start(id: string, directory: string, config: RecordingConfig, tracks: Track[], language: string,
+    terms?: Pick<DictationTerms, "get" | "signal">) {
     if (config.bitDepth !== 16 || !Number.isInteger(config.sampleRate) ||
         config.sampleRate <= 0 || config.sampleRate > 192000) return;
     discard(id);
@@ -54,7 +59,22 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     let accepting = true;
     const quiesce = () => { accepting = false; clearInterval(timer); };
     const stop = () => { quiesce(); controller.abort(); };
-    sessions.set(id, { quiesce, stop, language, caches: new Map(inputs.map(t => [t.trackKind, t.cache])) });
+    const getTerms = terms?.get;
+    // A promoted meeting can still be hours long. Rebuild its prefix from
+    // the original WAV without any dictation context or previously cached text.
+    const promote = getTerms ? () => {
+      if (accepting) start(id, directory, config, tracks, language);
+    } : undefined;
+    sessions.set(id, { quiesce, stop, promote, language, getTerms, caches: new Map(inputs.map(t => [t.trackKind, t.cache])) });
+    // Revocation can also arrive after take(), between two reads of the WAV.
+    terms?.signal.addEventListener("abort", () => {
+      for (const input of inputs) input.cache.clear();
+      const session = sessions.get(id);
+      if (session && session.getTerms === getTerms) {
+        discard(id);
+        if (session.expiry) onRelease();
+      }
+    }, { once: true });
 
     async function tick() {
       if (busy || !accepting) return;
@@ -87,7 +107,7 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
             const part = join(dir, "part.wav");
             await writeFile(part, Buffer.concat([pcmWaveHeader(channels, rate, bytes), chunk]), { mode: 0o600 });
             if (!accepting) break;
-            const result = await recognize(part, language, signal);
+            const result = await recognize(part, language, signal, getTerms);
             if (!signal.aborted && (typeof result === "string" ? result : result.text).trim()) {
               input.cache.set(offset, { bytes, result, digest: createHash("sha256").update(chunk).digest("hex") });
             }
@@ -120,14 +140,16 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     session.expiry.unref();
   }
 
-  function take(id: string, kind: TrackKind, language: string) {
+  function take(id: string, kind: TrackKind, language: string, getTerms?: WindowTerms) {
     const session = sessions.get(id);
     if (!session?.expiry) return;
+    if (session.getTerms && (session.getTerms !== getTerms || !session.getTerms())) return;
     const cache = session.caches.get(kind);
     session.caches.delete(kind);
     if (!session.caches.size) discard(id);
     return language === session.language ? cache : undefined;
   }
   return { start, quiesce: (id: string) => sessions.get(id)?.quiesce(), finish, discard, take,
+    promote: (id: string) => sessions.get(id)?.promote?.(),
     has: (id: string) => sessions.has(id) };
 }

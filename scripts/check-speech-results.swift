@@ -1,6 +1,25 @@
 // Run on macOS or Linux with Swift installed:
 // cat src/native/macos/transcribe-audio.swift scripts/check-speech-results.swift | swift -D SPEECH_TEST -
 // These are synthetic file callbacks. No speech engine or authorization is needed.
+func contextualTerms(_ json: String) -> [String] {
+    speechWindowTerms(requested: "ja-JP", actual: "ja_JP", supportsOnDevice: true,
+                      requiresOnDevice: true) { Data(json.utf8) }
+}
+precondition(contextualTerms(#"["pnpm","TypeScript","Node.js"]"#) == ["pnpm", "TypeScript", "Node.js"])
+for invalid in ["", "malformed", #"["full window title"]"#, #"["SQL","sql"]"#,
+                #"["One","Two","Three","Four"]"#, #"["TooLongForAnIdentifier"]"#,
+                #"["abc@example.test"]"#, #"["SQL"]"# + String(repeating: " ", count: 128)] {
+    precondition(contextualTerms(invalid).isEmpty)
+}
+for (locale, supports, required) in [("ja_JP", false, true), ("ja_JP", true, false),
+                                     ("en_US", true, true), ("en_GB", false, false)] {
+    let terms = speechWindowTerms(requested: "ja-JP", actual: locale, supportsOnDevice: supports,
+                                  requiresOnDevice: required) {
+        fatalError("Never read contextual input for an unsupported request")
+    }
+    precondition(terms.isEmpty)
+}
+
 let paused = FileTranscript(language: "ja-JP")
 precondition(paused.receive("東京駅。", 0, 1, final: false) == nil)
 precondition(paused.receive("図書館。", 3, 4, final: false) == nil)
@@ -118,6 +137,10 @@ precondition(phraseBoundary.receive("I got here.", 0, 0, final: true)?.text == "
 let assistant = "kAFAssistantErrorDomain"
 let description = [NSLocalizedDescriptionKey: "音声が検出されませんでした"]
 let noSpeech = NSError(domain: assistant, code: 1110, userInfo: description)
+let privateFailure = recognitionFailure(noSpeech, onDevice: true, withTerms: true)
+precondition(privateFailure["error"] as? String == "Transcription failed")
+precondition(privateFailure["reason"] as? String == "no-speech")
+precondition(privateFailure["onDevice"] as? Bool == true)
 for local in [false, true] {
     let status = recognitionFailure(noSpeech, onDevice: local)
     precondition(status["error"] as? String == "Transcription failed: 音声が検出されませんでした")

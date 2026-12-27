@@ -3,7 +3,7 @@ import { expect, fn, waitFor } from "storybook/test";
 import App from "../../src/mainview/App";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
-import { resetRpc } from "./electrobun-view";
+import { resetRpc, savedSpeech } from "./electrobun-view";
 import { dictation, expiredRecording, incompleteResult, longDictation, meeting, partialRecording, recording, shortDictation } from "./fixtures";
 
 const meta = {
@@ -43,6 +43,7 @@ export const Settings: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
     await expect(await canvas.findByText(/Shortcuts and dictation require the desktop app/)).toBeVisible();
+    await expect(canvas.queryByText("Use window title hints")).not.toBeInTheDocument();
     // The version control fades in after its RPC resolves; axe needs its final contrast.
     const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
     await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
@@ -118,6 +119,45 @@ export const GlobeShortcut: Story = {
     await expect(canvas.queryByText("Press to toggle")).not.toBeInTheDocument();
     const version = await canvas.findByRole("button", { name: "v0.0.0-fixture" });
     await waitFor(() => expect(version).toHaveStyle({ opacity: "1" }));
+  },
+};
+
+export const WindowTitleHints: Story = {
+  parameters: Settings.parameters,
+  beforeEach: GlobeShortcut.beforeEach,
+  play: async ({ canvas, userEvent }) => {
+    const hints = { name: "Use window title hints" };
+    const openSpeech = async () => {
+      await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+      await userEvent.click(await canvas.findByText("Speech recognition"));
+      return canvas.getByRole("switch", hints);
+    };
+    const saveAndReopen = async (windowTerms: boolean) => {
+      await userEvent.click(canvas.getByRole("button", { name: "Save" }));
+      await expect(await canvas.findByText("Saved")).toBeVisible();
+      await expect(savedSpeech).toMatchObject({ useNative: true, windowTerms });
+      await userEvent.click(canvas.getByRole("button", { name: "Library" }));
+      return openSpeech();
+    };
+
+    const toggle = await openSpeech();
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toHaveAccessibleDescription(/up to 3 terms.*on-device recognition only.*Accessibility/);
+    await userEvent.click(toggle);
+    await expect(toggle).toBeChecked();
+    await expect(savedSpeech.windowTerms).toBeUndefined();
+    await expect(await saveAndReopen(true)).toBeChecked();
+
+    await userEvent.click(canvas.getByRole("switch", { name: "Use Apple speech recognition" }));
+    await expect(canvas.getByLabelText("API key")).toBeVisible();
+    await expect(canvas.queryByRole("switch", hints)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Cancel" }));
+    const restored = canvas.getByRole("switch", hints);
+    await expect(restored).toBeChecked();
+    await userEvent.click(restored);
+    const reopened = await saveAndReopen(false);
+    await expect(reopened).not.toBeChecked();
+    reopened.scrollIntoView({ block: "center" });
   },
 };
 

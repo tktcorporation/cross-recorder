@@ -103,9 +103,15 @@ On macOS, allow Microphone and Accessibility in Privacy & Security, plus Speech 
 
 For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_dictation_gtk.py --run` with the AT-SPI bindings above, `xvfb`, `xauth`, `dbus-run-session`, `at-spi2-core` and `gir1.2-gtk-3.0`. The test uses an isolated display and session bus.
 
+### Technical names in dictation
+
+On macOS 13 or later, select Apple Speech in **Settings**, turn on **Use window title hints** and save. This option is off by default. With Accessibility access, Cross Recorder checks the active window title once when you start dictating. It picks up to three short terms, such as `pnpm` or `TypeScript`, for on-device recognition. A hint can influence spelling, including when the title is unrelated to what you say. Turn it off if names in the title distract the recognizer.
+
+The app takes no screenshot and reads no field text for hints. It never saves the title or the list of hints or sends them to a transcription API. If a hint is unavailable, dictation continues. Meetings and Library retries use no window hints.
+
 ### Longer dictations
 
-With Apple Speech selected and already authorized on macOS 13 or later, shortcut dictation can start recognizing completed sections on-device once 44 seconds of audio are available. This step never uploads audio or touches the clipboard. After you stop, Cross Recorder reuses matching sections, checks the rest and attempts to paste the complete text once. Switching to Meeting keeps the matching sections for Library and cancels automatic paste.
+With Apple Speech selected and already authorized on macOS 13 or later, shortcut dictation can start recognizing completed sections on-device once 44 seconds of audio are available. This step never uploads audio or touches the clipboard. After you stop, Cross Recorder reuses matching sections, checks the rest and attempts to paste the complete text once. Switching to Meeting cancels automatic paste. Only matching sections recognized without window hints can be reused in Library.
 
 On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio and keeps separate utterances returned for each section. On macOS 13 or later, the app uses available word timings to check for missed speech at the beginning or end of each section.
 

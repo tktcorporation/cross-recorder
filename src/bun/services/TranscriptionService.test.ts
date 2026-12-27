@@ -3,12 +3,13 @@ import { Effect } from "effect";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { TrackKind, TranscriptionResult } from "../../shared/types.js";
+import { APP_DATA_DIR, TRANSCRIPTION_CONFIG_FILE } from "../../shared/constants.js";
 import { useRecordingStore } from "../../mainview/stores/recordingStore.js";
 import { DictationService } from "./DictationService.js";
 import { startSession, writeChunk, finalizeRecording } from "./FileService.js";
 import { fileIdentity } from "./AudioStorage.js";
 import { addRecording, getRecordings, updateRecording } from "./RecordingManager.js";
-import { saveConfig, startTranscription } from "./TranscriptionService.js";
+import { loadConfig, saveConfig, startTranscription, transcribe } from "./TranscriptionService.js";
 import { pinPlatform, restorePlatform } from "./testHelpers/platformMock.js";
 
 const home = await vi.hoisted(async () => {
@@ -30,6 +31,73 @@ async function run<A, E>(effect: Effect.Effect<A, E>) {
   return exit.value;
 }
 
+it("persists only a boolean opt-in and never enables it through missing settings", async () => {
+  const file = path.join(home, APP_DATA_DIR, TRANSCRIPTION_CONFIG_FILE);
+  const defaults = await run(loadConfig());
+  expect(defaults.windowTerms).toBe(false);
+  const malformed = { ...defaults, windowTerms: ["SyntheticTerm"], terms: ["SyntheticTerm"] };
+  // @ts-expect-error Malformed settings at the RPC boundary.
+  await run(saveConfig(malformed));
+  expect(fs.readFileSync(file, "utf8")).not.toContain("SyntheticTerm");
+  for (const saved of [{ language: "ja" }, { useNative: true }, malformed]) {
+    fs.writeFileSync(file, JSON.stringify({ windowTerms: true, ...saved }));
+    expect((await run(loadConfig())).windowTerms).toBe(false);
+  }
+  await run(saveConfig({ ...defaults, windowTerms: true }));
+  expect((await run(loadConfig())).windowTerms).toBe(true);
+});
+
+it("passes the live getter only to the matching fresh local microphone job", async context => {
+  const platform = pinPlatform("darwin");
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const capture = vi.spyOn(native, "captureWindowTerms").mockResolvedValue(["SyntheticTerm"]);
+  const recognize = vi.spyOn(native, "transcribeDictation").mockResolvedValue({ text: "hello", incomplete: false });
+  const service = new DictationService();
+  context.onTestFinished(() => {
+    service.discardCurrentSession();
+    capture.mockRestore();
+    recognize.mockRestore();
+    available.mockRestore();
+    restorePlatform(platform);
+  });
+  const id = "live-mic";
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null,
+  };
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(4)));
+  const recording = {
+    ...await run(finalizeRecording(id, config, { mic: 1, system: 0 })),
+    audioStorage: "wav", formattedDictationPending: true, pendingTranscripts: { mic: true },
+  } as const;
+  await run(addRecording(recording));
+  const settings = { apiKey: "", apiBaseUrl: "", model: "whisper-1", language: "ja", useNative: true, windowTerms: true };
+  const { token } = service.begin();
+  service.collectTerms(token, id, settings.language);
+  await run(saveConfig(settings));
+  const terms = service.terms;
+  const takePreview = vi.fn();
+  const file = path.join(recording.filePath, "mic.wav");
+  await run(transcribe(recording, "mic", { terms, takePreview }));
+  expect(takePreview).toHaveBeenCalledExactlyOnceWith(id, "mic", "ja", terms?.get);
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(file, "ja", undefined, undefined, terms?.get);
+  expect(recognize.mock.calls[0]?.[4]?.()).toEqual(["SyntheticTerm"]);
+  expect(fs.readFileSync(path.join(recording.filePath, "mic-transcription.txt"), "utf8")).toBe("hello");
+  expect(JSON.stringify(await run(getRecordings()))).not.toContain("SyntheticTerm");
+  await run(transcribe(recording, "mic", { takePreview }));
+  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja");
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined);
+  await run(saveConfig({ ...settings, language: "en" }));
+  await run(transcribe(recording, "mic", { terms, takePreview }));
+  expect(recognize).toHaveBeenLastCalledWith(file, "en", undefined, undefined);
+  await run(saveConfig({ ...settings, windowTerms: false }));
+  await run(transcribe(recording, "mic", { terms, takePreview }));
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined);
+  expect(capture).toHaveBeenCalledOnce();
+});
+
 it("acknowledges once, sends the WAV with its basename and persists a retry after failure", async (context) => {
   const uploads: FormData[] = [];
   const server = Bun.serve({
@@ -49,6 +117,7 @@ it("acknowledges once, sends the WAV with its basename and persists a retry afte
     model: "whisper-1",
     language: "ja",
     useNative: false,
+    windowTerms: true,
   }));
 
   const config = {
@@ -84,6 +153,7 @@ it("acknowledges once, sends the WAV with its basename and persists a retry afte
   expect(file.name).toBe("mic.wav");
   expect(Buffer.from(await file.arrayBuffer())).toEqual(fs.readFileSync(path.join(recording.filePath, "mic.wav")));
   expect(uploads[1]?.get("language")).toBe("ja");
+  expect(Array.from(uploads[1]?.keys() ?? [])).toEqual(["file", "model", "language", "response_format"]);
   expect(updates[3]?.text).toBe("こんにちは");
   expect((await run(getRecordings())).find((item) => item.id === id)?.transcription).toEqual(updates[3]);
 });

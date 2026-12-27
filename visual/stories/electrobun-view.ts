@@ -3,7 +3,7 @@ import { PLAYBACK_SECONDS } from "@shared/libraryAudio.js";
 import type { FloatingRPC } from "@shared/floating.js";
 import type { CrossRecorderRPC } from "@shared/rpc-schema.js";
 import { DEFAULT_PASTE_LAST } from "@shared/shortcuts.js";
-import type { DesktopControls, RecordingMetadata } from "@shared/types.js";
+import type { DesktopControls, RecordingMetadata, TranscriptionConfig } from "@shared/types.js";
 import { createWavHeader } from "../../src/mainview/audio/WavEncoder";
 import { bytesToBase64 } from "../../src/mainview/audio/AudioExporter";
 import { desktop, overlay } from "./fixtures";
@@ -22,9 +22,12 @@ type AudioState = "ready" | "loading" | "missing-system" | "unavailable" | "expo
 let audio: AudioState = "ready";
 let desktopLibrary = false;
 let controls: DesktopControls = desktop;
+const defaultSpeech: TranscriptionConfig = { apiKey: "", apiBaseUrl: "", model: "", language: "en", useNative: true };
+export let savedSpeech = defaultSpeech;
 
 export function resetRpc(history: RecordingMetadata[] = [], mode: "browser" | "desktop" = "browser", state: AudioState = "ready") {
   audio = state;
+  savedSpeech = defaultSpeech;
   desktopLibrary = mode === "desktop";
   controls = desktopLibrary ? {
     ...desktop, shortcutAvailable: true, shortcutEnabled: true,
@@ -82,7 +85,11 @@ const requests: RequestFixtures = {
     return controls;
   },
   async getTranscriptionConfig() {
-    return { apiKey: "", apiBaseUrl: "", model: "", language: "en", nativeAvailable: true, useNative: true };
+    return { ...savedSpeech, nativeAvailable: true };
+  },
+  async setTranscriptionConfig(config) {
+    savedSpeech = { ...config };
+    return { success: true };
   },
   async openPlayback({ recordingId }) {
     return { id: recordingId };

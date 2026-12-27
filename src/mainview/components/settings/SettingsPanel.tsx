@@ -496,6 +496,19 @@ export function SettingsPanel({
           />
         </div>
       )}
+      {macControls && !setup && !api && (
+        <div className="sm:col-span-2">
+          <SettingRow
+            compact
+            id="window-terms"
+            label="Use window title hints"
+            hint="When dictation starts, use up to 3 terms from the active window title for on-device recognition only. Requires Accessibility access."
+            checked={config.windowTerms === true}
+            disabled={busy || saving}
+            onChange={(windowTerms) => edit({ windowTerms })}
+          />
+        </div>
+      )}
       {api && (
         <>
           <Field

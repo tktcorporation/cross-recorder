@@ -245,24 +245,45 @@ function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: numb
   if (gap) return { start: offset + gap.from, end: offset + gap.to };
 }
 
-function preservesDictation(original: Chunk, retry: Chunk, second: number, offset: number, length: number) {
-  const overlaps = (a: AudioRange, b: AudioRange) => a.start < b.end && b.start < a.end;
+function preservesDictation(original: Chunk, retry: Chunk, offset: number, length: number, rate: number, frame: number) {
+  const second = rate * frame;
+  // Adjacent words can overlap by rounding alone. Require one PCM frame,
+  // allowing for arithmetic on both the timestamp and the file offset.
+  const tolerance = TIMING_TOLERANCE * second + 2 * (offset + length) * Number.EPSILON;
+  const minimum = frame - tolerance;
+  const overlaps = (a: AudioRange, b: AudioRange) => Math.min(a.end, b.end) - Math.max(a.start, b.start) >= minimum;
+  const words = retry.ranges.filter(range => range.end - range.start >= minimum);
   const gaps = retry.parts.filter(part => "start" in part);
+  // Overlapping timestamps alone cannot prove a phrase survived. Require
+  // the same fragments, in order, plus new text. Never splice hypotheses.
+  const fragments = (chunk: Chunk) => chunk.parts.flatMap(part =>
+    "text" in part ? [part.text.replace(/\s+/g, "")] : []);
+  const known = fragments(original);
+  const candidate = fragments(retry).join("");
+  if (candidate === known.join("")) return false;
+  let position = 0;
+  for (const phrase of known) {
+    const at = candidate.indexOf(phrase, position);
+    if (at < 0) return false;
+    position = at + phrase.length;
+  }
+
   let index = 0;
   for (const word of original.ranges) {
-    while ((retry.ranges[index]?.end ?? Infinity) <= word.start) index++;
-    const match = retry.ranges[index];
+    while ((words[index]?.end ?? Infinity) - word.start < minimum) index++;
+    const match = words[index];
     if (!match || !overlaps(word, match) || gaps.some(gap => overlaps(word, gap))) return false;
   }
 
   // A retry may shift either edge past the original marker. Measure the
   // whole uncovered interval, including the part outside the original gap.
   const confirmed = original.parts.filter(part => "start" in part);
-  const covered = [...retry.ranges, ...gaps].sort((a, b) => a.start - b.start);
-  const threshold = (8 - TIMING_TOLERANCE) * second;
+  const covered = [...words, ...gaps].sort((a, b) => a.start - b.start);
+  const threshold = 8 * second - tolerance;
   let cursor = offset;
   for (const range of [...covered, { start: offset + length, end: offset + length }]) {
-    if (range.start - cursor >= threshold && confirmed.some(gap => gap.start < range.start && cursor < gap.end)) return false;
+    const uncovered = { start: cursor, end: range.start };
+    if (range.start - cursor >= threshold && confirmed.some(gap => overlaps(gap, uncovered))) return false;
     cursor = Math.max(cursor, range.end);
   }
   return confirmed.every(gap => covered.some(range => overlaps(gap, range)));
@@ -373,12 +394,11 @@ async function transcribe(
         if (gap) {
           if ("start" in tail) tail.end = gap.end;
           else if ("start" in head) head.start = gap.start;
-          else if (original) return original;
           else left.parts.push(gap);
         }
       }
       const combined = { parts: left.parts.concat(right.parts), ranges };
-      return original && !preservesDictation(original, combined, second, offset, pcm.length) ? original : combined;
+      return original && !preservesDictation(original, combined, offset, pcm.length, rate, frame) ? original : combined;
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {

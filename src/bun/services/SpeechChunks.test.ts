@@ -317,7 +317,8 @@ it.each([
   [15, 25, 16, 24],
   [16, 25, 15, 23],
   [15, 24, 17, 25],
-] as const)("分割後に境界をまたぐ未認識区間が残る場合は元の範囲を保つ（%i–%i 秒から %i–%i 秒）", async (from, to, end, resume) => {
+  [10, 30, 11, 29],
+] as const)("分割後も認識した語が同じで未認識区間が残る場合は元の範囲を保つ（%i–%i 秒から %i–%i 秒）", async (from, to, end, resume) => {
   writeRecording(Buffer.alloc(40 * 5 * 2, 7), 1, 5);
   const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "後", firstWord: resume - 20, lastWordEnd: 20 }))
     .mockResolvedValueOnce({ text: "前後", firstWord: 0, lastWordEnd: 40, words: [[0, 0, from], [1, to, 40]] })
@@ -335,11 +336,11 @@ it.each([true, false])("分割後に別の位置にできた八秒の空白は�
   if (!audible) pcm.fill(0, 16 * 10, 24 * 10);
   writeRecording(pcm, 1, 5);
   const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "後", firstWord: 4, lastWordEnd: 20 }))
-    .mockResolvedValueOnce({ text: "末尾", firstWord: 10, lastWordEnd: 40 })
+    .mockResolvedValueOnce({ text: "後", firstWord: 10, lastWordEnd: 40 })
     .mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: 16 });
   const result = await transcribeDictationWav(file, "ja", recognize);
   expect(result).toMatchObject(audible
-    ? { text: "[00:00–00:10 未認識]末尾", incomplete: true }
+    ? { text: "[00:00–00:10 未認識]後", incomplete: true }
     : { text: "前後", incomplete: false });
 });
 
@@ -381,6 +382,33 @@ it("分割後の未認識区間が元の途中の語を覆う場合は元の結�
   });
 });
 
+it.each(["Do it again.", "Do not"])("語の時刻が揃っても既存の文を失ったり語が増えていなければ元の結果を保持する（%s）", async first => {
+  writeRecording(Buffer.alloc(40 * 5 * 2, 7), 1, 5);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "release.", firstWord: 0, lastWordEnd: 20 }))
+    .mockResolvedValueOnce({ text: "Do not release.", firstWord: 0, lastWordEnd: 40,
+      words: [[0, 0, 2], [3, 2, 4], [7, 32, 40]] })
+    .mockResolvedValueOnce({ text: first, firstWord: 0, lastWordEnd: 20 });
+  expect(await transcribeDictationWav(file, "en", recognize)).toMatchObject({
+    text: "Do not [00:04–00:32 Unrecognized] release.", incomplete: true,
+  });
+});
+
+it.each([0, 0.5, 1])("元の語を保持したとみなすには一フレーム以上の重なりが必要（%s フレーム）", async frames => {
+  writeRecording(Buffer.alloc(12 * rate * 2, 7));
+  const next = frames ? 0.7 - frames / rate : 3;
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({
+    text: "Please release.", firstWord: 1.5, lastWordEnd: 5.5, words: [[0, 1.5, 1.8], [7, 5.1, 5.5]],
+  }))
+    .mockResolvedValueOnce({ text: "Do not release.", firstWord: 0, lastWordEnd: 11.4,
+      words: [[0, 0, 0.3], [3, 0.3, 0.7], [7, 11, 11.4]] })
+    .mockResolvedValueOnce({ text: "Do not wait.", firstWord: 0.1, lastWordEnd: 3.4,
+      words: [[0, 0.1, 0.1 + 0.2], [3, next, 3.4]] });
+  const result = await transcribeDictationWav(file, "en", recognize);
+  expect(result).toMatchObject(frames === 1
+    ? { text: "Do not wait. Please release.", incomplete: false }
+    : { text: "Do not [00:01–00:11 Unrecognized] release.", incomplete: true });
+});
+
 it("分割後に後半の別の語を認識しても元の末尾を失ったら元の結果を保持する", async () => {
   writeRecording(Buffer.alloc(40 * 5 * 2, 7), 1, 5);
   const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "途中", firstWord: 0, lastWordEnd: 12 }))
@@ -412,6 +440,30 @@ it.each([5, 10])("分割境界で未認識部分が縮まったときは回復�
     text: `前甲[00:10–00:${20 + resume} 未認識]乙後`, incomplete: true,
     plan: { gaps: [{ startFrame: 50, endFrame: (20 + resume) * 5, textOffset: 2, segmentIndex: 1 }] },
   });
+});
+
+it("分割境界の両側で回復した語を残し、残った未認識区間だけを再認識する", async () => {
+  const pcm = Buffer.alloc(40 * 5 * 2, 7);
+  pcm.fill(9, 150, 250);
+  writeRecording(pcm, 1, 5);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({
+    text: "乙後", firstWord: 5, lastWordEnd: 20, words: [[0, 5, 12], [1, 12, 20]],
+  }))
+    .mockResolvedValueOnce({ text: "前後", firstWord: 0, lastWordEnd: 40, words: [[0, 0, 4], [1, 32, 40]] })
+    .mockResolvedValueOnce({ text: "前甲", firstWord: 0, lastWordEnd: 15, words: [[0, 0, 4], [1, 4, 15]] });
+  const partial = await transcribeDictationWav(file, "ja", recognize);
+  expect(partial).toMatchObject({
+    text: "前甲[00:15–00:25 未認識]乙後", incomplete: true,
+    plan: { gaps: [{ startFrame: 75, endFrame: 125, textOffset: 2, segmentIndex: 1 }] },
+  });
+  ok(partial.plan && partial.segments);
+  const retried: Buffer[] = [];
+  const done = await transcribeDictationWav(file, "ja", async path => {
+    retried.push(fs.readFileSync(path).subarray(44));
+    return "中";
+  }, undefined, { text: partial.text, plan: partial.plan, segments: partial.segments });
+  expect(retried).toEqual([pcm.subarray(150, 250)]);
+  expect(done).toEqual({ text: "前甲中乙後", incomplete: false, repaired: true });
 });
 
 it("never returns a dictation containing only gaps, or replaces a partial with another failed repair", async () => {

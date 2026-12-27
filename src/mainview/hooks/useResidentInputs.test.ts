@@ -77,7 +77,7 @@ describe("resident inputs", () => {
     expect(recorder()).toMatchObject({ selectedMicId: null, selectedMicLabel: null });
     selectMode("meeting");
     expect(latest().selected).toBe(2);
-    expect(fixture.list).not.toHaveBeenCalled();
+    expect(fixture.list).toHaveBeenCalledOnce();
   });
 
   it("keeps labels distinct, trimmed and within the byte limit without randomUUID", () => {
@@ -168,22 +168,42 @@ describe("resident inputs", () => {
     expect(recorder().inactiveAudio.selectedMicId).toBeNull();
   });
 
-  it("applies a microphone before a following shortcut even during discovery", async () => {
+  it.each([true, false])("confirms a menu microphone before saving even during startup (present=%s)", async present => {
     const pending = Promise.withResolvers<AudioDevice[]>();
     fixture.list.mockReturnValue(pending.promise);
     recorder().setSelectedMicId(first.deviceId);
     useResidentInputs(true);
     refresh();
     choose(2);
-    expect(recorder().selectedMicId).toBe(second.deviceId);
+    expect(recorder().selectedMicId).toBe(first.deviceId);
+    const confirmation = recorder().pendingMicChoice;
     recorder().setSessionState({ type: "acquiring", requestedTracks: ["mic"] });
-    pending.resolve([]);
-    await pending.promise;
-    expect(recorder().selectedMicId).toBe(second.deviceId);
-    expect(recorder().devices).toEqual(devices);
+    pending.resolve(present ? devices : [first]);
+    expect(await confirmation).toBe(present);
+    expect(recorder().pendingMicChoice).toBeNull();
+    expect(recorder().selectedMicId).toBe(present ? second.deviceId : first.deviceId);
+    expect(recorder().devices).toEqual(present ? devices : [first]);
   });
 
-  it("keeps duplicate labels attached to device identities across a reorder", () => {
+  it.each(["default", "profile", "disconnect", "unmount", "failure"])("discards a pending menu microphone on %s", async reason => {
+    const pending = Promise.withResolvers<AudioDevice[]>();
+    fixture.list.mockReturnValue(pending.promise);
+    useResidentInputs(true);
+    choose(2);
+    const confirmation = recorder().pendingMicChoice;
+    if (reason === "default") choose(0);
+    if (reason === "profile") { selectMode("meeting"); selectMode("voice"); }
+    if (reason === "disconnect") recorder().setDevices([first]);
+    if (reason === "unmount") fixture.dispose?.();
+    if (reason === "failure") pending.reject(new Error("unavailable"));
+    else pending.resolve(devices);
+    expect(await confirmation).toBe(false);
+    expect(recorder().pendingMicChoice).toBeNull();
+    expect(recorder().selectedMicId).toBeNull();
+    expect(recorder().inactiveAudio.selectedMicId).toBeNull();
+  });
+
+  it("keeps duplicate labels attached to device identities across a reorder", async () => {
     useResidentInputs(true);
     const previous = latest().revision;
     recorder().setDevices([second, first]);
@@ -191,6 +211,7 @@ describe("resident inputs", () => {
     choose(1, previous);
     expect(recorder().selectedMicId).toBeNull();
     choose(1);
+    await recorder().pendingMicChoice;
     expect(recorder().selectedMicId).toBe(second.deviceId);
   });
 

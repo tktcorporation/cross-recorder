@@ -53,6 +53,7 @@ type RecordingStore = AudioPreferences & {
   // The active profile is exposed as flat fields to capture and UI consumers.
   audioMode: AudioMode;
   inactiveAudio: AudioPreferences;
+  pendingMicChoice: Promise<boolean> | null;
   sessionState: SessionState;
   devices: AudioDevice[];
   recordings: LibraryRecording[];
@@ -122,6 +123,7 @@ const initialState = {
   ...profiles.voice,
   audioMode: "voice" as const,
   inactiveAudio: profiles.meeting,
+  pendingMicChoice: null,
   nativeMicAvailable: false,
   nativeMicLevel: 0,
   nativeMicReceiveState: null,
@@ -204,13 +206,15 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
 
   setAudioMode: (audioMode, reason) => set((state) => state.audioMode === audioMode ? state : {
     audioMode,
+    pendingMicChoice: null,
     ...state.inactiveAudio,
     inactiveAudio: activeAudio(state),
     // A failed meeting must still explain why it stopped after returning to Voice.
     recordingError: reason === "select" && state.recordingError && sourceErrors.includes(state.recordingError)
       ? null : state.recordingError,
   }),
-  setNativeMicAvailable: (nativeMicAvailable) => set({ nativeMicAvailable }),
+  setNativeMicAvailable: (nativeMicAvailable) => set(nativeMicAvailable
+    ? { nativeMicAvailable } : { nativeMicAvailable, pendingMicChoice: null }),
   setNativeMicLevel: (nativeMicLevel) => set({ nativeMicLevel }),
   setNativeMicReceiveState: (status) => set((state) => ({
     nativeMicReceiveState: status,
@@ -220,6 +224,7 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   })),
   setSessionState: (state) => set({ sessionState: state }),
   setSelectedMicId: (id) => set((state) => ({
+    pendingMicChoice: null,
     ...reconcileSelectedMic(state.devices, id, state.devices.find((d) => d.deviceId === id)?.label ?? null),
     recordingError: state.recordingError === MIC_UNAVAILABLE_ERROR || state.recordingError === SHORTCUT_MIC_ERROR
       ? null : state.recordingError,

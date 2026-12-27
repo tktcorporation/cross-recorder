@@ -44,14 +44,15 @@ type Choice =
 
 export class ResidentInputMenu {
   private current?: typeof editableInputs.Type;
-  private offered?: { id: number; stamp?: string };
+  private offered?: { id: number; revision: string; stamp?: string };
 
   update(message: ResidentInputs) {
-    // A new renderer revision, even one with identical labels, can refer to
-    // different devices. Also revoke the old offer on malformed messages.
-    this.offered = undefined;
     const parsed = decode(message);
-    this.current = parsed._tag === "Some" ? parsed.value : undefined;
+    const next = parsed._tag === "Some" ? parsed.value : undefined;
+    // Device scans can finish with the menu still open. They invalidate
+    // microphone indices, but have no bearing on the language list.
+    if (!next || next.profile !== this.current?.profile) this.offered = undefined;
+    this.current = next;
   }
 
   inspect(id: number): StatusSnapshot["inputs"] {
@@ -64,7 +65,7 @@ export class ResidentInputMenu {
       checked = labels.length;
       labels.push("Custom language");
     }
-    this.offered = { id, stamp: speech?.stamp };
+    this.offered = { id, revision: this.current.revision, stamp: speech?.stamp };
     return {
       profile,
       microphones: { labels: microphones, selected },
@@ -74,13 +75,13 @@ export class ResidentInputMenu {
 
   choose({ id, action, index }: StatusSelection): Choice | undefined {
     if (!this.current || this.offered?.id !== id || !Number.isInteger(index) || index < 0) return;
-    const { stamp } = this.offered;
+    const { stamp, revision } = this.offered;
     this.offered = undefined;
     const speech = speechOptions();
     if (speech?.stamp !== stamp) return;
     if (action === "select-microphone") {
-      if (index >= this.current.microphones.length) return;
-      return { microphone: { revision: this.current.revision, index } };
+      if (revision !== this.current.revision || index >= this.current.microphones.length) return;
+      return { microphone: { revision, index } };
     }
     const language = speech?.choices[index]?.[0];
     if (!speech || language === undefined || language === speech.config.language) return;

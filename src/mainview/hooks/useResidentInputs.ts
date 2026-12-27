@@ -56,6 +56,7 @@ export function useResidentInputs(active: boolean) {
     if (!active) return;
     let mounted = true;
     let refreshing = false;
+    let scan = 0;
     let menu: Menu | undefined;
 
     async function publish() {
@@ -81,14 +82,16 @@ export function useResidentInputs(active: boolean) {
     }
 
     async function refresh() {
-      if (refreshing || !menu?.editable || !useRecordingStore.getState().nativeMicAvailable) return;
+      const { nativeMicAvailable, pendingMicChoice } = useRecordingStore.getState();
+      if (refreshing || !menu?.editable || !nativeMicAvailable || pendingMicChoice) return;
       const offered = menu;
+      const generation = ++scan;
       refreshing = true;
       try {
         // Hidden WebViews can miss devicechange. Keep the last list if this
         // probe fails and try again on the next menu open.
         const fresh = await rpc.request.listMicrophones({});
-        if (mounted && menu === offered && !sameInputs(menu.devices, nativeInputs(fresh))) {
+        if (mounted && generation === scan && menu === offered && !sameInputs(menu.devices, nativeInputs(fresh))) {
           useRecordingStore.getState().setDevices(fresh);
         }
       } catch {
@@ -103,10 +106,29 @@ export function useResidentInputs(active: boolean) {
       if (!menu?.editable || menu.revision !== choice?.revision || !Number.isInteger(choice.index) ||
           choice.index < 0 || choice.index > menu.devices.length) return;
       if (choice.index === 0) return useRecordingStore.getState().setSelectedMicId(null);
-      // Install the offered identity before a following shortcut can start
-      // capture. AVFoundation opens exactly this device or reports it missing.
       const device = menu.devices[choice.index - 1];
-      if (device) useRecordingStore.getState().setSelectedMicId(device.deviceId);
+      if (!device) return;
+      // Discovery at menu open can predate a disconnect. Only the scan
+      // started by this click may commit this choice, by identity, not row.
+      ++scan;
+      const pending: Promise<boolean> = Promise.resolve()
+        .then(() => rpc.request.listMicrophones({}))
+        .then(fresh => {
+          const state = useRecordingStore.getState();
+          if (!mounted || state.pendingMicChoice !== pending ||
+              !state.devices.some(d => d.deviceId === device.deviceId)) return false;
+          state.setDevices(fresh);
+          if (!fresh.some(d => d.kind === "audioinput" && d.deviceId === device.deviceId)) return false;
+          state.setSelectedMicId(device.deviceId);
+          return true;
+        })
+        .catch(() => false)
+        .finally(() => {
+          if (useRecordingStore.getState().pendingMicChoice === pending) {
+            useRecordingStore.setState({ pendingMicChoice: null });
+          }
+        });
+      useRecordingStore.setState({ pendingMicChoice: pending });
     }
 
     // Revoke a menu synchronously, even when React batches a start and stop.
@@ -126,6 +148,7 @@ export function useResidentInputs(active: boolean) {
       mounted = false;
       unsubscribe();
       unsubscribeDictation();
+      useRecordingStore.setState({ pendingMicChoice: null });
       window.removeEventListener("refresh-resident-microphones", refresh);
       window.removeEventListener("choose-resident-microphone", choose);
       void publish();

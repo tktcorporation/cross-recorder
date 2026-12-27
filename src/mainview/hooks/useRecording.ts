@@ -9,6 +9,7 @@ import {
 } from "../stores/recordingStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
 import { useDictationStore } from "../stores/dictationStore.js";
+import { MIC_UNAVAILABLE_ERROR } from "../lib/audioPreferences.js";
 import { useRpc } from "./useRpc.js";
 import { useWindowEvent } from "./useWindowEvent.js";
 import { RecordingSession } from "@audio/RecordingSession.js";
@@ -193,19 +194,26 @@ export function useRecording() {
       const dictation = useDictationStore.getState();
       // The saved AVFoundation input also needs native capture on a cold
       // foreground start, before the platform RPC has populated the store.
+      // A menu selection may still be checking the device. A shortcut
+      // must never open the previous microphone during that check.
+      const { selectedMicId: savedMic, pendingMicChoice } = useRecordingStore.getState();
+      const choice = requestedTracks.includes("mic") ? pendingMicChoice : null;
       const needsPlatform = backgroundStart.current || requestedTracks.includes("system") ||
-        useRecordingStore.getState().selectedMicId?.startsWith("avf:");
+        savedMic?.startsWith("avf:") || choice !== null;
       // Device acquisition has not started. A cancelled hold can release
       // this wait immediately. The dictation store discards late tokens.
-      const [dictationToken] = await waitForStartup(Promise.all([
+      const [dictationToken, , confirmed] = await waitForStartup(Promise.all([
         dictation.phase === "recording" ? dictation.waitForTarget() : undefined,
         needsPlatform ? ensurePlatform.current?.(controller.signal) : undefined,
+        choice,
       ]), controller.signal);
       if (sessionRef.current !== session) return;
       if (session.getState().type === "cancelling") {
         session.dispatch({ type: "CANCELLED" });
         return;
       }
+
+      if (confirmed === false) throw new Error(MIC_UNAVAILABLE_ERROR);
 
       // The shortcut can arrive before the initial platform query resolves.
       // Never try a display picker from a hidden owner or consume a stale click.

@@ -263,6 +263,8 @@ describe("resident actions", () => {
       mocks.saveConfig.mockReturnValue(Effect.void);
       return () => {
         residentInputs({ ...menuInputs, editable: false });
+        mocks.loadConfig.mockReturnValueOnce(Effect.fail("unavailable"));
+        loadDictationSettings();
         mocks.loadConfig.mockReset();
         mocks.saveConfig.mockReset();
       };
@@ -328,6 +330,18 @@ describe("resident actions", () => {
       expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
       expect(mocks.captureWindowTerms).not.toHaveBeenCalled();
       expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    });
+
+    it("keeps the language choice valid across a microphone refresh, but not a profile switch", async () => {
+      residentStatus(1);
+      residentInputs({ ...menuInputs, revision: crypto.randomUUID(), microphones: ["System Default"] });
+      await chooseResidentInput(language);
+      expect(mocks.saveConfig).toHaveBeenCalledExactlyOnceWith({ ...config, language: "en" });
+      residentStatus(2);
+      residentInputs({ ...menuInputs, profile: "voice", revision: crypto.randomUUID() });
+      residentInputs(menuInputs);
+      await chooseResidentInput({ ...language, id: 2 });
+      expect(mocks.saveConfig).toHaveBeenCalledOnce();
     });
 
     it("rejects stale renderer revisions, Settings drafts and any changed saved speech setting", async () => {

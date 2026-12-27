@@ -445,6 +445,28 @@ it.each(["15", "150"])("数字の途中で認識時刻を分けても同じ区�
   });
 });
 
+it.each([
+  ["ja", "15", "", "0", "後", "15[00:01–00:09 未認識]後", true],
+  ["zh-CN", "前", "1", "", "50", "前[00:01–00:09 Unrecognized]50", true],
+  ["ja", "15", "", ".5", "後", "15[00:01–00:09 未認識]後", true],
+  ["ja-JP", "can", "", "'t", "後", "can[00:01–00:09 未認識]後", true],
+  ["ja", "前", "pre", "", "view", "前[00:01–00:09 未認識]view", true],
+  ["ja", "15", "", "、0", "後", "15、0後", false],
+  ["ja", "駅", "", "前", "で", "駅前で", false],
+  ["en", "15 ", "", "0 ", "after", "15 0 after", false],
+] as const)("分割した音声をつないで元の数字や英単語が変わる場合は未認識区間を保つ（%s、%s%s｜%s%s）",
+  async (language, before, left, right, after, text, incomplete) => {
+    writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
+    const recognize = vi.fn(async (): Promise<SpeechResult> => ({
+      text: right + after, firstWord: right ? 3 : 4, lastWordEnd: 5,
+      words: right ? [[0, 3, 4], [right.length, 4, 5]] : [[0, 4, 5]],
+    }))
+      .mockResolvedValueOnce({ text: before + after, firstWord: 0, lastWordEnd: 10, words: [[0, 0, 1], [before.length, 9, 10]] })
+      .mockResolvedValueOnce({ text: before + left, firstWord: 0, lastWordEnd: left ? 2 : 1,
+        words: left ? [[0, 0, 1], [before.length, 1, 2]] : [[0, 0, 1]] });
+    expect(await transcribeDictationWav(file, language, recognize)).toMatchObject({ text, incomplete });
+  });
+
 it.each([0, 0.5, 1])("新しい語が元の未認識区間と一フレーム以上重なった場合だけ採用する（%s フレーム）", async frames => {
   writeRecording(Buffer.alloc(10 * rate * 2, 7));
   const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "after.", firstWord: 3.7, lastWordEnd: 4.9 }))

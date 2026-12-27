@@ -224,16 +224,16 @@ type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
 type Token = { text: string; range: AudioRange };
 type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[]; tokens: Token[]; rejectedTiming?: boolean };
+const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
 
 // Japanese utterances join without spaces. Segment each side of a confirmed
 // gap separately so a number or Latin word cannot span two distant times.
 function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
   const tokens: Token[] = [];
-  const segmenter = new Intl.Segmenter("ja", { granularity: "word" });
   let word = 0;
   let start = 0;
   for (const { index: end } of [...internal, { index: text.length }]) {
-    for (const { segment, index } of segmenter.segment(text.slice(start, end))) {
+    for (const { segment, index } of wordSegmenter.segment(text.slice(start, end))) {
       if (!segment.trim()) continue;
       const pieces = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(segment) ? [...segment] : [segment];
       let position = start + index;
@@ -404,6 +404,7 @@ async function transcribe(
     const second = rate * frame;
     const frames = bytes / frame;
     const repair = retry && validRetry(retry, rate, channels, frames, language) ? retry : undefined;
+    const separator = /^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ";
     const results: TranscriptPart[] = [];
     let firstGap: NoSpeechError | undefined;
 
@@ -440,6 +441,12 @@ async function transcribe(
           if ("start" in tail) tail.end = gap.end;
           else if ("start" in head) head.start = gap.start;
           else left.parts.push(gap);
+        } else if (original && !separator && "text" in tail && "text" in head) {
+          // Separately timed tokens can become one word in the final text
+          // (e.g. "15" and ".5"). Keep the confirmed gap when that happens.
+          const boundary = tail.text.length;
+          const joined = wordSegmenter.segment(tail.text + head.text).containing(boundary);
+          if (joined && joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment)) return original;
         }
       }
       const combined = { parts: left.parts.concat(right.parts), ranges, tokens: left.tokens.concat(right.tokens) };
@@ -565,7 +572,6 @@ async function transcribe(
     }
     const segments: Segment[] = [];
     const gaps: MeetingRepairPlan["gaps"] = [];
-    const separator = /^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ";
     let text = "";
     let separate = false;
     for (const part of results) {

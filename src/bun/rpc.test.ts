@@ -553,7 +553,13 @@ describe("RPC WAV track limit notifications", () => {
           await handlers.finishDictation({ token, recordingId: sessionId });
           if (outcome === "done" || outcome === "error") {
             expect(mocks.audioMaintenance).not.toHaveBeenCalled();
-            insert.mock.calls[0]?.[3]?.({ status: outcome, trackKind: "mic" });
+            const result = { status: outcome, trackKind: "mic" } as const;
+            insert.mock.calls[0]?.[3]?.(result);
+            expect(mocks.send.transcriptionStatus).toHaveBeenCalledWith({ recordingId: sessionId, result });
+            await Promise.resolve();
+            expect(mocks.audioMaintenance).not.toHaveBeenCalled();
+            service.discard(token);
+            await Promise.resolve();
           }
         }
       }

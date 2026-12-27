@@ -402,7 +402,11 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
               .catch(() => console.warn("[Dictation] Could not send result to the Library."));
           },
           (result) => {
-            if (result.status === "done" || result.status === "error") void audioStorage?.schedule();
+            // Directory scans can consume the focus lookup or paste deadline.
+            if (audioStorage && (result.status === "done" || result.status === "error")) {
+              void dictation.waitForDelivery(token).then(() => audioStorage.schedule())
+                .catch(() => console.warn("[AudioStorage] Could not schedule dictation maintenance."));
+            }
             rpc.send.transcriptionStatus({ recordingId, result });
           },
           preferences,

@@ -2,9 +2,9 @@ import type { FloatingUpdate } from "../shared/floating.js";
 import type { FloatingWindow } from "./services/FloatingWindow.js";
 import { pcmLevel } from "./services/pcmLevel.js";
 import { formatMeetingMinutes } from "../shared/meetingMinutes.js";
-import type { PermissionKind } from "../shared/permissions.js";
+import type { DictationAccessKind, PermissionKind } from "../shared/permissions.js";
 import { revealRunningApp } from "./services/RunningApp.js";
-import { getPermissionStatus, requestAccessibilityAccess } from "./services/PermissionStatus.js";
+import { getPermissionStatus, requestAccessibilityAccess, requestDictationAccess } from "./services/PermissionStatus.js";
 import { permissionSettingsUrl } from "./services/PermissionSettings.js";
 import { BrowserView, Utils } from "electrobun/main";
 import { Effect } from "effect";
@@ -94,6 +94,7 @@ function termsFor(sessionId: string) {
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 const shortcutLifetimeMs = 2500;
+const rendererHandoffMs = 30_000;
 let shortcut: { at: number; globe?: Exclude<GlobeGesture, "reset">; token?: string; retainForPasteLast: boolean } | undefined;
 let pending: {
   token: string;
@@ -110,6 +111,40 @@ export function canPromoteMeeting(): boolean {
 
 function captureBusy() {
   return opening.size > 0 || FileService.hasActiveRecording();
+}
+
+function permissionBlocker() {
+  if (captureBusy()) return "recording";
+  // If the owner reloads before opening a file or after saving one, its
+  // finish/discard may never arrive. Never expire a recording in progress.
+  if (pending) {
+    if (pending.sessionId && !pending.saved) return "recording";
+    const until = pending.saved?.compactAfter ?? pending.shortcutAt + rendererHandoffMs;
+    const remaining = until - performance.now();
+    if (remaining > 0) return { retryAfterMs: Math.ceil(remaining) };
+  }
+  if (!shortcut) return;
+  // The renderer can ignore a shortcut during transcription. Wait until
+  // strictly after the last millisecond in which it can start recording.
+  const remaining = shortcutLifetimeMs - (performance.now() - shortcut.at);
+  if (remaining >= 0) return { retryAfterMs: Math.floor(remaining) + 1 };
+}
+
+type PromptKind = DictationAccessKind | "accessibility";
+let permissionRequest: { kind: PromptKind; result: Promise<boolean> } | undefined;
+
+async function requestPermission(kind: PromptKind) {
+  if (process.platform !== "darwin" || permissionBlocker()) return { success: false };
+  if (permissionRequest) {
+    return { success: permissionRequest.kind === kind && await permissionRequest.result };
+  }
+  if (kind === "speech") {
+    const settings = Effect.runSyncExit(TranscriptionService.loadConfig());
+    if (settings._tag === "Failure" || settings.value.useNative !== true) return { success: false };
+  }
+  const result = kind === "accessibility" ? requestAccessibilityAccess() : requestDictationAccess(kind);
+  permissionRequest = { kind, result };
+  return { success: await result.finally(() => { permissionRequest = undefined; }) };
 }
 
 export function onRecordingShortcut(globe?: GlobeGesture) {
@@ -393,16 +428,24 @@ function runRequest<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<A>
 export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {
-      getPermissionStatus: () => getPermissionStatus(),
+      getPermissionStatus: async () => {
+        if (process.platform !== "darwin") return {};
+        const blocker = permissionBlocker();
+        if (blocker === "recording") return {};
+        return blocker ?? getPermissionStatus();
+      },
       revealRunningApp: async () => ({ success: await revealRunningApp() }),
-      requestAccessibilityAccess: async () => {
-        if (process.platform !== "darwin" || pending || opening.size || FileService.hasActiveRecording()) {
+      requestAccessibilityAccess: () => requestPermission("accessibility"),
+      requestDictationAccess: async (params: { kind: DictationAccessKind }) => {
+        const kind = params?.kind;
+        if (kind !== "microphone" && kind !== "speech") return { success: false };
+        return requestPermission(kind);
+      },
+      openPermissionSettings: async (params: { kind: PermissionKind }) => {
+        if (typeof params?.kind !== "string" || (process.platform === "darwin" && (permissionRequest || permissionBlocker()))) {
           return { success: false };
         }
-        return { success: await requestAccessibilityAccess() };
-      },
-      openPermissionSettings: async ({ kind }: { kind: PermissionKind }) => {
-        const url = permissionSettingsUrl(process.platform, kind);
+        const url = permissionSettingsUrl(process.platform, params.kind);
         return { success: url !== null && Utils.openExternal(url) };
       },
       // A hidden recorder cannot rely on navigator.clipboard having focus.
@@ -648,7 +691,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (pending && pending.sessionId === metadata.id) {
           // Give finishDictation first use of the WAV. If the renderer disappears,
           // a later storage pass may compact it even without a finish/discard RPC.
-          pending.saved = { compactAfter: performance.now() + 30_000 };
+          pending.saved = { compactAfter: performance.now() + rendererHandoffMs };
         } else {
           void audioStorage?.schedule();
         }

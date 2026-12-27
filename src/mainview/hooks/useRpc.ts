@@ -1,8 +1,14 @@
 import type { ShortcutTarget } from "@shared/shortcuts.js";
-import type { PermissionKind } from "@shared/permissions.js";
+import type { DictationAccessKind, PermissionKind } from "@shared/permissions.js";
 import { useMemo } from "react";
 import { rpc } from "../rpc.js";
+import { useDictationStore } from "../stores/dictationStore.js";
 import { useRecordingStore } from "../stores/recordingStore.js";
+
+function permissionActionBusy() {
+  const { sessionState } = useRecordingStore.getState();
+  return (sessionState.type !== "idle" && sessionState.type !== "error") || useDictationStore.getState().phase !== "idle";
+}
 
 export function useRpc() {
   const request = useMemo(
@@ -17,11 +23,20 @@ export function useRpc() {
       getPermissionStatus: () => rpc.request.getPermissionStatus({}),
       revealRunningApp: () => rpc.request.revealRunningApp({}),
       requestAccessibilityAccess: () => {
-        const { sessionState } = useRecordingStore.getState();
-        if (sessionState.type !== "idle" && sessionState.type !== "error") return Promise.resolve({ success: false });
+        if (permissionActionBusy()) return Promise.resolve({ success: false });
         return rpc.request.requestAccessibilityAccess({});
       },
-      openPermissionSettings: (kind: PermissionKind) => rpc.request.openPermissionSettings({ kind }),
+      requestDictationAccess: (kind: DictationAccessKind) => {
+        const { platform, nativeMicAvailable } = useRecordingStore.getState();
+        if (platform !== "darwin" || (kind === "microphone" && !nativeMicAvailable) || permissionActionBusy()) {
+          return Promise.resolve({ success: false });
+        }
+        return rpc.request.requestDictationAccess({ kind });
+      },
+      openPermissionSettings: (kind: PermissionKind) => {
+        if (useRecordingStore.getState().platform === "darwin" && permissionActionBusy()) return Promise.resolve({ success: false });
+        return rpc.request.openPermissionSettings({ kind });
+      },
       beginDictation: (params: Parameters<typeof rpc.request.beginDictation>[0]) => rpc.request.beginDictation(params),
       finishDictation: (params: Parameters<typeof rpc.request.finishDictation>[0]) => rpc.request.finishDictation(params),
       discardDictation: (params: { token: string }) => rpc.request.discardDictation(params),

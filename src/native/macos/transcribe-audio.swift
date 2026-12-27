@@ -3,6 +3,7 @@
 // API キー不要・オフラインで動作可能（macOS 13+ のオンデバイスモデル使用時）。
 //
 // Usage: transcribe-audio <wav-file-path> [--language ja-JP] [--check]
+//        transcribe-audio --request-speech-access
 // Output: 文字起こしテキストを stdout に出力
 // Status: JSON メッセージを stderr に出力 ({"status":"started"}, {"error":"..."})
 // macOS 10.15+ 必須（Speech.framework の要件）
@@ -415,7 +416,20 @@ func run() {
 }
 
 if #available(macOS 10.15, *) {
-    if CommandLine.arguments.dropFirst().elementsEqual(["--permission-status"]) {
+    let args = CommandLine.arguments.dropFirst()
+    if args.contains("--request-speech-access") {
+        // No audio file, recognizer, or input stream is needed for authorization.
+        guard args.elementsEqual(["--request-speech-access"]),
+              SFSpeechRecognizer.authorizationStatus() == .notDetermined else { exit(1) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 23) { exit(1) }
+        SFSpeechRecognizer.requestAuthorization { _ in
+            print("requested")
+            exit(0)
+        }
+        dispatchMain()
+    }
+    if args.contains("--permission-status") {
+        guard args.elementsEqual(["--permission-status"]) else { exit(1) }
         printPermissionStatus()
         exit(0)
     }

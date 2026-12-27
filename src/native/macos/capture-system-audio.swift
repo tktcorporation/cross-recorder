@@ -6,6 +6,7 @@
 // Usage: capture-system-audio [--sample-rate 48000] [--channels 2]
 //        capture-system-audio --mic --channels 1 [--device-id ID | --device-label NAME]
 //        capture-system-audio --mic --check --list-mics
+//        capture-system-audio --mic --check --request-microphone
 // Output: Raw PCM Int16LE interleaved data on stdout
 // Status: JSON messages on stderr ({"status":"started"}, {"level":0.42}, {"error":"..."})
 // Stop:   SIGTERM or SIGINT
@@ -433,11 +434,24 @@ class SystemAudioRecorder: NSObject, SCStreamDelegate, SCStreamOutput {
 
 #if !SYSTEM_AUDIO_TEST
 if #available(macOS 13.0, *) {
-    if CommandLine.arguments.dropFirst().elementsEqual(["--mic", "--check", "--permission-status"]) {
+    let args = CommandLine.arguments.dropFirst()
+    if args.contains("--request-microphone") {
+        // Never fall through to capture or screen discovery on a malformed request.
+        guard args.elementsEqual(["--mic", "--check", "--request-microphone"]),
+              AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else { exit(1) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 23) { exit(1) }
+        AVCaptureDevice.requestAccess(for: .audio) { _ in
+            print("requested")
+            exit(0)
+        }
+        dispatchMain()
+    }
+    if args.contains("--permission-status") {
+        guard args.elementsEqual(["--mic", "--check", "--permission-status"]) else { exit(1) }
         printPermissionStatus()
         exit(0)
     }
-    if CommandLine.arguments.dropFirst().elementsEqual(["--mic", "--check", "--list-mics"]) {
+    if args.elementsEqual(["--mic", "--check", "--list-mics"]) {
         listMicrophones()
     }
     let config = parseArgs()

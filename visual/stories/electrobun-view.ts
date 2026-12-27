@@ -24,8 +24,15 @@ let desktopLibrary = false;
 let controls: DesktopControls = desktop;
 const defaultSpeech: TranscriptionConfig = { apiKey: "", apiBaseUrl: "", model: "", language: "en", useNative: true };
 export let savedSpeech = defaultSpeech;
+let requestOverrides: RequestFixtures = {};
 
-export function resetRpc(history: RecordingMetadata[] = [], mode: "browser" | "desktop" = "browser", state: AudioState = "ready") {
+export function resetRpc(
+  history: RecordingMetadata[] = [],
+  mode: "browser" | "desktop" = "browser",
+  state: AudioState = "ready",
+  overrides: RequestFixtures = {},
+) {
+  requestOverrides = overrides;
   audio = state;
   savedSpeech = defaultSpeech;
   desktopLibrary = mode === "desktop";
@@ -194,6 +201,7 @@ export class Electroview {
     return {
       request: new Proxy(requests, {
         get(target, name) {
+          if (Object.hasOwn(requestOverrides, name)) return Reflect.get(requestOverrides, name);
           return Object.hasOwn(target, name) ? Reflect.get(target, name)
             : async () => { throw unsupported("request", name); };
         },

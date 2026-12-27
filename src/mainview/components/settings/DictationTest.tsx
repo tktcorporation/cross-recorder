@@ -140,7 +140,7 @@ export function DictationTest({
       : result?.status === "library-saved"
       ? SAVED_DICTATION_MESSAGE
       : error || result?.status === "error"
-      ? "Couldn’t dictate. Check speech settings and permission help below."
+      ? "Couldn’t dictate. Check speech and permissions in Settings."
       : fallback && selected
       ? "Place the cursor where you want the transcript. Selected text won’t be replaced."
       : fallback && (result.reason === "failed" || result.reason === "timeout")

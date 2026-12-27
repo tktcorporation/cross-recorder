@@ -15,7 +15,8 @@ verify_layout() {
   for key in NSMicrophoneUsageDescription NSScreenCaptureUsageDescription NSSpeechRecognitionUsageDescription; do
     [[ -n "$(/usr/bin/plutil -extract "$key" raw -expect string -o - "$path/Contents/Info.plist")" ]]
   done
-  for helper in Contents/MacOS/{launcher,bun} Contents/Resources/app/native/{dictation-target,capture-system-audio,transcribe-audio}; do
+  for helper in Contents/MacOS/{launcher,bun} \
+    Contents/Resources/app/native/{dictation-target,capture-system-audio,transcribe-audio,status-item}; do
     test -f "$path/$helper" && test -x "$path/$helper" || return 1
   done
 }
@@ -44,6 +45,7 @@ verify_app() {
   verify_code "$native/dictation-target" dev.crossrecorder.app.dictation-target
   verify_code "$native/capture-system-audio" dev.crossrecorder.app.capture
   verify_code "$native/transcribe-audio" dev.crossrecorder.app.transcribe
+  verify_code "$native/status-item" dev.crossrecorder.app.status-item
   /usr/sbin/spctl --assess --type execute --verbose=4 "$path"
   xcrun stapler validate "$path"
 }

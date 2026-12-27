@@ -1,9 +1,25 @@
 #if DICTATION_TARGET_TEST
-import AppKit
-
 func expect(_ result: @autoclosure () -> Bool, _ message: String) {
     if !result() { fatalError(message) }
 }
+
+expect(InsertionRequest(arguments: []) == .dictation, "Allow ordinary dictation")
+expect(InsertionRequest(arguments: ["--paste-last"]) == .pasteLast, "Keep the existing shortcut")
+let menuPaste = InsertionRequest(arguments: ["--paste-last-pid=1234"])
+expect(menuPaste?.accepts(foregroundPID: 1234) == true, "Allow only the original menu destination")
+expect(menuPaste?.accepts(foregroundPID: 4321) == false, "Refuse to rebind after a focus change")
+expect(InsertionRequest(arguments: ["--paste-last-pid=2147483647"]) == .menuPaste(.max),
+       "Accept the largest positive signed process identifier")
+for value in ["", "0", "-1", "+1", "01", "1.0", " 1", "1 ", "1\n", "1e2", "１２３", "2147483648"] {
+    expect(InsertionRequest(arguments: ["--paste-last-pid=\(value)"]) == nil, "Require a positive decimal PID")
+}
+for args in [["--unknown"], ["--paste-last-pid"], ["--paste-last-pid", "1"],
+             ["--paste-last", "--paste-last-pid=1"], ["--paste-last-pid=1", "--paste-last-pid=1"]] {
+    expect(InsertionRequest(arguments: args[...]) == nil, "Reject unknown or additional selectors")
+}
+
+#if canImport(AppKit)
+import AppKit
 
 var globe = GlobeGesture(arguments: [])!
 var gestures: [String] = []
@@ -1129,4 +1145,7 @@ func checkTemporaryPaste() {
 checkTemporaryPaste()
 
 print("macOS dictation target eligibility checks passed")
+#else
+print("Dictation target selector checks passed")
+#endif
 #endif

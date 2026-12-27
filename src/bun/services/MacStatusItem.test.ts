@@ -1,0 +1,124 @@
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { installMacStatusItem, type StatusSnapshot } from "./MacStatusItem.js";
+import { withPlatform } from "./testHelpers/platformMock.js";
+
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", () => ({ spawn }));
+
+function setup() {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), kill: vi.fn(),
+  });
+  spawn.mockReturnValue(child);
+  const inspect = vi.fn((id: number): StatusSnapshot => ({
+    id, status: "ready", mode: "dictation", canPaste: true, canQuit: true, canRestart: false, version: "1.2.3",
+  }));
+  const command = vi.fn();
+  const unavailable = vi.fn();
+  const dispose = withPlatform("darwin", () => installMacStatusItem({ inspect, command, unavailable }));
+  const send = (line: object) => child.stdout.write(JSON.stringify(line) + "\n");
+  return { child, inspect, command, unavailable, dispose, send };
+}
+
+describe("macOS status menu", () => {
+  afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
+
+  it("起動を確認してから、クリックのたびに新しい状態だけを返す", () => {
+    const { child, send, inspect, command, dispose, unavailable } = setup();
+    expect(spawn).toHaveBeenCalledWith(expect.stringMatching(/[/\\]build[/\\]native[/\\]status-item$/),
+      ["--status-menu"], { stdio: ["pipe", "pipe", "ignore"] });
+    send({ action: "quit-recorder" });
+    send({ action: "inspect", id: 1 });
+    child.stdout.write('{"action":"rea');
+    child.stdout.write('dy"}\n{"action":"inspect","id":2}\n');
+    expect(child.stdin.read()?.toString()).toBe(JSON.stringify(inspect.mock.results[0]?.value) + "\n");
+    send({ action: "inspect", id: 2 });
+    send({ action: "inspect", id: 1 });
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(2);
+    expect(command).not.toHaveBeenCalled();
+    send({ action: "paste-last", pid: 123 });
+    send({ action: "quit-recorder" });
+    expect(command).toHaveBeenCalledExactlyOnceWith({ action: "paste-last", pid: 123 });
+    send({ action: "inspect", id: 3 });
+    send({ action: "open-history" });
+    expect(command).toHaveBeenLastCalledWith({ action: "open-history" });
+    dispose();
+    dispose();
+    child.emit("exit");
+    send({ action: "inspect", id: 4 });
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(unavailable).not.toHaveBeenCalled();
+    expect(child.kill).toHaveBeenCalledOnce();
+  });
+
+  it("前のメニューの有効な操作を新しいメニューへ持ち越さない", () => {
+    const { send, inspect, command, dispose } = setup();
+    send({ action: "ready" });
+    send({ action: "inspect", id: 1 });
+    inspect.mockReturnValueOnce({
+      id: 2, status: "recording", mode: "recorder", canPaste: false, canQuit: false, canRestart: false, version: "1.2.3",
+    });
+    send({ action: "inspect", id: 2 });
+    send({ action: "inspect", id: 1 });
+    send({ action: "paste-last", pid: 123 });
+    expect(command).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("状態を返せなくてもアプリは終了しない", () => {
+    const { send, inspect, unavailable } = setup();
+    send({ action: "ready" });
+    inspect.mockImplementationOnce(() => { throw new Error("unavailable"); });
+    send({ action: "inspect", id: 1 });
+    expect(unavailable).toHaveBeenCalledOnce();
+  });
+
+  it("不正な行・余分なキー・範囲外の PID と ID を無視する", () => {
+    const { child, send, command, dispose, inspect } = setup();
+    send({ action: "ready" });
+    child.stdout.write('invalid\nnull\n{}\n');
+    send({ action: "unknown" });
+    send({ action: "quit-recorder", pid: 23 });
+    for (const n of [undefined, -1, 0, 1.5, "123", 2 ** 31]) {
+      send({ action: "inspect", id: n });
+      send({ action: "paste-last", pid: n });
+    }
+    expect(inspect).not.toHaveBeenCalled();
+    send({ action: "inspect", id: 1 });
+    send({ action: "paste-last" });
+    child.stdout.write('{"action":"paste-last","pid":1,"pid":2}\n');
+    send({ action: "paste-last", pid: 17, text: "ignore" });
+    expect(command).not.toHaveBeenCalled();
+    send({ action: "paste-last", pid: 2 ** 31 - 1 });
+    expect(command).toHaveBeenCalledExactlyOnceWith({ action: "paste-last", pid: 2 ** 31 - 1 });
+    dispose();
+  });
+
+  it.each(["timeout", "exit", "stdin", "stdout", "oversize"] as const)("%s で停止し、代替メニューを一度だけ開く", (failure) => {
+    vi.useFakeTimers();
+    const { child, send, command, unavailable } = setup();
+    if (failure === "timeout") vi.advanceTimersByTime(5000);
+    else {
+      send({ action: "ready" });
+      if (failure === "exit") child.emit("exit");
+      else if (failure === "oversize") {
+        child.stdout.write("x".repeat(512));
+        child.stdout.write("x");
+      } else child[failure].emit("error", new Error("disconnected"));
+    }
+    expect(unavailable).toHaveBeenCalledOnce();
+    child.emit("exit");
+    send({ action: "ready" });
+    send({ action: "inspect", id: 1 });
+    send({ action: "open-recorder" });
+    expect(command).not.toHaveBeenCalled();
+    expect(unavailable).toHaveBeenCalledOnce();
+  });
+
+  it("起動できないときはトレイに戻す", () => {
+    spawn.mockImplementationOnce(() => { throw new Error("unavailable"); });
+    expect(setup().unavailable).toHaveBeenCalledOnce();
+  });
+});

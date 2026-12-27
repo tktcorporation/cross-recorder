@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build native helpers for the current platform.
-# - macOS: ScreenCaptureKit, Speech and Accessibility helpers (Swift)
+# - macOS: ScreenCaptureKit, Speech, Accessibility and menu bar helpers (Swift)
 # - Windows: UI Automation dictation helper (.NET Framework)
 # - Linux: PipeWire/PulseAudio capture and AT-SPI dictation helpers
 
@@ -74,6 +74,25 @@ case "$(uname -s)" in
     chmod +x "$OUTPUT"
     echo "Built: $OUTPUT"
 
+    SWIFT_SRC="$PROJECT_ROOT/src/native/macos/status-item.swift"
+    OUTPUT="$OUTPUT_DIR/status-item"
+
+    if [[ "${CI:-}" == "true" ]]; then
+      cat "$SWIFT_SRC" "$SCRIPT_DIR/check-status-item.swift" | swift -D STATUS_ITEM_TEST -
+    fi
+
+    swiftc -O -o "$OUTPUT" -framework Foundation -framework AppKit \
+      -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
+      -Xlinker "$PROJECT_ROOT/src/native/macos/status-info.plist" \
+      "$SWIFT_SRC"
+    chmod +x "$OUTPUT"
+    echo "Built: $OUTPUT"
+
+    if ! LC_ALL=C grep -aFq -- '--status-menu' "$OUTPUT" ||
+       ! LC_ALL=C grep -aFq -- '--paste-last-pid=' "$OUTPUT_DIR/dictation-target"; then
+      echo "Missing menu bar selector in native helper" >&2
+      exit 1
+    fi
     # Settings checks for this selector before launching a native helper.
     for helper in capture-system-audio transcribe-audio dictation-target; do
       if ! LC_ALL=C grep -aFq -- '--permission-status' "$OUTPUT_DIR/$helper"; then

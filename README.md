@@ -50,7 +50,11 @@ The Vite browser preview keeps recordings in memory until reload. The floating b
 
 Closing the desktop window keeps Cross Recorder running. Enabled shortcuts keep working while the window is closed. On macOS, shortcut recording uses a native microphone helper, so the main window can stay hidden. The OS may ask for microphone permission on first use. On macOS, each listed microphone has a stable identifier. A short code distinguishes identical names. If a saved device is disconnected, reconnect it or choose a different input. If system audio needs a screen picker, start from the recorder and select a source there.
 
-Reopen from the tray menu or the macOS Dock. On systems without a usable tray or Dock, closing minimizes to the taskbar. To stop background operation, finish your recording and choose **Quit Cross Recorder** from Settings or the app menu. This does not start the app automatically at login.
+On macOS, **⌘Q** now keeps Cross Recorder running in the background, just like closing the window. Click the menu bar icon to see the version and current status. Right-click or Control-click the icon to open the app, show your history or paste your last dictation. **Paste Last Dictation** requires the optional shortcut and a result from the last five minutes. Keep the intended app in front while choosing it.
+
+To exit on Mac, finish recording, saving or transcribing and choose **Quit Cross Recorder Completely** from the menu bar or **Quit Cross Recorder** in Settings. **Restart** reopens the installed copy. If the menu bar icon is unavailable, reopen from the Dock.
+
+On Windows and Linux, reopen from the tray menu. If no tray is available, closing minimizes to the taskbar. Use **Quit Cross Recorder** to exit. Closing a window does not enable launch at login.
 
 ## Customize shortcuts
 

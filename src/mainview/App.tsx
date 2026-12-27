@@ -30,11 +30,14 @@ export default function App() {
 
   useEffect(() => {
     const show = () => navigate("record");
+    const history = () => navigate("library");
     const setup = () => navigate("setup");
     window.addEventListener("show-recorder", show);
+    window.addEventListener("show-history", history);
     window.addEventListener("show-setup", setup);
     return () => {
       window.removeEventListener("show-recorder", show);
+      window.removeEventListener("show-history", history);
       window.removeEventListener("show-setup", setup);
     };
   }, []);

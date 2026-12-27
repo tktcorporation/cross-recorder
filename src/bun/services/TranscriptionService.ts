@@ -101,8 +101,8 @@ const active = new Map<string, {
   subscribers: Set<Subscriber>;
 }>();
 
-export function isTranscribing(recordingId: string) {
-  return active.has(recordingId);
+export function isTranscribing(recordingId?: string) {
+  return recordingId === undefined ? active.size > 0 : active.has(recordingId);
 }
 
 export function startTranscription(

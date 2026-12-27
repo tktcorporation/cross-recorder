@@ -12,7 +12,7 @@ type Target = {
   // Injected, already-bound targets need no handshake.
   bindingStatus?: Promise<string>;
   insert: (text: string) => Promise<string>;
-  cancel: (signal: "SIGKILL" | "SIGTERM") => void;
+  cancel: (signal: "SIGKILL" | "SIGTERM") => void | Promise<void>;
 };
 
 export function hostHelperPath(): string | null {
@@ -40,11 +40,15 @@ export async function insertionResult(
   return await exited === 0 ? status : "failed";
 }
 
-function openHostTarget(pasteLast = false): Target | null {
+// A menu paste must stay bound to the app that was active when the menu opened.
+// Keyboard pastes continue to resolve the active app in the helper.
+type PasteSelector = "--paste-last" | `--paste-last-pid=${number}`;
+
+function openHostTarget(pasteLast?: PasteSelector): Target | null {
   const helper = hostHelperPath();
   if (!helper) return null;
   const command = process.platform === "linux" ? ["/usr/bin/python3", helper] : [helper];
-  if (pasteLast) command.push("--paste-last");
+  if (pasteLast) command.push(pasteLast);
   const child = Bun.spawn(command, {
     stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
   });
@@ -85,7 +89,7 @@ function openHostTarget(pasteLast = false): Target | null {
         const timer = setTimeout(() => {
           if (child.exitCode === null) child.kill("SIGKILL");
         }, 3_000);
-        void child.exited.then(() => clearTimeout(timer));
+        return child.exited.then(() => clearTimeout(timer));
       }
     },
   };
@@ -240,6 +244,7 @@ function safeForInsertion(raw: string, text: string): boolean {
 
 export class DictationService {
   private current: Session | null = null;
+  private restoring = 0;
   private last?: {
     token: string;
     recordingId: string;
@@ -255,6 +260,10 @@ export class DictationService {
     // Controls focus timing and failure reporting. The default helper always runs on the host OS.
     private readonly platform: NodeJS.Platform = process.platform,
   ) {}
+
+  get phase() {
+    return this.current?.phase ?? (this.restoring ? "inserting" : undefined);
+  }
 
   get terms() {
     return this.current?.terms;
@@ -301,7 +310,14 @@ export class DictationService {
     if (target) {
       const signal = this.platform === "darwin" && session.phase === "inserting" ? "SIGTERM" : "SIGKILL";
       const closed = Effect.runSyncExit(Effect.sync(() => target.cancel(signal)));
-      if (closed._tag === "Failure") console.error("[Dictation] Target cleanup failed", closed.cause);
+      if (closed._tag === "Failure") console.error("[Dictation] Target cleanup failed");
+      else if (closed.value instanceof Promise) {
+        // A timeout or opt-out releases the session before the Mac helper has
+        // restored the pasteboard. Wait for its bounded cleanup before exit.
+        this.restoring++;
+        void closed.value.catch(() => console.error("[Dictation] Target cleanup failed"))
+          .finally(() => { this.restoring--; });
+      }
     }
   }
 
@@ -355,10 +371,20 @@ export class DictationService {
     if (this.current?.recordingId === recordingId) this.discardCurrentSession();
   }
 
-  pasteLast(): void {
+  private availablePaste() {
     const last = this.last;
-    if (this.platform !== "darwin" || this.current || !last?.text) return;
+    if (this.platform !== "darwin" || this.phase || !last?.text) return;
     if (timeLeft(last.deadline) <= 0) return this.clearLast();
+    return { text: last.text, deadline: last.deadline };
+  }
+
+  canPasteLast(): boolean {
+    return Boolean(this.availablePaste());
+  }
+
+  pasteLast(pid?: number): void {
+    const last = this.availablePaste();
+    if (!last) return;
     const session: Session = {
       token: crypto.randomUUID(),
       target: null,
@@ -368,7 +394,8 @@ export class DictationService {
     this.current = session;
     // No second Library entry, renderer notification or clipboard copy.
     // The helper may already have sent the paste or observed a newer copy.
-    this.startInsertion(session, last.text, last.text, () => this.discard(session.token), true);
+    this.startInsertion(session, last.text, last.text, () => this.discard(session.token),
+      pid === undefined ? "--paste-last" : `--paste-last-pid=${pid}`);
   }
 
   // True means the session accepted the request. Only notify reports its outcome.
@@ -500,7 +527,7 @@ export class DictationService {
     this.startInsertion(session, text, raw, complete);
   }
 
-  private startInsertion(session: Session, text: string, raw: string, complete: Complete, pasteLast = false): void {
+  private startInsertion(session: Session, text: string, raw: string, complete: Complete, pasteLast?: PasteSelector): void {
     const requireManualInsertion = (reason: string) => complete({ status: "copy", text, raw, reason });
     const write = () => this.writeToTarget(session, text, raw, complete, requireManualInsertion);
     const budget = this.platform === "darwin" ? MAC_BIND_TIMEOUT_MS : BIND_TIMEOUT_MS;

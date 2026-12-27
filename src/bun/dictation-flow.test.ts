@@ -2,7 +2,8 @@ import { afterAll, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as RecordingManager from "./services/RecordingManager.js";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
-import { canPromoteMeeting, desktopControls, disposeDictation, onPasteLastShortcut, onRecordingShortcut, rpc } from "./rpc.js";
+import { withPlatform } from "./services/testHelpers/platformMock.js";
+import { canPromoteMeeting, desktopControls, disposeDictation, onPasteLastShortcut, onRecordingShortcut, pasteFromMenu, rpc } from "./rpc.js";
 
 const fixture = await vi.hoisted(async () => {
   const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -45,7 +46,7 @@ afterAll(() => {
   fs.rmSync(fixture.home, { force: true, recursive: true });
 });
 
-it.for(["enabled", "off at keypress", "global disabled", "paste disabled"])("keeps Mac insertion and respects Paste Last opt-in (%s) across failed deletes", async (mode, context) => {
+it.for(["enabled", "menu", "off at keypress", "global disabled", "paste disabled"])("keeps Mac insertion and respects Paste Last opt-in (%s) across failed deletes", async (mode, context) => {
   vi.clearAllMocks();
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
@@ -116,8 +117,10 @@ it.for(["enabled", "off at keypress", "global disabled", "paste disabled"])("kee
     await request.setPasteLastShortcut({ enabled: false });
     await request.setPasteLastShortcut({ enabled: true });
   }
-  onPasteLastShortcut();
-  if (mode !== "enabled") {
+  // Match the injected Mac service when checking the host's platform-specific menu policy.
+  const paste = () => withPlatform("darwin", mode === "menu" ? () => pasteFromMenu(123) : onPasteLastShortcut);
+  paste();
+  if (mode !== "enabled" && mode !== "menu") {
     expect(fixture.lookup).toHaveBeenCalledOnce();
     await request.deleteRecording({ recordingId: sessionId });
     return;
@@ -128,7 +131,7 @@ it.for(["enabled", "off at keypress", "global disabled", "paste disabled"])("kee
   expect(fixture.result).toHaveBeenCalledOnce();
   expect(fixture.clipboardWriteText).not.toHaveBeenCalled();
   await request.deleteRecording({ recordingId: sessionId });
-  onPasteLastShortcut();
+  paste();
   expect(fixture.lookup).toHaveBeenCalledTimes(2);
 });
 

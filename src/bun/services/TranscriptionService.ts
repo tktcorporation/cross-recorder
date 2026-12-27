@@ -150,6 +150,26 @@ export function startTranscription(
   return progress;
 }
 
+// A failed retry must not truncate the last readable transcript.
+function replaceTranscript(destination: string, text: string) {
+  const temporary = destination + "." + crypto.randomUUID() + ".tmp";
+  const fd = fs.openSync(temporary, "wx", 0o600);
+  let published = false;
+  // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- synchronous cleanup inside Effect.try
+  try {
+    // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- close before replacing the destination
+    try {
+      fs.writeFileSync(fd, text, "utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temporary, destination);
+    published = true;
+  } finally {
+    if (!published) fs.rmSync(temporary, { force: true });
+  }
+}
+
 /**
  * 指定した録音の指定トラックを文字起こしする。
  *
@@ -315,10 +335,8 @@ export function transcribe(
         }));
       }
     }
-    yield* Effect.tryPromise({
-      try: async () => {
-        fs.writeFileSync(txtPath, text, "utf-8");
-      },
+    yield* Effect.try({
+      try: () => replaceTranscript(txtPath, text),
       catch: (error) =>
         new FileWriteError({ path: txtPath, reason: String(error) }),
     });

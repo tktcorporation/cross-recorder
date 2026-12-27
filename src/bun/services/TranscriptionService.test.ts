@@ -17,6 +17,10 @@ const home = await vi.hoisted(async () => {
   return fs.mkdtempSync(path.join(os.tmpdir(), "transcription-test-"));
 });
 vi.mock("node:os", () => ({ homedir: () => home }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, writeFileSync: vi.fn(actual.writeFileSync) };
+});
 afterAll(() => fs.rmSync(home, { recursive: true, force: true }));
 
 async function run<A, E>(effect: Effect.Effect<A, E>) {
@@ -527,4 +531,50 @@ it.for([
   expect(saved?.meetingRepairs?.system).toBeUndefined();
   expect(updates.map(update => update.status)).toEqual(["transcribing", "error", "transcribing", "done"]);
   expect(fs.readFileSync(txt, "utf8")).toBe("complete");
+});
+
+it("keeps the previous transcript and retries after a partial disk write", async (context) => {
+  const id = "partial-write";
+  const config = {
+    sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true,
+    systemAudioEnabled: false, micDeviceId: null,
+  };
+  await run(saveConfig({
+    apiKey: "local-test", apiBaseUrl: "https://example.invalid", model: "other", language: "ja", useNative: false,
+  }));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("新しい原文")));
+  context.onTestFinished(() => { vi.unstubAllGlobals(); });
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(4)));
+  const recording = await run(finalizeRecording(id, config, { mic: 1, system: 0 }));
+  const txt = path.join(recording.filePath, "mic-transcription.txt");
+  fs.writeFileSync(txt, "前の原文");
+  await run(addRecording({ ...recording, audioStorage: "wav", transcripts: { mic: "前の原文" } }));
+  const files = fs.readdirSync(recording.filePath).sort();
+  const updates: TranscriptionResult[] = [];
+  const notify = (result: TranscriptionResult) => updates.push(result);
+  const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const write = vi.mocked(fs.writeFileSync);
+  context.onTestFinished(() => { write.mockReset(); });
+  write.mockImplementation((file, data, options) => {
+    if (data === "新しい原文") {
+      actual.writeFileSync(file, "新", options);
+      throw new Error("ENOSPC");
+    }
+    actual.writeFileSync(file, data, options);
+  });
+
+  startTranscription(id, "mic", notify);
+  await vi.waitFor(() => expect(updates[1]?.error).toContain("ENOSPC"));
+  expect(fs.readFileSync(txt, "utf8")).toBe("前の原文");
+  expect(fs.readdirSync(recording.filePath).sort()).toEqual(files);
+  expect((await run(getRecordings())).find(row => row.id === id)).toMatchObject({
+    transcripts: { mic: "前の原文" }, pendingTranscripts: { mic: true },
+  });
+
+  write.mockReset();
+  startTranscription(id, "mic", notify);
+  await vi.waitFor(() => expect(updates[3]?.status).toBe("done"));
+  expect(fs.readFileSync(txt, "utf8")).toBe("新しい原文");
+  expect(fs.readdirSync(recording.filePath).sort()).toEqual(files);
 });

@@ -131,6 +131,8 @@ type Complete = (result:
   | { status: "error"; text: ""; reason: string }
 ) => void;
 
+type Deadline = { wall: number; monotonic: number };
+
 type Session = {
   token: string;
   target: Target | null;
@@ -140,8 +142,8 @@ type Session = {
   timer?: ReturnType<typeof setTimeout>;
   unavailable?: string;
   phase: "recording" | "transcribing" | "preparing" | "inserting";
-  writeStartDeadline: number;
-  operationDeadline?: { wall: number; monotonic: number };
+  writeStartDeadline: Deadline;
+  operationDeadline?: Deadline;
 };
 
 // Resolve the active field only after recognition. Allow for Electron’s
@@ -157,19 +159,18 @@ const unsafeForAutomaticInsertion = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 // A helper reply can beat an overdue timer after sleep or an event loop stall.
 // Check both clocks at each write, including fallback after target cleanup.
-function operationDeadline(ms: number) {
+function operationDeadline(ms: number): Deadline {
   return { wall: Date.now() + ms, monotonic: performance.now() + ms };
 }
 
-function operationTimeLeft(session: Session): number {
-  const deadline = session.operationDeadline;
+function timeLeft(deadline?: Deadline): number {
   if (!deadline) return Infinity; // Unsafe text goes straight to manual paste.
   return Math.min(deadline.wall - Date.now(), deadline.monotonic - performance.now());
 }
 
 // A fallback copy starts a new write, even if insertion began on time.
 function canStartWrite(session: Session): boolean {
-  return Date.now() < session.writeStartDeadline;
+  return timeLeft(session.writeStartDeadline) > 0;
 }
 
 function safeForInsertion(raw: string, text: string): boolean {
@@ -184,7 +185,7 @@ export class DictationService {
     recordingId: string;
     // Empty until a timed-out recognition finishes. Never queue a shortcut.
     text?: string;
-    deadline: number;
+    deadline: Deadline;
     expiry: ReturnType<typeof setTimeout>;
   };
 
@@ -204,7 +205,7 @@ export class DictationService {
       target: null,
       retainForPasteLast,
       phase: "recording",
-      writeStartDeadline: 0,
+      writeStartDeadline: { wall: 0, monotonic: 0 },
     };
     return { token, startupSettled: Promise.resolve() };
   }
@@ -212,7 +213,7 @@ export class DictationService {
   private async bind(session: Session, bindingStatus: Promise<string>): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<string>((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), Math.max(0, operationTimeLeft(session)));
+      timer = setTimeout(() => resolve("timeout"), Math.max(0, timeLeft(session.operationDeadline)));
     });
     const status = await Promise.race([bindingStatus.catch(() => "failed"), timeout]);
     clearTimeout(timer);
@@ -285,7 +286,7 @@ export class DictationService {
   pasteLast(): void {
     const last = this.last;
     if (this.platform !== "darwin" || this.current || !last?.text) return;
-    if (Date.now() >= last.deadline) return this.clearLast();
+    if (timeLeft(last.deadline) <= 0) return this.clearLast();
     const session: Session = {
       token: crypto.randomUUID(),
       target: null,
@@ -314,13 +315,13 @@ export class DictationService {
     session.recordingId = recordingId;
 
     let settled = false;
-    const recoveryDeadline = Date.now() + TRANSCRIPTION_TIMEOUT_MS + WRITE_START_WINDOW_MS;
-    const remember = (deadline: number, text?: string) => {
-      const remaining = Math.min(WRITE_START_WINDOW_MS, deadline - Date.now());
+    const transcriptionDeadline = operationDeadline(TRANSCRIPTION_TIMEOUT_MS);
+    const remember = (deadline: Deadline, text?: string) => {
+      const remaining = Math.min(WRITE_START_WINDOW_MS, timeLeft(deadline));
       if (remaining <= 0) return;
       this.last = {
         token, recordingId, text, deadline,
-        expiry: setTimeout(() => this.discard(token), remaining),
+        expiry: setTimeout(() => this.discard(token), Math.ceil(remaining)),
       };
     };
     const complete: Complete = (result) => {
@@ -329,10 +330,13 @@ export class DictationService {
       if (session.retainForPasteLast && this.platform === "darwin") {
         // A timeout ends automatic delivery. Keep only the opt-in token
         // while the Library is still waiting for the final transcript.
-        if (!settled) remember(recoveryDeadline);
+        if (!settled) remember({
+          wall: transcriptionDeadline.wall + WRITE_START_WINDOW_MS,
+          monotonic: transcriptionDeadline.monotonic + WRITE_START_WINDOW_MS,
+        });
         else if (result.status !== "error" && (session.phase === "preparing" || session.phase === "inserting") &&
             !(result.status === "copy" && result.reason === "expired")) {
-          remember(Date.now() + WRITE_START_WINDOW_MS, result.text);
+          remember(operationDeadline(WRITE_START_WINDOW_MS), result.text);
         }
       }
       // RPC status "copy" requests manual insertion. Omit copiedToClipboard
@@ -340,7 +344,7 @@ export class DictationService {
       const feedback: DictationResult = { token, recordingId, ...result };
       // After lookup starts, only an explicit rejection permits automatic copy.
       // A timeout or lost reply can hide a newer clipboard change or a completed write.
-      if (result.status === "copy" && result.text.trim() && copyToClipboard && canStartWrite(session) && operationTimeLeft(session) > 0 &&
+      if (result.status === "copy" && result.text.trim() && copyToClipboard && canStartWrite(session) && timeLeft(session.operationDeadline) > 0 &&
           (session.phase === "transcribing" || publicTargetFailures.has(result.reason))) {
         const copied = Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text)));
         feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
@@ -349,13 +353,15 @@ export class DictationService {
       if (delivery._tag === "Failure") console.error("[Dictation] Result delivery failed", delivery.cause);
     };
     // Expiring the target never cancels the user's saved transcription.
-    session.timer = setTimeout(() => complete({
-      status: "error", text: "", reason: "timeout",
-    }), TRANSCRIPTION_TIMEOUT_MS);
+    const expire = () => complete({ status: "error", text: "", reason: "timeout" });
+    session.timer = setTimeout(expire, TRANSCRIPTION_TIMEOUT_MS);
     const onTranscription = (update: TranscriptionResult) => {
       if (settled || (update.status !== "done" && update.status !== "error")) return;
+      // A result can arrive before the overdue timer on wake. Revoke automatic
+      // delivery first, leaving the same explicit recovery window as the timer.
+      if (timeLeft(transcriptionDeadline) <= 0) expire();
       settled = true;
-      session.writeStartDeadline = Date.now() + WRITE_START_WINDOW_MS;
+      session.writeStartDeadline = operationDeadline(WRITE_START_WINDOW_MS);
       // The recording outlives the insertion target. Publish its raw transcript
       // even when an earlier cancellation or timeout revoked automatic input.
       if (notifyLibrary) {
@@ -363,7 +369,7 @@ export class DictationService {
         if (delivery._tag === "Failure") console.error("[Dictation] Library delivery failed", delivery.cause);
       }
       if (this.last?.token === token) {
-        if (update.status === "done" && update.text?.trim() && Date.now() < this.last.deadline) {
+        if (update.status === "done" && update.text?.trim() && timeLeft(this.last.deadline) > 0) {
           const text = formatDictation(update.text, preferences);
           if (safeForInsertion(update.text, text)) this.last.text = text;
         }
@@ -416,7 +422,7 @@ export class DictationService {
     const requireManualInsertion = (reason: string) => complete({ status: "copy", text, raw, reason });
     const write = () => this.writeToTarget(session, text, raw, complete, requireManualInsertion);
     const budget = this.platform === "darwin" ? MAC_BIND_TIMEOUT_MS : BIND_TIMEOUT_MS;
-    session.operationDeadline = operationDeadline(Math.min(budget, session.writeStartDeadline - Date.now()));
+    session.operationDeadline = operationDeadline(Math.min(budget, timeLeft(session.writeStartDeadline)));
     const opened = Effect.runSyncExit(Effect.sync(() => this.open(pasteLast)));
     session.target = opened._tag === "Success" ? opened.value : null;
     if (session.target?.bindingStatus) {
@@ -439,7 +445,7 @@ export class DictationService {
     const target = session.target;
     if (!target) return requireManualInsertion(session.unavailable ?? "unsupported");
 
-    if (operationTimeLeft(session) <= 0) return requireManualInsertion(bindingFailure("timeout", this.platform));
+    if (timeLeft(session.operationDeadline) <= 0) return requireManualInsertion(bindingFailure("timeout", this.platform));
     session.phase = "inserting";
     session.operationDeadline = operationDeadline(INSERT_TIMEOUT_MS);
     // The write may have landed before the timeout. The UI asks users to check before pasting.

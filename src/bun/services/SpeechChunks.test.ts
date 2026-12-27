@@ -456,6 +456,44 @@ it.each([0, 0.5, 1])("新しい語が元の未認識区間と一フレーム以�
     : { text: "Before [00:01–00:09 Unrecognized] after.", incomplete: true });
 });
 
+it.each([
+  { timing: "後続の時刻が重なる", words: [[0, 0, 2], [7, 2, 3], [11, 12, 15.1], [17, 15, 19]], recovered: false },
+  { timing: "文字位置が戻る", words: [[0, 0, 2], [7, 2, 3], [11, 12, 15], [7, 15, 19]], recovered: false },
+  { timing: "終了時刻が一致しない", words: [[0, 0, 2], [7, 2, 3], [11, 12, 15], [17, 15, 18]], recovered: false },
+  { timing: "新しい語が区間の直前で終わる", words: [[0, 0, 2], [7, 2, 3], [11, 12, 15], [17, 15, 19]], recovered: false },
+  { timing: "新しい語が区間内に続く", words: [[0, 0, 2], [7, 2, 6], [11, 12, 15], [17, 15, 19]], recovered: true },
+])("再認識した語の時刻が正しく未認識区間を埋めた場合だけ採用する（$timing）", async ({ words, recovered }) => {
+  writeRecording(Buffer.alloc(40 * 5 * 2, 7), 1, 5);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "end.", firstWord: 0.2, lastWordEnd: 19.8 }))
+    .mockResolvedValueOnce({ text: "Before after the end.", firstWord: 0, lastWordEnd: 40,
+      words: [[0, 0, 3], [7, 12, 14], [13, 14, 20], [17, 20, 40]] })
+    .mockResolvedValueOnce({ text: "Before now after the", firstWord: 0, lastWordEnd: 19, words });
+  expect(await transcribeDictationWav(file, "en", recognize)).toEqual(recovered
+    ? { text: "Before now after the end.", incomplete: false }
+    : { text: "Before [00:03–00:12 Unrecognized] after the end.", incomplete: true,
+        segments: [{ atMs: 0, text: "Before" }, { atMs: 3000, text: "[00:03–00:12 Unrecognized]" },
+          { atMs: 12000, text: "after the" }, { atMs: 20000, text: "end." }],
+        plan: { rate: 5, channels: 1, frames: 200,
+          gaps: [{ startFrame: 15, endFrame: 60, textOffset: 7, segmentIndex: 1 }] } });
+});
+
+it.each([
+  { timing: "語の時刻がない旧形式", words: undefined, recovered: true },
+  { timing: "一語の時刻が正しい", words: [[0, 0, 6]], recovered: true },
+  { timing: "一語の時刻が短い", words: [[0, 0, 5]], recovered: false },
+  { timing: "空の配列", words: [], recovered: false },
+  { timing: "配列以外", words: null, recovered: false },
+  { timing: "音声の範囲外", words: [[0, 0, 7]], lastWordEnd: 7, recovered: false },
+])("前半に新しい語があっても後半の時刻が不正なら元の結果を保つ（$timing）", async ({ words, lastWordEnd = 6, recovered }) => {
+  writeRecording(Buffer.alloc(12 * 5 * 2, 7), 1, 5);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "later.", firstWord: 0, lastWordEnd, words }))
+    .mockResolvedValueOnce({ text: "Before", firstWord: 0, lastWordEnd: 2 })
+    .mockResolvedValueOnce({ text: "Before now", firstWord: 0, lastWordEnd: 6, words: [[0, 0, 2], [7, 2, 6]] });
+  expect(await transcribeDictationWav(file, "en", recognize)).toMatchObject(recovered
+    ? { text: "Before now later.", incomplete: false }
+    : { text: "Before [00:02–00:12 Unrecognized]", incomplete: true });
+});
+
 it.each([true, false])("分割で複数の未認識区間を埋めるには各区間に新しい語が必要（後半の追加 %s）", async recovered => {
   writeRecording(Buffer.alloc(20 * 5 * 2, 7), 1, 5);
   const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: recovered ? "乙後" : "後、", firstWord: 7.8, lastWordEnd: 10 }))

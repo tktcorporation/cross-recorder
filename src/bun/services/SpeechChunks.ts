@@ -88,8 +88,11 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
   const range = (time: number, end: number, index = 0) => ({
     start: offset + time * second, end: offset + Math.min(length, end * second), index,
   });
-  const fallback = { ranges: [range(firstWord, lastWordEnd)], gaps: [] };
-  if (!Array.isArray(words) || words.length < 2) return fallback;
+  // A phrase-only helper can supply a usable range. If it supplied a word
+  // list that failed validation, keep the phrase bounds for edge detection
+  // but never use them to prove that a retry filled a known gap.
+  const fallback = { ranges: [range(firstWord, lastWordEnd)], gaps: [], valid: words === undefined };
+  if (!Array.isArray(words) || !words.length) return fallback;
   const gaps: WordGap[] = [];
   const ranges: WordRange[] = [];
   let previousStart = firstWord;
@@ -112,7 +115,7 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
     previousEnd = end;
     previousOffset = index;
   }
-  return previousEnd === lastWordEnd ? { ranges, gaps } : fallback;
+  return previousEnd === lastWordEnd ? { ranges, gaps, valid: true } : fallback;
 }
 
 // Apple can return a final result for only some phrases. A long gap alone
@@ -220,7 +223,7 @@ export class NoSpeechError extends Error {
 type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
 type Token = { text: string; range: AudioRange };
-type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[]; tokens: Token[] };
+type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[]; tokens: Token[]; rejectedTiming?: boolean };
 
 // Japanese utterances join without spaces. Segment each side of a confirmed
 // gap separately so a number or Latin word cannot span two distant times.
@@ -427,6 +430,7 @@ async function transcribe(
       const cut = cutAtPause(pcm, pcm.length / 2, rate, frame);
       const left = await processPart(pcm.subarray(0, cut), offset, true);
       const right = await processPart(pcm.subarray(cut), offset + cut, true);
+      if (original && (left.rejectedTiming || right.rejectedTiming)) return original;
       const ranges = left.ranges.concat(right.ranges);
       const tail = left.parts.at(-1);
       const head = right.parts[0];
@@ -497,7 +501,7 @@ async function transcribe(
       if (suffixStart !== undefined) parts.push({ start: offset + suffixStart, end: offset + pcm.length });
       const ranges = timing?.ranges ?? [];
       const tokens = mode === "dictation" && (retry || omission) ? timedTokens(raw, ranges, internal) : [];
-      const chunk = { parts, ranges, tokens };
+      const chunk = { parts, ranges, tokens, rejectedTiming: typeof result !== "string" && !timing?.valid };
       if (!retry && mode === "dictation" && omission) return splitPart(pcm, offset, chunk);
       return chunk;
     }

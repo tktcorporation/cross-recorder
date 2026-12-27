@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useDictationStore } from "../stores/dictationStore.js";
+import { isPartialDictation, useDictationStore } from "../stores/dictationStore.js";
 import { useRecordingStore } from "../stores/recordingStore.js";
 import type { TranscriptionResult } from "@shared/types.js";
 import { useRpc } from "../hooks/useRpc.js";
@@ -58,10 +58,7 @@ export function LibrarySidebar({
   const formatted = useDictationStore((s) => s.formattedById);
   const recordings = useRecordingStore((s) => s.recordings);
   const setRecordings = useRecordingStore((s) => s.setRecordings);
-  // Stale "Copy all" feedback can otherwise outrank the corrected row.
   const result = useDictationStore((s) => s.result);
-  const superseded = result && recordings.some((item) => item.id === result.recordingId &&
-    (item.micRetranscribed || (result.status === "error" && item.transcripts?.mic?.trim())));
 
   // The player unmounts when its card collapses. Keep listening for all jobs.
   const finishTranscription = useRecordingStore((s) => s.finishTranscription);
@@ -99,6 +96,16 @@ export function LibrarySidebar({
   const filters = libraryFilters(entries);
   const activeFilter = filters.includes(filter) ? filter : "All";
   const groups = groupEntries(entries, activeFilter, query);
+  // Keep the recovery action available outside the current search. Once open,
+  // the row itself shows the gaps and owns retry progress and errors.
+  const partial = isPartialDictation(result);
+  const superseded = result && (partial
+    ? Array.from(groups.values()).some((items) => items.some(({ recording }) =>
+        recording.id === result.recordingId &&
+        (recording.id === expandedId || recording.transcription?.status !== "done")))
+    : recordings.some((item) => item.id === result.recordingId &&
+        (item.micRetranscribed || (result.status === "error" && item.transcripts?.mic?.trim()))));
+  const showFeedback = page === "library" && !activity && !superseded;
 
   function clearFilters() {
     setFilter("All");
@@ -329,8 +336,7 @@ export function LibrarySidebar({
           <span role="status" className="sr-only">
             {filtered && `${matches} of `}{recordings.length} {recordings.length === 1 ? "item" : "items"}
           </span>
-          {/* The last result may be outside the user's current search. */}
-          {page === "library" && !activity && !superseded && (
+          {showFeedback && (
             <DictationFeedback library onSettings={onSettings} onOpenRecording={onOpenRecording} />
           )}
           {!groups.size && (
@@ -360,6 +366,7 @@ export function LibrarySidebar({
                   >
                     <RecordingCard
                       entry={entry}
+                      partialNoticeShown={showFeedback && partial && result?.recordingId === entry.recording.id}
                       query={query}
                       isExpanded={expandedId === entry.recording.id}
                       onToggleExpand={() => handleToggleExpand(entry.recording.id)}

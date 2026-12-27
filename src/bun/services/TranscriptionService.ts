@@ -251,7 +251,9 @@ export function transcribe(
         try: () => fileIdentity(track.filePath),
         catch: (error) => new FileReadError({ path: track.filePath, reason: String(error) }),
       });
-      const source = recording.meeting ? yield* identity() : undefined;
+      const recognize = recording.meeting ? NativeTranscription.transcribeMeeting
+        : trackKind === "mic" ? NativeTranscription.transcribeDictation : undefined;
+      const source = recognize ? yield* identity() : undefined;
       const saved = recording.meetingRepairs?.[trackKind];
       const conversion = recording.audioCompaction?.[trackKind];
       const previous = transcripts[trackKind];
@@ -264,8 +266,8 @@ export function transcribe(
       const recognition = yield* Effect.tryPromise({
         try: async () => {
           const preview = options.takePreview?.(recording.id, trackKind, config.language);
-          return recording.meeting
-            ? NativeTranscription.transcribeMeeting(track.filePath, config.language, preview, retry)
+          return recognize
+            ? recognize(track.filePath, config.language, preview, retry)
             : {
                 text: await NativeTranscription.transcribe(track.filePath, config.language, preview),
                 incomplete: false,
@@ -276,8 +278,9 @@ export function transcribe(
           new TranscriptionError({ reason: String(error) }),
       });
       text = recognition.text;
-      segments = recognition.segments;
       incomplete = recognition.incomplete;
+      // A complete dictation needs only the text. Keep timings for gap repair.
+      segments = recording.meeting || incomplete ? recognition.segments : undefined;
       repaired = Boolean(retry && "repaired" in recognition && recognition.repaired === true);
       if (source && !sameIdentity(source, yield* identity())) {
         return yield* Effect.fail(new TranscriptionError({
@@ -328,6 +331,7 @@ export function transcribe(
     // 結果を .txt ファイルに保存
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);
+    let textAlreadySaved = false;
     if (incomplete || repaired) {
       // The text file may have survived a failed metadata update.
       const previous = transcripts[trackKind];
@@ -335,26 +339,29 @@ export function transcribe(
         try: () => fs.existsSync(txtPath) ? fs.readFileSync(txtPath, "utf8") : undefined,
         catch: (error) => new FileReadError({ path: txtPath, reason: String(error) }),
       });
-      if (repaired && onDisk !== undefined && onDisk !== previous) {
+      textAlreadySaved = onDisk === text;
+      if (repaired && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
         return yield* Effect.fail(new TranscriptionError({
           reason: `保存済みの文字起こしと ${txtFileName} の内容が異なるため、上書きしませんでした。ファイルを確認してください。`,
         }));
       }
-      if (!repaired && (previous?.trim() || onDisk?.trim())) {
+      if (!repaired && (previous?.trim() || (!textAlreadySaved && onDisk?.trim()))) {
         return yield* Effect.fail(new TranscriptionError({
           reason: "一部の区間を認識できなかったため、以前の文字起こしを残しました。音声を確認して再試行してください。",
         }));
       }
     }
-    yield* Effect.try({
-      try: () => replaceTranscript(txtPath, text),
-      catch: (error) =>
-        new FileWriteError({ path: txtPath, reason: String(error) }),
-    });
+    if (!textAlreadySaved) {
+      yield* Effect.try({
+        try: () => replaceTranscript(txtPath, text),
+        catch: (error) =>
+          new FileWriteError({ path: txtPath, reason: String(error) }),
+      });
+    }
 
     const result: TranscriptionResult = {
       status: "done",
-      ...(segments ? { segments } : {}),
+      ...(incomplete ? { incomplete: true } : {}),
       text,
       trackKind,
     };
@@ -362,12 +369,13 @@ export function transcribe(
     // メタデータを更新
     // A displayed transcript with gaps still needs its audio for a retry.
     if (!incomplete) delete pendingTranscripts[trackKind];
+    const transcriptSegments = { ...recording.transcriptSegments };
+    if (segments) transcriptSegments[trackKind] = segments;
+    else delete transcriptSegments[trackKind];
     yield* updateHistory(recording.id, {
-      transcription: { status: "done", text, trackKind },
-      ...(recording.meeting ? {
-        transcriptSegments: { ...recording.transcriptSegments, [trackKind]: segments },
-        meetingRepairs,
-      } : {}),
+      transcription: result,
+      transcriptSegments: Object.keys(transcriptSegments).length ? transcriptSegments : undefined,
+      meetingRepairs: Object.keys(meetingRepairs).length ? meetingRepairs : undefined,
       transcripts: { ...transcripts, [trackKind]: text },
       ...(protectedAudio ? {
         pendingTranscripts,
@@ -376,7 +384,7 @@ export function transcribe(
       } : {}),
     }, protectedAudio);
 
-    return result;
+    return segments ? { ...result, segments } : result;
   });
 }
 

@@ -24,6 +24,19 @@ bun scripts/check-long-speech.ts transcript.txt
 bun scripts/check-long-speech.ts --pauses three-lines.txt
 ```
 
+## 書き出した録音を Mac 上で文字起こしする
+
+macOS 13 以降で `bash scripts/build-native.sh` を実行し、音声認識の許可と対象言語のオンデバイス認識を確認しておく。
+次のコマンドは MP3、M4A、16 ビット PCM の WAV に対応し、言語を省略すると日本語を使う。
+
+```sh
+bun scripts/transcribe-local.ts "$HOME/Downloads/recording.mp3" ja-JP
+```
+
+音声は Mac 内で処理し、原音を変更せずに文字起こし本文だけを標準出力に書き出す。
+ライブラリへの保存や権限の要求は行わない。
+終了コードは未認識区間がなければ `0`、本文に未認識区間の時刻が残れば `2`、失敗時は `1`。
+
 ## 合成音声の出典
 
 原稿を pyopenjtalk-plus 0.4.1.post11 で1行ずつ音声合成し、連結して末尾に無音を加えた。音声は AAC、モノラル、16 kHz、120秒。合成時の設定は `speed=0.7933`。音声モデル自体は含まない。

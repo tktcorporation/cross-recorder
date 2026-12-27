@@ -7,8 +7,10 @@ import { DictationFeedback } from "./DictationFeedback.js";
 
 // Server rendering reads Zustand’s initial snapshot. Select the live store as the client does.
 vi.mock("../../stores/dictationStore.js", async (original) => {
-  const { useDictationStore: store } = await original<typeof import("../../stores/dictationStore.js")>();
+  const module = await original<typeof import("../../stores/dictationStore.js")>();
+  const store = module.useDictationStore;
   return {
+    ...module,
     useDictationStore: Object.assign(
       (select: (state: ReturnType<typeof store.getState>) => unknown) => select(store.getState()),
       store,
@@ -119,8 +121,9 @@ describe("Library dictation recovery", () => {
   it("shares the latest manual copy outcome between Library and Recorder", async () => {
     expect(render("copy", "timeout", true, false)).toContain("Copy failed");
     const { result, copyResult } = useDictationStore.getState();
+    if (result?.status !== "copy") throw new Error("Missing copy feedback");
     const request = { copyDictationText: vi.fn(async () => ({ success: true })) };
-    await copyResult(result!, request);
+    await copyResult(result, request);
     expect(useDictationStore.getState().result).toBe(result);
     for (const library of [false, true]) {
       const output = renderCurrent(library);
@@ -129,7 +132,7 @@ describe("Library dictation recovery", () => {
       expect(output).toContain("Check before pasting.");
     }
     request.copyDictationText.mockRejectedValueOnce(new Error("Refused"));
-    await copyResult(result!, request);
+    await copyResult(result, request);
     expect(renderCurrent(true)).toContain("Copy failed");
     expect(renderCurrent(false)).not.toContain("Copied");
   });
@@ -137,13 +140,14 @@ describe("Library dictation recovery", () => {
   it("ignores a late success after the result is dismissed and replaced", async () => {
     render("copy", "timeout", true, false);
     const { result, copyResult, dismiss } = useDictationStore.getState();
+    if (result?.status !== "copy") throw new Error("Missing copy feedback");
     const request = { copyDictationText: vi.fn(async () => ({ success: true })) };
-    const pending = copyResult(result!, request);
-    void copyResult(result!, request);
+    const pending = copyResult(result, request);
+    void copyResult(result, request);
     expect(request.copyDictationText).toHaveBeenCalledOnce();
     expect(renderCurrent(false)).toContain("Copying…");
     dismiss();
-    useDictationStore.setState({ result: { ...result!, text: "New result" } });
+    useDictationStore.setState({ result: { ...result, text: "New result" } });
     await pending;
     expect(renderCurrent(false)).toContain("Copy failed");
     expect(renderCurrent(true)).not.toContain("Copied");
@@ -180,5 +184,23 @@ describe("Library dictation recovery", () => {
     expect(output).toContain("Open recording");
     expect(output).not.toContain("Copy all");
     expect(output).not.toContain("Check field");
+  });
+
+  it.each([false, true])("points to the partial recording without suggesting paste or setup (library=%s)", (library) => {
+    const output = render("error", "incomplete", library);
+    expect(output).toContain('role="status">Partial transcript saved in Library. Nothing was pasted.');
+    expect(output).toContain("Open recording");
+    expect(output).not.toMatch(/Dictation failed|incomplete|Check settings|Paste sent|Text inserted|Copy|Original transcript/);
+  });
+
+  it.each([false, true])("遅れて保存された録音はコピーや貼り付けを促さず開ける（Library=%s）", library => {
+    useDictationStore.setState({ manualCopy: null, result: {
+      recordingId: "clip", token: "private-target", status: "library-saved", text: "",
+    } });
+    const output = renderCurrent(library);
+    expect(output).toContain('role="status">Saved in Library. Nothing was pasted.');
+    expect(output).toContain("Open recording");
+    expect(output).toContain("Dismiss");
+    expect(output).not.toMatch(/failed|timed out|Check settings|Paste sent|Text inserted|Copy|private-target|role="alert"/);
   });
 });

@@ -113,6 +113,13 @@ it("guides recovery without controls", () => {
   expect(render({ phase: "error", audioIssue: "mic-disabled" })).toContain("Turn on mic");
 });
 
+it("遅れて保存した結果をエラーや貼り付け成功と区別して表示する", () => {
+  const html = render({ phase: "library-saved" });
+  expect(html).toContain('role="status"');
+  expect(html).toContain("Saved in Library. Nothing was pasted.");
+  expect(html).not.toMatch(/alert|error|fb-progress|Copied|Paste sent|button|tabindex/i);
+});
+
 function drawingContext() {
   return {
     canvas: { width: 0, height: 0 },

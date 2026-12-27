@@ -1,5 +1,5 @@
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
-import { shouldShowFloatingBar, usesCaptureMeter, type FloatingState } from "@shared/floating.js";
+import { SAVED_DICTATION_MESSAGE, shouldShowFloatingBar, usesCaptureMeter, type FloatingState } from "@shared/floating.js";
 import { formatClock } from "../lib/format.js";
 import { paintLiveBar } from "./paintLiveBar.js";
 import { CaptureWave } from "./captureWave.js";
@@ -111,6 +111,7 @@ export function FloatingBar({ state }: { state: FloatingState }) {
     : phase === "retry" ? (state.retryKey === "Fn" ? "Hold longer" : "Press shortcut again")
     : phase === "saving" ? "Saving…"
     : phase === "transcribing" ? "Transcribing…"
+    : phase === "library-saved" ? SAVED_DICTATION_MESSAGE
     : phase === "copy" ? copyNotice(state)
     : phase === "starting" ? "Connecting…"
     : mode === "dictation" ? "Dictating" : "Recording";
@@ -128,7 +129,7 @@ export function FloatingBar({ state }: { state: FloatingState }) {
         aria-label="Floating recorder" data-live={live && !issue || undefined}
         title={processing ? undefined : detail}>
         <span role={warning ? "alert" : "status"}
-          className={warning ? "fb-warning" : live || processing ? "fb-sr" : undefined}>
+          className={warning ? "fb-warning" : live || processing ? "fb-sr" : phase === "library-saved" ? "fb-saved" : undefined}>
           {status}
           {live && input && <span className="fb-sr"> · {input}</span>}
         </span>

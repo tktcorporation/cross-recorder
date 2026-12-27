@@ -302,7 +302,7 @@ function deliveryFixture(
   expect(service.requestTranscriptionAndInsertion(job.token, "clip", notify, library, undefined, copy)).toBe(true);
   expect(open).not.toHaveBeenCalled();
   return {
-    service, open, notify, cancel, insert, copy, library, token: job.token, startupSettled: job.startupSettled,
+    service, open, notify, cancel, insert, copy, library, recognize, token: job.token, startupSettled: job.startupSettled,
     focus: (field: string) => { focus = field; },
     done: (text = "hello") => recognize({ status: "done", trackKind: "mic", text }),
     ready: (status = "ready") => acknowledge(status),
@@ -313,6 +313,29 @@ function deliveryFixture(
 function macFixture(focus: string | null, retainForPasteLast = false) {
   return deliveryFixture("darwin", focus, retainForPasteLast);
 }
+
+it.each(["on time", "timed out", "overdue", "superseded"])("keeps partial dictation in Library only (%s)", (timing) => {
+  const mac = macFixture("field", true);
+  if (timing === "timed out") vi.advanceTimersByTime(120_000);
+  if (timing === "overdue") vi.setSystemTime(Date.now() + 120_000);
+  if (timing === "superseded") mac.service.begin();
+  const partial: TranscriptionResult = {
+    status: "done", trackKind: "mic", incomplete: true, text: "えっと、冒頭[00:10–00:30 未認識]末尾",
+  };
+  mac.recognize(partial);
+  mac.recognize({ status: "done", trackKind: "mic", text: "duplicate" });
+  mac.service.pasteLast();
+  expect(mac.library).toHaveBeenCalledExactlyOnceWith(partial);
+  if (timing === "superseded") expect(mac.notify).not.toHaveBeenCalled();
+  else expect(mac.notify).toHaveBeenCalledExactlyOnceWith({
+    token: mac.token, recordingId: "clip", status: "error", text: "",
+    reason: timing === "on time" ? "incomplete" : "timeout",
+  });
+  expect(mac.open).not.toHaveBeenCalled();
+  expect(mac.insert).not.toHaveBeenCalled();
+  expect(mac.copy).not.toHaveBeenCalled();
+  mac.service.discardCurrentSession();
+});
 
 it.each(["inserted", "fallback", "discard", "timeout"])("releases maintenance after Mac delivery (%s)", async (outcome) => {
   const mac = macFixture("field");

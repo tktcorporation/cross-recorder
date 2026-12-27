@@ -108,6 +108,19 @@ export const DictationCopying: Story = {
   play: expectProgress("Copying…"),
 };
 
+export const DictationSavedInLibrary: Story = {
+  args: { state: { ...dictation, phase: "library-saved" } },
+  play: async ({ canvas }) => {
+    const bar = canvas.getByRole("group", { name: "Floating recorder" });
+    const status = canvas.getByRole("status");
+    await expect(status).toBeVisible();
+    await expect(status).toHaveTextContent("Saved in Library. Nothing was pasted.");
+    await expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+    await expect(bar.scrollHeight).toBeLessThanOrEqual(bar.clientHeight);
+    await expect(canvas.queryByRole("timer")).not.toBeInTheDocument();
+  },
+};
+
 export const ErrorState: Story = {
   name: "Error",
   args: { state: { ...overlay, phase: "error" } },

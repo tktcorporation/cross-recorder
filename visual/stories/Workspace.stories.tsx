@@ -1,10 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, waitFor } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import App from "../../src/mainview/App";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { resetRpc } from "./electrobun-view";
-import { expiredRecording, longDictation, meeting, recording, shortDictation } from "./fixtures";
+import { dictation, expiredRecording, incompleteResult, longDictation, meeting, partialRecording, recording, shortDictation } from "./fixtures";
 
 const meta = {
   title: "Workspace/Main window",
@@ -260,6 +260,123 @@ export const LibraryDictation: Story = {
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Transcribe again" })).toBeEnabled();
     await expect(canvas.queryByRole("slider")).not.toBeInTheDocument();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
+  },
+};
+
+export const LibraryLateDictation: Story = {
+  beforeEach() {
+    resetRpc([{ ...recording, transcripts: undefined }, meeting], "desktop");
+    useDictationStore.setState({ enabled: true });
+  },
+  play: async ({ canvas, userEvent }) => {
+    const meetings = await canvas.findByRole("button", { name: "Meetings" });
+    await userEvent.click(meetings);
+    const { token, recordingId, text } = dictation;
+    const { begin, finish, bindPracticeField } = useDictationStore.getState();
+    const finishDictation = fn(async () => ({ success: true }));
+    const insert = fn(() => true);
+    begin({
+      beginDictation: async () => ({ token }),
+      finishDictation,
+      discardDictation: async () => ({ success: true }),
+    });
+    finish(recordingId);
+    bindPracticeField(insert);
+    await waitFor(() => expect(finishDictation).toHaveBeenCalledTimes(1));
+
+    // Library can receive the completed transcript before the timeout notification.
+    window.dispatchEvent(new CustomEvent("transcription-status", {
+      detail: { recordingId, result: { status: "done", trackKind: "mic", text } },
+    }));
+    window.dispatchEvent(new CustomEvent("dictation-result", {
+      detail: { token, recordingId, status: "error", reason: "timeout", text: "" },
+    }));
+    const notice = await canvas.findByRole("region", { name: "Dictation result" });
+    await expect(notice).toHaveTextContent("Saved in Library. Nothing was pasted.");
+    await expect(meetings).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.queryByRole("button", { name: /next rehearsal/ })).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Open recording" }));
+    await expect(canvas.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(text);
+    await expect(canvas.queryByRole("region", { name: "Dictation result" })).not.toBeInTheDocument();
+    await expect(canvas.queryByText("Partial transcript")).not.toBeInTheDocument();
+    await expect(insert).not.toHaveBeenCalled();
+    await expect(useDictationStore.getState().formattedById.has(recordingId)).toBe(false);
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
+  },
+};
+
+export const LibraryPartialTranscript: Story = {
+  beforeEach() {
+    resetRpc([partialRecording, expiredRecording, meeting], "desktop");
+    useDictationStore.setState({ result: { ...incompleteResult, reason: "timeout" } });
+  },
+  play: async ({ canvas, userEvent }) => {
+    const open = await canvas.findByRole("button", { name: "Open recording" });
+    await expect(canvas.getByRole("region", { name: "Dictation result" })).toHaveTextContent("Nothing was pasted.");
+    await expect(canvas.queryByText("Partial transcript")).not.toBeInTheDocument();
+    const search = canvas.getByRole("searchbox", { name: "Search library" });
+    await userEvent.type(search, "agenda");
+    await expect(canvas.queryByRole("button", { name: /next rehearsal/ })).not.toBeInTheDocument();
+    await userEvent.click(open);
+    await expect(search).toHaveValue("");
+    await expect(canvas.queryByRole("region", { name: "Dictation result" })).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Meetings" }));
+    await expect(canvas.queryByRole("textbox", { name: "Microphone transcript" })).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Open recording" }));
+    await expect(canvas.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.getByText("Partial transcript")).toBeVisible();
+    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(partialRecording.transcripts.mic);
+    await expect(canvas.getByRole("button", { name: "Transcribe again" })).toBeEnabled();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
+  },
+};
+
+export const LibraryPartialRetryFailed: Story = {
+  beforeEach() { resetRpc([partialRecording], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    const row = await canvas.findByRole("button", { expanded: false, name: /Partial transcript/ });
+    await userEvent.click(row);
+    const retry = canvas.getByRole("button", { name: "Transcribe again" });
+    await userEvent.click(retry);
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Speech recognition is temporarily unavailable.");
+    await expect(retry).toBeEnabled();
+    await userEvent.click(row);
+    await expect(row).toHaveTextContent("Retry failed");
+    await userEvent.click(row);
+    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(partialRecording.transcripts.mic);
+    await expect(canvas.getByText("Partial transcript")).toBeVisible();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
+  },
+};
+
+export const LibraryPartialRetry: Story = {
+  beforeEach() {
+    resetRpc([partialRecording], "desktop", "transcribing");
+    useDictationStore.setState({ result: incompleteResult });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Open recording" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Transcribe again" }));
+    await expect(canvas.getByRole("button", { name: "Transcribing Mic…" })).toBeDisabled();
+    const search = canvas.getByRole("searchbox", { name: "Search library" });
+    await userEvent.type(search, "hidden");
+    await userEvent.click(canvas.getByRole("button", { name: "Open recording" }));
+    await expect(search).toHaveValue("");
+    await expect(canvas.getByRole("button", { name: "Transcribing Mic…" })).toBeDisabled();
+    const row = canvas.getByRole("button", { expanded: true, name: /Partial transcript/ });
+    await userEvent.click(row);
+    await expect(row).toHaveTextContent("Transcribing…");
+    await expect(canvas.queryByRole("region", { name: "Dictation result" })).not.toBeInTheDocument();
+    const text = "The next rehearsal starts at ten. Meet in the main hall. Please bring the revised script.";
+    window.dispatchEvent(new CustomEvent("transcription-status", {
+      detail: { recordingId: partialRecording.id, result: { status: "done", trackKind: "mic", text } },
+    }));
+    await waitFor(() => expect(row).not.toHaveTextContent("Partial transcript"));
+    await expect(canvas.queryByRole("region", { name: "Dictation result" })).not.toBeInTheDocument();
+    await userEvent.click(row);
+    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(text);
     await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
   },
 };

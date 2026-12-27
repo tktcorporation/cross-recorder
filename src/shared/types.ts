@@ -99,6 +99,7 @@ export type RecordingMetadata = {
   audioStorage?: "wav" | "compact" | "expiring" | "expired";
   /** Persisted before starting recognition; failed or interrupted attempts protect the audio. */
   pendingTranscripts?: Partial<Record<TrackKind, true>>;
+  /** Saved positions for retrying gaps in meetings and microphone dictation. */
   meetingRepairs?: Partial<Record<TrackKind, { plan: MeetingRepairPlan; language: string; source: AudioFileIdentity }>>;
   lastTranscriptAt?: string;
   /** Exact formatted output shown after dictation, not regenerated from the current dictionary. */
@@ -139,6 +140,8 @@ export type TranscriptionStatus = "none" | "transcribing" | "done" | "error";
  */
 export type TranscriptionResult = {
   segments?: TranscriptSegment[];
+  /** The Library saved text with gaps. Never deliver it as completed dictation. */
+  incomplete?: true;
   status: TranscriptionStatus;
   /** 文字起こしされたテキスト（status === "done" のとき存在） */
   text?: string;

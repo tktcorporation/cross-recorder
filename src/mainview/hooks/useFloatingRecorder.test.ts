@@ -390,6 +390,28 @@ describe("floating recorder", () => {
     expect(latest()?.phase).toBe("idle");
   });
 
+  it.each([true, false])("タイムアウト後の保存を完了音やコピーなしで一度通知する（先にタイムアウト表示 %s）", timeoutFirst => {
+    useFloatingRecorder();
+    useDictationStore.setState({ phase: "recording" });
+    recorder().setSessionState({ ...live, activeTracks: ["mic"] });
+    recorder().setSessionState({ type: "stopping", sessionId: "clip" });
+    useDictationStore.setState({ phase: "transcribing" });
+    recorder().setSessionState({ type: "idle" });
+    fixture.send.mockClear();
+    const job = { token: "secret", recordingId: "clip", text: "" } as const;
+    if (timeoutFirst) {
+      useDictationStore.setState({ phase: "idle", result: { ...job, status: "error", reason: "timeout" } });
+      vi.advanceTimersByTime(6000);
+    }
+    useDictationStore.setState({ phase: "idle", result: { ...job, status: "library-saved" } });
+    expect(latest()).toMatchObject({ phase: "library-saved", mode: "dictation" });
+    expect(fixture.nativeCue).toHaveBeenCalledExactlyOnceWith({ cue: "start" });
+    expect(fixture.copy).not.toHaveBeenCalled();
+    expect(JSON.stringify(fixture.send.mock.calls)).not.toMatch(/secret|clip/);
+    vi.advanceTimersByTime(6000);
+    expect(latest()?.phase).toBe("idle");
+  });
+
   it.each(["inserted", "paste-sent"] as const)("shows %s briefly and clears the notice on the next recording", (status) => {
     useFloatingRecorder();
     const inserted = { token: "secret", recordingId: "clip", status, text: "sensitive" } as const;

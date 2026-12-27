@@ -6,21 +6,24 @@ import { cn } from "@/lib/utils.js";
 import { formatDurationMs } from "@/lib/format.js";
 import { ExpandedPlayer } from "./ExpandedPlayer.js";
 import { CopyText } from "./CopyText.js";
+import { hasPartialMic } from "../../stores/recordingStore.js";
 import type { LibraryEntry } from "./library.js";
 
 type Props = {
   entry: LibraryEntry;
+  partialNoticeShown?: boolean;
   query: string;
   isExpanded: boolean;
   onToggleExpand: () => void;
 };
 
-export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Props) {
+export function RecordingCard({ entry, query, isExpanded, onToggleExpand, partialNoticeShown }: Props) {
   const { recording, title, time, copy, formatted, retry } = entry;
   const search = useMemo(() => searchDetails(entry, query), [entry, query]);
   const [jumpQuery, setJumpQuery] = useState<string | null>(null);
   const moment = search.note && formatDurationMs(search.note.atMs);
   const { meeting, transcription, tracks } = recording;
+  const partial = hasPartialMic(recording);
   const systemOnly = tracks?.length === 1 && tracks[0]?.trackKind === "system";
 
   const showFullText = isExpanded && Boolean(formatted || meeting?.notes.length || entry.transcripts.length);
@@ -79,9 +82,10 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand }: Prop
             <span>{time}</span>
             <span>·</span>
             <span>{formatDurationMs(recording.durationMs)}</span>
+            {partial && !partialNoticeShown && <span className="text-amber-300">Partial transcript</span>}
             {!isExpanded && transcription?.status === "transcribing" && <span>Transcribing…</span>}
             {!isExpanded && transcription?.status === "error" && (
-              <span className="text-destructive">Transcription failed</span>
+              <span className="text-destructive">{partial ? "Retry failed" : "Transcription failed"}</span>
             )}
           </span>
         </span>

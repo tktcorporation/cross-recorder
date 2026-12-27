@@ -368,6 +368,12 @@ export class DictationService {
         const delivery = Effect.runSyncExit(Effect.sync(() => notifyLibrary(update)));
         if (delivery._tag === "Failure") console.error("[Dictation] Library delivery failed", delivery.cause);
       }
+      // A timeout may have reserved a Paste Last token before the gaps were known.
+      if (update.incomplete) {
+        if (this.last?.token === token) this.clearLast();
+        complete({ status: "error", text: "", reason: "incomplete" });
+        return;
+      }
       if (this.last?.token === token) {
         if (update.status === "done" && update.text?.trim() && timeLeft(this.last.deadline) > 0) {
           const text = formatDictation(update.text, preferences);

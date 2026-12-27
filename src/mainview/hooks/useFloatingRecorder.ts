@@ -12,7 +12,7 @@ type Notice = { audioIssue?: AudioIssue } & (
   | { phase: "saved"; durationMs: number }
   | { phase: "copy"; mode: "dictation"; copyStatus?: FloatingState["copyStatus"] }
   | { phase: "retry"; mode: FloatingState["mode"]; retryKey?: FloatingState["retryKey"] }
-  | { phase: "inserted" | "paste-sent" | "local-saved" | "error"; mode: FloatingState["mode"] });
+  | { phase: "inserted" | "paste-sent" | "local-saved" | "library-saved" | "error"; mode: FloatingState["mode"] });
 
 function cueDictation(cue: DictationCue) {
   const { platform } = useRecordingStore.getState();

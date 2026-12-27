@@ -49,8 +49,16 @@ precondition(untimed?.text == "Test test." && untimed?.first == nil && untimed?.
 let trailing = FileTranscript(language: "ja-JP")
 _ = trailing.receive("結論。", 2, 3, final: false)
 _ = trailing.receive("", nil, nil, final: false)
-precondition(trailing.receive(" ", nil, nil, final: true)?.text == "結論。")
-precondition(FileTranscript(language: "ja").receive("", nil, nil, final: true)?.text == "")
+let afterSilence = trailing.receive(" ", nil, nil, final: true)
+precondition(afterSilence?.text == "結論。")
+precondition(afterSilence?.noSpeechFailure(onDevice: true) == nil)
+let empty = FileTranscript(language: "ja").receive("  ", nil, nil, final: true)
+for local in [false, true] {
+    let failure = empty?.noSpeechFailure(onDevice: local)
+    precondition(failure?["error"] as? String == "No speech detected")
+    precondition(failure?["reason"] as? String == "no-speech")
+    precondition(failure?["onDevice"] as? Bool == local)
+}
 
 for duration in [0.0, 1.0] {
     let relative = FileTranscript(language: "ja-JP")

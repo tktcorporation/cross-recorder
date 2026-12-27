@@ -18,7 +18,7 @@ type MessageFixtures = { [K in keyof Messages]?: (params: Messages[K]) => void }
 let recordings: RecordingMetadata[] = [];
 export const unexpectedRpc: string[] = [];
 
-type AudioState = "ready" | "loading" | "missing-system" | "unavailable" | "exporting" | "export-error";
+type AudioState = "ready" | "loading" | "missing-system" | "unavailable" | "exporting" | "export-error" | "transcribing";
 let audio: AudioState = "ready";
 let desktopLibrary = false;
 let controls: DesktopControls = desktop;
@@ -128,6 +128,7 @@ const requests: RequestFixtures = {
     return sampleAudio(item.durationMs, filePath.endsWith("system.wav"));
   },
   async transcribeRecording({ trackKind }) {
+    if (audio === "transcribing") return { status: "transcribing", trackKind };
     return { status: "error", trackKind, error: "Speech recognition is temporarily unavailable." };
   },
   async getRecordings() {

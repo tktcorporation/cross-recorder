@@ -223,7 +223,15 @@ export class NoSpeechError extends Error {
 type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
 type Token = { text: string; range: AudioRange };
-type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[]; tokens: Token[]; rejectedTiming?: boolean };
+type Chunk = {
+  parts: TranscriptPart[];
+  ranges: AudioRange[];
+  tokens: Token[];
+  rejectedTiming?: boolean;
+  // A split can return timings for only one half. Never reach across an untimed half.
+  untimedStart?: boolean;
+  untimedEnd?: boolean;
+};
 const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
 const wordCharacter = /[\p{L}\p{N}]/u;
 
@@ -258,12 +266,16 @@ function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
   return tokens;
 }
 
-// Each half can have a short unmarked pause at its edge. Only recheck the
-// audio if those pauses together reach eight seconds. Exclude every long
-// pause from the reference level, just as in a single recognition request.
+// Include rounding in the file offset as well as in the clip's word times.
+function byteTolerance(second: number, end: number) {
+  return TIMING_TOLERANCE * second + 2 * end * Number.EPSILON;
+}
+
+// Exclude every long pause from the reference level, just as in a single request.
 function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: number, rate: number, frame: number) {
   const second = rate * frame;
-  const threshold = (8 - TIMING_TOLERANCE) * second;
+  const tolerance = byteTolerance(second, offset + pcm.length);
+  const threshold = 8 * second - tolerance;
   const left = ranges[split - 1];
   const right = ranges[split];
   const first = ranges[0];
@@ -273,8 +285,8 @@ function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: numb
   let previousEnd = first.end;
   for (const [index, range] of ranges.entries()) {
     if (range.start - previousEnd >= threshold) {
-      gaps.push({ index, from: Math.ceil((previousEnd - offset) / frame) * frame,
-        to: Math.floor((range.start - offset) / frame) * frame });
+      gaps.push({ index, from: Math.ceil((previousEnd - offset - tolerance) / frame) * frame,
+        to: Math.floor((range.start - offset + tolerance) / frame) * frame });
     }
     previousEnd = range.end;
   }
@@ -287,7 +299,7 @@ function preservesDictation(original: Chunk, retry: Chunk, offset: number, lengt
   const second = rate * frame;
   // Adjacent words can overlap by rounding alone. Require one PCM frame,
   // allowing for arithmetic on both the timestamp and the file offset.
-  const tolerance = TIMING_TOLERANCE * second + 2 * (offset + length) * Number.EPSILON;
+  const tolerance = byteTolerance(second, offset + length);
   const minimum = frame - tolerance;
   const overlaps = (a: AudioRange, b: AudioRange) => Math.min(a.end, b.end) - Math.max(a.start, b.start) >= minimum;
   const words = retry.ranges.filter(range => range.end - range.start >= minimum);
@@ -429,25 +441,41 @@ async function transcribe(
       }
     }
 
+    // Two short unmarked pauses can add up to eight seconds across a cut.
+    // Reuse retry PCM, or reread just the adjacent requests for a candidate gap.
+    async function checkBoundary(
+      left: TranscriptPart[], ranges: AudioRange[], right: Chunk, offset: number, end: number, pcm?: Buffer,
+    ) {
+      const tail = left.at(-1);
+      const head = right.parts[0];
+      const before = ranges.at(-1);
+      const after = right.ranges[0];
+      if (!tail || !head || ("start" in tail && "start" in head) || !before || !after || right.untimedStart ||
+          after.start - before.end < 8 * second - byteTolerance(second, end)) return;
+      const audio = pcm ?? await readExactly(input, pcmOffset + offset, end - offset);
+      const gap = splitGap(audio, offset, ranges.concat(right.ranges), ranges.length, rate, frame);
+      if (gap) {
+        if ("start" in tail) tail.end = gap.end;
+        else if ("start" in head) head.start = gap.start;
+        else left.push(gap);
+      }
+    }
+
     async function splitPart(pcm: Buffer, offset: number, original?: Chunk): Promise<Chunk> {
       const cut = cutAtPause(pcm, pcm.length / 2, rate, frame);
       const left = await processPart(pcm.subarray(0, cut), offset, true);
       const right = await processPart(pcm.subarray(cut), offset + cut, true);
       if (original && (left.rejectedTiming || right.rejectedTiming)) return original;
-      const ranges = left.ranges.concat(right.ranges);
+      if (mode === "dictation") await checkBoundary(left.parts, left.ranges, right, offset, offset + pcm.length, pcm);
       const tail = left.parts.at(-1);
       const head = right.parts[0];
-      if (mode === "dictation" && tail && head && ("text" in tail || "text" in head)) {
-        const gap = splitGap(pcm, offset, ranges, left.ranges.length, rate, frame);
-        if (gap) {
-          if ("start" in tail) tail.end = gap.end;
-          else if ("start" in head) head.start = gap.start;
-          else left.parts.push(gap);
-        } else if (original && !separator && "text" in tail && "text" in head) {
-          if (joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) return original;
-        }
+      if (original && !separator && tail && head && "text" in tail && "text" in head) {
+        if (joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) return original;
       }
-      const combined = { parts: left.parts.concat(right.parts), ranges, tokens: left.tokens.concat(right.tokens) };
+      const combined = {
+        parts: left.parts.concat(right.parts), ranges: left.ranges.concat(right.ranges),
+        tokens: left.tokens.concat(right.tokens), untimedStart: !left.ranges.length, untimedEnd: !right.ranges.length,
+      };
       return original && !preservesDictation(original, combined, offset, pcm.length, rate, frame) ? original : combined;
     }
 
@@ -523,6 +551,7 @@ async function transcribe(
 
     async function processRange(offset: number, end: number, cache?: MeetingSpeechCache) {
       const results: TranscriptPart[] = [];
+      let previousChunk: { offset: number; ranges: AudioRange[] } | undefined;
       while (offset < end) {
         const remaining = end - offset;
         const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
@@ -549,8 +578,12 @@ async function transcribe(
             reused = undefined;
           }
         }
-        const { parts } = await processPart(chunk, offset, false, reused);
-        for (const part of parts) {
+        const current = await processPart(chunk, offset, false, reused);
+        if (mode === "dictation") {
+          if (previousChunk) await checkBoundary(results, previousChunk.ranges, current, previousChunk.offset, offset + chunk.length);
+          previousChunk = current.untimedEnd || !current.ranges.length ? undefined : { offset, ranges: current.ranges };
+        }
+        for (const part of current.parts) {
           const previous = results.at(-1);
           if ("start" in part && previous && "end" in previous && previous.end === part.start) previous.end = part.end;
           else results.push(part);

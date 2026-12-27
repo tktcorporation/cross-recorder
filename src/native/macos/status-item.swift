@@ -2,7 +2,7 @@ import Foundation
 
 struct StatusSnapshot: Decodable {
     static let lineLimit = 512
-    enum Status: String, Decodable { case ready, starting, recording, saving, transcribing, busy }
+    enum Status: String, Decodable { case ready, starting, recording, saving, transcribing, exporting, busy }
     enum Mode: String, Decodable { case dictation, meeting, recorder }
 
     let id: Int32
@@ -86,7 +86,7 @@ struct Inspection {
             ]
         }
         let idle = snapshot?.status == .ready
-        let canPaste = idle && snapshot?.canPaste == true && (pastePID ?? 0) > 0
+        let canPaste = (idle || snapshot?.status == .exporting) && snapshot?.canPaste == true && (pastePID ?? 0) > 0
         let canQuit = idle && snapshot?.canQuit == true
         return [
             open,

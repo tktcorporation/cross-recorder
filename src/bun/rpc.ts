@@ -204,16 +204,18 @@ function activity(): Pick<StatusSnapshot, "status" | "mode"> {
   if (TranscriptionService.isTranscribing() || fileTranscription.state.phase === "working") {
     return { status: "transcribing", mode: "recorder" };
   }
-  if (writes.exporting || library.hasActiveExport()) return { status: "saving", mode: "recorder" };
   if (fileTranscription.isBusy() || permissionRequest) return { status: "busy", mode: "recorder" };
   if (shortcut && now - shortcut.at <= shortcutLifetimeMs) return { status: "starting", mode: "dictation" };
+  // An independent export blocks exit, but must never mask a recording
+  // or prevent the user from explicitly pasting a completed dictation.
+  if (writes.exporting || library.hasActiveExport()) return { status: "exporting", mode: "recorder" };
   return { status: "ready", mode: "recorder" };
 }
 
 export function residentStatus(): Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit"> {
   const { status, mode } = activity();
   const canQuit = status === "ready" && !applyingUpdate;
-  const canPaste = canQuit && process.platform === "darwin" &&
+  const canPaste = !applyingUpdate && (status === "ready" || status === "exporting") && process.platform === "darwin" &&
     desktopControls.getState().pasteLastShortcutEnabled === true && dictation.canPasteLast();
   return { status: applyingUpdate ? "busy" : status, mode, canPaste, canQuit };
 }

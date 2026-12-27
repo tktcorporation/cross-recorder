@@ -53,6 +53,8 @@ for state: StatusSnapshot.Status in [.starting, .recording, .saving, .transcribi
 let limited = StatusSnapshot(id: 8, status: .ready, mode: .recorder, canPaste: false, canQuit: true,
                              canRestart: false, version: "1.2")
 precondition(enabled(actions.rows(limited)) == [.open, .history, .quit])
+let exporting = StatusSnapshot.decode(Data(valid.replacingOccurrences(of: "ready", with: "exporting").utf8))!
+precondition(enabled(actions.rows(exporting)) == [.open, .history, .paste])
 actions.checkDestination(123)
 precondition(actions.pastePID == 123)
 for pid: Int32? in [nil, 0, -1, 4321] {

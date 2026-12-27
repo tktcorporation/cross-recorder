@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect";
 
 export type StatusSnapshot = {
   id: number;
-  status: "ready" | "starting" | "recording" | "saving" | "transcribing" | "busy";
+  status: "ready" | "starting" | "recording" | "saving" | "transcribing" | "exporting" | "busy";
   mode: "dictation" | "meeting" | "recorder";
   canPaste: boolean;
   canQuit: boolean;

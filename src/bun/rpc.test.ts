@@ -128,7 +128,17 @@ type RequestHandlers = {
 };
 const requests = (rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
 
-it("protects the recording from deletion until its MP3 download finishes", async () => {
+it("protects an MP3 export without blocking an unrelated Paste Last shortcut", async ({ onTestFinished }) => {
+  const controls = vi.spyOn(desktopControls, "getState").mockReturnValue({
+    ...desktopControls.getState(), pasteLastShortcutEnabled: true,
+  });
+  const eligible = vi.spyOn(dictation, "canPasteLast").mockReturnValue(true);
+  const paste = vi.spyOn(dictation, "pasteLast").mockImplementation(() => {});
+  onTestFinished(() => {
+    controls.mockRestore();
+    eligible.mockRestore();
+    paste.mockRestore();
+  });
   const download = Promise.withResolvers<{ filePath: string }>();
   mocks.exportLibraryMp3.mockReturnValueOnce(download.promise);
   const params = { recordingId: "rec" };
@@ -136,6 +146,16 @@ it("protects the recording from deletion until its MP3 download finishes", async
   expect(await requests.mp3Status(job)).toBeNull();
   expect(withPlatform("darwin", quitWhenIdle)).toBe(false);
   await expect(requests.deleteRecording(params)).rejects.toThrow("Wait for the MP3 export");
+  withPlatform("darwin", () => {
+    expect(residentStatus()).toMatchObject({ status: "exporting", canQuit: false, canPaste: true });
+    onPasteLastShortcut();
+    pasteFromMenu(123);
+    mocks.hasActiveRecording.mockReturnValueOnce(true);
+    onPasteLastShortcut();
+    mocks.isTranscribing.mockReturnValueOnce(true);
+    pasteFromMenu(123);
+    expect(paste.mock.calls).toEqual([[], [123]]);
+  });
   download.resolve({ filePath: "clip.mp3" });
   await download.promise;
   expect(await requests.mp3Status(job)).toEqual({ filePath: "clip.mp3" });
@@ -315,7 +335,7 @@ describe("resident actions", () => {
     const params = { fileName: "clip", format: "mp3", data: "AAAA" } as const;
     const a = requests.exportRecording(params);
     const b = requests.exportRecording(params);
-    expect(residentStatus()).toMatchObject({ status: "saving", canQuit: false });
+    expect(residentStatus()).toMatchObject({ status: "exporting", canQuit: false });
     first.resolve();
     await a;
     expect(canQuitNatively()).toBe(false);

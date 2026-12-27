@@ -331,6 +331,7 @@ export function transcribe(
     // 結果を .txt ファイルに保存
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);
+    let textAlreadySaved = false;
     if (incomplete || repaired) {
       // The text file may have survived a failed metadata update.
       const previous = transcripts[trackKind];
@@ -338,22 +339,25 @@ export function transcribe(
         try: () => fs.existsSync(txtPath) ? fs.readFileSync(txtPath, "utf8") : undefined,
         catch: (error) => new FileReadError({ path: txtPath, reason: String(error) }),
       });
-      if (repaired && onDisk !== undefined && onDisk !== previous) {
+      textAlreadySaved = onDisk === text;
+      if (repaired && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
         return yield* Effect.fail(new TranscriptionError({
           reason: `保存済みの文字起こしと ${txtFileName} の内容が異なるため、上書きしませんでした。ファイルを確認してください。`,
         }));
       }
-      if (!repaired && (previous?.trim() || onDisk?.trim())) {
+      if (!repaired && (previous?.trim() || (!textAlreadySaved && onDisk?.trim()))) {
         return yield* Effect.fail(new TranscriptionError({
           reason: "一部の区間を認識できなかったため、以前の文字起こしを残しました。音声を確認して再試行してください。",
         }));
       }
     }
-    yield* Effect.try({
-      try: () => replaceTranscript(txtPath, text),
-      catch: (error) =>
-        new FileWriteError({ path: txtPath, reason: String(error) }),
-    });
+    if (!textAlreadySaved) {
+      yield* Effect.try({
+        try: () => replaceTranscript(txtPath, text),
+        catch: (error) =>
+          new FileWriteError({ path: txtPath, reason: String(error) }),
+      });
+    }
 
     const result: TranscriptionResult = {
       status: "done",

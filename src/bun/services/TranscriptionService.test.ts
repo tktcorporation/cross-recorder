@@ -472,8 +472,28 @@ it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and la
     ...first, text: "first more [gap]", segments: [{ atMs: 0, text: "first more" }, { atMs: 1, text: "[gap]" }],
     plan: { ...first.plan, gaps: [{ ...gap, textOffset: 11 }] },
   };
+  // The text replacement can succeed while both final history writes fail.
+  // A repeated recognition can then reconcile history without touching the file.
+  const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+  let published = false;
+  let failures = 0;
+  recognize.mockResolvedValueOnce({ ...improved, incomplete: true, repaired: true });
+  await vi.mocked(fs.writeFileSync).withImplementation((file, data, options) => {
+    if (data === improved.text) published = true;
+    if (published && typeof file === "string" && path.basename(file).startsWith("recordings.json.")) {
+      failures++;
+      throw new Error("EBUSY");
+    }
+    actual.writeFileSync(file, data, options);
+  }, async () => {
+    expect((await attempt("ja", "error"))?.transcripts?.mic).toBe(first.text);
+  });
+  expect(failures).toBe(2);
+  expect(fs.readFileSync(txt, "utf8")).toBe(improved.text);
+  const publishedFile = fileIdentity(txt);
   recognize.mockResolvedValueOnce({ ...improved, incomplete: true, repaired: true });
   const saved = await attempt("ja", "done");
+  expect(fileIdentity(txt)).toEqual(publishedFile);
   expect(recognize.mock.calls.at(-1)?.[3]).toEqual(first);
   expect(saved?.pendingTranscripts?.mic).toBe(true);
   expect(saved?.transcripts?.mic).toBe(improved.text);

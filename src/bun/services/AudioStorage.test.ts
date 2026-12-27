@@ -25,20 +25,20 @@ let root: string;
 beforeEach(() => { root = fs.mkdtempSync(join(os.tmpdir(), "cross-recorder-audio-test-")); });
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
-function fixture(sources: TrackKind[] = ["mic", "system"]) {
-  const fileName = "fixture";
+function fixture(sources: TrackKind[] = ["mic", "system"], id = "fixture") {
+  const fileName = id;
   const filePath = join(root, fileName);
   fs.mkdirSync(filePath);
   const tracks = sources.map((trackKind) => {
     const fileName = trackKind + ".wav";
-    const filePath = join(root, "fixture", fileName);
+    const filePath = join(root, id, fileName);
     const channels = trackKind === "mic" ? 1 : 2;
     tone(filePath, channels);
     return { trackKind, fileName, filePath, channels, fileSizeBytes: fs.statSync(filePath).size };
   });
   const note = { atMs: 500, text: "Synthetic meeting note" };
   const row: RecordingMetadata = {
-    id: "fixture", fileName, filePath, tracks, createdAt: "2026-01-01T00:00:00Z",
+    id, fileName, filePath, tracks, createdAt: "2026-01-01T00:00:00Z",
     durationMs: 2000, fileSizeBytes: tracks.reduce((sum, track) => sum + track.fileSizeBytes, 0),
     config: { sampleRate: 48_000, bitDepth: 16, channels: 2, micEnabled: sources.includes("mic"), systemAudioEnabled: sources.includes("system"), micDeviceId: null },
     audioStorage: "wav", transcripts: { mic: "Synthetic transcript" }, meeting: { startedAtMs: 1000, notes: [note] },
@@ -192,6 +192,32 @@ describe("30-day audio retention", () => {
       durationMs: f.row.durationMs, formattedDictation: f.row.formattedDictation,
       meeting: f.row.meeting, transcripts: f.row.transcripts,
     });
+  });
+
+  it.each(["compact", "expiring"] as const)("keeps updated audio in the %s state while another recording encodes", async (state) => {
+    const f = fixture(["mic"]);
+    complete(f.row);
+    await f.storage(always(cutoff - 1)).schedule();
+    const clip = f.list()[0];
+    if (clip?.audioStorage !== "compact") throw new Error("Expected a compact recording");
+    clip.audioStorage = state;
+    f.list().unshift(fixture(["mic"], "new").row);
+    const updated: RecordingMetadata = {
+      ...clip, audioStorage: "compact", transcripts: { mic: "Fresh transcript" },
+      lastTranscriptAt: new Date(cutoff).toISOString(),
+    };
+    const encode = f.encode.getMockImplementation();
+    if (!encode) throw new Error("Expected a mock encoder");
+    f.encode.mockImplementationOnce(async (...args) => {
+      const size = await encode(...args);
+      f.list()[1] = updated;
+      return size;
+    });
+
+    await f.storage(always(cutoff)).schedule();
+    expect(f.list()[0]?.audioStorage).toBe("compact");
+    expect(f.list()[1]).toEqual(updated);
+    expect(clip.tracks.every((track) => fs.existsSync(track.filePath))).toBe(true);
   });
 
   it("keeps older audio with a missing, active, failed or newly completed transcription", async () => {

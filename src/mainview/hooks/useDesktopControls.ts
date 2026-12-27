@@ -4,10 +4,13 @@ import type { DesktopControls as Snapshot } from "@shared/types.js";
 import { useWindowEvent } from "./useWindowEvent.js";
 import { useRpc } from "./useRpc.js";
 
+type DictationKeys = Pick<Snapshot, "holdAccelerator" | "handsFreeAccelerator">;
+
 type Change =
   | { type: "load" }
   | { type: "key"; target: ShortcutTarget; accelerator: string }
-  | { type: "shortcut" | "globe" | "meeting" | "pasteLast"; enabled: boolean };
+  | { type: "globe"; enabled: boolean; keys?: DictationKeys }
+  | { type: "shortcut" | "meeting" | "pasteLast"; enabled: boolean };
 
 function sendChange(request: ReturnType<typeof useRpc>["request"], change: Change) {
   switch (change.type) {
@@ -15,7 +18,7 @@ function sendChange(request: ReturnType<typeof useRpc>["request"], change: Chang
     case "key": return request.setShortcutKey(change.target, change.accelerator);
     case "meeting": return request.setMeetingShortcut(change.enabled);
     case "pasteLast": return request.setPasteLastShortcut(change.enabled);
-    case "globe": return request.setGlobeShortcut(change.enabled);
+    case "globe": return request.setGlobeShortcut({ enabled: change.enabled, ...change.keys });
     case "shortcut": return request.setGlobalShortcut(change.enabled);
   }
 }
@@ -68,7 +71,7 @@ export function useDesktopControls() {
       if (inFlight.current !== operation) return;
       console.error("Desktop controls request failed", cause);
       const message = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : null;
-      setError(change.type === "key" && message ? message : "Could not reach desktop controls. Try again.");
+      setError((change.type === "key" || change.type === "globe") && message ? message : "Could not reach desktop controls. Try again.");
     }).finally(() => {
       if (inFlight.current !== operation) return;
       inFlight.current = null;
@@ -110,8 +113,8 @@ export function useDesktopControls() {
     apply({ type: "key", target, accelerator });
   }, [apply]);
 
-  const setGlobeShortcut = useCallback((enabled: boolean) => {
-    apply({ type: "globe", enabled });
+  const setGlobeShortcut = useCallback((enabled: boolean, keys?: DictationKeys) => {
+    apply({ type: "globe", enabled, keys });
   }, [apply]);
 
   const setGlobalShortcut = useCallback((enabled: boolean) => {

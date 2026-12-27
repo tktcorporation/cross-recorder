@@ -5,12 +5,13 @@ func expect(_ result: @autoclosure () -> Bool, _ message: String) {
     if !result() { fatalError(message) }
 }
 
-var globe = GlobeGesture()
+var globe = GlobeGesture(arguments: [])!
 var gestures: [String] = []
 func keyEvent(_ type: CGEventType, _ key: Int64, _ flags: CGEventFlags = [], repeatKey: Bool = false) -> Bool {
     globe.handle(type, key: key, flags: flags, repeated: repeatKey, send: { gestures.append($0) })
 }
 expect(!keyEvent(.keyDown, 123, .maskSecondaryFn), "Arrow keys are not Globe")
+expect(!keyEvent(.keyDown, 49, .maskSecondaryFn), "A stray secondaryFn flag cannot lock the default hold")
 expect(!keyEvent(.flagsChanged, 63, [.maskCommand, .maskSecondaryFn]), "Leave modified Fn alone")
 expect(!keyEvent(.keyDown, 49), "Allow normal spaces")
 expect(keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Start with Fn")
@@ -24,6 +25,81 @@ expect(keyEvent(.keyDown, 49, repeatKey: true), "Suppress space repeat after Fn 
 expect(keyEvent(.keyUp, 49), "Consume matching space release")
 expect(!keyEvent(.keyDown, 49), "Leave subsequent spaces alone")
 expect(gestures == ["down", "up", "down", "lock", "up"], "Forward only the requested gestures")
+
+for invalid in [["Fn"], ["Fn", "Fn"], ["Alt+I", "Alt+I"], ["I", "Alt+Space"], ["Shift+F", "F1"],
+                ["Alt+I", "Fn"], ["Alt+Alt+I", "F1"], ["F21", "Fn+Space"], ["F1", "CommandOrControl+V"]] {
+    expect(GlobeGesture(arguments: invalid) == nil, "Reject invalid shortcuts before installing the monitor")
+}
+
+globe = GlobeGesture(arguments: ["Alt+I", "Control+Space"])!
+gestures.removeAll()
+expect(!keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Release the old Fn binding")
+expect(!keyEvent(.keyDown, 49, .maskSecondaryFn), "Release the old Fn+Space binding")
+expect(!keyEvent(.keyDown, 34, [.maskAlternate, .maskShift]), "Other combinations must pass through")
+expect(!keyEvent(.keyDown, 34, .maskAlternate, repeatKey: true), "Never start mid-repeat")
+expect(keyEvent(.keyDown, 34, .maskAlternate), "Start Option+I")
+expect(!keyEvent(.flagsChanged, 58), "Propagate Option release even when it stops the hold")
+expect(keyEvent(.keyDown, 34, repeatKey: true), "Do not type I after releasing Option")
+expect(keyEvent(.keyUp, 34), "Consume the matching key release")
+expect(!keyEvent(.keyDown, 34), "Do not consume normal typing")
+expect(!keyEvent(.keyUp, 34), "Do not consume normal releases")
+expect(keyEvent(.keyDown, 49, .maskControl), "Start hands-free directly")
+expect(keyEvent(.keyDown, 49, .maskControl, repeatKey: true), "Never toggle on repeat")
+expect(keyEvent(.keyUp, 49), "Consume hands-free key release")
+expect(keyEvent(.keyDown, 49, .maskControl), "Stop hands-free directly")
+expect(keyEvent(.keyUp, 49), "Consume second release")
+expect(gestures == ["down", "up", "toggle", "toggle"], "No release event for hands-free")
+
+gestures.removeAll()
+expect(!keyEvent(.keyDown, 49, [.maskAlternate, .maskControl]), "Outside a hold, require exact modifiers")
+expect(keyEvent(.keyDown, 34, .maskAlternate), "Start Option+I")
+expect(!keyEvent(.keyDown, 49, [.maskAlternate, .maskControl, .maskShift]), "Extra Shift must pass through")
+expect(!keyEvent(.keyDown, 49, .maskAlternate), "Control is required even during the hold")
+expect(keyEvent(.keyDown, 49, [.maskAlternate, .maskControl]), "Promote with Control+Space while Option stays down")
+expect(keyEvent(.keyUp, 49, .maskAlternate), "Consume the matching hands-free release")
+expect(keyEvent(.keyUp, 34), "Release Option+I")
+expect(gestures == ["down", "lock", "up"], "Promote once across different modifier combinations")
+
+globe = GlobeGesture(arguments: ["Alt+I", "Alt+Space"])!
+gestures.removeAll()
+expect(keyEvent(.keyDown, 34, .maskAlternate), "Start hold with a shared modifier")
+expect(!keyEvent(.keyDown, 49), "Never drop shared modifiers from the hands-free binding")
+expect(keyEvent(.keyDown, 49, .maskAlternate), "Accept shared modifiers")
+expect(gestures == ["down", "lock"], "Promote with the shared modifier still held")
+
+globe = GlobeGesture(arguments: ["Alt+I", "Fn+Space"])!
+gestures.removeAll()
+expect(!keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Leave unassigned Globe alone")
+expect(keyEvent(.keyDown, 49, .maskSecondaryFn), "Fn+Space works independently with a custom hold")
+expect(gestures == ["toggle"], "Standalone Fn+Space starts hands-free directly")
+
+globe = GlobeGesture(arguments: ["F1", "CommandOrControl+Shift+1"])!
+gestures.removeAll()
+expect(keyEvent(.keyDown, 122, .maskSecondaryFn), "F1 is a physical key even with secondaryFn")
+expect(!keyEvent(.flagsChanged, 56, .maskShift), "Modifiers alone do not end a bare F1 hold")
+expect(keyEvent(.keyDown, 18, [.maskCommand, .maskShift]), "Lock a custom hold")
+expect(keyEvent(.keyUp, 122), "Release the hold before the lock key")
+expect(keyEvent(.keyUp, 18), "Consume the second release as well")
+expect(gestures == ["down", "lock", "up"], "Lock without starting another dictation")
+globe.reset()
+expect(keyEvent(.keyDown, 122), "Reset retains custom settings")
+globe.reset()
+expect(!keyEvent(.keyUp, 122), "Reset also forgets held keys")
+
+globe = GlobeGesture(arguments: ["Fn+Space", "Alt+I"])!
+gestures.removeAll()
+expect(!keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Fn alone is unassigned")
+expect(keyEvent(.keyDown, 49, .maskSecondaryFn), "Use Fn+Space as a hold")
+expect(!keyEvent(.flagsChanged, 63), "End on Fn release")
+expect(keyEvent(.keyUp, 49), "Consume space release")
+expect(gestures == ["down", "up"], "Release either key to stop holding")
+
+globe = GlobeGesture(arguments: ["Fn", "Alt+I"])!
+gestures.removeAll()
+expect(keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Hold Globe")
+expect(!keyEvent(.keyDown, 49, .maskSecondaryFn), "Do not intercept an unassigned Space")
+expect(keyEvent(.keyDown, 34, [.maskSecondaryFn, .maskAlternate]), "Lock with a custom key while holding Fn")
+expect(gestures == ["down", "lock"], "Do not toggle twice")
 
 let customRoles = [kAXGroupRole, "AXWebArea", kAXComboBoxRole]
 for role in [kAXTextAreaRole, kAXTextFieldRole] + customRoles {

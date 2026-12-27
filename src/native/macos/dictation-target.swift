@@ -950,48 +950,155 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication, clipboard: Cli
     return "paste-sent"
 }
 
-// Only the physical Fn/Globe flags change starts a hold. Arrow and function
-// key events can also carry secondaryFn. Never forward typed keys to the host.
-struct GlobeGesture {
-    private(set) var held = false
-    private var consumedSpace = false
+// Match KeyboardEvent.code positions, even with an IME or a non-US input source.
+// The host sends normalized accelerators and receives only gesture names.
+private struct DictationBinding: Equatable {
+    static let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+    private static let positions: [String: Int] = [
+        "A": kVK_ANSI_A, "B": kVK_ANSI_B, "C": kVK_ANSI_C, "D": kVK_ANSI_D, "E": kVK_ANSI_E,
+        "F": kVK_ANSI_F, "G": kVK_ANSI_G, "H": kVK_ANSI_H, "I": kVK_ANSI_I, "J": kVK_ANSI_J,
+        "K": kVK_ANSI_K, "L": kVK_ANSI_L, "M": kVK_ANSI_M, "N": kVK_ANSI_N, "O": kVK_ANSI_O,
+        "P": kVK_ANSI_P, "Q": kVK_ANSI_Q, "R": kVK_ANSI_R, "S": kVK_ANSI_S, "T": kVK_ANSI_T,
+        "U": kVK_ANSI_U, "V": kVK_ANSI_V, "W": kVK_ANSI_W, "X": kVK_ANSI_X, "Y": kVK_ANSI_Y,
+        "Z": kVK_ANSI_Z, "Space": kVK_Space,
+        "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4,
+        "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
+        "F1": kVK_F1, "F2": kVK_F2, "F3": kVK_F3, "F4": kVK_F4, "F5": kVK_F5,
+        "F6": kVK_F6, "F7": kVK_F7, "F8": kVK_F8, "F9": kVK_F9, "F10": kVK_F10,
+        "F11": kVK_F11, "F12": kVK_F12, "F13": kVK_F13, "F14": kVK_F14, "F15": kVK_F15,
+        "F16": kVK_F16, "F17": kVK_F17, "F18": kVK_F18, "F19": kVK_F19, "F20": kVK_F20,
+    ]
+    let key: Int64
+    let flags: CGEventFlags
+    let functionKey: Bool
 
-    func plain(_ flags: CGEventFlags) -> Bool {
-        flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty
+    init?(_ value: String) {
+        if value == "Fn" || value == "Fn+Space" {
+            key = Int64(value == "Fn" ? kVK_Function : kVK_Space)
+            flags = .maskSecondaryFn
+            functionKey = false
+            return
+        }
+        let parts = value.components(separatedBy: "+")
+        guard let name = parts.last, let code = Self.positions[name] else { return nil }
+        var required: CGEventFlags = []
+        for part in parts.dropLast() {
+            let flag: CGEventFlags
+            switch part {
+            case "CommandOrControl": flag = .maskCommand
+            case "Control": flag = .maskControl
+            case "Alt": flag = .maskAlternate
+            case "Shift": flag = .maskShift
+            default: return nil
+            }
+            guard required.insert(flag).inserted else { return nil }
+        }
+        let isFunction = name.hasPrefix("F") && name.count > 1
+        guard isFunction || !required.subtracting(.maskShift).isEmpty,
+              !(code == kVK_ANSI_V && required == .maskCommand) else { return nil }
+        key = Int64(code)
+        flags = required
+        functionKey = isFunction
+    }
+
+    func matches(_ code: Int64, _ event: CGEventFlags) -> Bool {
+        // Function keys can carry secondaryFn even when Globe was never pressed.
+        let mask = functionKey ? Self.modifiers : Self.modifiers.union(.maskSecondaryFn)
+        return key == code && event.intersection(mask) == flags
+    }
+}
+
+struct GlobeGesture {
+    private let hold: DictationBinding
+    private let handsFree: DictationBinding
+    private(set) var held = false
+    private var consumed = Set<Int64>()
+
+    init?(arguments: [String]) {
+        let keys = arguments.isEmpty ? ["Fn", "Fn+Space"] : arguments
+        guard keys.count == 2, keys[1] != "Fn",
+              let first = DictationBinding(keys[0]), let second = DictationBinding(keys[1]),
+              first != second else { return nil }
+        hold = first
+        handsFree = second
+    }
+
+    mutating func reset() {
+        held = false
+        consumed.removeAll()
+    }
+
+    func missedRelease() -> Bool {
+        guard held else { return false }
+        let flags = CGEventSource.flagsState(.hidSystemState)
+        return !flags.isSuperset(of: hold.flags) ||
+            (hold.key != Int64(kVK_Function) && !CGEventSource.keyState(.hidSystemState, key: CGKeyCode(hold.key)))
     }
 
     mutating func handle(_ type: CGEventType, key: Int64, flags: CGEventFlags,
                          repeated: Bool, send: (String) -> Void) -> Bool {
-        if type == .flagsChanged && key == 63 {
-            if flags.contains(.maskSecondaryFn) {
-                guard !held && plain(flags) else { return held }
-                held = true
-                send("down")
-            } else {
-                guard held else { return false }
+        if type == .flagsChanged {
+            if hold.key == Int64(kVK_Function) {
+                guard key == hold.key else { return false }
+                if flags.contains(.maskSecondaryFn) {
+                    guard !held && hold.matches(key, flags) else { return held }
+                    held = true
+                    send("down")
+                } else {
+                    guard held else { return false }
+                    held = false
+                    send("up")
+                }
+                return true
+            }
+            // Releasing a required modifier ends the hold, but its own release
+            // belongs to the foreground app. Still swallow the original key-up.
+            if held && !flags.isSuperset(of: hold.flags) {
+                held = false
+                send("up")
+            }
+            return false
+        }
+        if type == .keyUp {
+            guard consumed.remove(key) != nil else { return false }
+            if held && key == hold.key {
                 held = false
                 send("up")
             }
             return true
         }
-        guard key == 49 else { return false }
-        if type == .keyUp {
-            let swallow = consumedSpace
-            consumedSpace = false
-            return swallow
-        }
         guard type == .keyDown else { return false }
-        if repeated { return consumedSpace }
-        consumedSpace = held && flags.contains(.maskSecondaryFn) && plain(flags)
-        if consumedSpace { send("lock") }
-        return consumedSpace
+        if repeated { return consumed.contains(key) }
+        consumed.remove(key)
+        if hold.matches(key, flags) {
+            if !held {
+                held = true
+                send("down")
+            }
+        } else {
+            // Default Fn+Space needs an actual Globe press, not just a secondaryFn flag.
+            if hold.key == Int64(kVK_Function) && handsFree.flags.contains(.maskSecondaryFn) && !held {
+                return false
+            }
+            // While promoting a hold, allow the modifiers still needed by the
+            // hold itself. Never drop shared or unrelated modifiers.
+            let extra = hold.flags.subtracting(handsFree.flags)
+            guard handsFree.matches(key, held ? flags.subtracting(extra) : flags) else { return false }
+            send(held ? "lock" : "toggle")
+        }
+        consumed.insert(key)
+        return true
     }
 }
 
 #if !DICTATION_TARGET_TEST
 private final class GlobeMonitor {
-    var gesture = GlobeGesture()
+    var gesture: GlobeGesture
     var tap: CFMachPort?
+
+    init(_ gesture: GlobeGesture) {
+        self.gesture = gesture
+    }
 
     func send(_ message: String) {
         print(message)
@@ -999,7 +1106,7 @@ private final class GlobeMonitor {
     }
 
     func reset() {
-        gesture = GlobeGesture()
+        gesture.reset()
         send("reset")
     }
 
@@ -1034,7 +1141,7 @@ private final class GlobeMonitor {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,
             object: nil, queue: .main) { [self] _ in reset() }
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [self] _ in
-            if gesture.held && !CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn) {
+            if gesture.missedRelease() {
                 reset()
             }
         }
@@ -1044,8 +1151,9 @@ private final class GlobeMonitor {
     }
 }
 
-if CommandLine.arguments.dropFirst().elementsEqual(["--watch-fn"]) {
-    GlobeMonitor().run()
+if CommandLine.arguments.dropFirst().first == "--watch-fn" {
+    guard let gesture = GlobeGesture(arguments: Array(CommandLine.arguments.dropFirst(2))) else { exit(1) }
+    GlobeMonitor(gesture).run()
 }
 let trusted = AXIsProcessTrusted()
 // Checking access must not inspect the focused field or wait for text.

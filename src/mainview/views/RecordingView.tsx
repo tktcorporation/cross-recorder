@@ -24,6 +24,7 @@ import {
 import { cn } from "@/lib/utils.js";
 import {
   formatShortcut,
+  DEFAULT_HOLD,
   DEFAULT_RECORDING,
   DEFAULT_MEETING,
 } from "@shared/shortcuts.js";
@@ -69,6 +70,7 @@ export function RecordingView({
   const transcribing = dictationPhase === "transcribing";
   const dictating = dictationPhase === "recording";
   const mac = platform === "darwin";
+  const holdToDictate = desktop.globeEnabled && !desktop.shortcutEnabled;
   const accelerator = formatShortcut(
     desktop.accelerator || DEFAULT_RECORDING,
     mac,
@@ -413,12 +415,12 @@ export function RecordingView({
                 (!setup.action ? (
                   <p className="capture-shortcut">
                     <span title={dictationHint}>
-                      {micEnabled ? "Dictate" : "Enable mic to dictate"}
+                      {micEnabled ? holdToDictate ? "Hold to dictate" : "Dictate" : "Enable mic to dictate"}
                       <span className="sr-only">
                         {micEnabled && " in other apps"}{mac ? `. ${dictationHint}` : " in a focused text field"}
                       </span>
                     </span>
-                    {micEnabled && <Keycaps shortcut={desktop.globeEnabled && !desktop.shortcutEnabled ? "Fn" : accelerator} />}
+                    {micEnabled && <Keycaps shortcut={holdToDictate ? formatShortcut(desktop.holdAccelerator ?? DEFAULT_HOLD, mac) : accelerator} />}
                   </p>
                 ) : (
                   <button

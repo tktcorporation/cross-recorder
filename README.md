@@ -54,13 +54,16 @@ Reopen from the tray menu or the macOS Dock. On systems without a usable tray or
 
 ## Customize shortcuts
 
-On macOS, turn on **Dictation** and **Hold Fn to dictate** in Settings. Hold the Globe (Fn) key while speaking and release it to finish. For hands-free dictation, press Space while holding Fn, release both keys, and press Fn again to finish. Your usual recording shortcut still works.
+On macOS, turn on **Dictation** and **Dictation shortcuts** in Settings. Click either shortcut to change it. You can select Fn or Fn+Space directly in the editor. Your existing global recording shortcut still works.
+
+- **Hold** defaults to Fn (Globe). Hold the shortcut while speaking and release it to finish.
+- **Hands-free** defaults to Fn+Space. Press it and release both keys to keep dictating. Press Fn to finish. If you change either binding, press your hands-free shortcut again to finish. You can also switch from holding to hands-free during dictation.
 
 This option needs Accessibility access. If the Globe key also opens emoji, changes input sources or starts Apple Dictation, set **System Settings → Keyboard → Press 🌐 key to** to **Do Nothing**. Avoid assigning the same key to another dictation app.
 
 In the desktop app, open **Settings**. Select the key combination for recording or meetings, then press and release the new combination. Press **Esc** to cancel or **Reset** to restore that action’s default. Changes are saved across restarts, even if you turn a shortcut off.
 
-Open **Settings → Permissions & shortcut help** to check shortcut registration and access for each feature. On macOS the app checks microphone, Accessibility, speech recognition and screen recording permissions without starting a recording. Use the gear beside a blocked permission to open its settings, then return to the app or choose **Check again**. Unknown means the app could not verify the status. On macOS, standard key combinations require neither Input Monitoring nor Accessibility. Holding Fn to dictate and inserting text both use Accessibility. On Linux, global shortcuts use X11 and may be limited under Wayland.
+Open **Settings → Permissions & shortcut help** to check shortcut registration and access for each feature. On macOS the app checks microphone, Accessibility, speech recognition and screen recording permissions without starting a recording. Use the gear beside a blocked permission to open its settings, then return to the app or choose **Check again**. Unknown means the app could not verify the status. On macOS, standard key combinations require neither Input Monitoring nor Accessibility. Hold and hands-free dictation shortcuts and automatic text insertion use Accessibility. On Linux, global shortcuts use X11 and may be limited under Wayland.
 
 If macOS already shows access as enabled, open **Permissions & shortcut help**.
 

@@ -51,7 +51,7 @@ export type CrossRecorderRPC = {
         response: DesktopControls;
       };
       setGlobeShortcut: {
-        params: { enabled: boolean };
+        params: { enabled: boolean; holdAccelerator?: string; handsFreeAccelerator?: string };
         response: DesktopControls;
       };
       setGlobalShortcut: {

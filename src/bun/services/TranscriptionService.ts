@@ -170,6 +170,17 @@ function replaceTranscript(destination: string, text: string) {
   }
 }
 
+// Retry only the history write, never recognition or transcript file replacement.
+function updateHistory(id: string, patch: Partial<RecordingMetadata>, durable: boolean) {
+  return RecordingManager.updateRecording(id, patch, durable).pipe(
+    Effect.retry({
+      times: 1,
+      schedule: Schedule.spaced("100 millis"),
+      while: (error) => error._tag === "FileWriteError",
+    }),
+  );
+}
+
 /**
  * 指定した録音の指定トラックを文字起こしする。
  *
@@ -196,7 +207,7 @@ export function transcribe(
     const premarked = trackKind === "mic" && recording.formattedDictationPending === true &&
       recording.pendingTranscripts?.mic === true && !recording.meeting && !recording.transcription && !recording.transcripts;
     if (protectedAudio && !premarked) {
-      yield* RecordingManager.updateRecording(recording.id, { pendingTranscripts }, true);
+      yield* updateHistory(recording.id, { pendingTranscripts }, true);
     }
     const config = yield* loadConfig();
 
@@ -351,7 +362,7 @@ export function transcribe(
     // メタデータを更新
     // A displayed transcript with gaps still needs its audio for a retry.
     if (!incomplete) delete pendingTranscripts[trackKind];
-    yield* RecordingManager.updateRecording(recording.id, {
+    yield* updateHistory(recording.id, {
       transcription: { status: "done", text, trackKind },
       ...(recording.meeting ? {
         transcriptSegments: { ...recording.transcriptSegments, [trackKind]: segments },
@@ -363,14 +374,7 @@ export function transcribe(
         lastTranscriptAt: new Date().toISOString(),
         ...(trackKind === "mic" && recording.formattedDictation ? { micRetranscribed: true as const } : {}),
       } : {}),
-    }, protectedAudio).pipe(
-      // A briefly locked history file should not force another recognition or text rewrite.
-      Effect.retry({
-        times: 1,
-        schedule: Schedule.spaced("100 millis"),
-        while: (error) => error._tag === "FileWriteError",
-      }),
-    );
+    }, protectedAudio);
 
     return result;
   });

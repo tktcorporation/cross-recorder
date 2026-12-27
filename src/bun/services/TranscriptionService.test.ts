@@ -585,10 +585,17 @@ it("keeps the previous transcript and retries after a partial disk write", async
   expect(fs.readdirSync(recording.filePath).sort()).toEqual(files);
 });
 
-it.for(["transient", "persistent"])("retries only the final history write on a %s failure", async (failure, context) => {
-  const id = "history-write-" + failure;
+it.for([
+  ["marker", "transient"], ["marker", "persistent"],
+  ["final", "transient"], ["final", "persistent"],
+])("retries only the %s history write on a %s failure", async ([phase, failure], context) => {
+  const id = "history-write-" + phase + "-" + failure;
   const { txt } = await savedTranscript(id);
-  const recognize = vi.fn(async () => new Response("新しい原文"));
+  const recognize = vi.fn(async () => {
+    const saved = (await run(getRecordings())).find(row => row.id === id);
+    expect(saved?.pendingTranscripts?.mic).toBe(true);
+    return new Response("新しい原文");
+  });
   vi.stubGlobal("fetch", recognize);
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
   const write = vi.mocked(fs.writeFileSync);
@@ -600,10 +607,12 @@ it.for(["transient", "persistent"])("retries only the final history write on a %
   let textWrites = 0;
   write.mockImplementation((file, data, options) => {
     if (data === "新しい原文") textWrites++;
-    if (typeof file === "string" && path.basename(file).startsWith("recordings.json.") &&
-        fs.readFileSync(txt, "utf8") === "新しい原文") {
-      historyWrites++;
-      if (historyWrites === 1 || failure === "persistent") throw new Error("EBUSY");
+    if (typeof file === "string" && path.basename(file).startsWith("recordings.json.")) {
+      const writePhase = textWrites === 0 ? "marker" : "final";
+      if (writePhase === phase) {
+        historyWrites++;
+        if (historyWrites === 1 || failure === "persistent") throw new Error("EBUSY");
+      }
     }
     actual.writeFileSync(file, data, options);
   });
@@ -612,9 +621,10 @@ it.for(["transient", "persistent"])("retries only the final history write on a %
   startTranscription(id, "mic", (result) => updates.push(result));
   await vi.waitFor(() => expect(updates).toHaveLength(2));
   expect(historyWrites).toBe(2);
-  expect(recognize).toHaveBeenCalledOnce();
-  expect(textWrites).toBe(1);
-  expect(fs.readFileSync(txt, "utf8")).toBe("新しい原文");
+  const blocked = phase === "marker" && failure === "persistent";
+  expect(recognize).toHaveBeenCalledTimes(blocked ? 0 : 1);
+  expect(textWrites).toBe(blocked ? 0 : 1);
+  expect(fs.readFileSync(txt, "utf8")).toBe(blocked ? "前の原文" : "新しい原文");
   const saved = (await run(getRecordings())).find(row => row.id === id);
   if (failure === "transient") {
     expect(updates[1]).toMatchObject({ status: "done", text: "新しい原文" });
@@ -623,6 +633,6 @@ it.for(["transient", "persistent"])("retries only the final history write on a %
   } else {
     expect(updates[1]).toMatchObject({ status: "error", error: expect.stringContaining("EBUSY") });
     expect(saved?.transcripts?.mic).toBe("前の原文");
-    expect(saved?.pendingTranscripts?.mic).toBe(true);
+    expect(saved?.pendingTranscripts?.mic).toBe(blocked ? undefined : true);
   }
 });

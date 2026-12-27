@@ -1,13 +1,10 @@
 import { stat } from "node:fs/promises";
-import { extname, resolve } from "node:path";
-import { decodeCompactAudio } from "../src/bun/services/MacAudioCodec.js";
-import { pretranscribeMeetingPart } from "../src/bun/services/NativeTranscription.js";
-import { transcribeDictationWav } from "../src/bun/services/SpeechChunks.js";
+import { resolve } from "node:path";
+import { supportedAudioExtension, transcribeLocalFile } from "../src/bun/services/LocalAudioFile.js";
 
 async function main() {
   const [input, locale = "ja"] = process.argv.slice(2);
-  const extension = extname(input ?? "").toLowerCase();
-  if (!input || process.argv.length > 4 || ![".mp3", ".m4a", ".wav"].includes(extension)) {
+  if (!input || process.argv.length > 4 || !supportedAudioExtension(input)) {
     console.error("Usage: bun scripts/transcribe-local.ts <recording.mp3|recording.m4a|recording.wav> [language]");
     return 1;
   }
@@ -16,17 +13,12 @@ async function main() {
     return 1;
   }
 
-  const language = new Intl.Locale(locale).toString();
   const file = resolve(input);
   if (!(await stat(file)).isFile()) {
     console.error("Choose a local audio file.");
     return 1;
   }
-  // Resolve the input before pinning native helper lookup to this checkout.
-  process.chdir(resolve(import.meta.dir, ".."));
-  const recognize = (wave: string) =>
-    transcribeDictationWav(wave, language, part => pretranscribeMeetingPart(part, language));
-  const result = extension === ".wav" ? await recognize(file) : await decodeCompactAudio(file, recognize);
+  const result = await transcribeLocalFile(file, locale);
   process.stdout.write(result.text + "\n");
   return result.incomplete ? 2 : 0;
 }

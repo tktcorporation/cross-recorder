@@ -30,6 +30,7 @@ describe("native RPC window events", () => {
       get detail() { return this.options.detail; }
     });
     messages.showRecorder({});
+    messages.fileTranscriptionStatus({ phase: "working", revision: 3 });
     messages.promoteMeeting({});
     messages.toggleRecording({});
     messages.nativeMicLevel({ sessionId: "current-session", level: 0.7 });
@@ -41,6 +42,7 @@ describe("native RPC window events", () => {
     messages.nativeSystemAudioLevel({ sessionId: "old-session", level: 0.8 });
     expect(transport.dispatchEvent.mock.calls.map(([event]) => ({ type: event.type, detail: event.detail }))).toEqual([
       { type: "show-recorder", detail: {} },
+      { type: "file-transcription-status", detail: { phase: "working", revision: 3 } },
       { type: "promote-meeting", detail: {} },
       { type: "toggle-recording", detail: {} },
       { type: "native-mic-level", detail: { sessionId: "current-session", level: 0.7 } },

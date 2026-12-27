@@ -5,6 +5,7 @@ import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 
 const mocks = vi.hoisted(() => ({
   send: {
+    fileTranscriptionStatus: vi.fn(),
     toggleRecording: vi.fn(),
     dictationResult: vi.fn(),
     transcriptionStatus: vi.fn(),
@@ -19,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   clipboardWriteText: vi.fn(),
   clipboardReadText: vi.fn(),
   quit: vi.fn(),
+  applyUpdate: vi.fn(),
+  openFileDialog: vi.fn(),
+  transcribeLocalFile: vi.fn(),
   playDictationCue: vi.fn(),
   revealRunningApp: vi.fn(),
   getPermissionStatus: vi.fn(),
@@ -51,12 +55,16 @@ vi.mock("electrobun/main", () => ({
   Utils: {
     clipboardWriteText: mocks.clipboardWriteText, clipboardReadText: mocks.clipboardReadText,
     quit: mocks.quit, openExternal: mocks.openExternal,
+    openFileDialog: mocks.openFileDialog,
   },
   BrowserView: {
     defineRPC: (options: object) => ({ ...options, send: mocks.send }),
   },
 }));
 vi.mock("./services/LibraryMp3.js", () => ({ exportLibraryMp3: mocks.exportLibraryMp3 }));
+vi.mock("./services/LocalAudioFile.js", async (original) => ({
+  ...await original<typeof import("./services/LocalAudioFile.js")>(), transcribeLocalFile: mocks.transcribeLocalFile,
+}));
 vi.mock("./services/DictationCue.js", () => ({ playDictationCue: mocks.playDictationCue }));
 vi.mock("./services/AudioStorage.js", () => ({
   createMacAudioStorage: (busy: (id: string) => boolean) => {
@@ -101,9 +109,12 @@ vi.mock("./services/NativeTranscription.js", () => ({
 vi.mock("./services/TranscriptionService.js", () => ({
   isTranscribing: () => false, startTranscription: vi.fn(), loadConfig: mocks.loadConfig, saveConfig: mocks.saveConfig,
 }));
-vi.mock("./services/UpdateService.js", () => ({}));
+vi.mock("./services/UpdateService.js", () => ({ applyUpdate: mocks.applyUpdate }));
 
-import { rpc, canPromoteMeeting, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation, loadDictationSettings } from "./rpc.js";
+import {
+  rpc, canPromoteMeeting, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation,
+  loadDictationSettings, openFileTranscription, fileTranscription,
+} from "./rpc.js";
 import { dictation, DictationService } from "./services/DictationService.js";
 import { startTranscription } from "./services/TranscriptionService.js";
 import { pinPlatform, restorePlatform, withPlatform } from "./services/testHelpers/platformMock.js";
@@ -182,6 +193,120 @@ it("suppresses the accessibility prompt outside macOS and during capture", async
   mocks.hasActiveRecording.mockReturnValueOnce(true);
   expect(await withPlatform("darwin", () => requests.requestAccessibilityAccess({}))).toEqual({ success: false });
   expect(mocks.requestAccessibilityAccess).not.toHaveBeenCalled();
+});
+
+describe("File menu transcription", () => {
+  beforeEach(() => {
+    const platform = pinPlatform("darwin");
+    vi.clearAllMocks();
+    mocks.loadConfig.mockReturnValue(Effect.succeed({ language: "en_GB", apiKey: "private", useNative: false }));
+    return async () => {
+      await requests.fileTranscription({ action: "dismiss", revision: fileTranscription.state.revision });
+      setFloatingPublisher(undefined);
+      disposeDictation();
+      mocks.loadConfig.mockReset();
+      restorePlatform(platform);
+    };
+  });
+
+  it("only allows explicit Speech requests from an open session, independently of the dictation engine", async () => {
+    const prompt = () => requests.fileTranscription({ action: "request-speech", revision: fileTranscription.state.revision });
+    withPlatform("linux", openFileTranscription);
+    expect((await prompt()).phase).toBe("idle");
+    expect(mocks.loadConfig).not.toHaveBeenCalled();
+    openFileTranscription();
+    const ready = await requests.getFileTranscription({});
+    expect(ready).toEqual({ phase: "ready", revision: expect.any(Number), language: "en-GB" });
+    expect(await withPlatform("win32", prompt)).toEqual(ready);
+    expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
+    const answer = Promise.withResolvers<boolean>();
+    mocks.requestDictationAccess.mockReturnValueOnce(answer.promise);
+    const pending = prompt();
+    expect(await prompt()).toEqual(ready);
+    expect(await requests.requestDictationAccess({ kind: "speech" })).toEqual({ success: false });
+    expect(await requests.requestAccessibilityAccess({})).toEqual({ success: false });
+    expect(mocks.requestAccessibilityAccess).not.toHaveBeenCalled();
+    expect(mocks.requestDictationAccess).toHaveBeenCalledExactlyOnceWith("speech");
+    await requests.fileTranscription({ action: "dismiss", revision: ready.revision });
+    openFileTranscription();
+    const reopened = await requests.getFileTranscription({});
+    answer.resolve(false);
+    expect(await pending).toEqual(reopened);
+    expect(mocks.openFileDialog).not.toHaveBeenCalled();
+    expect(mocks.saveConfig).not.toHaveBeenCalled();
+    expect(mocks.startCapture).not.toHaveBeenCalled();
+  });
+
+  it("defers to active capture and a fresh recording shortcut without opening a dialog", async () => {
+    openFileTranscription();
+    mocks.hasActiveRecording.mockReturnValueOnce(true);
+    const busy = await requests.fileTranscription({ action: "request-speech", revision: fileTranscription.state.revision });
+    expect(busy.error).toBe("busy");
+    onRecordingShortcut();
+    const state = await requests.fileTranscription({ action: "choose", language: "ja", revision: busy.revision });
+    expect(state.error).toBe("busy");
+    expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
+    expect(mocks.openFileDialog).not.toHaveBeenCalled();
+  });
+
+  it.each(["completed", "failed"])("blocks file starts until an update has %s", async (outcome) => {
+    const gate = Promise.withResolvers<void>();
+    mocks.applyUpdate.mockReturnValueOnce(Effect.promise(() => gate.promise).pipe(
+      Effect.flatMap(() => outcome === "failed"
+        ? Effect.fail(new Error("Update failed"))
+        : Effect.succeed({ success: true, error: "" })),
+    ));
+    openFileTranscription();
+    const choose = () => requests.fileTranscription({ action: "choose", language: "en", revision: fileTranscription.state.revision });
+    const applying = Promise.all([requests.applyUpdate({}), requests.applyUpdate({})]);
+    expect(await choose()).toMatchObject({ phase: "error", error: "busy" });
+    expect(mocks.applyUpdate).toHaveBeenCalledOnce();
+    expect(mocks.openFileDialog).not.toHaveBeenCalled();
+    gate.resolve();
+    if (outcome === "failed") await expect(applying).rejects.toThrow("Update failed");
+    else expect(await applying).toEqual([{ success: true, error: "" }, { success: true, error: "" }]);
+    mocks.openFileDialog.mockResolvedValueOnce([]);
+    expect((await choose()).phase).toBe("choosing");
+    await vi.waitFor(() => expect(fileTranscription.state.phase).toBe("ready"));
+    expect(mocks.openFileDialog).toHaveBeenCalledOnce();
+  });
+
+  it("protects the picker and recognition against Quit and update restarts while keeping shortcuts live", async () => {
+    const reopen = vi.fn();
+    setFloatingPublisher({ publish: vi.fn(), publishLevel: vi.fn(), reopen });
+    const { messages } = (rpc as unknown as { handlers: { messages: { quitApp: () => void } } }).handlers;
+    const speech = Promise.withResolvers<never>();
+    mocks.transcribeLocalFile.mockReturnValueOnce(speech.promise);
+    mocks.openFileDialog.mockResolvedValueOnce(["/tmp/one, two.mp3"]);
+    openFileTranscription();
+    const state = await requests.fileTranscription({ action: "choose", language: "ja", revision: fileTranscription.state.revision });
+    expect(state.phase).toBe("choosing");
+    expect(mocks.openFileDialog).not.toHaveBeenCalled();
+    expect((await requests.applyUpdate({})).success).toBe(false);
+    messages.quitApp();
+    await vi.waitFor(() => expect(fileTranscription.state.phase).toBe("working"));
+    expect(mocks.openFileDialog).toHaveBeenCalledExactlyOnceWith({
+      allowedFileTypes: "mp3,m4a,wav", canChooseFiles: true, canChooseDirectory: false, allowsMultipleSelection: false,
+    });
+    expect(mocks.transcribeLocalFile).toHaveBeenCalledExactlyOnceWith("/tmp/one, two.mp3", "ja");
+    expect((await requests.applyUpdate({})).success).toBe(false);
+    expect(mocks.applyUpdate).not.toHaveBeenCalled();
+    messages.quitApp();
+    expect(reopen.mock.calls).toEqual([["current"], ["current"]]);
+    expect(mocks.quit).not.toHaveBeenCalled();
+    onRecordingShortcut();
+    expect(mocks.send.toggleRecording).toHaveBeenCalledOnce();
+    speech.reject(new Error("private"));
+    await vi.waitFor(() => expect(fileTranscription.state.error).toBe("recognition"));
+    messages.quitApp();
+    expect(mocks.quit).toHaveBeenCalledOnce();
+    expect(JSON.stringify(mocks.send.fileTranscriptionStatus.mock.calls)).not.toMatch(/private|\.mp3/);
+    expect(startTranscription).not.toHaveBeenCalled();
+    expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
+    expect(mocks.addRecording).not.toHaveBeenCalled();
+    expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    expect(mocks.saveConfig).not.toHaveBeenCalled();
+  });
 });
 
 describe("dictation setup", () => {

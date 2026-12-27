@@ -1,6 +1,7 @@
 import type { PlaybackInfo } from "./libraryAudio.js";
 import type { DictationCue } from "./dictationCue.js";
 import type { DictationPreferences } from "./dictationPreferences.js";
+import type { FileTranscriptionCommand, FileTranscriptionState } from "./fileTranscription.js";
 import type { FloatingUpdate } from "./floating.js";
 import type { DictationAccessKind, PermissionKind, PermissionReport } from "./permissions.js";
 import type { ShortcutTarget } from "./shortcuts.js";
@@ -82,6 +83,14 @@ export type CrossRecorderRPC = {
       getPermissionStatus: {
         params: Record<string, never>;
         response: PermissionReport;
+      };
+      getFileTranscription: {
+        params: Record<string, never>;
+        response: FileTranscriptionState;
+      };
+      fileTranscription: {
+        params: FileTranscriptionCommand;
+        response: FileTranscriptionState;
       };
       openPermissionSettings: {
         params: { kind: PermissionKind };
@@ -248,6 +257,7 @@ export type CrossRecorderRPC = {
     requests: Record<string, never>;
     messages: {
       showRecorder: Record<string, never>;
+      fileTranscriptionStatus: FileTranscriptionState;
       dictationResult: DictationResult;
       promoteMeeting: Record<string, never>;
       toggleRecording: { globe?: GlobeGesture; shortcutToken?: string };

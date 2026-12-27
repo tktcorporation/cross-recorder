@@ -13,7 +13,7 @@ import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
 import {
-  NoSpeechError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
+  NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
   type SpeechResult, type MeetingSpeechCache, type MeetingRetry,
 } from "./SpeechChunks.js";
 
@@ -21,6 +21,7 @@ import {
 const BINARY_NAME = "transcribe-audio";
 const windowTermsFlag = "--window-terms";
 const stdinFlag = "--window-terms-stdin";
+const fileLocaleFlag = "--strict-file-locale";
 
 /** Read at each recognizer launch so cancellation can revoke later chunks. */
 export type WindowTerms = () => readonly string[] | undefined;
@@ -285,7 +286,30 @@ export async function transcribeMeeting(
 export async function pretranscribeMeetingPart(
   file: string, language: string, signal?: AbortSignal, getTerms?: WindowTerms,
 ): Promise<SpeechResult> {
-  return recognizeFile(await speechHelper(false, getTerms), file, toBcp47(language), true, signal);
+  return recognizeFile(await speechHelper(false, getTerms), file, toBcp47(language), "preview", signal);
+}
+
+export class FileSpeechError extends Error {
+  constructor(readonly code: "recognition" | "access" | "language") {
+    super(code);
+  }
+}
+
+/** An imported file must never reach a launch-directory helper or a helper that may substitute another language. */
+export async function localFileRecognizer(language: string) {
+  const binary = appHelper(BINARY_NAME);
+  if (process.platform !== "darwin" || !await supportsFlag(binary, fileLocaleFlag)) {
+    throw new FileSpeechError("recognition");
+  }
+  return async (file: string) => {
+    try {
+      return await recognizeFile({ binary }, file, language, "file");
+    } catch (error) {
+      if (error instanceof NoSpeechError || error instanceof SpeechSectionError || error instanceof FileSpeechError) throw error;
+      // Spawn and stream errors can include the private path.
+      throw new FileSpeechError("recognition");
+    }
+  };
 }
 
 async function transcribeAudio<T>(
@@ -309,10 +333,13 @@ async function transcribeAudio<T>(
 }
 
 async function recognizeFile(
-  helper: SpeechHelper, file: string, language: string, localOnly = false, signal?: AbortSignal,
+  helper: SpeechHelper, file: string, language: string,
+  mode: "default" | "preview" | "file" = "default", signal?: AbortSignal,
 ): Promise<SpeechResult> {
+  const localOnly = mode !== "default";
   const args = [helper.binary, localOnly ? `--local-only=${file}` : file, "--language", language];
-  const terms = helper.getTerms?.();
+  if (mode === "file") args.push(fileLocaleFlag);
+  const terms = mode === "file" ? undefined : helper.getTerms?.();
   const stdin = validWindowTerms(terms) ? Buffer.from(JSON.stringify(terms)) : undefined;
   if (stdin) args.push(stdinFlag);
   const proc = Bun.spawn(args, {
@@ -346,15 +373,23 @@ async function recognizeFile(
     if (!msg || typeof msg !== "object") continue;
     const status = msg as Record<string, unknown>;
     if (typeof status.error === "string") {
+      if (mode === "file") {
+        if (status.reason === "speech-permission") throw new FileSpeechError("access");
+        if (status.reason === "language") throw new FileSpeechError("language");
+        if (status.onDevice !== true) throw new FileSpeechError("recognition");
+        if (status.reason === "recognition" && proc.exitCode === 1 && !completed && !noSpeech && !stdout) {
+          throw new SpeechSectionError();
+        }
+      }
       if (stdin && status.reason === "speech-permission") {
         throw new Error("Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.");
       }
       if (status.reason !== "no-speech" || typeof status.onDevice !== "boolean" ||
           proc.exitCode !== 1 || stdout !== "" || noSpeech) {
-        throw new Error(stdin ? "Native transcription failed" : status.error);
+        throw new Error(stdin || mode === "file" ? "Native transcription failed" : status.error);
       }
       // A later error or completion must still fail this request.
-      noSpeech = new NoSpeechError(stdin ? "No speech detected" : status.error, status.onDevice);
+      noSpeech = new NoSpeechError(stdin || mode === "file" ? "No speech detected" : status.error, status.onDevice);
     }
     if (status.status === "completed") completed = true;
     if (status.status === "completed" && typeof status.firstWord === "number" &&
@@ -366,7 +401,10 @@ async function recognizeFile(
     }
   }
 
+  // The per-request deadline can kill the helper between writing text and reporting completion.
+  if (mode === "file" && proc.signalCode === "SIGKILL") throw new SpeechSectionError();
   if (noSpeech && !completed) throw noSpeech;
+  if (mode === "file" && (!completed || !stdout.trim())) throw new FileSpeechError("recognition");
   if (proc.exitCode !== 0) {
     throw new Error(
       `Native transcription failed (exit code: ${proc.exitCode})`,

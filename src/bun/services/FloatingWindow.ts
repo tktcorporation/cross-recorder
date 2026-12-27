@@ -222,7 +222,7 @@ export class FloatingWindow {
     });
   }
 
-  reopen() {
+  reopen(view: "recorder" | "current" = "recorder") {
     if (this.mode === "disposed") return;
     this.run(() => {
       this.clearShortcutTimer();
@@ -230,7 +230,7 @@ export class FloatingWindow {
       if (this.owner.isMinimized()) this.owner.unminimize();
       this.owner.show();
       this.ownerHidden = false;
-      this.showRecorder();
+      if (view === "recorder") this.showRecorder();
       this.syncVisibility();
     });
   }

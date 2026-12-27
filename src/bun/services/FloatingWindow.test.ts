@@ -153,6 +153,18 @@ it("allows immediate restart from a notice, but does not reopen mid-recording", 
   floating.dispose();
 });
 
+it("can raise a minimized owner without leaving an unsaved draft", () => {
+  const { owner, floating, showRecorder } = setup();
+  owner.isMinimized.mockReturnValue(true);
+  floating.reopen("current");
+  expect(owner.unminimize).toHaveBeenCalledOnce();
+  expect(owner.show).toHaveBeenCalledOnce();
+  expect(showRecorder).not.toHaveBeenCalled();
+  floating.reopen();
+  expect(showRecorder).toHaveBeenCalledOnce();
+  floating.dispose();
+});
+
 it("does not activate the owner when the visible bar is closed", () => {
   const { floating, owner, ready, close, showRecorder } = setup();
   ready();

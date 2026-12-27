@@ -1,6 +1,12 @@
-import Electrobun, { ApplicationMenu, Tray, Utils, type BrowserWindow } from "electrobun/main";
+import Electrobun, { ApplicationMenu, Tray, type BrowserWindow } from "electrobun/main";
 import { Effect } from "effect";
 import type { FloatingWindow } from "./FloatingWindow.js";
+
+const transcribeFile = "transcribe-audio-file";
+export function fileMenu() {
+  if (process.platform !== "darwin") return [];
+  return [{ label: "File", submenu: [{ label: "Transcribe Audio File…", action: transcribeFile }] }];
+}
 
 // A Linux indicator may be registered even on a desktop with no status area
 // (notably GNOME without an extension). Retain a taskbar entry in that case.
@@ -22,6 +28,7 @@ export function installResidentWindow(
   owner: Pick<BrowserWindow, "on">,
   floating: Pick<FloatingWindow, "background" | "reopen">,
   disposeControls: () => void,
+  commands: { openFileTranscription: () => void; fileBusy: () => boolean; requestQuit: () => void },
 ) {
   let disposed = false;
   let tray: Tray | undefined;
@@ -38,8 +45,12 @@ export function installResidentWindow(
     if (disposed) return;
     const { action } = (event as { data: { action: string } }).data;
     if (action === "open-recorder") reopen();
+    if (action === transcribeFile && process.platform === "darwin") {
+      floating.reopen("current");
+      commands.openFileTranscription();
+    }
     if (action === "close-recorder") background();
-    if (action === "quit-recorder") Utils.quit();
+    if (action === "quit-recorder") commands.requestQuit();
   }
 
   function dispose() {
@@ -59,7 +70,16 @@ export function installResidentWindow(
     background();
   });
   owner.on("close", dispose);
-  Electrobun.events.on("before-quit", dispose);
+  Electrobun.events.on("before-quit", (event) => {
+    if (disposed) return;
+    // Native quit approval also runs for update restarts, bypassing the menu.
+    if (commands.fileBusy()) {
+      (event as { response: { allow: boolean } }).response = { allow: false };
+      floating.reopen("current");
+      return;
+    }
+    dispose();
+  });
   Electrobun.events.on("reopen", reopen);
   ApplicationMenu.on("application-menu-clicked", handleCommand);
 

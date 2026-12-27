@@ -4,6 +4,7 @@ import { useDictationStore } from "./stores/dictationStore.js";
 import { MotionConfig } from "framer-motion";
 import { useDesktopControls } from "./hooks/useDesktopControls.js";
 import { SettingsIcon } from "./components/ui/icons.js";
+import { FileTranscription } from "./components/FileTranscription.js";
 import { UpdateNotification } from "./components/UpdateNotification.js";
 import { RecordingView } from "./views/RecordingView.js";
 import { LibrarySidebar } from "./views/LibrarySidebar.js";
@@ -78,6 +79,7 @@ export default function App() {
             </button>
           </div>
         </header>
+        {platform === "darwin" && <FileTranscription />}
         {desktop.error && (
           <p role="alert" className="px-4 pt-2 text-center text-sm text-destructive">{desktop.error}</p>
         )}

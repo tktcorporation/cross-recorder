@@ -95,6 +95,10 @@ case "$(uname -s)" in
       echo "Missing window term selector in native helper" >&2
       exit 1
     fi
+    if ! LC_ALL=C grep -aFq -- '--strict-file-locale' "$OUTPUT_DIR/transcribe-audio"; then
+      echo "Missing file language selector in transcribe-audio" >&2
+      exit 1
+    fi
     ;;
 
   MINGW*|MSYS*|CYGWIN*)

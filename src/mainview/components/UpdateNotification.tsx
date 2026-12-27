@@ -1,6 +1,7 @@
 import { useEffect, useCallback, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { rpc } from "../rpc.js";
+import { fileTranscriptionBusy, useRecordingStore } from "../stores/recordingStore.js";
 import { useUpdateStore } from "../stores/updateStore.js";
 
 /**
@@ -30,6 +31,7 @@ export function UpdateNotification() {
     setCurrentVersion,
   } = useUpdateStore();
 
+  const fileBusy = useRecordingStore((s) => fileTranscriptionBusy(s.fileTranscription));
   const upToDateTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
@@ -85,8 +87,15 @@ export function UpdateNotification() {
   }, []);
 
   const handleApply = useCallback(async () => {
+    if (fileTranscriptionBusy(useRecordingStore.getState().fileTranscription)) return;
     try {
-      await rpc.request.applyUpdate({});
+      const result = await rpc.request.applyUpdate({});
+      // A file job can start before the restart request reaches the host.
+      // Keep the downloaded update available for another attempt.
+      if (!result.success) {
+        const snapshot = await rpc.request.getFileTranscription({}).catch(() => null);
+        if (snapshot) useRecordingStore.getState().setFileTranscription(snapshot);
+      }
     } catch (e) {
       useUpdateStore.getState().setStatus("error", String(e));
     }
@@ -194,15 +203,24 @@ export function UpdateNotification() {
 
     if (updateStatus === "ready") {
       return (
-        <motion.button
+        <motion.span
           key="ready"
-          onClick={handleApply}
-          className="rounded bg-green-600 px-2 py-0.5 text-xs text-foreground hover:bg-green-500 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           {...fadeVariants}
           transition={fadeTransition}
         >
-          Restart to update
-        </motion.button>
+          <button
+            disabled={fileBusy}
+            onClick={handleApply}
+            className="rounded bg-green-600 px-2 py-0.5 text-xs text-foreground enabled:hover:bg-green-500 disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Restart to update
+          </button>
+          {fileBusy && (
+            <span role="status" className="ml-2 text-xs text-muted-foreground">
+              Wait for file transcription to finish.
+            </span>
+          )}
+        </motion.span>
       );
     }
 

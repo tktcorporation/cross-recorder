@@ -220,6 +220,9 @@ export class NoSpeechError extends Error {
   }
 }
 
+/** One local file request failed. Keep other sections, but never infer silence or retry the failed task. */
+export class SpeechSectionError extends Error {}
+
 type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
 type Token = { text: string; range: AudioRange };
@@ -440,7 +443,7 @@ async function transcribe(
     const frames = bytes / frame;
     const repair = retry && validRetry(retry, rate, channels, frames, language) ? retry : undefined;
     const separator = /^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ";
-    let firstGap: NoSpeechError | undefined;
+    let firstGap: NoSpeechError | SpeechSectionError | undefined;
 
     async function recognizePart(pcm: Buffer, offset: number) {
       if (pcm.length === bytes) return recognize(file);
@@ -524,6 +527,11 @@ async function transcribe(
       try {
         result = reused ?? await recognizePart(pcm, offset);
       } catch (error) {
+        if (mode === "dictation" && error instanceof SpeechSectionError) {
+          // If nothing is recovered, report recognition failure even if a different section was silent.
+          firstGap = error;
+          return { parts: [gap], ranges: [], tokens: [] };
+        }
         if (!(error instanceof NoSpeechError)) throw error;
         // Aim for at least eight seconds of context per half. Never resubmit
         // audio to a remote recognizer on a no-speech response.
@@ -695,7 +703,7 @@ async function transcribe(
       results = await processRange(0, bytes, cached);
     }
     if (!results.some(part => "text" in part)) {
-      throw firstGap ?? new Error("No speech recognized in this recording.");
+      throw firstGap ?? new NoSpeechError("No speech recognized in this recording.", false);
     }
     const segments: Segment[] = [];
     const gaps: MeetingRepairPlan["gaps"] = [];

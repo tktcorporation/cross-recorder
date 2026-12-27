@@ -1,0 +1,24 @@
+/** The host retains both paths and all transcript text. Only the result name is shown. */
+export type FileTranscriptionState = {
+  /** Ignore older snapshots that arrive after a status event. */
+  revision: number;
+  phase: "idle" | "ready" | "choosing" | "working" | "done" | "partial" | "error";
+  language?: string;
+  outputName?: string;
+  error?: "busy" | "unsupported" | "access" | "language" | "recognition" | "no-speech" | "save" | "reveal" | "decode";
+};
+
+export type FileTranscriptionCommand =
+  | { revision: number; action: "choose"; language: string }
+  | { revision: number; action: "dismiss" | "reveal" | "request-speech" };
+
+/** Keep the user's region and script. An empty API language means no local choice yet. */
+export function fileSpeechLanguage(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 255) return;
+  try {
+    const locale = new Intl.Locale(value.trim().replaceAll("_", "-"));
+    if (locale.language && locale.language !== "und" && locale.language !== "auto") return locale.baseName;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+  }
+}

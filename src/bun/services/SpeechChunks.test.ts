@@ -711,6 +711,67 @@ it("分割境界の両側で回復した語を残し、残った未認識区間�
   expect(done).toEqual({ text: "前甲中乙後", incomplete: false, repaired: true });
 });
 
+it.each([
+  ["en", "Before ", "after.", ".", "again!", "Before again! after."],
+  ["ja", "前", "後", "🎙️", "「東京」", "前「東京」後"],
+  ["ja", "前", "後", "、…！", "７。", "前７。後"],
+] as const)("音声入力の再試行で記号だけなら未認識のままにし、語に付く記号は残す（%s、%s｜%s、%s）",
+  async (language, before, after, symbols, words, text) => {
+    writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
+    const first = await transcribeDictationWav(file, language, async path => {
+      if (path !== file) throw new NoSpeechError("No speech", false);
+      return { text: before + after, firstWord: 0, lastWordEnd: 10, words: [[0, 0, 1], [before.length, 9, 10]] };
+    });
+    ok(first.plan && first.segments);
+    const saved = { text: first.text, plan: first.plan, segments: first.segments };
+    await expect(transcribeDictationWav(file, language, async () => symbols, undefined, saved))
+      .rejects.toThrow(/No additional speech/);
+    expect(await transcribeDictationWav(file, language, async () => words, undefined, saved))
+      .toEqual({ text, incomplete: false, repaired: true });
+  });
+
+it("再試行で絵文字しか返らない区間は残し、別の区間で認識した語と元の句読点を保つ", async () => {
+  writeRecording(Buffer.alloc(20 * 5 * 2, 7), 1, 5);
+  const first = await transcribeDictationWav(file, "ja", async path => {
+    if (path !== file) throw new NoSpeechError("No speech", false);
+    return { text: "前！中。後", firstWord: 0, lastWordEnd: 20, words: [[0, 0, 1], [2, 9, 10], [4, 18, 20]] };
+  });
+  ok(first.plan && first.segments);
+  const retry = vi.fn(async () => ({ text: "🎙", firstWord: 0, lastWordEnd: 8 }))
+    .mockResolvedValueOnce({ text: "はい、", firstWord: 0, lastWordEnd: 8 });
+  const partial = await transcribeDictationWav(file, "ja", retry, undefined, {
+    text: first.text, segments: first.segments, plan: first.plan,
+  });
+  expect(partial).toMatchObject({ text: "前！はい、中。[00:10–00:18 未認識]後", incomplete: true, repaired: true,
+    plan: { gaps: [{ startFrame: 50, endFrame: 90, textOffset: 7, segmentIndex: 3 }] } });
+});
+
+it.each([
+  [160, 40, 80, "前[00:40–01:20 未認識]続き。後", ["！", "続き。"]],
+  [120, 40, 60, "前[00:40–01:00 未認識]続き。後", [new NoSpeechError("No speech", true), "！", "続き。"]],
+  [120, 40, 49, "前[00:40–00:49 未認識]続き。後",
+    [{ text: "！続き。", firstWord: 0, lastWordEnd: 40, words: [[0, 0, 1], [1, 9, 40]] }]],
+  [120, 71, 80, "前続き。[01:11–01:20 未認識]後",
+    [{ text: "続き。！", firstWord: 0, lastWordEnd: 40, words: [[0, 0, 31], [3, 39, 40]] }]],
+] as const)("長い区間の再試行で記号しか認識できない音声を残す（全%i秒のうち%i–%i秒）", async (seconds, from, to, text, replies) => {
+  writeRecording(Buffer.alloc(seconds * 5 * 2, 7), 1, 5);
+  const error = new NoSpeechError("No speech", false);
+  const recognize = vi.fn(async () => "後").mockResolvedValueOnce("前").mockRejectedValueOnce(error);
+  if (seconds === 160) recognize.mockRejectedValueOnce(error);
+  const first = await transcribeDictationWav(file, "ja", recognize);
+  ok(first.plan && first.segments);
+  const retry = vi.fn(async (): Promise<SpeechResult> => { throw error; });
+  for (const reply of replies) {
+    if (reply instanceof NoSpeechError) retry.mockRejectedValueOnce(reply);
+    else retry.mockResolvedValueOnce(reply);
+  }
+  const partial = await transcribeDictationWav(file, "ja", retry, undefined, {
+    text: first.text, segments: first.segments, plan: first.plan,
+  });
+  expect(partial).toMatchObject({ text, incomplete: true, repaired: true,
+    plan: { gaps: [{ startFrame: from * 5, endFrame: to * 5 }] } });
+});
+
 it("never returns a dictation containing only gaps, or replaces a partial with another failed repair", async () => {
   writeRecording(Buffer.alloc(80 * 5 * 2, 7), 1, 5);
   const error = new NoSpeechError("No speech", false);

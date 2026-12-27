@@ -225,6 +225,7 @@ type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | A
 type Token = { text: string; range: AudioRange };
 type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[]; tokens: Token[]; rejectedTiming?: boolean };
 const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
+const wordCharacter = /[\p{L}\p{N}]/u;
 
 // Separately recognized fragments can change a number or Latin word when
 // joined without a space, even when one fragment is just a decimal point.
@@ -296,7 +297,7 @@ function preservesDictation(original: Chunk, retry: Chunk, offset: number, lengt
   // inside that particular gap. An unchanged marker can stay in a partial retry.
   let recovered = false;
   function accountsForGap(gap: AudioRange, additions: Token[]) {
-    if (additions.some(({ text, range }) => /[\p{L}\p{N}]/u.test(text) && overlaps(gap, range))) {
+    if (additions.some(({ text, range }) => wordCharacter.test(text) && overlaps(gap, range))) {
       recovered = true;
       return true;
     }
@@ -411,6 +412,7 @@ async function transcribe(
     const second = rate * frame;
     const frames = bytes / frame;
     const repair = retry && validRetry(retry, rate, channels, frames, language) ? retry : undefined;
+    const repairingDictation = mode === "dictation" && repair !== undefined;
     const separator = /^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ";
     let firstGap: NoSpeechError | undefined;
 
@@ -466,6 +468,7 @@ async function transcribe(
       }
       const raw = typeof result === "string" ? result : result.text;
       const text = raw.trim();
+      if (repairingDictation && !wordCharacter.test(text)) return { parts: [gap], ranges: [], tokens: [] };
       const at = Math.floor(offset / (rate * frame));
       if (!text) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
       const timing = speechTiming(result, pcm.length, offset, rate, frame);
@@ -484,6 +487,14 @@ async function transcribe(
       const source = internal.length ? raw : text;
       const segments = mode === "strict" ? [] : turns(result, source, offset / second, pcm.length / second);
       if (prefixEnd !== undefined) parts.push({ start: offset, end: offset + prefixEnd });
+      // An internal gap can isolate punctuation from the words in the same
+      // response. Keep that audio available for the next retry.
+      let phraseStart = prefixEnd ?? 0;
+      function addPhrase(text: string, segments: Segment[], phraseEnd: number) {
+        if (repairingDictation && internal.length && !wordCharacter.test(text)) {
+          parts.push({ start: offset + phraseStart, end: offset + phraseEnd });
+        } else parts.push({ text, segments });
+      }
       let position = source.indexOf(text);
       const end = position + text.length;
       for (const { index, from, to } of internal) {
@@ -496,11 +507,12 @@ async function transcribe(
           if (segment.atMs >= middle) break;
           count++;
         }
-        parts.push({ text: source.slice(position, index), segments: segments.splice(0, count) });
+        addPhrase(source.slice(position, index), segments.splice(0, count), from);
         parts.push({ start: offset + from, end: offset + to });
+        phraseStart = to;
         position = index;
       }
-      parts.push({ text: source.slice(position, end), segments });
+      addPhrase(source.slice(position, end), segments, suffixStart ?? pcm.length);
       if (suffixStart !== undefined) parts.push({ start: offset + suffixStart, end: offset + pcm.length });
       const ranges = timing?.ranges ?? [];
       const tokens = mode === "dictation" && (retry || omission) ? timedTokens(raw, ranges, internal) : [];
@@ -552,7 +564,7 @@ async function transcribe(
     let results: TranscriptPart[];
     if (repair) {
       const replacements = [];
-      const checkJoins = mode === "dictation" && !separator;
+      const checkJoins = repairingDictation && !separator;
       let candidate = "";
       let position = 0;
       let index = 0;

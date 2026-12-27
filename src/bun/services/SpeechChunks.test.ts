@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
+import * as PcmWave from "./PcmWave.js";
 import { NoSpeechError, type SpeechResult, transcribeDictationWav, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
 
 let dir: string;
@@ -254,6 +255,26 @@ it("rejects dictation if the second half still has no speech", async () => {
     .mockRejectedValueOnce(error);
   await expect(transcribeWav(file, "en", recognize)).rejects.toBe(error);
   expect(recognize).toHaveBeenCalledTimes(4);
+});
+
+it.each([
+  ["前。", "。", "前。[00:10–00:20 未認識]", 10, 20],
+  ["🎙", "続き。", "[00:00–00:10 未認識]続き。", 0, 10],
+] as const)("自動再試行で記号しか認識できない側を残す（%s、%s）", async (left, right, text, from, to) => {
+  writeRecording(Buffer.alloc(20 * 5 * 2, 7), 1, 5);
+  const recognize = vi.fn(async () => right)
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true))
+    .mockResolvedValueOnce(left);
+  const partial = await transcribeDictationWav(file, "ja", recognize);
+  expect(recognize).toHaveBeenCalledTimes(3);
+  expect(partial).toMatchObject({ text, incomplete: true,
+    plan: { gaps: [{ startFrame: from * 5, endFrame: to * 5 }] } });
+  ok(partial.plan && partial.segments);
+  const done = await transcribeDictationWav(file, "ja", async path => {
+    expect(fs.statSync(path).size).toBe(44 + 10 * 5 * 2);
+    return "７。";
+  }, undefined, { text, plan: partial.plan, segments: partial.segments });
+  expect(done).toEqual({ text: from ? "前。７。" : "７。続き。", incomplete: false, repaired: true });
 });
 
 it("keeps both sides of a noisy pause in eight minutes of dictation and retries only the marked audio", async () => {

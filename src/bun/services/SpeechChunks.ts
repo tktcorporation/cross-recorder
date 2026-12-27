@@ -424,7 +424,6 @@ async function transcribe(
     const second = rate * frame;
     const frames = bytes / frame;
     const repair = retry && validRetry(retry, rate, channels, frames, language) ? retry : undefined;
-    const repairingDictation = mode === "dictation" && repair !== undefined;
     const separator = /^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ";
     let firstGap: NoSpeechError | undefined;
 
@@ -498,7 +497,10 @@ async function transcribe(
       }
       const raw = typeof result === "string" ? result : result.text;
       const text = raw.trim();
-      if (repairingDictation && !wordCharacter.test(text)) return { parts: [gap], ranges: [], tokens: [] };
+      // Both automatic splits and Library retries must recover speech in each
+      // request. A punctuation mark alone cannot resolve a missing interval.
+      const recovering = mode === "dictation" && (retry || repair !== undefined);
+      if (recovering && !wordCharacter.test(text)) return { parts: [gap], ranges: [], tokens: [] };
       const at = Math.floor(offset / (rate * frame));
       if (!text) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
       const timing = speechTiming(result, pcm.length, offset, rate, frame);
@@ -521,7 +523,7 @@ async function transcribe(
       // response. Keep that audio available for the next retry.
       let phraseStart = prefixEnd ?? 0;
       function addPhrase(text: string, segments: Segment[], phraseEnd: number) {
-        if (repairingDictation && internal.length && !wordCharacter.test(text)) {
+        if (recovering && internal.length && !wordCharacter.test(text)) {
           parts.push({ start: offset + phraseStart, end: offset + phraseEnd });
         } else parts.push({ text, segments });
       }
@@ -599,7 +601,7 @@ async function transcribe(
     let results: TranscriptPart[];
     if (repair) {
       const replacements = [];
-      const checkJoins = repairingDictation && !separator;
+      const checkJoins = mode === "dictation" && !separator;
       let candidate = "";
       let position = 0;
       let index = 0;

@@ -623,6 +623,60 @@ it.each(["unsupported-role", "timeout"])("retries once in a fresh Mac target aft
   expect(mac.copy).toHaveBeenCalledTimes(failure === "timeout" ? 0 : 1);
 });
 
+it("keeps the full insertion budget for recognition just before the deadline", async () => {
+  const mac = macFixture("A");
+  vi.setSystemTime(Date.now() + 119_999);
+  mac.done();
+  vi.advanceTimersByTime(500);
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", "hello");
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "inserted" }));
+});
+
+it.each([120_000, 120_001, 420_000])("checks speech after %s ms of sleep before the timer runs", async (elapsed) => {
+  const mac = macFixture("A", true);
+  vi.setSystemTime(Date.now() + elapsed);
+  mac.done("えっと、 こんにちは");
+  mac.done("duplicate");
+  expect(mac.open).not.toHaveBeenCalled();
+  expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "えっと、 こんにちは" });
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "error", reason: "timeout" }));
+  mac.focus("B");
+  mac.service.pasteLast();
+  if (elapsed < 420_000) {
+    expect(mac.open).toHaveBeenCalledExactlyOnceWith(true);
+    mac.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mac.insert).toHaveBeenCalledExactlyOnceWith("B", "こんにちは");
+  } else expect(mac.open).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(120_000);
+  expect(mac.notify).toHaveBeenCalledOnce();
+  expect(mac.copy).not.toHaveBeenCalled();
+});
+
+it.each(["unsafe", "cancelled", "clock rollback"])("never writes overdue speech after %s", (mode) => {
+  const mac = macFixture("A", true);
+  if (mode === "cancelled") mac.discard();
+  const clock = vi.spyOn(performance, "now");
+  try {
+    vi.setSystemTime(Date.now() - 10_000);
+    clock.mockReturnValue(120_000);
+    const text = mode === "unsafe" ? "hello\n" : "hello";
+    mac.done(text);
+    expect(mac.open).not.toHaveBeenCalled();
+    expect(mac.copy).not.toHaveBeenCalled();
+    expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text });
+    if (mode === "cancelled") expect(mac.notify).not.toHaveBeenCalled();
+    else expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "error", reason: "timeout" }));
+    if (mode === "clock rollback") clock.mockReturnValue(420_000);
+    mac.service.pasteLast();
+    expect(mac.open).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("recovers late Mac speech only on a fresh shortcut within five minutes of timeout", async () => {
   const mac = macFixture("A", true);
   vi.advanceTimersByTime(120_000);

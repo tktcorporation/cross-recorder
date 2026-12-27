@@ -32,6 +32,7 @@ export type StatusCommand = typeof command.Type;
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([
   Schema.Struct({ action: Schema.Literal("ready") }),
   Schema.Struct({ action: Schema.Literal("inspect"), id: positiveInt32 }),
+  Schema.Struct({ action: Schema.Literal("info"), id: positiveInt32 }),
   command,
 ])), { onExcessProperty: "error" });
 
@@ -39,7 +40,7 @@ const dir = import.meta.dir ?? import.meta.dirname;
 const helper = resolve(dir, basename(dir) === "services" ? "../../../build/native" : "../native", "status-item");
 
 export function installMacStatusItem(menu: {
-  inspect: (id: number) => StatusSnapshot;
+  inspect: (id: number, actions: boolean) => StatusSnapshot;
   command: (message: StatusCommand) => void;
   unavailable: () => void;
 }): () => void {
@@ -82,10 +83,10 @@ export function installMacStatusItem(menu: {
       return;
     }
     if (state !== "ready") return;
-    if (message.action === "inspect") {
+    if (message.action === "inspect" || message.action === "info") {
       if (message.id <= lastId) return;
       lastId = message.id;
-      pending = menu.inspect(lastId);
+      pending = menu.inspect(lastId, message.action === "inspect");
       if (!child.stdin.write(JSON.stringify(pending) + "\n")) fail();
       return;
     }

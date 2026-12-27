@@ -27,14 +27,17 @@ function nativeInputs(devices: AudioDevice[]) {
 }
 
 function sameInputs(a: AudioDevice[], b: AudioDevice[]) {
-  return a.length === b.length && a.every((d, i) => d.deviceId === b[i]?.deviceId && d.label === b[i]?.label);
+  return a.length === b.length && a.every((d, i) => d.deviceId === b[i]?.deviceId && d.label === b[i]?.label && d.isDefault === b[i]?.isDefault);
 }
 
 function microphoneLabels(devices: AudioDevice[]) {
   const labels = ["System Default"];
   const encoder = new TextEncoder();
   for (const device of devices) {
-    const name = device.label.normalize("NFC").replace(/[\s\p{Cc}\p{Cf}\p{Cs}]+/gu, " ").trim() || "Microphone";
+    const base = device.label.normalize("NFC").replace(/[\s\p{Cc}\p{Cf}\p{Cs}]+/gu, " ").trim() || "Microphone";
+    // Match Recorder's disambiguation without handing the helper a full identifier.
+    const duplicate = device.deviceId.length > 8 && devices.some(d => d !== device && d.label === device.label);
+    const name = duplicate ? `${device.deviceId.slice(-4)} · ${base}` : base;
     // Reserve room for an ASCII suffix even when truncation causes the collision.
     for (let n = 1; ; n++) {
       const suffix = n === 1 ? "" : ` (${n})`;
@@ -52,7 +55,7 @@ export function useResidentInputs(active: boolean) {
   useLayoutEffect(() => {
     if (!active) return;
     let mounted = true;
-    let attempt = 0;
+    let refreshing = false;
     let menu: Menu | undefined;
 
     async function publish() {
@@ -77,25 +80,36 @@ export function useResidentInputs(active: boolean) {
       }
     }
 
-    async function choose(event: Event) {
+    async function refresh() {
+      if (refreshing || !menu?.editable || !useRecordingStore.getState().nativeMicAvailable) return;
+      const offered = menu;
+      refreshing = true;
+      try {
+        // Hidden WebViews can miss devicechange. Keep the last list if this
+        // probe fails and try again on the next menu open.
+        const fresh = await rpc.request.listMicrophones({});
+        if (mounted && menu === offered && !sameInputs(menu.devices, nativeInputs(fresh))) {
+          useRecordingStore.getState().setDevices(fresh);
+        }
+      } catch {
+        // A failed probe is not evidence that a microphone was disconnected.
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    function choose(event: Event) {
       const choice = (event as CustomEvent<Choice>).detail;
       if (!menu?.editable || menu.revision !== choice?.revision || !Number.isInteger(choice.index) ||
           choice.index < 0 || choice.index > menu.devices.length) return;
-      const current = ++attempt;
       if (choice.index === 0) return useRecordingStore.getState().setSelectedMicId(null);
-      const offered = menu;
-      const device = offered.devices[choice.index - 1];
-      if (!device) return;
-      // Hidden WebViews may miss a devicechange. Never apply an old index to a
-      // new device or profile, even if the two display names are identical.
-      const fresh = await rpc.request.listMicrophones({}).catch(() => []);
-      if (attempt !== current || menu !== offered) return;
-      if (!sameInputs(menu.devices, nativeInputs(fresh))) return useRecordingStore.getState().setDevices(fresh);
-      useRecordingStore.getState().setSelectedMicId(device.deviceId);
+      // Install the offered identity before a following shortcut can start
+      // capture. AVFoundation opens exactly this device or reports it missing.
+      const device = menu.devices[choice.index - 1];
+      if (device) useRecordingStore.getState().setSelectedMicId(device.deviceId);
     }
 
-    // Revoke a pending selection synchronously, including starts and stops
-    // that React may batch into one render. Ignore meter and clock updates.
+    // Revoke a menu synchronously, even when React batches a start and stop.
     const unsubscribe = useRecordingStore.subscribe((next, prev) => {
       if (next.platform !== prev.platform || next.sessionState !== prev.sessionState ||
           next.audioMode !== prev.audioMode || next.selectedMicId !== prev.selectedMicId ||
@@ -105,12 +119,14 @@ export function useResidentInputs(active: boolean) {
     const unsubscribeDictation = useDictationStore.subscribe((next, prev) => {
       if (next.phase !== prev.phase) void publish();
     });
+    window.addEventListener("refresh-resident-microphones", refresh);
     window.addEventListener("choose-resident-microphone", choose);
     void publish();
     return () => {
       mounted = false;
       unsubscribe();
       unsubscribeDictation();
+      window.removeEventListener("refresh-resident-microphones", refresh);
       window.removeEventListener("choose-resident-microphone", choose);
       void publish();
     };

@@ -274,7 +274,8 @@ private final class StatusMenu: NSObject {
         let actions = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
         let request = Inspection(id: lastID, actions: actions, pastePID: actions ? foreground : nil)
         pending = request
-        send(#"{"action":"inspect","id":\#(request.id)}"#)
+        let action = actions ? "inspect" : "info"
+        send(#"{"action":"\#(action)","id":\#(request.id)}"#)
         DispatchQueue.main.asyncAfter(deadline: request.deadline) {
             if self.pending?.id == request.id { self.show(nil) }
         }

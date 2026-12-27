@@ -12,6 +12,9 @@ const rpc = Electroview.defineRPC<CrossRecorderRPC>({
       showRecorder: (detail) => {
         window.dispatchEvent(new CustomEvent("show-recorder", { detail }));
       },
+      refreshResidentMicrophones: (detail) => {
+        window.dispatchEvent(new CustomEvent("refresh-resident-microphones", { detail }));
+      },
       chooseResidentMicrophone: (detail) => {
         window.dispatchEvent(new CustomEvent("choose-resident-microphone", { detail }));
       },

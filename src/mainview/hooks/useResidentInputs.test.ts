@@ -22,14 +22,17 @@ vi.mock("react", async (original) => ({
 
 const recorder = useRecordingStore.getState;
 const selectMode = useMeetingStore.getState().selectNextRecordingMode;
-const first: AudioDevice = { deviceId: "avf:aaa", label: "Desk", isDefault: true, kind: "audioinput" };
-const second: AudioDevice = { ...first, deviceId: "avf:bbb", isDefault: false };
+const first: AudioDevice = { deviceId: "avf:aaaa1111", label: "Desk", isDefault: true, kind: "audioinput" };
+const second: AudioDevice = { ...first, deviceId: "avf:bbbb2222", isDefault: false };
 const devices = [first, second];
 
 function latest() {
   const menu = fixture.send.mock.lastCall?.[0];
   if (!menu) throw new Error("Missing menu");
   return menu;
+}
+function refresh() {
+  window.dispatchEvent(new Event("refresh-resident-microphones"));
 }
 function choose(index: number, revision = latest().revision) {
   window.dispatchEvent(new CustomEvent("choose-resident-microphone", { detail: { revision, index } }));
@@ -60,7 +63,7 @@ describe("resident inputs", () => {
     useResidentInputs(true);
     expect(latest()).toEqual({
       revision: expect.any(String), editable: true, profile: "meeting",
-      microphones: ["System Default", "Desk", "Desk (2)"], selected: 0,
+      microphones: ["System Default", "1111 · Desk", "2222 · Desk"], selected: 0,
     });
     expect(fixture.list).not.toHaveBeenCalled();
     choose(2);
@@ -74,7 +77,7 @@ describe("resident inputs", () => {
     expect(recorder()).toMatchObject({ selectedMicId: null, selectedMicLabel: null });
     selectMode("meeting");
     expect(latest().selected).toBe(2);
-    expect(fixture.list).toHaveBeenCalledTimes(1);
+    expect(fixture.list).not.toHaveBeenCalled();
   });
 
   it("keeps labels distinct, trimmed and within the byte limit without randomUUID", () => {
@@ -105,18 +108,24 @@ describe("resident inputs", () => {
     expect(fixture.list).not.toHaveBeenCalled();
     const current = latest().revision;
     fixture.list.mockResolvedValue([first, { ...second, deviceId: "avf:ccc" }]);
-    choose(2);
+    refresh();
     await vi.waitFor(() => expect(latest().revision).not.toBe(current));
     expect(recorder().selectedMicId).toBe(first.deviceId);
     choose(2, current);
+    expect(recorder().selectedMicId).toBe(first.deviceId);
     expect(fixture.list).toHaveBeenCalledOnce();
   });
 
   it("keeps a disconnected microphone until the user explicitly follows System Default", async () => {
     recorder().setSelectedMicId(second.deviceId);
     useResidentInputs(true);
-    fixture.list.mockRejectedValue(new Error("Discovery failed"));
-    choose(1);
+    const current = latest().revision;
+    fixture.list.mockRejectedValueOnce(new Error("Discovery failed")).mockResolvedValueOnce([]);
+    refresh();
+    await Promise.resolve();
+    expect(latest().revision).toBe(current);
+    expect(recorder().devices).toEqual(devices);
+    refresh();
     await vi.waitFor(() => expect(latest()).toMatchObject({ microphones: ["System Default"], selected: -1 }));
     expect(recorder()).toMatchObject({ selectedMicId: second.deviceId, selectedMicLabel: "Desk" });
     recorder().setNativeMicAvailable(false);
@@ -134,27 +143,55 @@ describe("resident inputs", () => {
       () => useDictationStore.setState({ phase: "idle" })],
     ["file picker", () => recorder().setFileTranscription({ revision: 1, phase: "choosing" }),
       () => recorder().setFileTranscription({ revision: 2, phase: "idle" })],
-    ["default selection", () => choose(0), undefined],
     ["unmount", () => fixture.dispose?.(), undefined],
-  ] as const)("revokes a pending selection on %s", async (change, invalidate, resume) => {
+  ] as const)("revokes an open menu and pending discovery on %s", async (change, invalidate, resume) => {
     const pending = Promise.withResolvers<AudioDevice[]>();
     fixture.list.mockReturnValue(pending.promise);
     useResidentInputs(true);
-    choose(2);
+    const { revision } = latest();
+    refresh();
+    refresh();
     expect(fixture.list).toHaveBeenCalledOnce();
     invalidate();
-    if (change !== "mode switch" && change !== "default selection") {
+    if (change !== "mode switch") {
       expect(latest()).toMatchObject({ editable: false, microphones: [], selected: -1 });
       choose(1);
-      expect(fixture.list).toHaveBeenCalledOnce();
     }
     resume?.();
     expect(latest().editable).toBe(change !== "unmount");
-    pending.resolve(devices);
+    choose(2, revision);
+    pending.resolve([]);
     await pending.promise;
     await Promise.resolve();
+    expect(recorder().devices).toEqual(devices);
     expect(recorder().selectedMicId).toBeNull();
     expect(recorder().inactiveAudio.selectedMicId).toBeNull();
+  });
+
+  it("applies a microphone before a following shortcut even during discovery", async () => {
+    const pending = Promise.withResolvers<AudioDevice[]>();
+    fixture.list.mockReturnValue(pending.promise);
+    recorder().setSelectedMicId(first.deviceId);
+    useResidentInputs(true);
+    refresh();
+    choose(2);
+    expect(recorder().selectedMicId).toBe(second.deviceId);
+    recorder().setSessionState({ type: "acquiring", requestedTracks: ["mic"] });
+    pending.resolve([]);
+    await pending.promise;
+    expect(recorder().selectedMicId).toBe(second.deviceId);
+    expect(recorder().devices).toEqual(devices);
+  });
+
+  it("keeps duplicate labels attached to device identities across a reorder", () => {
+    useResidentInputs(true);
+    const previous = latest().revision;
+    recorder().setDevices([second, first]);
+    expect(latest().microphones).toEqual(["System Default", "2222 · Desk", "1111 · Desk"]);
+    choose(1, previous);
+    expect(recorder().selectedMicId).toBeNull();
+    choose(1);
+    expect(recorder().selectedMicId).toBe(second.deviceId);
   });
 
   it("does not publish or handle choices outside the Mac workspace", () => {

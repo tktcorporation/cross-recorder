@@ -6,6 +6,7 @@ import { languages } from "../shared/speechLanguages.js";
 
 const mocks = vi.hoisted(() => ({
   send: {
+    refreshResidentMicrophones: vi.fn(),
     chooseResidentMicrophone: vi.fn(),
     residentLanguageChanged: vi.fn(),
     fileTranscriptionStatus: vi.fn(),
@@ -272,7 +273,7 @@ describe("resident actions", () => {
       expect(mocks.loadConfig).not.toHaveBeenCalled();
       expect(residentStatus(1).inputs).toEqual({
         profile: "meeting", microphones: { labels: menuInputs.microphones, selected: -1 },
-        languages: { labels: languages.map(([, name]) => name), selected: -1 },
+        languages: { labels: [...languages.map(([, name]) => name), "Custom language"], selected: languages.length },
       });
       expect(mocks.send.chooseResidentMicrophone).not.toHaveBeenCalled();
       await chooseResidentInput(microphone);
@@ -285,7 +286,20 @@ describe("resident actions", () => {
       expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
     });
 
-    it("forwards a second click on the checked microphone while a device check may still be pending", async () => {
+    it("refreshes only on an idle action menu and keeps the checked custom language private", async () => {
+      residentStatus();
+      mocks.hasActiveRecording.mockReturnValueOnce(true);
+      residentStatus(1);
+      await Promise.resolve();
+      expect(mocks.send.refreshResidentMicrophones).not.toHaveBeenCalled();
+      const options = residentStatus(2).inputs?.languages;
+      expect(JSON.stringify(options)).not.toContain(config.language);
+      await chooseResidentInput({ ...language, id: 2, index: languages.length });
+      expect(mocks.send.refreshResidentMicrophones).toHaveBeenCalledExactlyOnceWith({});
+      expect(mocks.saveConfig).not.toHaveBeenCalled();
+    });
+
+    it("forwards a second click on the checked microphone", async () => {
       residentInputs({ ...menuInputs, selected: 0 });
       residentStatus(1);
       await chooseResidentInput(microphone);

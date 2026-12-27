@@ -174,8 +174,8 @@ export function installResidentWindow(
   }
 
   const stopStatusItem = process.platform === "darwin" ? installMacStatusItem({
-    inspect: (id) => {
-      const { status, mode, canPaste, canQuit, inputs } = commands.residentStatus(id);
+    inspect: (id, actions) => {
+      const { status, mode, canPaste, canQuit, inputs } = commands.residentStatus(actions ? id : undefined);
       return {
         id, status, mode, canPaste, canQuit, canRestart: canQuit && Boolean(restart?.available),
         version: pkg.version, ...(inputs && { inputs }),

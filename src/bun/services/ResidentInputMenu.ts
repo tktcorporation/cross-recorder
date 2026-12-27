@@ -58,14 +58,17 @@ export class ResidentInputMenu {
     if (!this.current) return;
     const { profile, microphones, selected } = this.current;
     const speech = speechOptions();
+    const labels: string[] = speech?.choices.map(([, name]) => name) ?? [];
+    let checked = speech?.choices.findIndex(([code]) => code === speech.config.language) ?? -1;
+    if (checked < 0 && speech?.config.language) {
+      checked = labels.length;
+      labels.push("Custom language");
+    }
     this.offered = { id, stamp: speech?.stamp };
     return {
       profile,
       microphones: { labels: microphones, selected },
-      languages: {
-        labels: speech?.choices.map(([, name]) => name) ?? [],
-        selected: speech?.choices.findIndex(([code]) => code === speech.config.language) ?? -1,
-      },
+      languages: { labels, selected: checked },
     };
   }
 
@@ -76,7 +79,6 @@ export class ResidentInputMenu {
     const speech = speechOptions();
     if (speech?.stamp !== stamp) return;
     if (action === "select-microphone") {
-      // Choosing the checked item can supersede an in-flight device check.
       if (index >= this.current.microphones.length) return;
       return { microphone: { revision: this.current.revision, index } };
     }

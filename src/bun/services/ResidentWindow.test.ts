@@ -232,11 +232,11 @@ describe("resident recording window", () => {
   it("メニューを開いた後に録音が始まると貼り付け・再起動・完全終了を拒否する", () => {
     withPlatform("darwin", () => {
       const { status, dispose, menu, pasteFromMenu } = setupMac();
-      expect(menu.inspect(7)).toEqual({
+      expect(menu.inspect(7, true)).toEqual({
         ...status, id: 7, version: expect.any(String), canRestart: true,
       });
       Object.assign(status, { status: "recording", canPaste: false, canQuit: false });
-      expect(menu.inspect(8)).toMatchObject({ ...status, id: 8, canRestart: false });
+      expect(menu.inspect(8, true)).toMatchObject({ ...status, id: 8, canRestart: false });
       menu.command({ action: "paste-last", pid: 543 });
       menu.command({ action: "restart-recorder" });
       menu.command({ action: "quit-recorder" });

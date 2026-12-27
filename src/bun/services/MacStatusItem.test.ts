@@ -36,7 +36,7 @@ describe("macOS status menu", () => {
     expect(child.stdin.read()?.toString()).toBe(JSON.stringify(inspect.mock.results[0]?.value) + "\n");
     send({ action: "inspect", id: 2 });
     send({ action: "inspect", id: 1 });
-    expect(inspect).toHaveBeenCalledExactlyOnceWith(2);
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(2, true);
     expect(command).not.toHaveBeenCalled();
     send({ action: "paste-last", pid: 123 });
     send({ action: "quit-recorder" });
@@ -64,6 +64,14 @@ describe("macOS status menu", () => {
     send({ action: "inspect", id: 1 });
     send({ action: "paste-last", pid: 123 });
     expect(command).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("distinguishes the status click from the input menu", () => {
+    const { send, inspect, dispose } = setup();
+    send({ action: "ready" });
+    send({ action: "info", id: 1 });
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(1, false);
     dispose();
   });
 

@@ -267,6 +267,7 @@ export type CrossRecorderRPC = {
     requests: Record<string, never>;
     messages: {
       showRecorder: Record<string, never>;
+      refreshResidentMicrophones: Record<string, never>;
       chooseResidentMicrophone: { revision: string; index: number };
       residentLanguageChanged: Record<string, never>;
       showHistory: Record<string, never>;

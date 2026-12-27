@@ -222,6 +222,11 @@ export function residentStatus(inspectId?: number): Pick<StatusSnapshot, "status
     desktopControls.getState().pasteLastShortcutEnabled === true && dictation.canPasteLast();
   const inputs = canQuit && process.platform === "darwin" && inspectId !== undefined
     ? inputMenu.inspect(inspectId) : undefined;
+  if (inputs?.microphones.labels.length) {
+    // Respond with the current list immediately. Only the actions menu
+    // asks the hidden window to refresh it for the next opening.
+    void Promise.resolve().then(() => rpc.send.refreshResidentMicrophones({})).catch(() => {});
+  }
   return { status: applyingUpdate ? "busy" : status, mode, canPaste, canQuit, ...(inputs && { inputs }) };
 }
 

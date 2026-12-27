@@ -561,21 +561,25 @@ async function transcribe(
           segments: repair.segments.slice(index, gap.segmentIndex) };
         const original = { start: gap.startFrame * frame, end: gap.endFrame * frame };
         const parts = await processRange(original.start, original.end);
-        // A word can span multiple repairs and intervening punctuation.
-        // Only a remaining gap guarantees a word break in the candidate.
-        if (checkJoins) candidate += before.text;
-        const left = candidate.length;
+        // A word can span requests within one long gap or cross several
+        // repairs through punctuation. Remaining markers break the word.
+        const boundaries: number[] = [];
         if (checkJoins) {
-          for (const part of parts) candidate += "text" in part ? part.text : "\n";
+          candidate += before.text;
+          boundaries.push(candidate.length);
+          for (const part of parts) {
+            candidate += "text" in part ? part.text : "\n";
+            boundaries.push(candidate.length);
+          }
         }
-        replacements.push({ before, original, parts, left, right: candidate.length });
+        replacements.push({ before, original, parts, boundaries });
         position = gap.textOffset + marker(gap.startFrame, gap.endFrame, rate, language).length;
         index = gap.segmentIndex + 1;
       }
       const tail = repair.text.slice(position);
       const words = checkJoins ? wordSegmenter.segment(candidate + tail) : undefined;
-      results = replacements.flatMap(({ before, original, parts, left, right }) =>
-        words && (joinsWord(words, left) || joinsWord(words, right)) ? [before, original] : [before, ...parts]);
+      results = replacements.flatMap(({ before, original, parts, boundaries }) =>
+        words && boundaries.some(boundary => joinsWord(words, boundary)) ? [before, original] : [before, ...parts]);
       results.push({ verbatim: true, text: tail, segments: repair.segments.slice(index) });
       if (!results.some(part => "text" in part && !part.verbatim)) {
         throw new Error("No additional speech recognized in the missing sections.");

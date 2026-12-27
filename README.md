@@ -149,6 +149,12 @@ Choose **… → Download MP3** to save a compressed copy. This mixes the availa
 On macOS, the app saves formatted dictations with the recording. Session-only results are held in memory for up to 50 recent dictations and cleared on reload or quit. Deleting a recording also clears its result.
 
 
+### Transcribe a saved audio file on Mac
+
+On macOS 13 or later, choose **File → Transcribe Audio File…**. Confirm the language, then click **Choose audio…** and select an MP3, M4A or 16-bit PCM WAV file. You need Speech Recognition permission and an on-device Apple Speech model for the selected language. This command uses local recognition even when your dictation settings use an API.
+
+The app saves a UTF-8 text file in **Downloads**. Choose **Show in Finder** to locate it. If a section could not be recognized, the text includes a timestamped gap. Your audio, existing files, Library, clipboard and dictation settings stay unchanged. For an existing Library recording, retry from its row to update that recording instead.
+
 ## Switch from dictation to meeting notes
 
 Choose **Switch to meeting** in Recorder or use the meeting shortcut. The current microphone and clock continue, notes start at the switch, and automatic text insertion is cancelled for the entire dictation.

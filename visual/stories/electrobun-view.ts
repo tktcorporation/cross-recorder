@@ -67,6 +67,9 @@ const requests: RequestFixtures = {
   async getDesktopControls() {
     return controls;
   },
+  async getFileTranscription() {
+    return { revision: 0, phase: "idle" };
+  },
   async getPermissionStatus() {
     return { microphone: "granted", accessibility: "granted", speech: "granted", screen: "granted" };
   },

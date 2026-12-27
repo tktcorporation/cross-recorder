@@ -1,9 +1,10 @@
 import type { ShortcutTarget } from "@shared/shortcuts.js";
+import type { FileTranscriptionCommand } from "@shared/fileTranscription.js";
 import type { DictationAccessKind, PermissionKind } from "@shared/permissions.js";
 import { useMemo } from "react";
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
-import { useRecordingStore } from "../stores/recordingStore.js";
+import { fileTranscriptionBusy, useRecordingStore } from "../stores/recordingStore.js";
 
 function permissionActionBusy() {
   const { sessionState } = useRecordingStore.getState();
@@ -14,13 +15,15 @@ export function useRpc() {
   const request = useMemo(
     () => ({
       quitApp: async () => {
-        const { platform, sessionState } = useRecordingStore.getState();
-        if (!platform || platform === "browser-preview" ||
+        const { platform, sessionState, fileTranscription } = useRecordingStore.getState();
+        if (!platform || platform === "browser-preview" || fileTranscriptionBusy(fileTranscription) ||
             (sessionState.type !== "idle" && sessionState.type !== "error")) return { success: false };
         await rpc.send.quitApp({});
         return { success: true };
       },
       getPermissionStatus: () => rpc.request.getPermissionStatus({}),
+      getFileTranscription: (params: Record<string, never>) => rpc.request.getFileTranscription(params),
+      fileTranscription: (command: FileTranscriptionCommand) => rpc.request.fileTranscription(command),
       revealRunningApp: () => rpc.request.revealRunningApp({}),
       requestAccessibilityAccess: () => {
         if (permissionActionBusy()) return Promise.resolve({ success: false });

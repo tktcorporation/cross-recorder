@@ -695,7 +695,7 @@ async function transcribe(
       results = await processRange(0, bytes, cached);
     }
     if (!results.some(part => "text" in part)) {
-      throw firstGap ?? new Error("No speech recognized in this recording.");
+      throw firstGap ?? new NoSpeechError("No speech recognized in this recording.", false);
     }
     const segments: Segment[] = [];
     const gaps: MeetingRepairPlan["gaps"] = [];

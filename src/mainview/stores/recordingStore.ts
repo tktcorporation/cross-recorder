@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { FileTranscriptionState } from "@shared/fileTranscription.js";
 import { transcriptTexts } from "@shared/transcripts.js";
 import type {
   AudioDevice,
@@ -55,6 +56,7 @@ type RecordingStore = AudioPreferences & {
   sessionState: SessionState;
   devices: AudioDevice[];
   recordings: LibraryRecording[];
+  fileTranscription: FileTranscriptionState;
   elapsedMs: number;
   fileSizeBytes: number;
   currentSessionId: string | null;
@@ -83,6 +85,7 @@ type RecordingStore = AudioPreferences & {
   setSystemAudioEnabled: (enabled: boolean) => void;
   setDevices: (devices: AudioDevice[]) => void;
   setRecordings: (recordings: RecordingMetadata[]) => void;
+  setFileTranscription: (next: FileTranscriptionState) => void;
   addRecording: (recording: RecordingMetadata) => void;
   updateRecordingStorage: (update: StorageUpdate) => void;
   transcribe: (
@@ -125,6 +128,7 @@ const initialState = {
   nativeMicInterrupted: false,
   devices: [],
   recordings: [],
+  fileTranscription: { phase: "idle", revision: -1 } satisfies FileTranscriptionState,
   elapsedMs: 0,
   fileSizeBytes: 0,
   currentSessionId: null,
@@ -138,6 +142,10 @@ const initialState = {
   nativeSystemReceiveState: null as "gap" | "receiving" | null,
   platform: "",
 };
+
+export function fileTranscriptionBusy({ phase }: FileTranscriptionState) {
+  return phase === "choosing" || phase === "working";
+}
 
 /** Derive the legacy RecordingState from a SessionState */
 export function selectRecordingState(state: SessionState): RecordingState {
@@ -234,6 +242,9 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
     return { devices, ...mic, inactiveAudio, recordingError: recovered ? null : state.recordingError };
   }),
   setRecordings: (recordings) => set({ recordings: recordings.map(applyPendingStorage) }),
+  // A snapshot or command response can arrive after a newer native event.
+  setFileTranscription: (next) => set((state) =>
+    next.revision > state.fileTranscription.revision ? { fileTranscription: next } : state),
   addRecording: (recording) =>
     set((s) => ({ recordings: [applyPendingStorage(recording), ...s.recordings] })),
   updateRecordingStorage: (update) => {

@@ -37,6 +37,21 @@ bun scripts/transcribe-local.ts "$HOME/Downloads/recording.mp3" ja-JP
 ライブラリへの保存や権限の要求は行わない。
 終了コードは未認識区間がなければ `0`、本文に未認識区間の時刻が残れば `2`、失敗時は `1`。
 
+### 長い間を挟んだ MP3 を File メニューで試す
+
+Mac のアプリでは、先に **File → Transcribe Audio File…** を選び、日本語と端末内の音声認識を使って試す。テスト用の MP3 は FFmpeg（libmp3lame を含む）で作れる。リポジトリのルートから次を実行すると、3行目と4行目の間に100秒間の小さな雑音が入る。声を含まない区間を無音として飛ばせず、音声認識が発話なしと判定する場面を想定した素材。
+
+```sh
+work=$(mktemp -d)
+ffmpeg -nostdin -hide_banner -loglevel error -i scripts/fixtures/long-ja.m4a \
+  -f lavfi -i "anoisesrc=color=pink:sample_rate=16000:duration=100:amplitude=0.02:seed=42" \
+  -filter_complex "[0:a]asplit[begin][end];[begin]atrim=end=30.21,asetpts=PTS-STARTPTS[before];[end]atrim=start=30.21,asetpts=PTS-STARTPTS[after];[before][1:a][after]concat=n=3:v=0:a=1[out]" \
+  -map "[out]" -ar 16000 -ac 1 -c:a libmp3lame -b:a 64k "$work/pause-test.mp3"
+printf '%s\n' "$work/pause-test.mp3"
+```
+
+**Choose audio…** で表示されたファイルを選ぶ。**Show in Finder** で開いたテキストの「東京駅」「芝生」「売店」「青い空」が順に一度ずつあるか、間に話していない言葉が入っていないかを確認する。音声認識が間を未認識とした場合はその時刻が残る。同じファイルをもう一度選んでも先のテキストを上書きしないこと、別のアプリに貼り付けないことも確認する。
+
 ## 合成音声の出典
 
 原稿を pyopenjtalk-plus 0.4.1.post11 で1行ずつ音声合成し、連結して末尾に無音を加えた。音声は AAC、モノラル、16 kHz、120秒。合成時の設定は `speed=0.7933`。音声モデル自体は含まない。

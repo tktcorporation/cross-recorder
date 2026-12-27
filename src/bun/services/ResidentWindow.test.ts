@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { installResidentWindow } from "./ResidentWindow.js";
+import { fileMenu, installResidentWindow } from "./ResidentWindow.js";
+import { withPlatform } from "./testHelpers/platformMock.js";
 
 type Handler = (event: unknown) => void;
 const app = vi.hoisted(() => {
@@ -23,14 +24,14 @@ vi.mock("electrobun/main", () => ({
     on = app.on;
     remove = app.remove;
   },
-  Utils: { quit: app.quit },
 }));
 
 function setup() {
   const floating = { background: vi.fn(), reopen: vi.fn() };
   const dispose = vi.fn();
-  installResidentWindow({ on: app.on }, floating, dispose);
-  return { floating, dispose };
+  const openFileTranscription = vi.fn();
+  installResidentWindow({ on: app.on }, floating, dispose, { openFileTranscription, requestQuit: app.quit });
+  return { floating, dispose, openFileTranscription };
 }
 
 function emit(name: string, action?: string) {
@@ -44,6 +45,31 @@ describe("resident recording window", () => {
     vi.clearAllMocks();
     app.handlers.clear();
     app.trayVisible = true;
+  });
+
+  it("offers transcription only on macOS and preserves the current view", () => {
+    const { floating, openFileTranscription } = setup();
+    const action = "transcribe-audio-file";
+    for (const platform of ["linux", "win32"] as const) {
+      withPlatform(platform, () => {
+        expect(fileMenu()).toEqual([]);
+        emit("application-menu-clicked", action);
+      });
+    }
+    expect(floating.reopen).not.toHaveBeenCalled();
+    expect(openFileTranscription).not.toHaveBeenCalled();
+    withPlatform("darwin", () => {
+      expect(fileMenu()).toEqual([{ label: "File", submenu: [{ label: "Transcribe Audio File…", action }] }]);
+      emit("will-close");
+      emit("application-menu-clicked", action);
+      expect(floating.reopen).toHaveBeenCalledExactlyOnceWith("current");
+      expect(openFileTranscription).toHaveBeenCalledOnce();
+      emit("application-menu-clicked", "open-recorder");
+      expect(floating.reopen).toHaveBeenLastCalledWith();
+      emit("before-quit");
+      emit("application-menu-clicked", action);
+      expect(openFileTranscription).toHaveBeenCalledOnce();
+    });
   });
 
   it("vetoes native close synchronously and keeps controls alive for menu close and OS reopen", () => {

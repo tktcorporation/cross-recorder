@@ -134,7 +134,9 @@ it("balances an extra frame over the request limit instead of submitting a one-f
 it("does not treat a completely silent long recording as a successful transcript", async () => {
   writeRecording(Buffer.alloc(60 * rate * 2));
   const recognize = vi.fn(async () => "spurious result");
-  await expect(transcribeWav(file, "ja", recognize)).rejects.toThrow(/No speech/);
+  const silent = transcribeWav(file, "ja", recognize);
+  await expect(silent).rejects.toBeInstanceOf(NoSpeechError);
+  await expect(silent).rejects.toThrow("No speech recognized in this recording.");
   expect(recognize).not.toHaveBeenCalled();
 });
 

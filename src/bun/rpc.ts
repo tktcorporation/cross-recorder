@@ -1,4 +1,6 @@
 import type { FloatingUpdate } from "../shared/floating.js";
+import type { FileTranscriptionCommand } from "../shared/fileTranscription.js";
+import { FileTranscription } from "./services/FileTranscription.js";
 import type { FloatingWindow } from "./services/FloatingWindow.js";
 import { pcmLevel } from "./services/pcmLevel.js";
 import { formatMeetingMinutes } from "../shared/meetingMinutes.js";
@@ -133,18 +135,44 @@ function permissionBlocker() {
 type PromptKind = DictationAccessKind | "accessibility";
 let permissionRequest: { kind: PromptKind; result: Promise<boolean> } | undefined;
 
-async function requestPermission(kind: PromptKind) {
+async function requestPermission(kind: PromptKind, source: "dictation" | "file" = "dictation") {
   if (process.platform !== "darwin" || permissionBlocker()) return { success: false };
-  if (permissionRequest) {
-    return { success: permissionRequest.kind === kind && await permissionRequest.result };
-  }
-  if (kind === "speech") {
+  if (kind === "speech" && source !== "file") {
     const settings = Effect.runSyncExit(TranscriptionService.loadConfig());
     if (settings._tag === "Failure" || settings.value.useNative !== true) return { success: false };
+  }
+  if (permissionRequest) {
+    return { success: permissionRequest.kind === kind && await permissionRequest.result };
   }
   const result = kind === "accessibility" ? requestAccessibilityAccess() : requestDictationAccess(kind);
   permissionRequest = { kind, result };
   return { success: await result.finally(() => { permissionRequest = undefined; }) };
+}
+
+export const fileTranscription: FileTranscription = new FileTranscription({
+  choose: () => Utils.openFileDialog({
+    allowedFileTypes: "mp3,m4a,wav", canChooseFiles: true, canChooseDirectory: false, allowsMultipleSelection: false,
+  }),
+  blocked: () => Boolean(permissionRequest || permissionBlocker()),
+  requestSpeech: () => requestPermission("speech", "file"),
+  reveal: (path) => Utils.showItemInFolder(path),
+  publish: (state) => rpc.send.fileTranscriptionStatus(state),
+});
+
+// Only the native menu starts a session. Never send the rest of the settings.
+export function openFileTranscription() {
+  if (process.platform !== "darwin") return;
+  if (fileTranscription.state.phase !== "idle") return fileTranscription.open();
+  const settings = Effect.runSyncExit(TranscriptionService.loadConfig());
+  fileTranscription.open(settings._tag === "Success" ? settings.value.language : undefined);
+}
+
+export function requestQuit() {
+  if (fileTranscription.isBusy()) {
+    floating?.reopen?.("current");
+    return;
+  }
+  Utils.quit();
 }
 
 export function onRecordingShortcut(globe?: GlobeGesture) {
@@ -213,7 +241,7 @@ export function disposeDictation() {
   dictation.discardCurrentSession();
 }
 
-let floating: (Pick<FloatingWindow, "publish" | "publishLevel"> & Partial<Pick<FloatingWindow, "watchShortcut">>) | undefined;
+let floating: (Pick<FloatingWindow, "publish" | "publishLevel"> & Partial<Pick<FloatingWindow, "watchShortcut" | "reopen">>) | undefined;
 export function setFloatingPublisher(publisher: typeof floating) {
   floating = publisher;
 }
@@ -428,6 +456,9 @@ function runRequest<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<A>
 export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {
+      getFileTranscription: async () => fileTranscription.state,
+      fileTranscription: async (command: FileTranscriptionCommand) =>
+        process.platform === "darwin" ? fileTranscription.command(command) : fileTranscription.state,
       getPermissionStatus: async () => {
         if (process.platform !== "darwin") return {};
         const blocker = permissionBlocker();
@@ -821,7 +852,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
 
     messages: {
       // Shutdown can close the owner WebView before a request could be answered.
-      quitApp: () => { Utils.quit(); },
+      quitApp: requestQuit,
       keepRecordingAudioAvailable: ({ recordingId }) => {
         if (!audioStorage || typeof recordingId !== "string" || !recordingId || recordingId.length > 128) return;
         const now = performance.now();

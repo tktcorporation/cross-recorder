@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecordingMetadata, TranscriptionResult } from "@shared/types.js";
-import { hasPartialMic, useRecordingStore } from "./recordingStore.js";
+import { fileTranscriptionBusy, hasPartialMic, useRecordingStore } from "./recordingStore.js";
 
 const recording: RecordingMetadata = {
   id: "clip",
@@ -23,6 +23,29 @@ const state = useRecordingStore.getState;
 const current = () => state().recordings[0]?.transcription;
 const pending: TranscriptionResult = { status: "transcribing", trackKind: "mic" };
 const done: TranscriptionResult = { status: "done", trackKind: "mic", text: "Hello" };
+
+describe("file transcription", () => {
+  afterEach(() => state().reset());
+
+  it("keeps the latest status across delayed snapshots and dismissal without touching Library", () => {
+    state().addRecording(recording);
+    const { recordings, setFileTranscription } = state();
+    setFileTranscription({ revision: 2, phase: "choosing" });
+    expect(fileTranscriptionBusy(state().fileTranscription)).toBe(true);
+    setFileTranscription({ revision: 3, phase: "working" });
+    setFileTranscription({ revision: 0, phase: "idle" });
+    expect(fileTranscriptionBusy(state().fileTranscription)).toBe(true);
+    const result = { revision: 4, phase: "partial", outputName: "Rehearsal (partial).txt" } as const;
+    setFileTranscription(result);
+    setFileTranscription({ revision: 3, phase: "working" });
+    expect(state().fileTranscription).toBe(result);
+    expect(fileTranscriptionBusy(state().fileTranscription)).toBe(false);
+    setFileTranscription({ revision: 5, phase: "idle" });
+    setFileTranscription(result);
+    expect(state().fileTranscription).toEqual({ revision: 5, phase: "idle" });
+    expect(state().recordings).toBe(recordings);
+  });
+});
 
 describe("library transcription", () => {
   beforeEach(() => state().addRecording(recording));

@@ -1,8 +1,10 @@
 import { useEffect } from "react";
+import type { FileTranscriptionState } from "@shared/fileTranscription.js";
 import type { DictationResult, GlobeGesture, RecordingTrackLimit } from "@shared/types.js";
 
 /** Maps CustomEvent names dispatched by src/mainview/rpc.ts to their detail types. */
 type WindowEventDetailMap = {
+  "file-transcription-status": FileTranscriptionState;
   "dictation-result": DictationResult;
   "promote-meeting": Record<string, never>;
   "toggle-recording": { globe?: GlobeGesture; shortcutToken?: string };

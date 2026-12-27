@@ -1,6 +1,18 @@
 // Run on macOS or Linux with Swift installed:
 // cat src/native/macos/transcribe-audio.swift scripts/check-speech-results.swift | swift -D SPEECH_TEST -
 // These are synthetic file callbacks. No speech engine or authorization is needed.
+if #available(macOS 13, *) {
+    for (requested, actual) in [("ja-JP", "ja_JP"), ("fr-CA", "fr_CA"),
+                                ("zh-CN", "zh-Hans_CN"), ("zh-Hant", "zh_TW"), ("en", "en_GB")] {
+        precondition(matchesFileLanguage(requested: requested, actual: actual))
+    }
+    for (requested, actual) in [("ja-JP", "en_US"), ("en-GB", "en_US"),
+                                ("zh-Hant", "zh-Hans_CN"), ("sr-Latn", "sr_RS"),
+                                ("es-419", "es_ES"), ("", "en_US"), ("und", "und")] {
+        precondition(!matchesFileLanguage(requested: requested, actual: actual))
+    }
+}
+
 func contextualTerms(_ json: String) -> [String] {
     speechWindowTerms(requested: "ja-JP", actual: "ja_JP", supportsOnDevice: true,
                       requiresOnDevice: true) { Data(json.utf8) }
@@ -148,7 +160,7 @@ precondition(phraseBoundary.receive("I got here.", 0, 0, final: true)?.text == "
 let assistant = "kAFAssistantErrorDomain"
 let description = [NSLocalizedDescriptionKey: "音声が検出されませんでした"]
 let noSpeech = NSError(domain: assistant, code: 1110, userInfo: description)
-let privateFailure = recognitionFailure(noSpeech, onDevice: true, withTerms: true)
+let privateFailure = recognitionFailure(noSpeech, onDevice: true, redact: true)
 precondition(privateFailure["error"] as? String == "Transcription failed")
 precondition(privateFailure["reason"] as? String == "no-speech")
 precondition(privateFailure["onDevice"] as? Bool == true)

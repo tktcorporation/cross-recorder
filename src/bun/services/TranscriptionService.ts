@@ -1,4 +1,4 @@
-import { Cause, Effect, Option } from "effect";
+import { Cause, Effect, Option, Schedule } from "effect";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -363,7 +363,14 @@ export function transcribe(
         lastTranscriptAt: new Date().toISOString(),
         ...(trackKind === "mic" && recording.formattedDictation ? { micRetranscribed: true as const } : {}),
       } : {}),
-    }, protectedAudio);
+    }, protectedAudio).pipe(
+      // A briefly locked history file should not force another recognition or text rewrite.
+      Effect.retry({
+        times: 1,
+        schedule: Schedule.spaced("100 millis"),
+        while: (error) => error._tag === "FileWriteError",
+      }),
+    );
 
     return result;
   });

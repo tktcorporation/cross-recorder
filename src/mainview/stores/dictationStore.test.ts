@@ -114,6 +114,46 @@ describe("session dictation history", () => {
     expect(history().size).toBe(0);
   });
 
+  it.each([
+    ["before", true], ["after", true], ["before", false], ["after", false],
+  ] as const)("reconciles mic text saved %s a transcription timeout (partial=%s)", async (timing, partial) => {
+    library().setPlatform("darwin");
+    const { recordingId, token } = await start("late");
+    const insert = vi.fn(() => true);
+    state().bindPracticeField(insert);
+    const timeout = { recordingId, token, status: "error" as const, reason: "timeout", text: "" };
+    if (timing === "after") {
+      state().receive(timeout);
+      expect(state().result).toBe(timeout);
+    }
+    library().finishTranscription(recordingId, {
+      status: "done", trackKind: "mic", incomplete: partial ? true : undefined,
+      text: partial ? "Before [00:02–00:05 Unrecognized] after." : "Full transcript",
+    });
+    if (timing === "before") state().receive(timeout);
+    if (partial) {
+      expect(state().result).toEqual({ ...timeout, reason: "incomplete" });
+      await library().transcribe(recordingId, "mic", async () => ({ status: "done", text: "Full transcript" }));
+    }
+    expect(state()).toMatchObject({ phase: "idle", result: null, manualCopy: null });
+    expect(history().size).toBe(0);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the current timeout separate from another recording and a possibly sent paste", async () => {
+    const earlier = await start("earlier");
+    const timeout = { ...earlier, status: "error" as const, reason: "timeout", text: "" };
+    state().receive(timeout);
+    library().addRecording({ ...recording("unrelated"), transcripts: { mic: "Other transcript" } });
+    expect(state().result).toBe(timeout);
+    const paste = { ...await start("current"), status: "copy" as const, reason: "timeout" };
+    state().receive(paste);
+    library().finishTranscription(earlier.recordingId, { status: "done", text: "Later transcript" });
+    library().finishTranscription(paste.recordingId, { status: "done", text: paste.text });
+    expect(state().result).toBe(paste);
+    expect(history().get(paste.recordingId)).toBe(paste.text);
+  });
+
   it("forgets removed recordings and ignores their late results even if IDs reappear", async () => {
     state().receive(await start("removed"));
     library().removeRecording("removed");

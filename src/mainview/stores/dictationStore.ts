@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { transcriptTexts } from "@shared/transcripts.js";
 import type { DictationResult } from "@shared/types.js";
 import type { rpc } from "../rpc.js";
 import type { useRpc } from "../hooks/useRpc.js";
@@ -11,8 +12,17 @@ export function isPartialDictation(result: DictationResult | null) {
   return result?.status === "error" && result.reason === "incomplete";
 }
 
-function recovered(result: DictationResult, recording: LibraryRecording) {
-  return isPartialDictation(result) && !hasPartialMic(recording) && Boolean(recording.transcripts?.mic?.trim());
+// The saved transcript and the transcription timeout can arrive in either order.
+// Only update feedback. A saved transcript must never resume delivery.
+function reconcileFeedback(result: DictationResult, recordings: LibraryRecording[]): DictationResult | null {
+  const recording = recordings.find(({ id }) => id === result.recordingId);
+  if (!recording) return null;
+  if (result.status !== "error" || (result.reason !== "timeout" && result.reason !== "incomplete")) return result;
+  if (!transcriptTexts(recording).mic?.trim()) return result;
+  if (!hasPartialMic(recording)) return null;
+  return result.reason === "incomplete" ? result : {
+    token: result.token, recordingId: result.recordingId, status: "error", reason: "incomplete", text: "",
+  };
 }
 
 type Transport = Pick<ReturnType<typeof useRpc>["request"],
@@ -79,8 +89,8 @@ export const useDictationStore = create<DictationState>((set, get) => {
     const ids = new Set(recordings.map(({ id }) => id));
     if (job?.pending && !ids.has(job.pending.recordingId)) get().cancel();
     if (result) {
-      const recording = recordings.find(({ id }) => id === result.recordingId);
-      if (!recording || recovered(result, recording)) get().dismiss();
+      const feedback = reconcileFeedback(result, recordings);
+      if (feedback !== result) set({ result: feedback, manualCopy: null });
     }
     const retained = new Map([...formattedById].filter(([id]) => ids.has(id)));
     if (retained.size !== formattedById.size) set({ formattedById: retained });
@@ -177,13 +187,9 @@ export const useDictationStore = create<DictationState>((set, get) => {
           job.pending.recordingId !== result.recordingId) return;
       const { insertIntoPractice } = job;
       job = undefined;
-      const recording = useRecordingStore.getState().recordings.find(({ id }) => id === result.recordingId);
-      if (!recording || recovered(result, recording)) {
-        set({ phase: "idle", result: null });
-        return;
-      }
-      if (result.status === "error" || !result.text.trim()) {
-        set({ phase: "idle", result });
+      const feedback = reconcileFeedback(result, useRecordingStore.getState().recordings);
+      if (!feedback || feedback.status === "error" || !feedback.text.trim()) {
+        set({ phase: "idle", result: feedback });
         return;
       }
       if (insertIntoPractice && result.status === "copy" && result.reason && practiceFailures.has(result.reason)) {

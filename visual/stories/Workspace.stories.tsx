@@ -266,8 +266,8 @@ export const LibraryDictation: Story = {
 
 export const LibraryPartialTranscript: Story = {
   beforeEach() {
-    resetRpc([partialRecording, expiredRecording], "desktop");
-    useDictationStore.setState({ result: incompleteResult });
+    resetRpc([partialRecording, expiredRecording, meeting], "desktop");
+    useDictationStore.setState({ result: { ...incompleteResult, reason: "timeout" } });
   },
   play: async ({ canvas, userEvent }) => {
     const open = await canvas.findByRole("button", { name: "Open recording" });
@@ -279,6 +279,10 @@ export const LibraryPartialTranscript: Story = {
     await userEvent.click(open);
     await expect(search).toHaveValue("");
     await expect(canvas.queryByRole("region", { name: "Dictation result" })).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Meetings" }));
+    await expect(canvas.queryByRole("textbox", { name: "Microphone transcript" })).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Open recording" }));
+    await expect(canvas.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
     await expect(canvas.getByText("Partial transcript")).toBeVisible();
     await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(partialRecording.transcripts.mic);
     await expect(canvas.getByRole("button", { name: "Transcribe again" })).toBeEnabled();
@@ -312,6 +316,11 @@ export const LibraryPartialRetry: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Open recording" }));
     await userEvent.click(canvas.getByRole("button", { name: "Transcribe again" }));
+    await expect(canvas.getByRole("button", { name: "Transcribing Mic…" })).toBeDisabled();
+    const search = canvas.getByRole("searchbox", { name: "Search library" });
+    await userEvent.type(search, "hidden");
+    await userEvent.click(canvas.getByRole("button", { name: "Open recording" }));
+    await expect(search).toHaveValue("");
     await expect(canvas.getByRole("button", { name: "Transcribing Mic…" })).toBeDisabled();
     const row = canvas.getByRole("button", { expanded: true, name: /Partial transcript/ });
     await userEvent.click(row);

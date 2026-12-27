@@ -99,9 +99,12 @@ export function LibrarySidebar({
   // Keep the recovery action available outside the current search. Once open,
   // the row itself shows the gaps and owns retry progress and errors.
   const partial = isPartialDictation(result);
-  const superseded = result && recordings.some((item) => item.id === result.recordingId && (partial
-    ? item.id === expandedId || item.transcription?.status !== "done" || !item.transcription.incomplete
-    : item.micRetranscribed || (result.status === "error" && item.transcripts?.mic?.trim())));
+  const superseded = result && (partial
+    ? Array.from(groups.values()).some((items) => items.some(({ recording }) =>
+        recording.id === result.recordingId &&
+        (recording.id === expandedId || recording.transcription?.status !== "done")))
+    : recordings.some((item) => item.id === result.recordingId &&
+        (item.micRetranscribed || (result.status === "error" && item.transcripts?.mic?.trim()))));
   const showFeedback = page === "library" && !activity && !superseded;
 
   function clearFilters() {

@@ -1,0 +1,108 @@
+# 日本語の専門用語と日英混在の音声認識をどう改善するか
+
+## 文頭の pnpm が別の文字になるとき
+
+**Mac ではまず、同じ録音を Apple Speech に渡し、認識前に登録語を伝えると誤りが減るかを試したい。** `P N P M` と `pnpm` は同じ4文字なので、登録した綴りにそろえられる。一方、`BNPM` の最初の文字を機械的に変えると、別の略語まで書き換えてしまう。
+
+Cross Recorder の [Apple Speech へのリクエスト](../../../src/native/macos/transcribe-audio.swift) には辞書を渡していない。[音声入力の辞書](../../../src/shared/formatDictation.ts) は文字起こしの後で表記を置換する。同じ誤記が続く場合は、Library でその部分を選び、[Add to dictionary](../../../src/mainview/components/SelectableText.tsx) の Write に `pnpm` と入れて Save を押すと、次の音声入力から同じ表記に適用できる。履歴の原文は残る。
+
+### 略語だけでも、ほかの言葉が変わらないかを見る
+
+「ピーエヌピーエム」を文頭と文中に置いた各2文を通常速度と1.25倍で合成した。別に `npm`、`PM`、`TNPM` を含む対照8件を用意した。以下は Linux CPU での[合成音声16件の出力](initials.jsonl)。Apple Speech と実際の話者の音声は未検証。全文は大小文字、空白、句読記号の違いを無視して比較した。
+
+| 認識の設定 | 文頭で `pnpm` /4 | 文中で `pnpm` /4 | 空白・大小文字を除き4文字一致 /8 | 全文一致 /8 | 対照の全文一致 /8 |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-ASR 0.6B 日本語 | 0 | 0 | 8 | 8 | 8 |
+| 同じ設定で `pnpm` を提示 | 0 | 1 | 8 | 8 | 7 |
+| さらに `npm`、`PM` も提示 | 1 | 3 | 8 | 7 | 8 |
+| Cohere Transcribe 2 Nano 自動 | 0 | 0 | 4 | 4 | 6 |
+
+**追試した11設定すべてで、文頭の綴りと文全体が両方合った例は0/4件だった（`start_correct`）。** 3語を提示したときに文頭の綴りが合った1件は、「pnpmのバージョンを確認します」が「pnpm npm PM 版本を確認します」になった。3語を提示した同じ条件で、文中は3/4件で綴りも文全体も合った（`middle_correct`）。上の4条件で対照が `pnpm` に化けた例はなかった。
+
+Cohere は文頭で4件とも `BNPM`、文中では4件とも `PNPM` と出した。録音開始処理のない合成データでも先頭を誤ることがある。実録では最初の音が残っているかを再生で確認し、同じ音源を再認識させて切り分ける。
+
+## 専門用語・漢字・日英混在で変わる結果
+
+**Qwen で日本語を指定すると、日英混在の全文一致は2件から8件に増えた。一方、英語だけの文で英語の語列を保てた件数は6件から1件に減った。** いずれも同じ英語の8フレーズを使い、用語のヒントを与えずに比べた。
+
+[合成音声72件を9モデル・18条件で認識した結果](cases.jsonl) から代表例を抜粋した。容量は推論用ファイルの合計。用語は[辞書](terms.json)の12語を2文ずつ、未登録は別の12語を1文ずつ使った。「用語＋文」は指定の綴りと全文の両方が合った件数。「置換後」は同じ出力にアプリの辞書16件を適用した結果。漢字は同音語6組の目的の表記、混在は日英が交互に出る文の全文、英語は英語だけの発話で指定の語列が残った件数を示す。
+
+| 設定 | 容量 MB | 用語＋文 /24 | 置換後 /24 | 未登録の綴り /12 | 漢字 /12 | 混在 /8 | 英語 /8 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ReazonSpeech Zipformer | 73 | 0 | 7 | 1 | 9 | 0 | 3 |
+| Whisper base 自動 | 161 | 2 | 6 | 1 | 4 | 0 | 6 |
+| SenseVoice 自動 | 240 | 0 | 6 | 0 | 10 | 3 | 6 |
+| Whisper small 自動 | 375 | 4 | 11 | 2 | 7 | 0 | 7 |
+| Parakeet 日本語 CTC | 656 | 0 | 4 | 0 | 9 | 0 | 0 |
+| Haas 日本語 v1.0 | 659 | 0 | 8 | 0 | 11 | 0 | 0 |
+| Cohere Transcribe 2 Nano 自動 | 955 | 10 | 19 | 4 | 9 | 3 | 7 |
+| Qwen3-ASR 0.6B 自動 | 987 | 4 | 8 | 4 | 8 | 2 | 6 |
+| 同・自動＋16語提示 | 987 | 8 | 11 | 6 | 9 | 5 | 7 |
+| 同・日本語 | 987 | 4 | 11 | 4 | 9 | 8 | 1 |
+| 同・日本語＋16語提示 | 987 | 7 | 11 | 4 | 9 | 8 | 4 |
+| Whisper turbo 自動 | 1,037 | 8 | 18 | 3 | 9 | 1 | 6 |
+
+- **認識前のヒント**で Qwen 自動の `ポストグレスケル` は `PostgreSQL` になった。一方で `TypeScriptクリプト` や、「仕様」を「使用」とする `APIの使用` も出た。用語の綴りだけで採点すると11/24件が合うが、文も合うのは8件。
+- **認識後の置換**で Cohere の成功は10件から19件に増えた。ただし、用語を含まない対照8文のうち「新しいスラックスを買いました」が「新しいSlackスを買いました」に変わった。18設定とも対照への誤挿入は置換前0件、置換後1件だった。
+
+話者を替えて日本語と英語の音声をつないだ短文で、同じ人が自然に言語を切り替える発話は未検証。Whisper は実行環境の出力上限で打ち切られた例も含む。話者、モデルの量子化方法、認識の設定が変われば結果も変わる。
+
+## 実録で試す順序
+
+**最初に、同じ Mac の同じ音声で、用語のヒントだけを変える。** モデルを入れ替える前に、録音・認識・表記のどこで直るかを確認できる。
+
+1. **Mac の標準認識**。指定した[言語](https://developer.apple.com/documentation/speech/sfspeechrecognizer/init%28locale%3A%29)が実際に選ばれ、[端末内認識](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition)が使えると確認した上で、[contextualStrings](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/contextualstrings) に本人が登録した短い用語だけを渡す。Apple の目安は1項目1〜2語、合計100件以内。長い置換先やクリップボードの中身は渡さない。効かなければ日本語の音素対応を確認して[語句の頻度と発音の指定](https://developer.apple.com/videos/play/wwdc2023/10101/)を試す。
+2. **容量を抑えた日本語用**。[chibi-tts](https://github.com/simulacra-inc/chibi-tts) は音声合成。同じ開発元の [chibi-asr](https://nyosegawa.com/posts/chibi-asr/) は読みと漢字かな交じり文を出す。ブラウザ用モデルは公称18 MB（int4）または30 MB（int8）。[Haas-ja-v1.5](https://github.com/third-intelligence/Haas-ASR/blob/main/ondevice/gguf/README.md) は公称344 MB（GGUF Q4_K）で、逐語モードと `--word "pnpm=ピーエヌピーエム"` のような表記と読みの指定ができる。どちらも未測定で、表の Haas v1.0 とは別に評価する。
+3. **複数の OS と言語**。[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) は macOS・Windows・Linux に対応する。日英混在は [Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)（30言語）、逐語の議事録は [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)（14言語）を優先して試す。発言の時刻は Cohere の単語ごとの時刻、または Qwen の別モデルで求める方法を検証する。各言語の精度や、実行環境が時刻を返せるかは個別に確かめる。
+
+[Typeless](https://www.typeless.com/help/quickstart/history-and-dictionary) や [Aqua Voice](https://aquavoice.com/guide/deep-context) のように、本人が語を登録できる入口を使う。普段は辞書を一度直せば済み、設定で必要なモデルだけを追加できる形を提案する。クラウドの[専門語指定](https://docs.soniox.com/stt/concepts/context)は、音声と語彙の送信を本人が選んだ場合だけ比較する。
+
+### 採用の条件
+
+- 同じ話者が開始キー直後と録音開始音の後に、同じ語を文頭・文中で話す。録音を固定して、ヒントなし、用語あり、読みありを比較する。複数話者で試し、調整に使わなかった文章でも、用語と全文の両方が合う件数が増えるかを見る。
+- 同音語、似た略語、一般語、否定、数値、URL、コード、引用を含む対照で、新しい誤変換があれば自動適用を見送る。原文を残し、要約や推測による補完はしない。
+- 音声入力は停止から貼り付けまでの中央値と遅い側の値（95パーセンタイル）、モデル初回起動とメモリ使用量を測る。会議は長い録音の境界で発言の抜け、重複や時刻のずれがないかも確認する。
+
+## 採点と音声の再現
+
+保存済みの出力はリポジトリのルートで[再採点](verify.ts)できる。モデルも音声ファイルも不要。置換後の列だけは、実行時点の `formatDictation` に `cleanup: false` と [16件の辞書](terms.json) を渡して計算する。
+
+```sh
+bun docs/research/ja-en-asr/verify.ts
+bun docs/research/ja-en-asr/verify.ts --initials
+```
+
+- 綴りは全角と半角などの違いをそろえ（Unicode NFKC）、前後に半角英数字・下線がないことを確認する。大文字・小文字と語中の空白を区別する。略語の4文字一致と対照への誤挿入の判定では、大小文字と文字間の空白も無視する。
+- 全文は NFKC、小文字化、空白と句読記号の除去後に比較する。英語は単語の並び、漢字は該当表記の有無を調べる。用語や漢字の一致だけでは文の正しさを保証できない。
+
+<details>
+<summary>同じ短文の音声を作る手順と認識の設定</summary>
+
+[音声生成スクリプト](synthesize.py) は JSONL の `spoken` を読み、16 kHz モノラルの PCM16 WAV を新規ディレクトリに作る。日本語は Open JTalk、`[en]` 内は [Piper の英語モデル](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ljspeech-medium.tar.bz2) で合成し、言語の切り替わりに100ミリ秒、両端に各160ミリ秒の無音を加える。略語の追試には英語モデルは不要。
+
+Python 3.12 と FFmpeg 7.1.5 を使った。以下の `/path/to/vits-piper-en_US-ljspeech-medium` は展開先に置き換える。
+
+```sh
+work=$(mktemp -d)
+python3 -m venv "$work/venv"
+"$work/venv/bin/python" -m pip install numpy==2.3.5 soundfile==0.14.0 \
+  pyopenjtalk-plus==0.4.1.post11 sudachidict-core==20261015 \
+  piper-tts==1.4.1 sherpa-onnx==2.0.4
+script=docs/research/ja-en-asr/synthesize.py
+"$work/venv/bin/python" "$script" --initials "$work/initials"
+"$work/venv/bin/python" "$script" /path/to/vits-piper-en_US-ljspeech-medium "$work/main"
+```
+
+認識には [sherpa-onnx の配布モデル](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) と Python 版 2.0.4 を使った。Cohere のみ C++ nightly `a6201488`。各 WAV は独立に処理し、指定がなければ `greedy_search` で各段階の最有力候補を選んだ。以下は再推論する場合の設定で、上記コマンドは音声生成までを行う。
+
+| 出力キー | 配布名の `sherpa-onnx-` に続く部分と指定 |
+|---|---|
+| `qwen` | `qwen3-asr-0.6B-int8-2026-03-25`。言語は自動、`-ja` は `language=Japanese`。主試験の `-hints` は辞書の `to` を順にカンマで連結して `hotwords` に渡す。追試の `-auto` は自動、`-1` は `pnpm`、`-3` は `pnpm,npm,PM`。生成上限128トークン、入力との合計上限512、温度0.000001、乱数シード42。 |
+| `cohere-auto`、`cohere-ja` | `cohere-transcribe-2.0-nano-int8`。言語は `auto` または `ja`、`transcript_mode=verbatim`。 |
+| `zip`、`sense`、`para` | 順に `zipformer-ja-en-reazonspeech-2025-01-17` の int8、`sense-voice-zh-en-ja-ko-yue-int8-2024-07-17` の言語自動・数字などの表記変換（ITN）有効、`nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8` の CTC。 |
+| `haas` | `nemo-haas-ja-v1.0-int8`。`-beam` と `-kana` は `modified_beam_search`、4候補、BPE。`-kana` は辞書の `from`（追試は3語の読み）を1行1件で指定し、重み1.5。 |
+| `base`、`small`、`turbo` | `whisper-base`、`whisper-small`、`whisper-turbo` の int8。文字起こしモード、日本語指定、`-auto` のみ言語自動。既定の秒あたり6トークンの制限を使用。 |
+
+容量は推論に使ったモデルと語彙ファイルの合計（100万バイト単位）。Linux の共有 CPU（AMD EPYC 9V74、2スレッド）で、主試験の全72件を各1回測定した。モデルを読み込んで1件試走した後、波形を読み終えてから結果が返るまでの中央値は Zipformer が89ミリ秒、Cohere 自動が378ミリ秒、Qwen 日本語が1,314ミリ秒。プロセスの最大常駐メモリは順に約243、1,460、1,780 MB だった。ほかの処理も動く環境での参考値で、録音や貼り付けの時間は含まない。
+
+</details>

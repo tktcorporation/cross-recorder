@@ -3,6 +3,7 @@ import type { FileTranscriptionCommand, FileTranscriptionState } from "@shared/f
 import type { Access } from "@shared/permissions.js";
 import { expect, waitFor } from "storybook/test";
 import App from "../../src/mainview/App";
+import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { useUpdateStore } from "../../src/mainview/stores/updateStore";
 import { resetRpc, savedSpeech } from "./electrobun-view";
 import { recording } from "./fixtures";
@@ -174,6 +175,33 @@ export const RestartToUpdate: Story = {
     publish({ phase: "done", revision: 4, outputName: "Sample rehearsal.txt" });
     await canvas.findByText("Transcript saved in Downloads");
     await expect(restart).toBeEnabled();
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+  },
+};
+
+export const RetryRestart: Story = {
+  tags: ["!visual"],
+  beforeEach() {
+    resetRpc([recording], "desktop", "ready", {
+      async getFileTranscription() { return { phase: "idle", revision: 0 }; },
+      async applyUpdate() { return { success: false, error: "Restart postponed. Try again." }; },
+    });
+    return () => useUpdateStore.getState().reset();
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    await canvas.findByText("Speech recognition");
+    useUpdateStore.getState().setStatus("ready", "");
+    const restart = await canvas.findByRole("button", { name: "Restart to update" });
+    const { setRecordings } = useRecordingStore.getState();
+    setRecordings([{ ...recording, transcription: { status: "transcribing", trackKind: "mic" } }]);
+    await waitFor(() => expect(restart).toBeDisabled());
+    setRecordings([recording]);
+    await waitFor(() => expect(restart).toBeEnabled());
+    await userEvent.click(restart);
+    await expect(await canvas.findByText("Recorder was busy. Try again.")).toBeVisible();
+    await expect(restart).toBeEnabled();
+    await expect(useUpdateStore.getState().updateStatus).toBe("ready");
     await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
   },
 };

@@ -623,8 +623,10 @@ it("macOS still copies once for a known field rejection before pasting", async (
 });
 
 it.each(["discard", "timeout"])("allows Mac pasteboard cleanup after %s and ignores a late paste-sent", async (action) => {
-  const mac = macFixture("B");
+  const mac = macFixture("B", true);
   const pending = Promise.withResolvers<string>();
+  const restored = Promise.withResolvers<void>();
+  mac.cancel.mockReturnValueOnce(restored.promise);
   mac.insert.mockReturnValueOnce(pending.promise);
   mac.done();
   mac.ready();
@@ -634,6 +636,12 @@ it.each(["discard", "timeout"])("allows Mac pasteboard cleanup after %s and igno
   expect(mac.cancel).toHaveBeenCalledExactlyOnceWith("SIGTERM");
   pending.resolve("paste-sent");
   await vi.advanceTimersByTimeAsync(0);
+  expect(mac.service.phase).toBe("inserting");
+  expect(mac.service.canPasteLast()).toBe(false);
+  restored.resolve();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.service.phase).toBeUndefined();
+  expect(mac.service.canPasteLast()).toBe(action === "timeout");
   expect(mac.insert).toHaveBeenCalledOnce();
   expect(mac.copy).not.toHaveBeenCalled();
   if (action === "discard") expect(mac.notify).not.toHaveBeenCalled();
@@ -649,8 +657,40 @@ it.each(["off", "revoked"])("finishes the original Mac insertion without retaini
   expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", "hello");
   expect(mac.library).toHaveBeenCalledOnce();
   expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "inserted" }));
+  expect(mac.service.canPasteLast()).toBe(false);
   mac.service.pasteLast();
   expect(mac.open).toHaveBeenCalledOnce();
+});
+
+it.each(["ready", "focus-changed", "unsupported-protected", "late focus change"])("pins a menu paste to the foreground app through %s", async (reply) => {
+  const mac = macFixture("A", true);
+  expect(mac.service.phase).toBe("transcribing");
+  expect(mac.service.canPasteLast()).toBe(false);
+  mac.done();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.service.canPasteLast()).toBe(true);
+  // Reading availability must neither bind a target nor extend retention.
+  vi.advanceTimersByTime(299_000);
+  expect(mac.service.canPasteLast()).toBe(true);
+  expect(mac.open).toHaveBeenCalledOnce();
+  mac.service.pasteLast(42);
+  expect(mac.service.phase).toBe("preparing");
+  expect(mac.service.canPasteLast()).toBe(false);
+  expect(mac.open).toHaveBeenLastCalledWith("--paste-last-pid=42");
+  const late = reply === "late focus change";
+  if (late) mac.insert.mockResolvedValueOnce("focus-changed");
+  mac.ready(late ? "ready" : reply);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledTimes(late || reply === "ready" ? 2 : 1);
+  expect(mac.service.phase).toBeUndefined();
+  expect(mac.copy).not.toHaveBeenCalled();
+  expect(mac.notify).toHaveBeenCalledOnce();
+  expect(mac.library).toHaveBeenCalledOnce();
+  vi.setSystemTime(Date.now() + 1_000);
+  expect(mac.service.canPasteLast()).toBe(false);
+  mac.service.pasteLast(42);
+  expect(mac.open).toHaveBeenCalledTimes(2);
 });
 
 it.each(["unsupported-role", "timeout"])("retries once in a fresh Mac target after %s without repeating recognition or feedback", async (failure) => {
@@ -667,7 +707,7 @@ it.each(["unsupported-role", "timeout"])("retries once in a fresh Mac target aft
   mac.service.pasteLast();
   mac.service.pasteLast();
   expect(mac.open).toHaveBeenCalledTimes(2);
-  expect(mac.open).toHaveBeenLastCalledWith(true);
+  expect(mac.open).toHaveBeenLastCalledWith("--paste-last");
   expect(mac.insert).not.toHaveBeenCalled();
   mac.ready();
   await vi.advanceTimersByTimeAsync(0);
@@ -699,7 +739,7 @@ it.each([120_000, 120_001, 420_000])("checks speech after %s ms of sleep before 
   mac.focus("B");
   mac.service.pasteLast();
   if (elapsed < 420_000) {
-    expect(mac.open).toHaveBeenCalledExactlyOnceWith(true);
+    expect(mac.open).toHaveBeenCalledExactlyOnceWith("--paste-last");
     mac.ready();
     await vi.advanceTimersByTimeAsync(0);
     expect(mac.insert).toHaveBeenCalledExactlyOnceWith("B", "こんにちは");
@@ -735,14 +775,16 @@ it("recovers late Mac speech only on a fresh shortcut within five minutes of tim
   const mac = macFixture("A", true);
   vi.advanceTimersByTime(120_000);
   expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "error", reason: "timeout" }));
+  expect(mac.service.canPasteLast()).toBe(false);
   mac.service.pasteLast();
   vi.advanceTimersByTime(290_000);
   mac.done("えっと、 こんにちは");
   expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "えっと、 こんにちは" });
   expect(mac.open).not.toHaveBeenCalled();
   mac.focus("B");
+  expect(mac.service.canPasteLast()).toBe(true);
   mac.service.pasteLast();
-  expect(mac.open).toHaveBeenCalledExactlyOnceWith(true);
+  expect(mac.open).toHaveBeenCalledExactlyOnceWith("--paste-last");
   mac.ready();
   await vi.advanceTimersByTimeAsync(10_000);
   mac.service.pasteLast();

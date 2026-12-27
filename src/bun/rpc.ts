@@ -2,6 +2,7 @@ import type { FloatingUpdate } from "../shared/floating.js";
 import type { FileTranscriptionCommand } from "../shared/fileTranscription.js";
 import { FileTranscription } from "./services/FileTranscription.js";
 import type { FloatingWindow } from "./services/FloatingWindow.js";
+import type { StatusSnapshot } from "./services/MacStatusItem.js";
 import { pcmLevel } from "./services/pcmLevel.js";
 import { formatMeetingMinutes } from "../shared/meetingMinutes.js";
 import type { DictationAccessKind, PermissionKind } from "../shared/permissions.js";
@@ -12,6 +13,7 @@ import { BrowserView, Utils } from "electrobun/main";
 import { Effect } from "effect";
 import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
 import type {
+  DictationResult,
   ExportFormat,
   GlobeGesture,
   TrackKind,
@@ -136,7 +138,7 @@ type PromptKind = DictationAccessKind | "accessibility";
 let permissionRequest: { kind: PromptKind; result: Promise<boolean> } | undefined;
 
 async function requestPermission(kind: PromptKind, source: "dictation" | "file" = "dictation") {
-  if (process.platform !== "darwin" || permissionBlocker()) return { success: false };
+  if (process.platform !== "darwin" || applyingUpdate || permissionBlocker()) return { success: false };
   if (kind === "speech" && source !== "file") {
     const settings = Effect.runSyncExit(TranscriptionService.loadConfig());
     if (settings._tag === "Failure" || settings.value.useNative !== true) return { success: false };
@@ -168,15 +170,76 @@ export function openFileTranscription() {
   fileTranscription.open(settings._tag === "Success" ? settings.value.language : undefined);
 }
 
-export function requestQuit() {
-  if (fileTranscription.isBusy()) {
-    floating?.reopen?.("current");
-    return;
+// The owner can disappear before it opens a file or requests insertion.
+// Bound only those handoffs. Host operations stay protected until settlement.
+let acquiringUntil = 0;
+let captureMode: StatusSnapshot["mode"] = "recorder";
+
+// FileService closes the WAV before the final Library write. Keep that gap and
+// overlapping exports covered until their promises settle, including on error.
+const writes = { saving: 0, exporting: 0 };
+function trackWrite<P, R>(kind: keyof typeof writes, write: (params: P) => Promise<R>) {
+  return (params: P) => {
+    if (process.platform !== "darwin") return write(params);
+    writes[kind]++;
+    return write(params).finally(() => { writes[kind]--; });
+  };
+}
+
+function activity(): Pick<StatusSnapshot, "status" | "mode"> {
+  if (writes.saving) return { status: "saving", mode: captureMode };
+  if (opening.size) return { status: "starting", mode: captureMode };
+  if (FileService.hasActiveRecording()) return { status: "recording", mode: captureMode };
+  const now = performance.now();
+  if (now < acquiringUntil) return { status: "starting", mode: captureMode };
+  if (pending?.saved && now < pending.saved.compactAfter) {
+    return { status: "saving", mode: "dictation" };
   }
-  Utils.quit();
+  if (pending && !pending.saved && (pending.sessionId || now - pending.shortcutAt < rendererHandoffMs)) {
+    return { status: pending.sessionId ? "recording" : "starting", mode: "dictation" };
+  }
+  const phase = dictation.phase;
+  if (phase === "transcribing") return { status: "transcribing", mode: "dictation" };
+  if (phase === "preparing" || phase === "inserting") return { status: "busy", mode: "dictation" };
+  if (TranscriptionService.isTranscribing() || fileTranscription.state.phase === "working") {
+    return { status: "transcribing", mode: "recorder" };
+  }
+  if (fileTranscription.isBusy() || permissionRequest) return { status: "busy", mode: "recorder" };
+  if (shortcut && now - shortcut.at <= shortcutLifetimeMs) return { status: "starting", mode: "dictation" };
+  // An independent export blocks exit, but must never mask a recording
+  // or prevent the user from explicitly pasting a completed dictation.
+  if (writes.exporting || library.hasActiveExport()) return { status: "exporting", mode: "recorder" };
+  return { status: "ready", mode: "recorder" };
+}
+
+export function residentStatus(): Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit"> {
+  const { status, mode } = activity();
+  const canQuit = status === "ready" && !applyingUpdate;
+  const canPaste = !applyingUpdate && (status === "ready" || status === "exporting") && process.platform === "darwin" &&
+    desktopControls.getState().pasteLastShortcutEnabled === true && dictation.canPasteLast();
+  return { status: applyingUpdate ? "busy" : status, mode, canPaste, canQuit };
+}
+
+// Electrobun also asks for native approval *during* an accepted update. Only
+// user-initiated exits and new work need to wait for the updater itself.
+export function canQuitNatively(): boolean {
+  return process.platform !== "darwin" || activity().status === "ready";
+}
+
+export function quitWhenIdle(): boolean {
+  if (process.platform === "darwin" && (applyingUpdate || !canQuitNatively())) {
+    if (fileTranscription.isBusy()) floating?.reopen?.("current");
+    return false;
+  }
+  return Utils.quit();
+}
+
+function checkForRestart() {
+  if (process.platform === "darwin" && applyingUpdate) throw new Error("Cross Recorder is restarting for an update.");
 }
 
 export function onRecordingShortcut(globe?: GlobeGesture) {
+  if (process.platform === "darwin" && applyingUpdate) return;
   if (globe === "up" || globe === "lock" || globe === "reset") {
     // Release ends the physical hold, but a locked start can still be in flight.
     if (globe !== "reset" && shortcut?.globe === "down") shortcut.globe = globe;
@@ -212,6 +275,7 @@ export function onRecordingShortcut(globe?: GlobeGesture) {
 
 // Consume synchronously before either path can open files or start the mic.
 function beginFromShortcut(token?: string) {
+  checkForRestart();
   const press = shortcut;
   if (!press || (token !== undefined && press.token !== token)) {
     throw new Error("Start dictation with the global recording shortcut.");
@@ -227,8 +291,12 @@ function beginFromShortcut(token?: string) {
 }
 
 export function onPasteLastShortcut() {
-  if (pending || captureBusy()) return;
-  dictation.pasteLast();
+  if (residentStatus().canPaste) dictation.pasteLast();
+}
+
+export function pasteFromMenu(pid: number) {
+  if (!Number.isInteger(pid) || pid < 1 || pid > 0x7fffffff) return;
+  if (residentStatus().canPaste) dictation.pasteLast(pid);
 }
 
 export function disposeDictation() {
@@ -454,6 +522,15 @@ function runRequest<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<A>
   ));
 }
 
+// Save before notifying. A failed durable write leaves the original pending
+// marker in place so audio retention cannot remove an unsaved dictation.
+const saveFormattedDictation = trackWrite("saving", async (result: DictationResult) => {
+  await Effect.runPromise(RecordingManager.updateRecording(result.recordingId, {
+    formattedDictationPending: undefined,
+    ...(result.status !== "error" && result.text.trim() ? { formattedDictation: result.text } : {}),
+  }, true));
+});
+
 export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
   handlers: {
     requests: {
@@ -498,6 +575,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       finishDictation: async ({
         token, recordingId, preferences,
       }: CrossRecorderRPC["bun"]["requests"]["finishDictation"]["params"]) => {
+        checkForRestart();
         if (!pending?.saved || pending.token !== token || pending.sessionId !== recordingId) {
           throw new Error("This recording does not belong to the current dictation.");
         }
@@ -509,12 +587,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
               rpc.send.dictationResult(result);
               return;
             }
-            // Save before notifying; a notification failure must not lose the local history.
-            // If the durable write fails, the original pending marker prevents audio expiry.
-            void Effect.runPromise(RecordingManager.updateRecording(recordingId, {
-              formattedDictationPending: undefined,
-              ...(result.status !== "error" && result.text.trim() ? { formattedDictation: result.text } : {}),
-            }, true)).catch(() => console.warn("[AudioStorage] Could not save formatted dictation history."))
+            void saveFormattedDictation(result)
+              .catch(() => console.warn("[AudioStorage] Could not save formatted dictation history."))
               .then(() => rpc.send.dictationResult(result))
               .catch(() => console.warn("[Dictation] Could not send result to the Library."));
           },
@@ -586,6 +660,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       startRecordingSession: async (params: StartRequest) => {
+        acquiringUntil = 0;
+        checkForRestart();
         const { sessionId, tracks, config } = params;
         if (params.nativeMic && (!config.micEnabled ||
             !tracks.some((track) => track.trackKind === "mic" && track.channels === 1))) {
@@ -624,6 +700,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         // Cancellation can arrive between file creation and the helper handshake.
         // Keep both producers scoped to this session throughout startup.
         const controller = new AbortController();
+        captureMode = params.meeting ? "meeting" : params.dictationToken ? "dictation" : "recorder";
         opening.set(sessionId, controller);
         incompleteAudio.delete(sessionId);
         return runRequest(FileService.startSession(sessionId, config, tracks).pipe(
@@ -669,7 +746,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         return notifyTrackLimit(params.sessionId, params.trackKind, written);
       },
 
-      finalizeRecording: async (params: CrossRecorderRPC["bun"]["requests"]["finalizeRecording"]["params"]) => {
+      finalizeRecording: trackWrite("saving", async (params: CrossRecorderRPC["bun"]["requests"]["finalizeRecording"]["params"]) => {
+        if (params.meeting) captureMode = "meeting";
         // Promotion revokes automatic insertion even if the renderer's
         // discard request arrives late or fails in transport.
         if (params.meeting && pending?.sessionId === params.sessionId) {
@@ -683,6 +761,10 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (params.meeting || owner) preview.quiesce(params.sessionId);
         else preview.discard(params.sessionId);
         const failed = (error: unknown): never => {
+          if (process.platform === "darwin" && owner && pending === owner) {
+            dictation.discard(owner.token);
+            pending = undefined;
+          }
           terms?.discard();
           preview.discard(params.sessionId);
           throw error;
@@ -728,18 +810,25 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           void audioStorage?.schedule();
         }
         return metadata;
-      },
+      }),
 
-      cancelRecording: async (params: { sessionId: string }) => {
+      cancelRecording: trackWrite("saving", async (params: { sessionId: string }) => {
+        acquiringUntil = 0;
         termsFor(params.sessionId)?.discard();
-        if (pending?.sessionId === params.sessionId) pending.requestAt = undefined;
+        if (pending?.sessionId === params.sessionId) {
+          pending.requestAt = undefined;
+          if (process.platform === "darwin") {
+            dictation.discard(pending.token);
+            pending = undefined;
+          }
+        }
         opening.get(params.sessionId)?.abort();
         cancelPreviewStart(params.sessionId);
         preview.discard(params.sessionId);
         await stopNativeTracks(params.sessionId);
         incompleteAudio.delete(params.sessionId);
         return runRequest(FileService.cancelSession(params.sessionId));
-      },
+      }),
 
       getRecordings: async () => {
         void audioStorage?.schedule();
@@ -770,33 +859,38 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       readPlayback: ({ id, trackKind, startFrame }: CrossRecorderRPC["bun"]["requests"]["readPlayback"]["params"]) =>
         library.readPlayback(id, trackKind, startFrame),
       closePlayback: async ({ id }: { id: string }) => library.release(id),
-      startMp3: async ({ recordingId }: { recordingId: string }) => library.startMp3(recordingId),
+      startMp3: async ({ recordingId }: { recordingId: string }) => {
+        checkForRestart();
+        return library.startMp3(recordingId);
+      },
       mp3Status: async ({ id }: { id: string }) => library.mp3Status(id),
 
       getPlaybackData: async (params: { filePath: string }) => {
         return runRequest(FileService.getPlaybackData(audioStorage ? resolvePlaybackPath(params.filePath) : params.filePath));
       },
 
-      saveMeetingMinutes: async ({ id }: { id: string }) => {
+      saveMeetingMinutes: trackWrite("exporting", async ({ id }: { id: string }) => {
+        checkForRestart();
         const rows = await runRequest(RecordingManager.getRecordings());
         const row = rows.find(item => item.id === id);
         if (!row?.meeting) throw new Error("Meeting not found.");
         const minutes = formatMeetingMinutes(row);
         const saved = await FileService.saveMinutesDownload("Meeting-" + row.createdAt.replace(/[:.]/g, "-"), minutes);
         return { success: true, ...saved };
-      },
+      }),
 
-      exportRecording: async (params: {
+      exportRecording: trackWrite("exporting", async (params: {
         fileName: string;
         format: ExportFormat;
         data: string;
       }) => {
+        checkForRestart();
         if (params.format !== "mp3") throw new Error("Only MP3 downloads are supported");
         const buffer = Buffer.from(params.data, "base64");
         return runRequest(
           FileService.saveExport(params.fileName, params.format, buffer),
         );
-      },
+      }),
 
       checkForUpdate: async () => {
         return runRequest(UpdateService.checkForUpdate());
@@ -807,10 +901,11 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       },
 
       applyUpdate: async () => {
-        if (fileTranscription.isBusy()) return { success: false, error: "Restart postponed. Try again." };
+        if (applyingUpdate) return applyingUpdate;
+        if (!canQuitNatively()) return { success: false, error: "Restart postponed. Try again." };
         // The updater requests quit approval asynchronously. Reserve the whole
         // operation so a picker cannot start between validation and shutdown.
-        applyingUpdate ??= runRequest(UpdateService.applyUpdate()).finally(() => { applyingUpdate = undefined; });
+        applyingUpdate = runRequest(UpdateService.applyUpdate()).finally(() => { applyingUpdate = undefined; });
         return applyingUpdate;
       },
 
@@ -822,6 +917,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         recordingId: string;
         trackKind: TrackKind;
       }): Promise<TranscriptionResult> => {
+        checkForRestart();
         // Acknowledge immediately. Native recognition and uploads can both
         // outlive Electrobun's request timeout.
         return TranscriptionService.startTranscription(
@@ -857,7 +953,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
 
     messages: {
       // Shutdown can close the owner WebView before a request could be answered.
-      quitApp: requestQuit,
+      quitApp: () => { quitWhenIdle(); },
       keepRecordingAudioAvailable: ({ recordingId }) => {
         if (!audioStorage || typeof recordingId !== "string" || !recordingId || recordingId.length > 128) return;
         const now = performance.now();
@@ -867,7 +963,17 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (playbackLeases.size >= 100 && !playbackLeases.has(recordingId)) return;
         playbackLeases.set(recordingId, now + LIBRARY_LEASE_MS);
       },
-      floatingState: (state: FloatingUpdate) => floating?.publish(state),
+      floatingState: (state: FloatingUpdate) => {
+        if (process.platform === "darwin" && !applyingUpdate) {
+          if (state.phase === "starting") acquiringUntil ||= performance.now() + rendererHandoffMs;
+          else acquiringUntil = 0;
+          // Promotion happens in the owner after recording has already begun.
+          if (state.phase === "starting" || state.phase === "recording") {
+            captureMode = state.mode === "meeting" || state.mode === "dictation" ? state.mode : "recorder";
+          }
+        }
+        floating?.publish(state);
+      },
       dictationCue: (message) => {
         if (process.platform === "darwin" && (message?.cue === "start" || message?.cue === "complete")) {
           playDictationCue(message.cue);

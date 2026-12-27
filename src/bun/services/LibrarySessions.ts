@@ -36,6 +36,13 @@ export class LibrarySessions {
     return this.activeExport(recordingId) !== undefined;
   }
 
+  hasActiveExport() {
+    for (const session of this.downloads.values()) {
+      if (session.result === null) return true;
+    }
+    return false;
+  }
+
   activeExport(recordingId: string) {
     for (const [id, session] of this.downloads) {
       if (session.recordingId === recordingId && !session.result) return id;

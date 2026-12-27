@@ -1,8 +1,32 @@
-import Electrobun, { ApplicationMenu, Tray, type BrowserWindow } from "electrobun/main";
+import Electrobun, {
+  ApplicationMenu, Tray, type ApplicationMenuItemConfig, type BrowserWindow, type MenuItemConfig,
+} from "electrobun/main";
 import { Effect } from "effect";
+import pkg from "../../../package.json" with { type: "json" };
 import type { FloatingWindow } from "./FloatingWindow.js";
+import { installMacStatusItem, type StatusCommand, type StatusSnapshot } from "./MacStatusItem.js";
+import { createAppRestart } from "./RunningApp.js";
 
 const transcribeFile = "transcribe-audio-file";
+const open = { label: "Open Cross Recorder", action: "open-recorder" };
+const quit = { label: "Quit Cross Recorder", action: "quit-recorder" };
+const quitCompletely = { ...quit, label: "Quit Cross Recorder Completely" };
+
+export function recorderMenu() {
+  const submenu: ApplicationMenuItemConfig[] = [
+    open,
+    { label: "Close Window", action: "close-recorder", accelerator: "CommandOrControl+W" },
+    { type: "separator" },
+  ];
+  const accelerator = "CommandOrControl+Q";
+  if (process.platform === "darwin") {
+    submenu.push({ label: "Keep Running in Background", action: "close-recorder", accelerator }, quitCompletely);
+  } else {
+    submenu.push({ ...quit, accelerator });
+  }
+  return { label: "Cross Recorder", submenu };
+}
+
 export function fileMenu() {
   if (process.platform !== "darwin") return [];
   return [{ label: "File", submenu: [{ label: "Transcribe Audio File…", action: transcribeFile }] }];
@@ -28,10 +52,18 @@ export function installResidentWindow(
   owner: Pick<BrowserWindow, "on">,
   floating: Pick<FloatingWindow, "background" | "reopen">,
   disposeControls: () => void,
-  commands: { openFileTranscription: () => void; fileBusy: () => boolean; requestQuit: () => void },
+  commands: {
+    openFileTranscription: () => void;
+    showHistory: () => void;
+    pasteFromMenu: (pid: number) => void;
+    residentStatus: () => Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit">;
+    canQuitNatively: () => boolean;
+    quitWhenIdle: () => boolean;
+  },
 ) {
   let disposed = false;
   let tray: Tray | undefined;
+  const restart = process.platform === "darwin" ? createAppRestart(commands.quitWhenIdle) : undefined;
 
   function background() {
     if (!disposed) floating.background(canHide(tray));
@@ -41,25 +73,54 @@ export function installResidentWindow(
     if (!disposed) floating.reopen();
   }
 
+  function command(message: StatusCommand) {
+    if (disposed) return;
+    switch (message.action) {
+      case "open-recorder": return reopen();
+      case "open-history":
+        floating.reopen("current");
+        return commands.showHistory();
+      case "paste-last":
+        if (commands.residentStatus().canPaste) commands.pasteFromMenu(message.pid);
+        return;
+      case "restart-recorder":
+        if (commands.residentStatus().canQuit) restart?.restart();
+        return;
+      case "quit-recorder":
+        if (commands.residentStatus().canQuit) commands.quitWhenIdle();
+        return;
+    }
+  }
+
   function handleCommand(event: unknown) {
     if (disposed) return;
-    const { action } = (event as { data: { action: string } }).data;
+    const action = (event as { data?: { action?: unknown } } | null)?.data?.action;
     if (action === "open-recorder") reopen();
+    if (action === "quit-recorder") commands.quitWhenIdle();
+    if (process.platform === "darwin" && (action === "open-history" || action === "restart-recorder")) {
+      command({ action });
+    }
     if (action === transcribeFile && process.platform === "darwin") {
       floating.reopen("current");
       commands.openFileTranscription();
     }
     if (action === "close-recorder") background();
-    if (action === "quit-recorder") commands.requestQuit();
+  }
+
+  function removeTray() {
+    tray?.remove();
+    tray = undefined;
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
     const cleanup = Effect.runSyncExit(Effect.sync(disposeControls).pipe(
-      Effect.ensuring(Effect.sync(() => tray?.remove())),
+      Effect.ensuring(Effect.sync(() => restart?.dispose())),
+      Effect.ensuring(Effect.sync(() => stopStatusItem?.())),
+      Effect.ensuring(Effect.sync(removeTray)),
     ));
-    if (cleanup._tag === "Failure") console.error("Resident cleanup failed", cleanup.cause);
+    if (cleanup._tag === "Failure") console.error("Resident cleanup failed");
   }
 
   // Electrobun decides synchronously whether to destroy the native WebView.
@@ -73,7 +134,7 @@ export function installResidentWindow(
   Electrobun.events.on("before-quit", (event) => {
     if (disposed) return;
     // Native quit approval also runs for update restarts, bypassing the menu.
-    if (commands.fileBusy()) {
+    if (!commands.canQuitNatively()) {
       (event as { response: { allow: boolean } }).response = { allow: false };
       floating.reopen("current");
       return;
@@ -83,22 +144,37 @@ export function installResidentWindow(
   Electrobun.events.on("reopen", reopen);
   ApplicationMenu.on("application-menu-clicked", handleCommand);
 
-  const setup = Effect.runSyncExit(Effect.sync(() => {
-    tray = new Tray({
-      image: process.platform === "win32" ? "views://tray.ico" : "views://tray.png",
-      template: false, width: 18, height: 18,
-    });
-    if (!tray.visible) return;
-    tray.setMenu([
-      { type: "normal", label: "Open Cross Recorder", action: "open-recorder" },
-      { type: "separator" },
-      { type: "normal", label: "Quit Cross Recorder", action: "quit-recorder" },
-    ]);
-    tray.on("tray-clicked", handleCommand);
-  }));
-  if (setup._tag === "Failure") {
-    console.error("Tray unavailable", setup.cause);
-    tray?.remove();
-    tray = undefined;
+  function installTray() {
+    if (disposed || tray) return;
+    const setup = Effect.runSyncExit(Effect.sync(() => {
+      tray = new Tray({
+        image: process.platform === "win32" ? "views://tray.ico" : "views://tray.png",
+        template: false, width: 18, height: 18,
+      });
+      if (!tray.visible) return;
+      const mac = process.platform === "darwin";
+      const menu: MenuItemConfig[] = [{ type: "normal", ...open }];
+      if (mac) menu.push({ type: "normal", label: "Show History", action: "open-history" });
+      menu.push({ type: "separator" });
+      if (restart) menu.push({ type: "normal", label: "Restart", action: "restart-recorder" });
+      // Electrobun can't identify the foreground app, so it can't offer Paste Last.
+      menu.push({ type: "normal", ...(mac ? quitCompletely : quit) });
+      tray.setMenu(menu);
+      tray.on("tray-clicked", handleCommand);
+    }));
+    if (setup._tag === "Failure") {
+      console.error("Tray unavailable", setup.cause);
+      removeTray();
+    }
   }
+
+  const stopStatusItem = process.platform === "darwin" ? installMacStatusItem({
+    inspect: (id) => {
+      const { status, mode, canPaste, canQuit } = commands.residentStatus();
+      return { id, status, mode, canPaste, canQuit, canRestart: canQuit && Boolean(restart?.available), version: pkg.version };
+    },
+    command,
+    unavailable: installTray,
+  }) : undefined;
+  if (!stopStatusItem) installTray();
 }

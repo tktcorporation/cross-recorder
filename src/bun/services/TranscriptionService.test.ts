@@ -9,7 +9,7 @@ import { DictationService } from "./DictationService.js";
 import { startSession, writeChunk, finalizeRecording } from "./FileService.js";
 import { fileIdentity } from "./AudioStorage.js";
 import { addRecording, getRecordings, updateRecording } from "./RecordingManager.js";
-import { loadConfig, saveConfig, startTranscription, transcribe } from "./TranscriptionService.js";
+import { isTranscribing, loadConfig, saveConfig, startTranscription, transcribe } from "./TranscriptionService.js";
 import { pinPlatform, restorePlatform } from "./testHelpers/platformMock.js";
 
 const home = await vi.hoisted(async () => {
@@ -233,10 +233,15 @@ it("delivers completion to the library after cancelling insertion without a seco
 it("reports lookup failure and releases the job", async () => {
   const updates: TranscriptionResult[] = [];
   for (const track of ["mic", "system"] as const) {
-    startTranscription("missing", track, (status) => updates.push(status));
+    const active: boolean[] = [];
+    startTranscription("missing", track, (status) => {
+      active.push(isTranscribing());
+      updates.push(status);
+    });
     await vi.waitFor(() => expect(updates.at(-1)).toEqual({
       status: "error", trackKind: track, error: "Recording not found",
     }));
+    expect(active).toEqual([true, false]);
   }
 });
 

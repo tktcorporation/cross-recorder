@@ -21,6 +21,7 @@ it("polls for metadata and reads at most two seconds of PCM per request", async 
   const { id } = library.openPlayback("rec");
   expect(library.busy("rec")).toBe(true);
   expect(library.playbackStatus(id)).toBeNull();
+  expect(library.hasActiveExport()).toBe(false);
   opening.resolve(audio);
   await opening.promise;
   expect(library.playbackStatus(id)).toEqual({ tracks: [track], failed: ["mic"] });
@@ -77,10 +78,12 @@ it("shares an active export and retains its result briefly without blocking audi
   vi.advanceTimersByTime(600000);
   expect(library.busy("rec")).toBe(true);
   expect(library.mp3Status(id)).toBeNull();
+  expect(library.hasActiveExport()).toBe(true);
   download.resolve({ filePath: "clip.mp3" });
   await download.promise;
   expect(library.busy("rec")).toBe(false);
   expect(library.mp3Status(id)).toEqual({ filePath: "clip.mp3" });
+  expect(library.hasActiveExport()).toBe(false);
   vi.advanceTimersByTime(180000);
   expect(() => library.mp3Status(id)).toThrow("expired");
 });
@@ -95,5 +98,6 @@ it("reports background failures through polling without exposing paths", async (
   expect(library.busy("rec")).toBe(false);
   expect(() => library.playbackStatus(player.id)).toThrow(/^Could not open recording\.$/);
   expect(() => library.mp3Status(exportJob.id)).toThrow(/^Could not export MP3\.$/);
+  expect(library.hasActiveExport()).toBe(false);
   library.dispose();
 });

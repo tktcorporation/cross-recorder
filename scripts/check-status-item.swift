@@ -1,0 +1,94 @@
+// cat src/native/macos/status-item.swift scripts/check-status-item.swift | swift -D STATUS_ITEM_TEST -
+// Synthetic snapshots and process identities only. No menu, app or clipboard access.
+#if STATUS_ITEM_TEST
+let valid = #"{"id":8,"status":"ready","mode":"dictation","canPaste":true,"canQuit":true,"canRestart":true,"version":"1.2.3-beta.1+9"}"#
+let ready = StatusSnapshot.decode(Data(valid.utf8))!
+precondition(StatusSnapshot.decode(valid.data(using: .utf16)!) == nil, "The protocol is UTF-8 only")
+for (target, replacement) in [
+    (#""id":8"#, #""id":0"#), (#""id":8"#, #""id":2147483648"#), (#""id":8"#, #""id":true"#),
+    (#""id":8"#, #""id":8,"id":8"#), (#""id":8"#, #""id":8,"extra":0"#),
+    ("ready", "unknown"), ("dictation", "unknown"), ("true", "1"), ("true", #""true""#),
+    (#""canPaste":true,"#, ""), ("1.2.3-beta.1+9", ""), ("1.2.3-beta.1+9", String(repeating: "1", count: 65)),
+    ("1.2.3-beta.1+9", #"1\n2"#), ("1.2.3-beta.1+9", "1.2.3/")
+] {
+    let invalid = valid.replacingOccurrences(of: target, with: replacement)
+    precondition(StatusSnapshot.decode(Data(invalid.utf8)) == nil, "Discard malformed snapshots")
+}
+var lines = SnapshotLines()
+var received = [Int32]()
+func read(_ chunk: String) {
+    lines.read(Data(chunk.utf8)) { received.append($0.id) }
+}
+read(String(valid.prefix(12)))
+precondition(received.isEmpty, "Ignore partial lines until a newline")
+read(String(valid.dropFirst(12)) + "\nmalformed\n" + valid + "\n")
+precondition(received == [8, 8], "Accept multiple replies and skip malformed lines")
+read(String(repeating: " ", count: 513 - valid.utf8.count) + valid + "\n")
+precondition(received == [8, 8], "Skip the complete oversized line")
+read(String(repeating: " ", count: 512 - valid.utf8.count) + valid + "\n")
+precondition(received == [8, 8, 8], "Resume parsing at the next line")
+
+var actions = Inspection(id: 8, actions: true, pastePID: 123)
+let info = Inspection(id: 8, actions: false, pastePID: nil)
+let stale = Inspection(id: 9, actions: true, pastePID: 123)
+precondition(actions.accepts(ready, now: actions.deadline - .milliseconds(1)))
+precondition(!actions.accepts(ready, now: actions.deadline) && !stale.accepts(ready))
+precondition(info.rows(ready).map(\.title) == ["Cross Recorder 1.2.3-beta.1+9", "Ready · Dictation",
+                                               nil, "Open Cross Recorder"])
+precondition(info.rows(nil).map(\.title) == ["Cross Recorder", "Status unavailable", nil, "Open Cross Recorder"])
+precondition(actions.rows(ready).map(\.title) == ["Open Cross Recorder", "Show History", "Paste Last Dictation",
+                                                  nil, "Restart", "Quit Cross Recorder Completely"])
+func enabled(_ rows: [MenuRow]) -> [MenuCommand] {
+    rows.filter(\.enabled).compactMap(\.command)
+}
+precondition(enabled(info.rows(ready)) == [.open])
+precondition(enabled(actions.rows(ready)) == [.open, .history, .paste, .restart, .quit])
+precondition(enabled(actions.rows(nil)) == [.open, .history] && enabled(stale.rows(ready)) == [.open, .history])
+for state: StatusSnapshot.Status in [.starting, .recording, .saving, .transcribing, .busy] {
+    let busy = StatusSnapshot(id: 8, status: state, mode: .meeting, canPaste: true, canQuit: true,
+                              canRestart: true, version: "1.2")
+    precondition(info.rows(busy)[1].title == "\(state.rawValue.capitalized) · Meeting")
+    precondition(enabled(actions.rows(busy)) == [.open, .history], "Busy snapshots must disable unsafe actions")
+}
+let limited = StatusSnapshot(id: 8, status: .ready, mode: .recorder, canPaste: false, canQuit: true,
+                             canRestart: false, version: "1.2")
+precondition(enabled(actions.rows(limited)) == [.open, .history, .quit])
+let exporting = StatusSnapshot.decode(Data(valid.replacingOccurrences(of: "ready", with: "exporting").utf8))!
+precondition(enabled(actions.rows(exporting)) == [.open, .history, .paste])
+actions.checkDestination(123)
+precondition(actions.pastePID == 123)
+for pid: Int32? in [nil, 0, -1, 4321] {
+    var changed = actions
+    changed.checkDestination(pid)
+    changed.checkDestination(123)
+    precondition(!enabled(changed.rows(ready)).contains(.paste), "A changed destination stays disqualified")
+}
+
+let bundle = "/Applications/Cross Recorder.app"
+let helper = bundle + "/Contents/Resources/app/native/status-item"
+let bun = bundle + "/Contents/MacOS/bun"
+let launcher = bundle + "/Contents/MacOS/launcher"
+let restart = RestartRequest(arguments: ["--restart", "217", bundle], parent: 217, executable: helper)!
+for args in [["--restart"], ["--restart", "217"], ["--restart", "217", "/Applications/Other.app"],
+             ["--restart", "218", bundle], ["--restart", "+217", bundle], ["--restart", "217", bundle, "extra"]] {
+    precondition(RestartRequest(arguments: args[...], parent: 217, executable: helper) == nil)
+}
+func watched(_ paths: [Int32: String], registered: Int32) -> [Int32]? {
+    restart.processes(path: { paths[$0] }, parent: { _ in 216 },
+                      registered: { pid, path in pid == registered && path == bundle })
+}
+precondition(watched([217: launcher], registered: 217) == [217])
+precondition(watched([217: bun], registered: 217) == [217])
+precondition(watched([217: bun, 216: launcher], registered: 216) == [217, 216])
+precondition(watched([217: bun, 216: launcher], registered: 215) == nil)
+precondition(watched([217: bun, 216: "/Other.app/Contents/MacOS/launcher"], registered: 216) == nil)
+precondition(watched([217: "/Other.app/Contents/MacOS/bun", 216: launcher], registered: 216) == nil)
+for command in ["", "restart", "restart\n", "restart\n\n", "restart\nother", "ready\n"] {
+    let pipe = Pipe()
+    pipe.fileHandleForWriting.write(Data(command.utf8))
+    pipe.fileHandleForWriting.closeFile()
+    precondition(RestartRequest.confirmed(by: pipe.fileHandleForReading) == (command == "restart\n"),
+                 "Require one exact restart command and EOF")
+}
+print("Menu bar helper checks passed")
+#endif

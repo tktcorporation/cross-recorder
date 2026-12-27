@@ -1,26 +1,15 @@
 import { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/main";
 import {
-  canPromoteMeeting, desktopControls, disposeDictation, disposeNativeTracks, fileTranscription, loadDictationSettings,
-  onPasteLastShortcut, onRecordingShortcut, openFileTranscription, requestQuit, rpc, setFloatingPublisher,
+  canPromoteMeeting, canQuitNatively, desktopControls, disposeDictation, disposeNativeTracks, fileTranscription,
+  loadDictationSettings, onPasteLastShortcut, onRecordingShortcut, openFileTranscription, pasteFromMenu,
+  quitWhenIdle, residentStatus, rpc, setFloatingPublisher,
 } from "./rpc.js";
 import { FloatingWindow } from "./services/FloatingWindow.js";
-import { fileMenu, installResidentWindow } from "./services/ResidentWindow.js";
+import { fileMenu, installResidentWindow, recorderMenu } from "./services/ResidentWindow.js";
 import * as UpdateService from "./services/UpdateService.js";
 
 ApplicationMenu.setApplicationMenu([
-  {
-    label: "Cross Recorder",
-    submenu: [
-      { label: "Open Cross Recorder", action: "open-recorder" },
-      { label: "Close Window", action: "close-recorder", accelerator: "CommandOrControl+W" },
-      { type: "separator" },
-      {
-        label: "Quit Cross Recorder",
-        action: "quit-recorder",
-        accelerator: "CommandOrControl+Q",
-      },
-    ],
-  },
+  recorderMenu(),
   ...fileMenu(),
   {
     label: "Edit",
@@ -64,7 +53,12 @@ function disposeControls() {
   desktopControls.dispose();
 }
 installResidentWindow(mainWindow, floating, disposeControls, {
-  openFileTranscription, fileBusy: () => fileTranscription.isBusy(), requestQuit,
+  openFileTranscription, residentStatus, pasteFromMenu, canQuitNatively, quitWhenIdle,
+  showHistory: () => {
+    void Promise.resolve().then(() => rpc.send.showHistory({})).catch(() => {
+      console.error("Could not switch to History");
+    });
+  },
 });
 
 UpdateService.init((payload) => {

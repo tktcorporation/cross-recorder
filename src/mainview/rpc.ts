@@ -12,6 +12,9 @@ const rpc = Electroview.defineRPC<CrossRecorderRPC>({
       showRecorder: (detail) => {
         window.dispatchEvent(new CustomEvent("show-recorder", { detail }));
       },
+      showHistory: (detail) => {
+        window.dispatchEvent(new CustomEvent("show-history", { detail }));
+      },
       fileTranscriptionStatus: (detail) => {
         window.dispatchEvent(new CustomEvent("file-transcription-status", { detail }));
       },

@@ -147,6 +147,12 @@ export function fileTranscriptionBusy({ phase }: FileTranscriptionState) {
   return phase === "choosing" || phase === "working";
 }
 
+/** Busy jobs visible to the recorder. Dictation can still be inserting after these have finished. */
+export function recordingBusy({ sessionState, recordings, fileTranscription }: RecordingStore) {
+  return selectRecordingState(sessionState) !== "idle" || fileTranscriptionBusy(fileTranscription) ||
+    recordings.some((item) => item.transcription?.status === "transcribing");
+}
+
 /** Derive the legacy RecordingState from a SessionState */
 export function selectRecordingState(state: SessionState): RecordingState {
   switch (state.type) {

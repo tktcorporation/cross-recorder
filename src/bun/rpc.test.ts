@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   },
   clipboardWriteText: vi.fn(),
   clipboardReadText: vi.fn(),
-  quit: vi.fn(),
+  quit: vi.fn(() => true),
   applyUpdate: vi.fn(),
   openFileDialog: vi.fn(),
   transcribeLocalFile: vi.fn(),
@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   requestAccessibilityAccess: vi.fn(),
   openExternal: vi.fn(),
   hasActiveRecording: vi.fn(),
+  isTranscribing: vi.fn(() => false),
   startSession: vi.fn(),
   saveExport: vi.fn(),
   exportLibraryMp3: vi.fn(),
@@ -107,13 +108,14 @@ vi.mock("./services/NativeTranscription.js", () => ({
   pretranscribeMeetingPart: vi.fn(), captureWindowTerms: mocks.captureWindowTerms,
 }));
 vi.mock("./services/TranscriptionService.js", () => ({
-  isTranscribing: () => false, startTranscription: vi.fn(), loadConfig: mocks.loadConfig, saveConfig: mocks.saveConfig,
+  isTranscribing: mocks.isTranscribing, startTranscription: vi.fn(), loadConfig: mocks.loadConfig, saveConfig: mocks.saveConfig,
 }));
 vi.mock("./services/UpdateService.js", () => ({ applyUpdate: mocks.applyUpdate }));
 
 import {
   rpc, canPromoteMeeting, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation,
   loadDictationSettings, openFileTranscription, fileTranscription,
+  canQuitNatively, quitWhenIdle, residentStatus, pasteFromMenu, onPasteLastShortcut,
 } from "./rpc.js";
 import { dictation, DictationService } from "./services/DictationService.js";
 import { startTranscription } from "./services/TranscriptionService.js";
@@ -126,16 +128,38 @@ type RequestHandlers = {
 };
 const requests = (rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
 
-it("protects the recording from deletion until its MP3 download finishes", async () => {
+it("protects an MP3 export without blocking an unrelated Paste Last shortcut", async ({ onTestFinished }) => {
+  const controls = vi.spyOn(desktopControls, "getState").mockReturnValue({
+    ...desktopControls.getState(), pasteLastShortcutEnabled: true,
+  });
+  const eligible = vi.spyOn(dictation, "canPasteLast").mockReturnValue(true);
+  const paste = vi.spyOn(dictation, "pasteLast").mockImplementation(() => {});
+  onTestFinished(() => {
+    controls.mockRestore();
+    eligible.mockRestore();
+    paste.mockRestore();
+  });
   const download = Promise.withResolvers<{ filePath: string }>();
   mocks.exportLibraryMp3.mockReturnValueOnce(download.promise);
   const params = { recordingId: "rec" };
   const job = await requests.startMp3(params);
   expect(await requests.mp3Status(job)).toBeNull();
+  expect(withPlatform("darwin", quitWhenIdle)).toBe(false);
   await expect(requests.deleteRecording(params)).rejects.toThrow("Wait for the MP3 export");
+  withPlatform("darwin", () => {
+    expect(residentStatus()).toMatchObject({ status: "exporting", canQuit: false, canPaste: true });
+    onPasteLastShortcut();
+    pasteFromMenu(123);
+    mocks.hasActiveRecording.mockReturnValueOnce(true);
+    onPasteLastShortcut();
+    mocks.isTranscribing.mockReturnValueOnce(true);
+    pasteFromMenu(123);
+    expect(paste.mock.calls).toEqual([[], [123]]);
+  });
   download.resolve({ filePath: "clip.mp3" });
   await download.promise;
   expect(await requests.mp3Status(job)).toEqual({ filePath: "clip.mp3" });
+  expect(withPlatform("darwin", canQuitNatively)).toBe(true);
 });
 
 it("rejects a legacy WAV request before saving a download", async () => {
@@ -193,6 +217,141 @@ it("suppresses the accessibility prompt outside macOS and during capture", async
   mocks.hasActiveRecording.mockReturnValueOnce(true);
   expect(await withPlatform("darwin", () => requests.requestAccessibilityAccess({}))).toEqual({ success: false });
   expect(mocks.requestAccessibilityAccess).not.toHaveBeenCalled();
+});
+
+describe("resident actions", () => {
+  const { messages } = (rpc as unknown as { handlers: { messages: {
+    quitApp: () => void;
+    floatingState: (state: CrossRecorderRPC["bun"]["messages"]["floatingState"]) => void;
+  } } }).handlers;
+
+  beforeEach(() => {
+    const platform = pinPlatform("darwin");
+    vi.clearAllMocks();
+    return () => {
+      disposeDictation();
+      setFloatingPublisher(undefined);
+      mocks.hasActiveRecording.mockReset();
+      mocks.isTranscribing.mockReset();
+      restorePlatform(platform);
+    };
+  });
+
+  it("checks acquisition, recording and Library work before quitting or updating", async () => {
+    const state = { mode: "meeting", revision: 1, mic: true, system: false, elapsedMs: 0, level: 0 } as const;
+    messages.floatingState({ ...state, phase: "starting" });
+    expect(residentStatus()).toEqual({ status: "starting", mode: "meeting", canQuit: false, canPaste: false });
+    expect(canQuitNatively()).toBe(false);
+    mocks.hasActiveRecording.mockReturnValue(true);
+    messages.floatingState({ ...state, phase: "recording" });
+    expect(residentStatus()).toEqual({ status: "recording", mode: "meeting", canQuit: false, canPaste: false });
+    messages.floatingState({ ...state, phase: "idle" });
+    messages.quitApp();
+    expect(quitWhenIdle()).toBe(false);
+    expect((await requests.applyUpdate({})).success).toBe(false);
+    mocks.hasActiveRecording.mockReturnValue(false);
+    mocks.isTranscribing.mockReturnValue(true);
+    expect(residentStatus()).toMatchObject({ status: "transcribing", canQuit: false });
+    expect(canQuitNatively()).toBe(false);
+    expect((await requests.applyUpdate({})).success).toBe(false);
+    expect(mocks.applyUpdate).not.toHaveBeenCalled();
+    expect(mocks.quit).not.toHaveBeenCalled();
+    mocks.isTranscribing.mockReturnValue(false);
+    mocks.quit.mockReturnValueOnce(false);
+    expect(quitWhenIdle()).toBe(false);
+    expect(quitWhenIdle()).toBe(true);
+    expect(mocks.quit).toHaveBeenCalledTimes(2);
+  });
+
+  it("expires an abandoned device prompt without ever expiring a live recording", ({ onTestFinished }) => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    onTestFinished(() => clock.mockRestore());
+    const state = { mode: "recorder", revision: 1, mic: true, system: false, elapsedMs: 0, level: 0 } as const;
+    messages.floatingState({ ...state, phase: "starting" });
+    clock.mockReturnValue(29_999);
+    messages.floatingState({ ...state, phase: "starting" });
+    expect(canQuitNatively()).toBe(false);
+    clock.mockReturnValue(30_000);
+    expect(canQuitNatively()).toBe(true);
+    mocks.hasActiveRecording.mockReturnValue(true);
+    clock.mockReturnValue(600_000);
+    expect(residentStatus()).toMatchObject({ status: "recording", canQuit: false });
+    messages.floatingState({ ...state, phase: "idle" });
+  });
+
+  it("only pastes an eligible result into a validated menu target without reopening", ({ onTestFinished }) => {
+    const reopen = vi.fn();
+    setFloatingPublisher({ publish: vi.fn(), publishLevel: vi.fn(), reopen });
+    const settings = { ...desktopControls.getState(), shortcutEnabled: true, pasteLastShortcutEnabled: true };
+    const controls = vi.spyOn(desktopControls, "getState").mockReturnValue(settings);
+    const eligible = vi.spyOn(dictation, "canPasteLast").mockReturnValue(true);
+    const paste = vi.spyOn(dictation, "pasteLast").mockImplementation(() => {});
+    onTestFinished(() => {
+      controls.mockRestore();
+      eligible.mockRestore();
+      paste.mockRestore();
+    });
+    expect(requests).not.toHaveProperty("pasteFromMenu");
+    expect(messages).not.toHaveProperty("pasteFromMenu");
+    expect(residentStatus()).toEqual({ status: "ready", mode: "recorder", canPaste: true, canQuit: true });
+    for (const pid of [0, -1, NaN, 1.5, 2 ** 31]) pasteFromMenu(pid);
+    withPlatform("win32", () => pasteFromMenu(123));
+    settings.pasteLastShortcutEnabled = false;
+    pasteFromMenu(123);
+    settings.pasteLastShortcutEnabled = true;
+    eligible.mockReturnValueOnce(false);
+    pasteFromMenu(123);
+    mocks.isTranscribing.mockReturnValue(true);
+    pasteFromMenu(123);
+    onPasteLastShortcut();
+    mocks.isTranscribing.mockReturnValue(false);
+    expect(paste).not.toHaveBeenCalled();
+    pasteFromMenu(123);
+    onPasteLastShortcut();
+    expect(paste.mock.calls).toEqual([[123], []]);
+    expect(reopen).not.toHaveBeenCalled();
+    expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+  });
+
+  it("guards dictation from recognition through target binding and clipboard cleanup", ({ onTestFinished }) => {
+    const phase = vi.spyOn(dictation, "phase", "get");
+    onTestFinished(() => phase.mockRestore());
+    for (const state of ["transcribing", "preparing", "inserting"] as const) {
+      phase.mockReturnValue(state);
+      expect(residentStatus()).toEqual({
+        mode: "dictation", status: state === "transcribing" ? "transcribing" : "busy", canPaste: false, canQuit: false,
+      });
+      expect(canQuitNatively()).toBe(false);
+    }
+    phase.mockReturnValue(undefined);
+    expect(canQuitNatively()).toBe(true);
+  });
+
+  it("keeps exit blocked until overlapping exports settle, including a failure", async () => {
+    const first = Promise.withResolvers<void>();
+    const last = Promise.withResolvers<void>();
+    mocks.saveExport.mockReturnValueOnce(Effect.promise(() => first.promise))
+      .mockReturnValueOnce(Effect.promise(() => last.promise).pipe(Effect.flatMap(() => Effect.fail(new Error("full")))));
+    const params = { fileName: "clip", format: "mp3", data: "AAAA" } as const;
+    const a = requests.exportRecording(params);
+    const b = requests.exportRecording(params);
+    expect(residentStatus()).toMatchObject({ status: "exporting", canQuit: false });
+    first.resolve();
+    await a;
+    expect(canQuitNatively()).toBe(false);
+    last.resolve();
+    await expect(b).rejects.toThrow("full");
+    expect(canQuitNatively()).toBe(true);
+  });
+
+  it.each(["linux", "win32"] as const)("keeps existing %s quit and update behavior during capture", async platform => {
+    mocks.hasActiveRecording.mockReturnValue(true);
+    mocks.applyUpdate.mockReturnValueOnce(Effect.succeed({ success: true, error: "" }));
+    expect(withPlatform(platform, canQuitNatively)).toBe(true);
+    expect(withPlatform(platform, quitWhenIdle)).toBe(true);
+    expect(await withPlatform(platform, () => requests.applyUpdate({}))).toEqual({ success: true, error: "" });
+    expect(mocks.quit).toHaveBeenCalledOnce();
+  });
 });
 
 describe("File menu transcription", () => {
@@ -259,12 +418,20 @@ describe("File menu transcription", () => {
     openFileTranscription();
     const choose = () => requests.fileTranscription({ action: "choose", language: "en", revision: fileTranscription.state.revision });
     const applying = Promise.all([requests.applyUpdate({}), requests.applyUpdate({})]);
+    expect(residentStatus()).toMatchObject({ status: "busy", canQuit: false, canPaste: false });
+    expect(quitWhenIdle()).toBe(false);
+    expect(canQuitNatively()).toBe(true);
+    onRecordingShortcut();
+    expect(mocks.send.toggleRecording).not.toHaveBeenCalled();
+    await expect(requests.startMp3({ recordingId: "job" })).rejects.toThrow("restarting");
+    await expect(requests.transcribeRecording({ recordingId: "job", trackKind: "mic" })).rejects.toThrow("restarting");
     expect(await choose()).toMatchObject({ phase: "error", error: "busy" });
     expect(mocks.applyUpdate).toHaveBeenCalledOnce();
     expect(mocks.openFileDialog).not.toHaveBeenCalled();
     gate.resolve();
     if (outcome === "failed") await expect(applying).rejects.toThrow("Update failed");
     else expect(await applying).toEqual([{ success: true, error: "" }, { success: true, error: "" }]);
+    expect(residentStatus().canQuit).toBe(true);
     mocks.openFileDialog.mockResolvedValueOnce([]);
     expect((await choose()).phase).toBe("choosing");
     await vi.waitFor(() => expect(fileTranscription.state.phase).toBe("ready"));
@@ -281,10 +448,12 @@ describe("File menu transcription", () => {
     openFileTranscription();
     const state = await requests.fileTranscription({ action: "choose", language: "ja", revision: fileTranscription.state.revision });
     expect(state.phase).toBe("choosing");
+    expect(residentStatus()).toMatchObject({ status: "busy", canQuit: false });
     expect(mocks.openFileDialog).not.toHaveBeenCalled();
     expect((await requests.applyUpdate({})).success).toBe(false);
     messages.quitApp();
     await vi.waitFor(() => expect(fileTranscription.state.phase).toBe("working"));
+    expect(residentStatus()).toMatchObject({ status: "transcribing", canQuit: false });
     expect(mocks.openFileDialog).toHaveBeenCalledExactlyOnceWith({
       allowedFileTypes: "mp3,m4a,wav", canChooseFiles: true, canChooseDirectory: false, allowsMultipleSelection: false,
     });
@@ -298,6 +467,10 @@ describe("File menu transcription", () => {
     expect(mocks.send.toggleRecording).toHaveBeenCalledOnce();
     speech.reject(new Error("private"));
     await vi.waitFor(() => expect(fileTranscription.state.error).toBe("recognition"));
+    // The fresh press can still start recording after the file job ends.
+    messages.quitApp();
+    expect(mocks.quit).not.toHaveBeenCalled();
+    await requests.discardDictation({ token: mocks.send.toggleRecording.mock.calls[0]?.[0].shortcutToken });
     messages.quitApp();
     expect(mocks.quit).toHaveBeenCalledOnce();
     expect(JSON.stringify(mocks.send.fileTranscriptionStatus.mock.calls)).not.toMatch(/private|\.mp3/);
@@ -381,9 +554,11 @@ describe("dictation setup", () => {
     clock.mockReturnValue(1499.5);
     expect(await check()).toEqual({ retryAfterMs: 2001 });
     clock.mockReturnValue(3500);
+    expect(withPlatform("darwin", residentStatus)).toMatchObject({ status: "starting", canQuit: false });
     expect(await check()).toEqual({ retryAfterMs: 1 });
     expect(mocks.getPermissionStatus).not.toHaveBeenCalled();
     clock.mockReturnValue(3501);
+    expect(withPlatform("darwin", residentStatus)).toMatchObject({ status: "ready", canQuit: true });
     mocks.getPermissionStatus.mockResolvedValueOnce({ microphone: "granted" });
     expect(await check()).toEqual({ microphone: "granted" });
     expect(mocks.getPermissionStatus).toHaveBeenCalledOnce();
@@ -889,7 +1064,10 @@ describe("RPC WAV track limit notifications", () => {
       expect(mocks.loadConfig).not.toHaveBeenCalled();
       if (scenario === "promote") await requests.discardDictation({ token });
       if (scenario !== "short") await vi.advanceTimersByTimeAsync(40_000);
-      if (scenario === "cancel" || scenario === "short") await requests.cancelRecording({ sessionId });
+      if (scenario === "cancel" || scenario === "short") {
+        await requests.cancelRecording({ sessionId });
+        expect(canQuitNatively()).toBe(true);
+      }
       gate.resolve();
       await vi.advanceTimersByTimeAsync(1);
       expect(insert).not.toHaveBeenCalled();
@@ -920,10 +1098,14 @@ describe("RPC WAV track limit notifications", () => {
       if (scenario === "save failure") {
         expect(mocks.preview.finish).not.toHaveBeenCalled();
         await expect(saved).rejects.toThrow("disk full");
+        expect(canQuitNatively()).toBe(true);
         expect(mocks.preview.discard).toHaveBeenCalledWith(sessionId);
         return;
       }
       await saving.promise;
+      expect(residentStatus()).toEqual({
+        status: "saving", mode: scenario === "promote" ? "meeting" : "dictation", canQuit: false, canPaste: false,
+      });
       expect(mocks.preview.finish).not.toHaveBeenCalled();
       if (scenario === "revoked") await requests.discardDictation({ token });
       release.resolve();
@@ -977,6 +1159,7 @@ describe("RPC WAV track limit notifications", () => {
         expect(mocks.audioMaintenance).not.toHaveBeenCalled();
         expect(mocks.storageBusy?.(sessionId)).toBe(true);
         expect(mocks.storageBusy?.("other")).toBe(false);
+        expect(mac.residentStatus()).toMatchObject({ status: "saving", mode: "dictation", canQuit: false });
         if (outcome === "orphan") {
           expect((await handlers.getPermissionStatus({})).retryAfterMs).toBeGreaterThan(0);
           expect(await handlers.requestDictationAccess({ kind: "microphone" })).toEqual({ success: false });
@@ -988,6 +1171,7 @@ describe("RPC WAV track limit notifications", () => {
           expect(await handlers.getPermissionStatus({})).toEqual({ speech: "granted" });
           mocks.requestDictationAccess.mockResolvedValueOnce(true);
           expect(await handlers.requestDictationAccess({ kind: "microphone" })).toEqual({ success: true });
+          expect(mac.canQuitNatively()).toBe(true);
           return;
         }
         if (outcome === "discard") await handlers.discardDictation({ token });
@@ -1002,6 +1186,12 @@ describe("RPC WAV track limit notifications", () => {
             expect(mocks.audioMaintenance).not.toHaveBeenCalled();
             service.discard(token);
             await Promise.resolve();
+            const writing = Promise.withResolvers<void>();
+            mocks.updateRecording.mockReturnValueOnce(Effect.promise(() => writing.promise));
+            insert.mock.calls[0]?.[2]({ token, recordingId: sessionId, status: "inserted", text: "draft" });
+            expect(mac.canQuitNatively()).toBe(false);
+            writing.resolve();
+            await vi.waitFor(() => expect(mac.canQuitNatively()).toBe(true));
           }
         }
       }
@@ -1296,6 +1486,7 @@ describe("RPC WAV track limit notifications", () => {
     const created = new Promise<void>((resolve) => { release = resolve; });
     mocks.startSession.mockReturnValueOnce(Effect.promise(() => created));
     const request = requests.startRecordingSession(mixed);
+    expect(withPlatform("darwin", residentStatus)).toMatchObject({ status: "starting", mode: "recorder", canQuit: false });
     await requests.cancelRecording({ sessionId: "background" });
     release();
     await expect(request).rejects.toThrow();

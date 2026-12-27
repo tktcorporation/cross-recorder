@@ -257,6 +257,7 @@ export type CrossRecorderRPC = {
     requests: Record<string, never>;
     messages: {
       showRecorder: Record<string, never>;
+      showHistory: Record<string, never>;
       fileTranscriptionStatus: FileTranscriptionState;
       dictationResult: DictationResult;
       promoteMeeting: Record<string, never>;

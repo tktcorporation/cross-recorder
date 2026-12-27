@@ -1,3 +1,28 @@
+// A menu paste crosses two processes before binding. Never let a malformed
+// or stale destination turn it into a paste into whichever app is now active.
+enum InsertionRequest: Equatable {
+    case dictation
+    case pasteLast
+    case menuPaste(Int32)
+
+    init?(arguments: ArraySlice<String>) {
+        if arguments.isEmpty { self = .dictation; return }
+        guard arguments.count == 1, let argument = arguments.first else { return nil }
+        if argument == "--paste-last" { self = .pasteLast; return }
+        let prefix = "--paste-last-pid="
+        guard argument.hasPrefix(prefix) else { return nil }
+        let value = argument.dropFirst(prefix.count)
+        guard let pid = Int32(value), pid > 0, String(pid) == value else { return nil }
+        self = .menuPaste(pid)
+    }
+
+    func accepts(foregroundPID: Int32) -> Bool {
+        if case .menuPaste(let pid) = self { return foregroundPID == pid }
+        return true
+    }
+}
+
+#if !DICTATION_TARGET_TEST || canImport(AppKit)
 import AppKit
 import Darwin
 import Carbon
@@ -1236,8 +1261,7 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--request-accessibility"]) 
     print("requested")
     exit(0)
 }
-let pasteLast = CommandLine.arguments.dropFirst().elementsEqual(["--paste-last"])
-guard CommandLine.arguments.count == 1 || pasteLast else { exit(1) }
+guard let request = InsertionRequest(arguments: CommandLine.arguments.dropFirst()) else { exit(1) }
 guard trusted else { print("permission"); exit(0) }
 let clipboard = ClipboardGeneration()
 func reject(_ reason: String) -> Never {
@@ -1245,6 +1269,7 @@ func reject(_ reason: String) -> Never {
     exit(0)
 }
 guard let originalApp = foregroundApplication() else { reject("focus-unavailable") }
+guard request.accepts(foregroundPID: originalApp.pid) else { reject("focus-changed") }
 if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInputEnabled() {
     reject(TargetFailure.protectedField.rawValue)
 }
@@ -1278,7 +1303,7 @@ if originalApp.bundleIdentifier != "dev.crossrecorder.app" && IsSecureEventInput
 guard foregroundApplication() == originalApp else { reject("focus-changed") }
 // Keep the direct-write shortcut's release check during binding.
 // External targets wait once in shortcutPaste, after receiving the text.
-if pasteLast && bound?.1 == .selectedText && (!waitForPasteRelease() || foregroundApplication() != originalApp) {
+if request != .dictation && bound?.1 == .selectedText && (!waitForPasteRelease() || foregroundApplication() != originalApp) {
     reject("focus-changed")
 }
 // FileHandle writes directly to the pipe without buffered stdio.
@@ -1334,4 +1359,5 @@ case .success: print("inserted")
 case .attributeUnsupported, .notImplemented: reject("unsupported-write")
 default: print("failed")
 }
+#endif
 #endif

@@ -324,7 +324,7 @@ describe("RPC WAV track limit notifications", () => {
     await expect(requests.beginDictation({})).rejects.toThrow("shortcut");
   });
 
-  it.for(["promote", "late start", "up", "reset", "expired", "disabled", "cancelled", "locked"])(
+  it.for(["promote", "repeat", "late start", "up", "reset", "expired", "disabled", "cancelled", "locked"])(
     "keeps one native start while a hold switches to hands-free (%s)", async (mode, { onTestFinished }) => {
       const platform = pinPlatform("darwin");
       const controls = { ...desktopControls.getState(), shortcutEnabled: true, globeEnabled: true };
@@ -349,9 +349,14 @@ describe("RPC WAV track limit notifications", () => {
       if (mode === "disabled") controls.globeEnabled = false;
       if (mode === "cancelled") await requests.discardDictation({ token });
       if (mode !== "locked") onRecordingShortcut();
-      if (mode === "promote" || mode === "late start") {
+      if (mode === "promote" || mode === "repeat" || mode === "late start") {
         expect(mocks.send.toggleRecording).toHaveBeenLastCalledWith({});
         onRecordingShortcut("up");
+        if (mode !== "promote") {
+          clock.mockReturnValue(1400);
+          onRecordingShortcut();
+          expect(mocks.send.toggleRecording).toHaveBeenLastCalledWith({});
+        }
       } else if (mode !== "locked") {
         const fresh = mocks.send.toggleRecording.mock.calls.at(-1)?.[0].shortcutToken;
         expect(fresh).toBeTruthy();

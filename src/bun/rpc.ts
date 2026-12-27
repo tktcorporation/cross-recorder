@@ -79,7 +79,7 @@ function copyDictationText(text: string): boolean {
 // Bind automatic input to a fresh OS shortcut and the next microphone-only
 // recording. The renderer never supplies text or a destination to the helper.
 const shortcutLifetimeMs = 2500;
-let shortcut: { at: number; globe?: "down" | "up" | "toggle"; token?: string; retainForPasteLast: boolean } | undefined;
+let shortcut: { at: number; globe?: Exclude<GlobeGesture, "reset">; token?: string; retainForPasteLast: boolean } | undefined;
 let pending: {
   token: string;
   shortcutAt: number;
@@ -100,7 +100,7 @@ function captureBusy() {
 export function onRecordingShortcut(globe?: GlobeGesture) {
   if (globe === "up" || globe === "lock" || globe === "reset") {
     // Release ends the physical hold, but a locked start can still be in flight.
-    if (globe === "up" && shortcut?.globe === "down") shortcut.globe = "up";
+    if (globe !== "reset" && shortcut?.globe === "down") shortcut.globe = globe;
     if (globe === "reset" && shortcut?.globe) shortcut = undefined;
     rpc.send.toggleRecording({ globe });
     return;
@@ -115,8 +115,11 @@ export function onRecordingShortcut(globe?: GlobeGesture) {
   const controls = desktopControls.getState();
   // Switching to hands-free before the native mic request arrives must not
   // replace the hold's token, extend its lifetime, or grant a second start.
-  if (!globe && shortcut?.globe === "down" && shortcut.token &&
+  if (!globe && (shortcut?.globe === "down" || shortcut?.globe === "lock") && shortcut.token &&
       controls.globeEnabled && controls.shortcutEnabled && at - shortcut.at <= shortcutLifetimeMs) {
+    // Key repeat can outlast the physical hold. The renderer still needs
+    // every notification to distinguish a repeat from a later stop press.
+    shortcut.globe = "lock";
     rpc.send.toggleRecording({});
     return;
   }

@@ -223,6 +223,17 @@ fi`);
     expect(hints).toHaveBeenCalledTimes(2);
   });
 
+  it("preserves permission help without forwarding private diagnostics", async () => {
+    appStub(BINARY_NAME, `test "$4" = "--window-terms-stdin"
+echo '{"error":"PrivateHint","reason":"speech-permission"}' >&2
+exit 1`);
+    const result = withPlatform("darwin", () =>
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, () => ["PrivateHint"]));
+    await expect(result).rejects.toMatchObject({
+      message: "Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.",
+    });
+  });
+
   it.each([false, true])("keeps private diagnostics out of recognition errors (no speech=%s)", async (silent) => {
     appStub(BINARY_NAME, `test "$4" = "--window-terms-stdin"
 test "$(cat)" = '["PrivateHint"]'

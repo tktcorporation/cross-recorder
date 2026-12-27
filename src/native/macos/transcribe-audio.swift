@@ -135,6 +135,12 @@ func speechWindowTerms(requested: String, actual: String, supportsOnDevice: Bool
     return terms
 }
 
+func recognitionStarted(localOnly: Bool, windowTerms: Bool, withTerms: Bool) -> [String: Any] {
+    var status: [String: Any] = ["status": "started"]
+    if localOnly && windowTerms { status["windowTermsApplied"] = withTerms }
+    return status
+}
+
 func recognitionFailure(_ error: NSError, onDevice: Bool, withTerms: Bool = false) -> [String: Any] {
     // A framework diagnostic can include request data.
     let message = withTerms ? "Transcription failed" : "Transcription failed: \(error.localizedDescription)"
@@ -272,7 +278,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, windowT
         default:
             reason = "Speech recognition authorization failed."
         }
-        writeStatus(["error": reason])
+        writeStatus(["error": reason, "reason": "speech-permission"])
         exit(1)
     }
 
@@ -294,7 +300,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, windowT
 
     let onDevice = request.requiresOnDeviceRecognition
     let withTerms = !request.contextualStrings.isEmpty
-    writeStatus(["status": "started"])
+    writeStatus(recognitionStarted(localOnly: localOnly, windowTerms: windowTerms, withTerms: withTerms))
 
     let resultSemaphore = DispatchSemaphore(value: 0)
 

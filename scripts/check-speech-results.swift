@@ -20,6 +20,17 @@ for (locale, supports, required) in [("ja_JP", false, true), ("ja_JP", true, fal
     precondition(terms.isEmpty)
 }
 
+for local in [false, true] {
+    for requested in [false, true] {
+        for applied in [false, true] {
+            let status = recognitionStarted(localOnly: local, windowTerms: requested, withTerms: applied)
+            precondition(status["status"] as? String == "started")
+            precondition(status.count == (local && requested ? 2 : 1))
+            precondition(status["windowTermsApplied"] as? Bool == (local && requested ? applied : nil))
+        }
+    }
+}
+
 let paused = FileTranscript(language: "ja-JP")
 precondition(paused.receive("東京駅。", 0, 1, final: false) == nil)
 precondition(paused.receive("図書館。", 3, 4, final: false) == nil)

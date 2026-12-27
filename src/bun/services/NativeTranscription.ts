@@ -346,6 +346,9 @@ async function recognizeFile(
     if (!msg || typeof msg !== "object") continue;
     const status = msg as Record<string, unknown>;
     if (typeof status.error === "string") {
+      if (stdin && status.reason === "speech-permission") {
+        throw new Error("Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.");
+      }
       if (status.reason !== "no-speech" || typeof status.onDevice !== "boolean" ||
           proc.exitCode !== 1 || stdout !== "" || noSpeech) {
         throw new Error(stdin ? "Native transcription failed" : status.error);

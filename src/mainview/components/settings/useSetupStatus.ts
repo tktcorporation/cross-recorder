@@ -4,7 +4,7 @@ import type { DesktopControls } from "../../hooks/useDesktopControls.js";
 import { useRpc } from "../../hooks/useRpc.js";
 import { useDictationStore } from "../../stores/dictationStore.js";
 import { selectRecordingState, useRecordingStore } from "../../stores/recordingStore.js";
-import { nextPermission, permissionAction, setupStatus, speechAction, speechConfig } from "./setupStatus.js";
+import { nextPermission, permissionAction, setupStatus, speechAction, speechConfig, usesWebViewMic } from "./setupStatus.js";
 import { watchPermission } from "./watchPermission.js";
 
 function useIdle() {
@@ -50,12 +50,13 @@ export function usePermissionReport(active: boolean) {
 
 // Some embedded webviews do not implement Permissions.query for audio.
 // Unknown access is not a denial. Only explicit recording can request it.
-export function useMicrophonePermission(active: boolean) {
+export function useMicrophonePermission(active: boolean, source: "shortcut" | "recorder" = "shortcut") {
   const nativeMic = useRecordingStore((s) => s.platform === "darwin" && s.nativeMicAvailable);
+  const webView = useRecordingStore((s) => usesWebViewMic(nativeMic, s.selectedMicId, source));
   const idle = useIdle();
   const [state, setState] = useState<PermissionState | null>(null);
   useEffect(() => {
-    if (!active || nativeMic || !idle || !navigator.permissions?.query) return;
+    if (!active || !webView || !idle || !navigator.permissions?.query) return;
     let status: PermissionStatus | undefined;
     const update = () => setState(status?.state ?? null);
     const query = async () => navigator.permissions.query({ name: "microphone" as PermissionName });
@@ -72,9 +73,9 @@ export function useMicrophonePermission(active: boolean) {
       stop();
       status?.removeEventListener("change", update);
     };
-  }, [active, nativeMic, idle]);
+  }, [active, webView, idle]);
   // WebView site permissions don't apply to native AVFoundation capture.
-  return { microphone: nativeMic ? null : state, nativeMic };
+  return { microphone: nativeMic ? null : state, nativeMic, recordingMicrophone: webView ? state : null };
 }
 
 export function useRecorderSetup(

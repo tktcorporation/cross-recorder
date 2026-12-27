@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { permissionRows } from "./permissionRows.js";
 import {
+  canRequestPermission,
   defaults,
   nextPermission,
   permissionAction,
@@ -7,6 +9,7 @@ import {
   setupStatus,
   speechAction,
   speechConfig,
+  usesWebViewMic,
 } from "./setupStatus.js";
 
 const desktop = {
@@ -17,6 +20,34 @@ const desktop = {
 
 describe("macOS dictation permissions", () => {
   const native = { nativeMic: true, appleSpeech: true };
+
+  it("keeps a native shortcut ready while diagnosing a denied WebView mic for manual recording", () => {
+    const webView = (source: "shortcut" | "recorder", selected: string | null) =>
+      usesWebViewMic(true, selected, source) ? "denied" : null;
+    const diagnostic = (selected: string | null) => permissionRows({
+      platform: "darwin",
+      desktop: { ...desktop, pending: false },
+      permissions: { microphone: "granted" },
+      microphone: webView("recorder", selected),
+    }).find((row) => row.label === "Microphone");
+    expect(setupStatus(null, desktop, true, webView("shortcut", null)).blocked).toBe(false);
+    expect(diagnostic(null)?.status).toBe("Blocked");
+    expect(diagnostic("browser-id")?.status).toBe("Blocked");
+    expect(diagnostic("avf:device")?.status).toBe("Allowed");
+    expect(usesWebViewMic(false, null, "shortcut")).toBe(true);
+  });
+
+  it.each(["microphone", "speech"] as const)("can retry a failed %s request while macOS still reports prompt", (kind) => {
+    expect(canRequestPermission({ kind, access: "prompt" }, true)).toBe(true);
+    expect(canRequestPermission({ kind, access: "denied" }, true)).toBe(false);
+    expect(canRequestPermission({ kind, access: "denied" }, false)).toBe(false);
+  });
+
+  it("falls back to settings after requesting Accessibility once", () => {
+    const permission = { kind: "accessibility", access: "not-granted" } as const;
+    expect(canRequestPermission(permission, false)).toBe(true);
+    expect(canRequestPermission(permission, true)).toBe(false);
+  });
 
   it("offers one missing permission at a time, independent of system audio", () => {
     const report = {

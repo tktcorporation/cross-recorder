@@ -47,6 +47,18 @@ export type SetupPermission = {
   access: Exclude<Access, "granted">;
 };
 
+// Shortcuts use native capture whenever available. The recorder button and
+// Space use the WebView unless an AVFoundation input is explicitly selected.
+export function usesWebViewMic(nativeMic: boolean, selectedMicId: string | null, source: "shortcut" | "recorder") {
+  return !nativeMic || (source === "recorder" && !selectedMicId?.startsWith("avf:"));
+}
+
+export function canRequestPermission({ kind, access }: SetupPermission, attempted: boolean) {
+  if (kind === "accessibility") return !attempted && (access === "not-granted" || access === "prompt");
+  // A failed or interrupted request may leave the OS decision pending.
+  return access === "prompt";
+}
+
 // An unavailable helper must not hide a permission we can actually request.
 export function nextPermission(
   report: PermissionReport,

@@ -186,13 +186,15 @@ export function SettingsPanel({
     saved.language !== config.language || saved.apiKey !== config.apiKey ||
     saved.apiBaseUrl !== config.apiBaseUrl || saved.model !== config.model
   );
-  const { microphone, nativeMic } = useMicrophonePermission(Boolean(platform));
+  const { microphone, nativeMic, recordingMicrophone } = useMicrophonePermission(
+    Boolean(platform), setup ? "shortcut" : "recorder",
+  );
   const permissionHelp = (
     <PermissionHelp
       platform={platform}
       desktop={desktop}
       conflict={conflict}
-      microphone={microphone}
+      microphone={recordingMicrophone}
       appleSpeech={saved ? Boolean(native) : undefined}
     />
   );

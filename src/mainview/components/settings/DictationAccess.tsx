@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useRpc } from "../../hooks/useRpc.js";
 import { Button } from "../ui/button.js";
-import { nextPermission, type SetupPermission } from "./setupStatus.js";
+import { canRequestPermission, nextPermission, type SetupPermission } from "./setupStatus.js";
 import { usePermissionReport } from "./useSetupStatus.js";
 
 const prompts = {
@@ -60,7 +60,7 @@ function AccessPrompt({
   const busy = checking || attempt === "requesting" || attempt === "opening";
   const recheck = access === "unknown" || access === "restricted" ||
     attempt === "opened" || attempt === "open-failed";
-  const ask = !attempt && (access === "prompt" || (kind === "accessibility" && access === "not-granted"));
+  const ask = canRequestPermission({ kind, access }, Boolean(attempt));
 
   async function act() {
     if (busy || disabled || document.hidden) return;
@@ -90,6 +90,8 @@ function AccessPrompt({
     ? `Couldn’t open settings. Enable Cross Recorder in System Settings → Privacy & Security → ${name}.`
     : attempt === "opened"
     ? `Enable Cross Recorder under ${name}, then check again.`
+    : attempt === "request-failed" && ask
+    ? `Couldn’t request access to ${name}. Try again.`
     : attempt === "request-failed"
     ? `Couldn’t request access. Enable Cross Recorder under ${name}.`
     : hold ? "Hold needs Accessibility to detect when you release the shortcut."

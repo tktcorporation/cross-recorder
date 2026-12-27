@@ -1015,6 +1015,19 @@ it.each([true, false])("失敗した半分を拡張するとき、時刻のな�
   expect(result.text).toBe(left ? "前[00:20–00:45 未認識]後" : "前[00:35–01:00 未認識]後");
 });
 
+it.each([true, false])("欠落扱いの記号の時刻で隣の音声を確定しない（前の区間を分割 %s）", async left => {
+  writeRecording(Buffer.alloc(800, 7), 1, 5);
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "後", firstWord: 5, lastWordEnd: 40 }));
+  if (!left) recognize.mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: 35 });
+  recognize.mockRejectedValueOnce(new NoSpeechError("No speech", true));
+  if (left) recognize.mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: 20 })
+    .mockResolvedValueOnce({ text: "中！", firstWord: 0, lastWordEnd: 20, words: [[0, 0, 11], [1, 19, 20]] });
+  else recognize.mockResolvedValueOnce({ text: "！中", firstWord: 0, lastWordEnd: 20, words: [[0, 0, 1], [1, 9, 20]] })
+    .mockResolvedValueOnce({ text: "後", firstWord: 0, lastWordEnd: 20 });
+  const result = await transcribeDictationWav(file, "ja", recognize);
+  expect(result.text).toBe(left ? "前中[00:31–00:45 未認識]後" : "前[00:35–00:49 未認識]中後");
+});
+
 it("無音のリクエストに隣接する両端の音声だけを残し、長い無音を再試行に含めない", async () => {
   writeRecording(Buffer.alloc(1200, 7).fill(0, 400, 800), 1, 5);
   const recognize = vi.fn(async (path: string) => {

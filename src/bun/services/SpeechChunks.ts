@@ -562,10 +562,16 @@ async function transcribe(
       if (prefixEnd !== undefined) parts.push({ start: offset, end: offset + prefixEnd });
       // An internal gap can isolate punctuation from the words in the same
       // response. Keep that audio available for the next retry.
+      const ranges = timing?.ranges ?? [];
+      const discarded = new Set<AudioRange>();
       let phraseStart = prefixEnd ?? 0;
+      let firstIndex = 0;
       function addPhrase(text: string, segments: Segment[], phraseEnd: number) {
         if (recovering && internal.length && !wordCharacter.test(text)) {
           parts.push({ start: offset + phraseStart, end: offset + phraseEnd });
+          for (const word of ranges) {
+            if (word.index >= firstIndex && word.index < position + text.length) discarded.add(word);
+          }
         } else parts.push({ text, segments });
       }
       let position = source.indexOf(text);
@@ -583,12 +589,20 @@ async function transcribe(
         addPhrase(source.slice(position, index), segments.splice(0, count), from);
         parts.push({ start: offset + from, end: offset + to });
         phraseStart = to;
+        firstIndex = index;
         position = index;
       }
       addPhrase(source.slice(position, end), segments, suffixStart ?? pcm.length);
       if (suffixStart !== undefined) parts.push({ start: offset + suffixStart, end: offset + pcm.length });
-      const ranges = timing?.ranges ?? [];
       const tokens = mode === "dictation" && (retry || omission) ? timedTokens(raw, ranges, internal) : [];
+      // Neither the next boundary nor an automatic retry can use the
+      // timestamps of discarded punctuation as evidence of recovered speech.
+      if (discarded.size) {
+        const merged: TranscriptPart[] = [];
+        appendParts(merged, parts);
+        return { parts: merged, ranges: ranges.filter(range => !discarded.has(range)),
+          tokens: tokens.filter(token => !discarded.has(token.range)) };
+      }
       const chunk = { parts, ranges, tokens, rejectedTiming };
       if (!retry && mode === "dictation" && omission) return splitPart(pcm, offset, chunk);
       return chunk;

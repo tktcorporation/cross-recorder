@@ -226,6 +226,13 @@ type Token = { text: string; range: AudioRange };
 type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[]; tokens: Token[]; rejectedTiming?: boolean };
 const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
 
+// Separately recognized fragments can change a number or Latin word when
+// joined without a space, even when one fragment is just a decimal point.
+function joinsWord(words: Intl.Segments, boundary: number) {
+  const joined = words.containing(boundary);
+  return joined && joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment);
+}
+
 // Japanese utterances join without spaces. Segment each side of a confirmed
 // gap separately so a number or Latin word cannot span two distant times.
 function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
@@ -405,14 +412,7 @@ async function transcribe(
     const frames = bytes / frame;
     const repair = retry && validRetry(retry, rate, channels, frames, language) ? retry : undefined;
     const separator = /^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ";
-    const results: TranscriptPart[] = [];
     let firstGap: NoSpeechError | undefined;
-
-    function addGap(start: number, end: number) {
-      const previous = results.at(-1);
-      if (previous && "end" in previous && previous.end === start) previous.end = end;
-      else results.push({ start, end });
-    }
 
     async function recognizePart(pcm: Buffer, offset: number) {
       if (pcm.length === bytes) return recognize(file);
@@ -442,11 +442,7 @@ async function transcribe(
           else if ("start" in head) head.start = gap.start;
           else left.parts.push(gap);
         } else if (original && !separator && "text" in tail && "text" in head) {
-          // Separately timed tokens can become one word in the final text
-          // (e.g. "15" and ".5"). Keep the confirmed gap when that happens.
-          const boundary = tail.text.length;
-          const joined = wordSegmenter.segment(tail.text + head.text).containing(boundary);
-          if (joined && joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment)) return original;
+          if (joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) return original;
         }
       }
       const combined = { parts: left.parts.concat(right.parts), ranges, tokens: left.tokens.concat(right.tokens) };
@@ -514,6 +510,7 @@ async function transcribe(
     }
 
     async function processRange(offset: number, end: number, cache?: MeetingSpeechCache) {
+      const results: TranscriptPart[] = [];
       while (offset < end) {
         const remaining = end - offset;
         const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
@@ -542,30 +539,49 @@ async function transcribe(
         }
         const { parts } = await processPart(chunk, offset, false, reused);
         for (const part of parts) {
-          if ("text" in part) results.push(part);
-          else addGap(part.start, part.end);
+          const previous = results.at(-1);
+          if ("start" in part && previous && "end" in previous && previous.end === part.start) previous.end = part.end;
+          else results.push(part);
         }
-        if (silentTail) return;
+        if (silentTail) break;
         offset += chunk.length;
       }
+      return results;
     }
 
+    let results: TranscriptPart[];
     if (repair) {
+      const replacements = [];
+      const checkJoins = mode === "dictation" && !separator;
+      let candidate = "";
       let position = 0;
       let index = 0;
       for (const gap of repair.plan.gaps) {
-        results.push({ verbatim: true, text: repair.text.slice(position, gap.textOffset),
-          segments: repair.segments.slice(index, gap.segmentIndex) });
-        await processRange(gap.startFrame * frame, gap.endFrame * frame);
+        const before: TranscriptPart = { verbatim: true, text: repair.text.slice(position, gap.textOffset),
+          segments: repair.segments.slice(index, gap.segmentIndex) };
+        const original = { start: gap.startFrame * frame, end: gap.endFrame * frame };
+        const parts = await processRange(original.start, original.end);
+        // A word can span multiple repairs and intervening punctuation.
+        // Only a remaining gap guarantees a word break in the candidate.
+        if (checkJoins) candidate += before.text;
+        const left = candidate.length;
+        if (checkJoins) {
+          for (const part of parts) candidate += "text" in part ? part.text : "\n";
+        }
+        replacements.push({ before, original, parts, left, right: candidate.length });
         position = gap.textOffset + marker(gap.startFrame, gap.endFrame, rate, language).length;
         index = gap.segmentIndex + 1;
       }
-      results.push({ verbatim: true, text: repair.text.slice(position), segments: repair.segments.slice(index) });
+      const tail = repair.text.slice(position);
+      const words = checkJoins ? wordSegmenter.segment(candidate + tail) : undefined;
+      results = replacements.flatMap(({ before, original, parts, left, right }) =>
+        words && (joinsWord(words, left) || joinsWord(words, right)) ? [before, original] : [before, ...parts]);
+      results.push({ verbatim: true, text: tail, segments: repair.segments.slice(index) });
       if (!results.some(part => "text" in part && !part.verbatim)) {
         throw new Error("No additional speech recognized in the missing sections.");
       }
     } else {
-      await processRange(0, bytes, cached);
+      results = await processRange(0, bytes, cached);
     }
     if (!results.some(part => "text" in part)) {
       throw firstGap ?? new Error("No speech recognized in this recording.");

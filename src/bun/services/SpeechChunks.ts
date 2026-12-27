@@ -117,7 +117,9 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
 // Apple can return a final result for only some phrases. A long gap alone
 // is normal. Require at least two seconds of audio within 6 dB of the words,
 // above a -50 dBFS floor. Exclude a margin for imprecise word timestamps.
-function missingSpeech(pcm: Buffer, result: SpeechResult, rate: number, frame: number, gaps: WordGap[]) {
+function missingSpeech(
+  pcm: Buffer, result: string | { firstWord: number; lastWordEnd: number }, rate: number, frame: number, gaps: WordGap[],
+) {
   if (typeof result === "string") return;
   const { firstWord, lastWordEnd } = result;
   const duration = pcm.length / (rate * frame);
@@ -218,28 +220,52 @@ type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
 type Chunk = { parts: TranscriptPart[]; ranges: AudioRange[] };
 
-// A split can turn one confirmed omission into two short, unmarked pauses.
-// Check both halves on the original timeline before replacing any text.
-function preservesDictation(original: Chunk, retry: Chunk, second: number) {
+// Each half can have a short unmarked pause at its edge. Only recheck the
+// audio if those pauses together reach eight seconds. Exclude every long
+// pause from the reference level, just as in a single recognition request.
+function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: number, rate: number, frame: number) {
+  const second = rate * frame;
+  const threshold = (8 - TIMING_TOLERANCE) * second;
+  const left = ranges[split - 1];
+  const right = ranges[split];
+  const first = ranges[0];
+  const last = ranges.at(-1);
+  if (!left || !right || !first || !last || right.start - left.end < threshold) return;
+  const gaps: WordGap[] = [];
+  let previousEnd = first.end;
+  for (const [index, range] of ranges.entries()) {
+    if (range.start - previousEnd >= threshold) {
+      gaps.push({ index, from: Math.ceil((previousEnd - offset) / frame) * frame,
+        to: Math.floor((range.start - offset) / frame) * frame });
+    }
+    previousEnd = range.end;
+  }
+  const timing = { firstWord: (first.start - offset) / second, lastWordEnd: (last.end - offset) / second };
+  const gap = missingSpeech(pcm, timing, rate, frame, gaps)?.internal.find(gap => gap.index === split);
+  if (gap) return { start: offset + gap.from, end: offset + gap.to };
+}
+
+function preservesDictation(original: Chunk, retry: Chunk, second: number, offset: number, length: number) {
   const overlaps = (a: AudioRange, b: AudioRange) => a.start < b.end && b.start < a.end;
   const gaps = retry.parts.filter(part => "start" in part);
+  let index = 0;
   for (const word of original.ranges) {
-    if (gaps.some(gap => overlaps(word, gap)) || !retry.ranges.some(range => overlaps(word, range))) return false;
+    while ((retry.ranges[index]?.end ?? Infinity) <= word.start) index++;
+    const match = retry.ranges[index];
+    if (!match || !overlaps(word, match) || gaps.some(gap => overlaps(word, gap))) return false;
   }
 
+  // A retry may shift either edge past the original marker. Measure the
+  // whole uncovered interval, including the part outside the original gap.
+  const confirmed = original.parts.filter(part => "start" in part);
   const covered = [...retry.ranges, ...gaps].sort((a, b) => a.start - b.start);
   const threshold = (8 - TIMING_TOLERANCE) * second;
-  for (const gap of original.parts) {
-    if ("text" in gap) continue;
-    let cursor = gap.start;
-    for (const range of covered) {
-      if (range.end <= cursor || range.start >= gap.end) continue;
-      if (range.start - cursor >= threshold) return false;
-      cursor = Math.max(cursor, range.end);
-    }
-    if (cursor === gap.start || gap.end - cursor >= threshold) return false;
+  let cursor = offset;
+  for (const range of [...covered, { start: offset + length, end: offset + length }]) {
+    if (range.start - cursor >= threshold && confirmed.some(gap => gap.start < range.start && cursor < gap.end)) return false;
+    cursor = Math.max(cursor, range.end);
   }
-  return true;
+  return confirmed.every(gap => covered.some(range => overlaps(gap, range)));
 }
 
 function timestamp(seconds: number) {
@@ -339,8 +365,20 @@ async function transcribe(
       const cut = cutAtPause(pcm, pcm.length / 2, rate, frame);
       const left = await processPart(pcm.subarray(0, cut), offset, true);
       const right = await processPart(pcm.subarray(cut), offset + cut, true);
-      const combined = { parts: left.parts.concat(right.parts), ranges: left.ranges.concat(right.ranges) };
-      return original && !preservesDictation(original, combined, second) ? original : combined;
+      const ranges = left.ranges.concat(right.ranges);
+      const tail = left.parts.at(-1);
+      const head = right.parts[0];
+      if (mode === "dictation" && tail && head && ("text" in tail || "text" in head)) {
+        const gap = splitGap(pcm, offset, ranges, left.ranges.length, rate, frame);
+        if (gap) {
+          if ("start" in tail) tail.end = gap.end;
+          else if ("start" in head) head.start = gap.start;
+          else if (original) return original;
+          else left.parts.push(gap);
+        }
+      }
+      const combined = { parts: left.parts.concat(right.parts), ranges };
+      return original && !preservesDictation(original, combined, second, offset, pcm.length) ? original : combined;
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {

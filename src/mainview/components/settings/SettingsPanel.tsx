@@ -51,7 +51,7 @@ function SettingRow({
   compact,
 }: {
   id: string;
-  label: string;
+  label: ReactNode;
   hint: ReactNode;
   checked: boolean;
   disabled: boolean;
@@ -270,20 +270,50 @@ export function SettingsPanel({
     return Boolean(result?.success);
   }
 
-  const toggleDictation = macControls && (enabled || setup);
+  const [showAdditional, setShowAdditional] = useState(false);
+  const dictationModes = macControls && (enabled || setup);
+  const paired = dictationModes && desktop.globeEnabled;
+  const needsShortcut = !dictationModes
+    ? "Requires the global shortcut."
+    : paired
+    ? "Enable the additional shortcut under Hands-free (…)."
+    : "Enable Hands-free.";
+  const showConflict = paired && (!desktop.shortcutAvailable || !desktop.accelerator || conflict);
+  const expanded = Boolean(showAdditional || showConflict);
+  const moreShortcuts = (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="h-8 w-10"
+      aria-label="More hands-free shortcuts"
+      title="More hands-free shortcuts"
+      aria-expanded={expanded}
+      aria-controls="more-hands-free-shortcuts"
+      disabled={showConflict}
+      onClick={() => setShowAdditional(!expanded)}
+    >
+      <svg aria-hidden viewBox="0 0 24 24" fill="currentColor" className="size-5">
+        <circle cx="5" cy="12" r="2" />
+        <circle cx="12" cy="12" r="2" />
+        <circle cx="19" cy="12" r="2" />
+      </svg>
+    </Button>
+  );
   const shortcutRow = (
     <SettingRow
       setup={setup && !macControls}
       compact={macControls}
       id="global-shortcut"
-      label={toggleDictation ? "Press to toggle" : setup ? "Enable shortcut" : "Global shortcut"}
+      label={paired
+        ? <span className="text-[13px] text-muted-foreground">Additional <span className="sr-only">hands-free </span>shortcut</span>
+        : dictationModes ? "Hands-free" : setup ? "Enable shortcut" : "Global shortcut"}
       hint={
         setup && conflict
           ? "Shortcut unavailable. Select the keys and press a different combination."
           : setup && !desktop.accelerator
           ? "Restart Cross Recorder to reconnect desktop controls."
-          : toggleDictation
-          ? null
+          : dictationModes
+          ? paired ? null : "Press again to stop."
           : enabled && !preview
           ? "Press to dictate, then again to insert."
           : "Start or stop recording in any app."
@@ -292,54 +322,67 @@ export function SettingsPanel({
       disabled={disabled || preview}
       onChange={desktop.setGlobalShortcut}
     >
-      <ShortcutEditor
-        desktop={desktop}
-        target="recording"
-        mac={mac}
-        disabled={disabled}
-      />
+      <div className="flex items-center gap-1">
+        {dictationModes && !paired && moreShortcuts}
+        <ShortcutEditor desktop={desktop} target="recording" mac={mac} disabled={disabled} />
+      </div>
     </SettingRow>
   );
   const holdKey = desktop.holdAccelerator ?? DEFAULT_HOLD;
   const handsFreeKey = desktop.handsFreeAccelerator ?? DEFAULT_HANDS_FREE;
   const holdWarning = desktop.globeAvailable === false
     ? "Check Accessibility access, then try again."
-    : !enabled && desktop.globeEnabled
-    ? "Turn on dictation to use these shortcuts."
+    : !enabled && !setup
+    ? "Turn on dictation to use Hold."
     : null;
+  const pairedEditor = (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-y-1">
+      <div className="col-span-2 @2xs:col-span-1">
+        {paired ? (
+          <>
+            <p className="text-sm font-medium">Hands-free</p>
+            <p className="wrap-anywhere text-[13px] leading-5 text-muted-foreground">
+              {holdKey === DEFAULT_HOLD && handsFreeKey === DEFAULT_HANDS_FREE
+                ? "Fn to stop." : "Press again to stop."}
+              {desktop.shortcutEnabled && !expanded && ` Also ${formatShortcut(desktop.accelerator, true)}.`}
+            </p>
+          </>
+        ) : <p className="text-[13px] font-medium text-muted-foreground">With Hold</p>}
+      </div>
+      <div className="col-span-3 row-start-2 @2xs:col-span-1 @2xs:col-start-2 @2xs:row-start-1 @2xs:ml-2 @lg:ml-5">
+        <ShortcutEditor desktop={desktop} target="handsFree" mac disabled={disabled} />
+      </div>
+      <div className="col-start-3 row-start-1 ml-3 w-10 @lg:ml-5">{paired && moreShortcuts}</div>
+    </div>
+  );
+  const additionalRow = (
+    <div id="more-hands-free-shortcuts" hidden={!expanded} className="relative pl-6">
+      <span aria-hidden className="absolute -top-1 left-1 h-5 w-3 rounded-bl-md border-b border-l border-muted-foreground/50" />
+      {expanded && (paired ? shortcutRow : pairedEditor)}
+    </div>
+  );
   const shortcutRows = macControls ? (
-    <div className="grid gap-2 pb-4">
-      {shortcutRow}
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-y-2">
-        <label htmlFor="globe-shortcut" className="wrap-anywhere text-sm font-medium">
-          Hold to talk<span className="sr-only"> and hands-free</span>
-        </label>
-        <div className="col-span-3 row-start-2 justify-self-end @2xs:col-span-1 @2xs:col-start-2 @2xs:row-start-1 @2xs:ml-2 @lg:ml-5">
+    <div className="grid gap-3 pb-4">
+      <SettingRow
+        compact
+        id="globe-shortcut"
+        label="Hold"
+        hint={holdWarning}
+        checked={Boolean(desktop.globeEnabled)}
+        disabled={disabled}
+        onChange={(value) => {
+          setShowAdditional(false);
+          desktop.setGlobeShortcut(value);
+        }}
+      >
+        <div className="flex items-center gap-1">
+          {!dictationModes && moreShortcuts}
           <ShortcutEditor desktop={desktop} target="hold" mac disabled={disabled} />
         </div>
-        <Switch
-          id="globe-shortcut"
-          className="col-start-3 row-start-1 ml-3 @lg:ml-5"
-          aria-describedby={holdWarning ? "globe-warning" : undefined}
-          checked={Boolean(desktop.globeEnabled)}
-          disabled={disabled}
-          onCheckedChange={desktop.setGlobeShortcut}
-        />
-        <div className="relative col-span-3 pl-6 text-[13px] @2xs:col-span-1">
-          <span aria-hidden className="absolute -top-3 left-1 h-[22px] w-3 rounded-bl-md border-b border-l border-muted-foreground/50" />
-          <span className="font-medium">Hands-free</span>{" "}
-          <span className="text-muted-foreground">
-            {holdKey === DEFAULT_HOLD && handsFreeKey === DEFAULT_HANDS_FREE
-              ? "Fn to stop." : "Press again to stop."}
-          </span>
-        </div>
-        <div className="col-span-3 justify-self-end @2xs:col-span-1 @2xs:ml-2 @lg:ml-5">
-          <ShortcutEditor desktop={desktop} target="handsFree" mac disabled={disabled} />
-        </div>
-        {holdWarning && (
-          <p id="globe-warning" className="col-span-3 text-[13px] text-muted-foreground">{holdWarning}</p>
-        )}
-      </div>
+      </SettingRow>
+      {!dictationModes && additionalRow}
+      {paired ? pairedEditor : shortcutRow}
+      {dictationModes && additionalRow}
     </div>
   ) : shortcutRow;
   const dictationRow = (
@@ -722,7 +765,7 @@ export function SettingsPanel({
             preview || (enabled && desktop.shortcutEnabled)
               ? "Switch to a meeting without inserting text."
               : enabled
-              ? toggleDictation ? "Requires Press to toggle." : "Requires the global shortcut."
+              ? needsShortcut
               : "Requires dictation."
           }
           checked={Boolean(desktop.meetingShortcutEnabled)}
@@ -747,7 +790,7 @@ export function SettingsPanel({
             label="Paste last dictation"
             hint={desktop.shortcutEnabled
               ? "Paste the last dictation within 5 minutes."
-              : toggleDictation ? "Requires Press to toggle." : "Requires the global shortcut."}
+              : needsShortcut}
             checked={Boolean(desktop.pasteLastShortcutEnabled)}
             disabled={disabled || (!desktop.pasteLastShortcutEnabled && !desktop.shortcutEnabled)}
             onChange={desktop.setPasteLastShortcut}
@@ -788,7 +831,7 @@ function Field({
   onChange,
   secret,
 }: {
-  label: string;
+  label: ReactNode;
   value: string;
   onChange: (value: string) => void;
   secret?: boolean;

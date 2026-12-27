@@ -431,7 +431,39 @@ describe("useRecording lifecycle", () => {
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
     });
 
+    it.each(["down", "toggle"] as const)("finishes hands-free chord dictation on a fresh %s", async (stop) => {
+      dictate();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      toggle?.({ globe: "up" });
+      toggle?.({ globe: "lock" });
+      toggle?.({ globe: "reset" });
+      expect(useRecordingStore.getState().sessionState.type).toBe("recording");
+      toggle?.({ globe: stop });
+      toggle?.({ globe: "up" });
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ token: "target", recordingId: "saved-s1" }),
+      ));
+      expect(fixtures.manager.start).toHaveBeenCalledOnce();
+      expect(fixtures.request.discardDictation).not.toHaveBeenCalled();
+    });
+
+    it("cancels hands-free chord startup on a new hold without inserting", async () => {
+      const target = Promise.withResolvers<{ token: string }>();
+      fixtures.request.beginDictation.mockReturnValueOnce(target.promise);
+      dictate();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      toggle?.({ globe: "down" });
+      toggle?.({ globe: "up" });
+      target.resolve({ token: "late" });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+      await vi.waitFor(() => expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "late" }));
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+    });
+
     it.each(["meeting", "chord", "manual"])("never stops a %s recording with Fn", async (source) => {
+      if (source === "chord") useDictationStore.getState().setEnabled(false);
       const actions = mount();
       const toggle = fixtures.handlers.get("toggle-recording");
       if (source === "manual") actions.startRecording();

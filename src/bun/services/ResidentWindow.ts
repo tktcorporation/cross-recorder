@@ -4,7 +4,7 @@ import Electrobun, {
 import { Effect } from "effect";
 import pkg from "../../../package.json" with { type: "json" };
 import type { FloatingWindow } from "./FloatingWindow.js";
-import { installMacStatusItem, type StatusCommand, type StatusSnapshot } from "./MacStatusItem.js";
+import { installMacStatusItem, type StatusCommand, type StatusSelection, type StatusSnapshot } from "./MacStatusItem.js";
 import { createAppRestart } from "./RunningApp.js";
 
 const transcribeFile = "transcribe-audio-file";
@@ -56,7 +56,8 @@ export function installResidentWindow(
     openFileTranscription: () => void;
     showHistory: () => void;
     pasteFromMenu: (pid: number) => void;
-    residentStatus: () => Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit">;
+    residentStatus: (inspectId?: number) => Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit" | "inputs">;
+    chooseResidentInput: (selection: StatusSelection) => Promise<void>;
     canQuitNatively: () => boolean;
     quitWhenIdle: () => boolean;
   },
@@ -80,6 +81,10 @@ export function installResidentWindow(
       case "open-history":
         floating.reopen("current");
         return commands.showHistory();
+      case "select-microphone":
+      case "select-language":
+        void commands.chooseResidentInput(message).catch(() => console.warn("Could not change the menu selection."));
+        return;
       case "paste-last":
         if (commands.residentStatus().canPaste) commands.pasteFromMenu(message.pid);
         return;
@@ -170,8 +175,11 @@ export function installResidentWindow(
 
   const stopStatusItem = process.platform === "darwin" ? installMacStatusItem({
     inspect: (id) => {
-      const { status, mode, canPaste, canQuit } = commands.residentStatus();
-      return { id, status, mode, canPaste, canQuit, canRestart: canQuit && Boolean(restart?.available), version: pkg.version };
+      const { status, mode, canPaste, canQuit, inputs } = commands.residentStatus(id);
+      return {
+        id, status, mode, canPaste, canQuit, canRestart: canQuit && Boolean(restart?.available),
+        version: pkg.version, ...(inputs && { inputs }),
+      };
     },
     command,
     unavailable: installTray,

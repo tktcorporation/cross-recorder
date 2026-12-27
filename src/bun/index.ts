@@ -1,6 +1,6 @@
 import { ApplicationMenu, BrowserWindow, GlobalShortcut } from "electrobun/main";
 import {
-  canPromoteMeeting, canQuitNatively, desktopControls, disposeDictation, disposeNativeTracks, fileTranscription,
+  canPromoteMeeting, canQuitNatively, chooseResidentInput, desktopControls, disposeDictation, disposeNativeTracks, fileTranscription,
   loadDictationSettings, onPasteLastShortcut, onRecordingShortcut, openFileTranscription, pasteFromMenu,
   quitWhenIdle, residentStatus, rpc, setFloatingPublisher,
 } from "./rpc.js";
@@ -53,7 +53,7 @@ function disposeControls() {
   desktopControls.dispose();
 }
 installResidentWindow(mainWindow, floating, disposeControls, {
-  openFileTranscription, residentStatus, pasteFromMenu, canQuitNatively, quitWhenIdle,
+  openFileTranscription, residentStatus, chooseResidentInput, pasteFromMenu, canQuitNatively, quitWhenIdle,
   showHistory: () => {
     void Promise.resolve().then(() => rpc.send.showHistory({})).catch(() => {
       console.error("Could not switch to History");

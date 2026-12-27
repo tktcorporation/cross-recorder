@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { basename, resolve } from "node:path";
 import { Effect, Schema } from "effect";
 
+type Choices = { labels: readonly string[]; selected: number };
 export type StatusSnapshot = {
   id: number;
   status: "ready" | "starting" | "recording" | "saving" | "transcribing" | "exporting" | "busy";
@@ -10,10 +11,19 @@ export type StatusSnapshot = {
   canQuit: boolean;
   canRestart: boolean;
   version: string;
+  inputs?: { profile: "voice" | "meeting"; microphones: Choices; languages: Choices };
 };
 
 const positiveInt32 = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2 ** 31 - 1 }));
+const selection = Schema.Struct({
+  action: Schema.Literals(["select-microphone", "select-language"]),
+  id: positiveInt32,
+  index: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 31 })),
+});
+export type StatusSelection = typeof selection.Type;
+
 const command = Schema.Union([
+  selection,
   Schema.Struct({ action: Schema.Literals(["open-recorder", "open-history", "quit-recorder", "restart-recorder"]) }),
   Schema.Struct({ action: Schema.Literal("paste-last"), pid: positiveInt32 }),
 ]);
@@ -82,6 +92,10 @@ export function installMacStatusItem(menu: {
     // Each click can select at most one action. The host also checks
     // availability again when the user makes their selection.
     if (!pending) return;
+    if (message.action === "select-microphone" || message.action === "select-language") {
+      const list = message.action === "select-microphone" ? pending.inputs?.microphones : pending.inputs?.languages;
+      if (message.id !== pending.id || pending.status !== "ready" || !list || message.index >= list.labels.length) return;
+    }
     const offered = pending;
     pending = undefined;
     if (message.action === "paste-last" && !offered.canPaste) return;

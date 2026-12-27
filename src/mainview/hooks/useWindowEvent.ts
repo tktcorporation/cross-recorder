@@ -4,6 +4,7 @@ import type { DictationResult, GlobeGesture, RecordingTrackLimit } from "@shared
 
 /** Maps CustomEvent names dispatched by src/mainview/rpc.ts to their detail types. */
 type WindowEventDetailMap = {
+  "resident-language-changed": Record<string, never>;
   "file-transcription-status": FileTranscriptionState;
   "dictation-result": DictationResult;
   "promote-meeting": Record<string, never>;

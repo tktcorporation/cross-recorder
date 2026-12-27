@@ -1,0 +1,87 @@
+import { createHash } from "node:crypto";
+import { Effect, Schema } from "effect";
+import { languages } from "../../shared/speechLanguages.js";
+import type { ResidentInputs } from "../../shared/rpc-schema.js";
+import type { TranscriptionConfig } from "../../shared/types.js";
+import type { StatusSelection, StatusSnapshot } from "./MacStatusItem.js";
+import { loadConfig } from "./TranscriptionService.js";
+
+const label = Schema.String.check(
+  Schema.isNonEmpty(), Schema.isTrimmed(),
+  Schema.makeFilter(text => Buffer.byteLength(text) <= 96 && text === text.normalize() &&
+    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text)),
+);
+const editableInputs = Schema.Struct({
+  revision: Schema.String.check(Schema.isUUID(4)),
+  profile: Schema.Literals(["voice", "meeting"]),
+  microphones: Schema.Array(label).check(Schema.isMaxLength(32), Schema.isUnique()),
+  selected: Schema.Int,
+  editable: Schema.Literal(true),
+}).check(Schema.makeFilter(({ microphones, selected }) =>
+  (!microphones.length || microphones[0] === "System Default") && selected >= -1 && selected < microphones.length,
+));
+const decode = Schema.decodeUnknownOption(editableInputs, { onExcessProperty: "error" });
+
+const isConfig = Schema.is(Schema.Struct({
+  apiKey: Schema.String, apiBaseUrl: Schema.String, model: Schema.String, language: Schema.String,
+  useNative: Schema.Boolean, windowTerms: Schema.optionalKey(Schema.Boolean),
+}));
+const apiLanguages = [...languages, ["", "Detect automatically"]] as const;
+
+function speechOptions() {
+  const loaded = Effect.runSyncExit(loadConfig());
+  if (loaded._tag === "Failure" || !isConfig(loaded.value)) return;
+  const config = loaded.value;
+  // An inspection can stay unanswered indefinitely. Keep no API credentials
+  // in the pending menu, but reject changes to any field before writing.
+  const stamp = createHash("sha256").update(JSON.stringify(config)).digest("hex");
+  return { config, stamp, choices: config.useNative ? languages : apiLanguages };
+}
+
+type Choice =
+  | { microphone: { revision: string; index: number } }
+  | { settings: TranscriptionConfig };
+
+export class ResidentInputMenu {
+  private current?: typeof editableInputs.Type;
+  private offered?: { id: number; stamp?: string };
+
+  update(message: ResidentInputs) {
+    // A new renderer revision, even one with identical labels, can refer to
+    // different devices. Also revoke the old offer on malformed messages.
+    this.offered = undefined;
+    const parsed = decode(message);
+    this.current = parsed._tag === "Some" ? parsed.value : undefined;
+  }
+
+  inspect(id: number): StatusSnapshot["inputs"] {
+    if (!this.current) return;
+    const { profile, microphones, selected } = this.current;
+    const speech = speechOptions();
+    this.offered = { id, stamp: speech?.stamp };
+    return {
+      profile,
+      microphones: { labels: microphones, selected },
+      languages: {
+        labels: speech?.choices.map(([, name]) => name) ?? [],
+        selected: speech?.choices.findIndex(([code]) => code === speech.config.language) ?? -1,
+      },
+    };
+  }
+
+  choose({ id, action, index }: StatusSelection): Choice | undefined {
+    if (!this.current || this.offered?.id !== id || !Number.isInteger(index) || index < 0) return;
+    const { stamp } = this.offered;
+    this.offered = undefined;
+    const speech = speechOptions();
+    if (speech?.stamp !== stamp) return;
+    if (action === "select-microphone") {
+      // Choosing the checked item can supersede an in-flight device check.
+      if (index >= this.current.microphones.length) return;
+      return { microphone: { revision: this.current.revision, index } };
+    }
+    const language = speech?.choices[index]?.[0];
+    if (!speech || language === undefined || language === speech.config.language) return;
+    return { settings: { ...speech.config, language } };
+  }
+}

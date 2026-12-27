@@ -14,6 +14,34 @@ for (target, replacement) in [
     let invalid = valid.replacingOccurrences(of: target, with: replacement)
     precondition(StatusSnapshot.decode(Data(invalid.utf8)) == nil, "Discard malformed snapshots")
 }
+let choices = String(valid.dropLast()) + #","inputs":{"profile":"voice","#
+    + #""microphones":{"labels":["System Default","USB: \"入力\"\\A"],"selected":1},"#
+    + #""languages":{"labels":["Japanese 日本語","English"],"selected":-1}}}"#
+func replacing(_ text: String, with replacement: String) -> StatusSnapshot? {
+    StatusSnapshot.decode(Data(choices.replacingOccurrences(of: text, with: replacement).utf8))
+}
+for (target, replacement) in [
+    ("voice", "dictation"), (#""profile":"voice","#, ""),
+    (#""inputs":"#, #""inputs":null,"inputs":"#),
+    (#""profile":"#, #""profile":"voice","profile":"#),
+    (#""languages":"#, #""other":true,"languages":"#),
+    (#""selected":1"#, #""selected":1,"selected":1"#),
+    (#""selected":1"#, #""selected":1,"extra":1"#),
+    (#""selected":1"#, #""selected":2"#), (#""selected":1"#, #""selected":true"#),
+    (#""selected":1"#, #""selected":0.5"#), (#""selected":-1"#, #""selected":-2"#),
+    (#"["Japanese 日本語","English"]"#, #"["English","English"]"#),
+    ("System Default", "Unknown"), ("English", ""), ("English", " English"), ("English", "English "),
+    ("English", #"English\u007f"#), ("English", #"English\n"#), ("English", #"English\u202e"#),
+    ("English", #"English\u2028"#), ("English", #"e\u0301"#), ("English", String(repeating: "語", count: 33))
+] {
+    precondition(replacing(target, with: replacement) == nil, "Invalid inputs: \(target) -> \(replacement)")
+}
+let labels = (1...31).map { "Label \($0)" } + [String(repeating: "語", count: 32)]
+let encoded = labels.map { "\"\($0)\"" }.joined(separator: ",")
+let full = replacing(#""Japanese 日本語","English""#, with: encoded)!
+precondition(replacing(#""English""#, with: encoded) == nil)
+precondition(StatusSnapshot.decode(Data((String(valid.dropLast()) + #","inputs":null}"#).utf8)) == nil)
+
 var lines = SnapshotLines()
 var received = [Int32]()
 func read(_ chunk: String) {
@@ -23,10 +51,17 @@ read(String(valid.prefix(12)))
 precondition(received.isEmpty, "Ignore partial lines until a newline")
 read(String(valid.dropFirst(12)) + "\nmalformed\n" + valid + "\n")
 precondition(received == [8, 8], "Accept multiple replies and skip malformed lines")
-read(String(repeating: " ", count: 513 - valid.utf8.count) + valid + "\n")
+precondition(StatusSnapshot.lineLimit == 16 * 1024)
+read(String(repeating: " ", count: StatusSnapshot.lineLimit + 1 - valid.utf8.count) + valid + "\n")
 precondition(received == [8, 8], "Skip the complete oversized line")
-read(String(repeating: " ", count: 512 - valid.utf8.count) + valid + "\n")
+read(String(repeating: " ", count: StatusSnapshot.lineLimit - valid.utf8.count) + valid + "\n")
 precondition(received == [8, 8, 8], "Resume parsing at the next line")
+var streamed = [StatusSnapshot]()
+for byte in (choices + "\n").utf8 {
+    lines.read(Data([byte])) { streamed.append($0) }
+}
+precondition(streamed.count == 1, "Handle splits inside UTF-8 and escaped characters")
+let offered = streamed[0]
 
 var actions = Inspection(id: 8, actions: true, pastePID: 123)
 let info = Inspection(id: 8, actions: false, pastePID: nil)
@@ -37,21 +72,60 @@ precondition(info.rows(ready).map(\.title) == ["Cross Recorder 1.2.3-beta.1+9", 
                                                nil, "Open Cross Recorder"])
 precondition(info.rows(nil).map(\.title) == ["Cross Recorder", "Status unavailable", nil, "Open Cross Recorder"])
 precondition(actions.rows(ready).map(\.title) == ["Open Cross Recorder", "Show History", "Paste Last Dictation",
-                                                  nil, "Restart", "Quit Cross Recorder Completely"])
+                                                  nil, "Microphone", "Language", nil, "Restart",
+                                                  "Quit Cross Recorder Completely"])
 func enabled(_ rows: [MenuRow]) -> [MenuCommand] {
     rows.filter(\.enabled).compactMap(\.command)
 }
 precondition(enabled(info.rows(ready)) == [.open])
 precondition(enabled(actions.rows(ready)) == [.open, .history, .paste, .restart, .quit])
 precondition(enabled(actions.rows(nil)) == [.open, .history] && enabled(stale.rows(ready)) == [.open, .history])
+for snapshot in [ready, nil] {
+    precondition(actions.rows(snapshot)[4...5].allSatisfy { !$0.enabled && $0.children.isEmpty })
+    precondition(actions.message(.microphone(0), reply: snapshot) == nil)
+}
+let rows = actions.rows(offered)
+precondition(rows[4].enabled && rows[4].title == "Voice Microphone")
+precondition(rows[4].children.map(\.title) == ["System Default", #"USB: "入力"\A"#])
+precondition(rows[4].children.map(\.checked) == [false, true])
+precondition(enabled(rows[4].children) == [.microphone(0), .microphone(1)])
+precondition(rows[5].enabled && rows[5].title == "Language")
+precondition(rows[5].children.map(\.title) == ["Japanese 日本語", "English"])
+precondition(rows[5].children.allSatisfy { !$0.checked })
+precondition(enabled(rows[5].children) == [.language(0), .language(1)])
+precondition(actions.rows(replacing("voice", with: "meeting"))[4].title == "Meeting Microphone")
+let noLanguages = replacing(#"["Japanese 日本語","English"]"#, with: "[]")!
+precondition(actions.rows(noLanguages)[4].enabled && !actions.rows(noLanguages)[5].enabled)
+precondition(actions.message(.language(0), reply: noLanguages) == nil)
+let noMicrophones = replacing(#"["System Default","USB: \"入力\"\\A"],"selected":1"#, with: #"[],"selected":-1"#)!
+precondition(!actions.rows(noMicrophones)[4].enabled && actions.rows(noMicrophones)[5].enabled)
+precondition(actions.message(.microphone(0), reply: noMicrophones) == nil)
+let missing = replacing(#""selected":1"#, with: #""selected":-1"#)!
+precondition(actions.rows(missing)[4].children.allSatisfy { !$0.checked })
+let selected = replacing(#""selected":-1"#, with: #""selected":0"#)!
+precondition(actions.rows(selected)[5].children.map(\.checked) == [true, false])
+precondition(actions.message(.microphone(0), reply: offered) == #"{"action":"select-microphone","id":8,"index":0}"#)
+precondition(actions.message(.language(31), reply: full) == #"{"action":"select-language","id":8,"index":31}"#)
+precondition(actions.message(.language(32), reply: full) == nil)
+precondition(actions.message(.microphone(-1), reply: offered) == nil)
+precondition(actions.message(.microphone(2), reply: offered) == nil)
+precondition(stale.message(.microphone(0), reply: offered) == nil)
+precondition(info.message(.language(0), reply: offered) == nil)
+precondition(actions.message(.paste, reply: offered) == #"{"action":"paste-last","pid":123}"#)
+precondition(actions.message(.open, reply: nil) == #"{"action":"open-recorder"}"#)
+precondition(actions.message(.history, reply: nil) == #"{"action":"open-history"}"#)
+precondition(actions.message(.restart, reply: ready) == #"{"action":"restart-recorder"}"#)
+precondition(actions.message(.quit, reply: ready) == #"{"action":"quit-recorder"}"#)
 for state: StatusSnapshot.Status in [.starting, .recording, .saving, .transcribing, .busy] {
     let busy = StatusSnapshot(id: 8, status: state, mode: .meeting, canPaste: true, canQuit: true,
-                              canRestart: true, version: "1.2")
+                              canRestart: true, version: "1.2", inputs: offered.inputs)
     precondition(info.rows(busy)[1].title == "\(state.rawValue.capitalized) · Meeting")
     precondition(enabled(actions.rows(busy)) == [.open, .history], "Busy snapshots must disable unsafe actions")
+    precondition(actions.rows(busy)[4...5].allSatisfy { !$0.enabled && $0.children.isEmpty })
+    precondition(actions.message(.language(0), reply: busy) == nil)
 }
 let limited = StatusSnapshot(id: 8, status: .ready, mode: .recorder, canPaste: false, canQuit: true,
-                             canRestart: false, version: "1.2")
+                             canRestart: false, version: "1.2", inputs: nil)
 precondition(enabled(actions.rows(limited)) == [.open, .history, .quit])
 let exporting = StatusSnapshot.decode(Data(valid.replacingOccurrences(of: "ready", with: "exporting").utf8))!
 precondition(enabled(actions.rows(exporting)) == [.open, .history, .paste])
@@ -62,6 +136,7 @@ for pid: Int32? in [nil, 0, -1, 4321] {
     changed.checkDestination(pid)
     changed.checkDestination(123)
     precondition(!enabled(changed.rows(ready)).contains(.paste), "A changed destination stays disqualified")
+    precondition(changed.message(.paste, reply: offered) == nil)
 }
 
 let bundle = "/Applications/Cross Recorder.app"

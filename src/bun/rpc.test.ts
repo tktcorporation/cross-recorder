@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Effect } from "effect";
 import { FileWriteError } from "../shared/errors.js";
-import type { CrossRecorderRPC } from "../shared/rpc-schema.js";
+import type { CrossRecorderRPC, ResidentInputs } from "../shared/rpc-schema.js";
+import { languages } from "../shared/speechLanguages.js";
 
 const mocks = vi.hoisted(() => ({
   send: {
+    chooseResidentMicrophone: vi.fn(),
+    residentLanguageChanged: vi.fn(),
     fileTranscriptionStatus: vi.fn(),
     toggleRecording: vi.fn(),
     dictationResult: vi.fn(),
@@ -115,7 +118,7 @@ vi.mock("./services/UpdateService.js", () => ({ applyUpdate: mocks.applyUpdate }
 import {
   rpc, canPromoteMeeting, setFloatingPublisher, desktopControls, onRecordingShortcut, disposeDictation,
   loadDictationSettings, openFileTranscription, fileTranscription,
-  canQuitNatively, quitWhenIdle, residentStatus, pasteFromMenu, onPasteLastShortcut,
+  canQuitNatively, quitWhenIdle, residentStatus, chooseResidentInput, pasteFromMenu, onPasteLastShortcut,
 } from "./rpc.js";
 import { dictation, DictationService } from "./services/DictationService.js";
 import { startTranscription } from "./services/TranscriptionService.js";
@@ -219,6 +222,14 @@ it("suppresses the accessibility prompt outside macOS and during capture", async
   expect(mocks.requestAccessibilityAccess).not.toHaveBeenCalled();
 });
 
+const { residentInputs } = (rpc as unknown as {
+  handlers: { messages: { residentInputs: (state: ResidentInputs) => void } };
+}).handlers.messages;
+const menuInputs: ResidentInputs = {
+  profile: "meeting", revision: crypto.randomUUID(), editable: true,
+  microphones: ["System Default", "USB: Mic"], selected: -1,
+};
+
 describe("resident actions", () => {
   const { messages } = (rpc as unknown as { handlers: { messages: {
     quitApp: () => void;
@@ -235,6 +246,144 @@ describe("resident actions", () => {
       mocks.isTranscribing.mockReset();
       restorePlatform(platform);
     };
+  });
+
+  describe("input choices", () => {
+    const config = {
+      apiKey: "synthetic-key", apiBaseUrl: "https://example.invalid", model: "private",
+      windowTerms: true, useNative: true, language: "en-GB",
+    };
+    const microphone = { action: "select-microphone", id: 1, index: 1 } as const;
+    const language = { action: "select-language", id: 1, index: 1 } as const;
+
+    beforeEach(() => {
+      residentInputs(menuInputs);
+      mocks.loadConfig.mockReturnValue(Effect.succeed(config));
+      mocks.saveConfig.mockReturnValue(Effect.void);
+      return () => {
+        residentInputs({ ...menuInputs, editable: false });
+        mocks.loadConfig.mockReset();
+        mocks.saveConfig.mockReset();
+      };
+    });
+
+    it("shows only labels and sends a microphone choice back to the owning renderer revision", async () => {
+      expect(residentStatus().inputs).toBeUndefined();
+      expect(mocks.loadConfig).not.toHaveBeenCalled();
+      expect(residentStatus(1).inputs).toEqual({
+        profile: "meeting", microphones: { labels: menuInputs.microphones, selected: -1 },
+        languages: { labels: languages.map(([, name]) => name), selected: -1 },
+      });
+      expect(mocks.send.chooseResidentMicrophone).not.toHaveBeenCalled();
+      await chooseResidentInput(microphone);
+      await chooseResidentInput(language);
+      expect(mocks.send.chooseResidentMicrophone).toHaveBeenCalledExactlyOnceWith({ revision: menuInputs.revision, index: 1 });
+      expect(mocks.saveConfig).not.toHaveBeenCalled();
+      expect(mocks.startCapture).not.toHaveBeenCalled();
+      expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
+      expect(mocks.clipboardReadText).not.toHaveBeenCalled();
+      expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    });
+
+    it("forwards a second click on the checked microphone while a device check may still be pending", async () => {
+      residentInputs({ ...menuInputs, selected: 0 });
+      residentStatus(1);
+      await chooseResidentInput(microphone);
+      residentStatus(2);
+      await chooseResidentInput({ ...microphone, id: 2, index: 0 });
+      expect(mocks.send.chooseResidentMicrophone.mock.calls).toEqual([
+        [{ revision: menuInputs.revision, index: 1 }], [{ revision: menuInputs.revision, index: 0 }],
+      ]);
+    });
+
+    it.each([true, false])("preserves the engine, opt-in and API settings for useNative=%s", async useNative => {
+      const saved = { ...config, useNative, language: "ja" };
+      mocks.loadConfig.mockReturnValue(Effect.succeed(saved));
+      const options = residentStatus(1).inputs?.languages;
+      expect(options?.selected).toBe(0);
+      expect(options?.labels.includes("Detect automatically")).toBe(!useNative);
+      await chooseResidentInput({ ...language, index: languages.length });
+      if (useNative) {
+        expect(mocks.saveConfig).not.toHaveBeenCalled();
+        residentStatus(2);
+        await chooseResidentInput({ ...language, id: 2 });
+      }
+      expect(mocks.saveConfig).toHaveBeenCalledExactlyOnceWith({ ...saved, language: useNative ? "en" : "" });
+      expect(mocks.send.residentLanguageChanged).toHaveBeenCalledExactlyOnceWith({});
+      expect(mocks.send.chooseResidentMicrophone).not.toHaveBeenCalled();
+      expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
+      expect(mocks.captureWindowTerms).not.toHaveBeenCalled();
+      expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    });
+
+    it("rejects stale renderer revisions, Settings drafts and any changed saved speech setting", async () => {
+      residentStatus(1);
+      residentInputs({ ...menuInputs, revision: crypto.randomUUID() });
+      await chooseResidentInput(microphone);
+      residentStatus(2);
+      residentInputs({ ...menuInputs, editable: false });
+      await chooseResidentInput({ ...language, id: 2 });
+      expect(residentStatus(3).inputs).toBeUndefined();
+      residentInputs(menuInputs);
+      residentStatus(4);
+      mocks.loadConfig.mockReturnValueOnce(Effect.succeed({ ...config, apiKey: "changed" }));
+      await chooseResidentInput({ ...language, id: 4 });
+      expect(mocks.saveConfig).not.toHaveBeenCalled();
+      expect(mocks.send.chooseResidentMicrophone).not.toHaveBeenCalled();
+    });
+
+    it("rechecks busy and updating states before applying and stays inactive off macOS", async () => {
+      residentStatus(1);
+      mocks.hasActiveRecording.mockReturnValue(true);
+      await chooseResidentInput(microphone);
+      expect(residentStatus(2).inputs).toBeUndefined();
+      mocks.hasActiveRecording.mockReturnValue(false);
+      residentStatus(3);
+      mocks.applyUpdate.mockReturnValueOnce(Effect.succeed({ success: true, error: "" }));
+      const update = requests.applyUpdate({});
+      expect(residentStatus(4).inputs).toBeUndefined();
+      await chooseResidentInput({ ...language, id: 3 });
+      await update;
+      residentStatus(5);
+      await withPlatform("linux", () => {
+        expect(residentStatus(6).inputs).toBeUndefined();
+        return chooseResidentInput({ ...language, id: 5 });
+      });
+      expect(mocks.saveConfig).not.toHaveBeenCalled();
+      expect(mocks.send.chooseResidentMicrophone).not.toHaveBeenCalled();
+    });
+
+    it("disables both choices on malformed renderer data without loading private settings", () => {
+      const badLabels = ["", " ", " USB", "USB\nMic", "USB\u202eMic", "あ".repeat(33), "System Default"];
+      for (const bad of [
+        { revision: "not-an-id" }, { deviceId: "private" }, { selected: -2 }, { selected: 2 }, { selected: 0.5 },
+        { microphones: ["USB"] }, { microphones: ["System Default", ...Array.from({ length: 32 }, (_, i) => String(i))] },
+        ...badLabels.map(name => ({ microphones: ["System Default", name] })),
+      ]) {
+        residentInputs({ ...menuInputs, ...bad });
+        expect(residentStatus(1).inputs).toBeUndefined();
+      }
+      expect(mocks.loadConfig).not.toHaveBeenCalled();
+    });
+
+    it("keeps the microphone available when speech settings are unreadable or malformed", async () => {
+      for (const invalid of [Effect.fail("unreadable"), Effect.succeed({ ...config, useNative: "no" })]) {
+        mocks.loadConfig.mockReturnValue(invalid);
+        expect(residentStatus(1).inputs?.languages).toEqual({ labels: [], selected: -1 });
+        await chooseResidentInput(language);
+      }
+      residentStatus(2);
+      await chooseResidentInput({ ...microphone, id: 2, index: 0 });
+      expect(mocks.send.chooseResidentMicrophone).toHaveBeenCalledExactlyOnceWith({ revision: menuInputs.revision, index: 0 });
+      expect(mocks.saveConfig).not.toHaveBeenCalled();
+    });
+
+    it("never reports an unsaved language as changed", async () => {
+      mocks.saveConfig.mockReturnValueOnce(Effect.fail(new Error("write failed")));
+      residentStatus(1);
+      await expect(chooseResidentInput(language)).rejects.toThrow("write failed");
+      expect(mocks.send.residentLanguageChanged).not.toHaveBeenCalled();
+    });
   });
 
   it("checks acquisition, recording and Library work before quitting or updating", async () => {
@@ -941,6 +1090,16 @@ describe("RPC WAV track limit notifications", () => {
         restorePlatform(platform);
         vi.useRealTimers();
       });
+    });
+
+    it("uses the saved menu language for temporary terms on the next dictation", async () => {
+      residentInputs(menuInputs);
+      residentStatus(1);
+      await chooseResidentInput({ action: "select-language", id: 1, index: 1 });
+      residentInputs({ ...menuInputs, editable: false });
+      await requests.startRecordingSession({ ...mic, dictationToken: press() });
+      expect(dictation.terms?.matches(mic.sessionId, settings)).toBe(false);
+      expect(dictation.terms?.matches(mic.sessionId, { ...settings, language: "en" })).toBe(true);
     });
 
     it.each(["shortcut", "Web Audio"])("shares only one scoped getter from %s through final recognition", async mode => {

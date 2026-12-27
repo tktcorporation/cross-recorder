@@ -30,6 +30,8 @@ describe("native RPC window events", () => {
       get detail() { return this.options.detail; }
     });
     messages.showRecorder({});
+    messages.chooseResidentMicrophone({ revision: "menu", index: 2 });
+    messages.residentLanguageChanged({});
     messages.showHistory({});
     messages.fileTranscriptionStatus({ phase: "working", revision: 3 });
     messages.promoteMeeting({});
@@ -43,6 +45,8 @@ describe("native RPC window events", () => {
     messages.nativeSystemAudioLevel({ sessionId: "old-session", level: 0.8 });
     expect(transport.dispatchEvent.mock.calls.map(([event]) => ({ type: event.type, detail: event.detail }))).toEqual([
       { type: "show-recorder", detail: {} },
+      { type: "choose-resident-microphone", detail: { revision: "menu", index: 2 } },
+      { type: "resident-language-changed", detail: {} },
       { type: "show-history", detail: {} },
       { type: "file-transcription-status", detail: { phase: "working", revision: 3 } },
       { type: "promote-meeting", detail: {} },

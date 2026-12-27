@@ -49,15 +49,19 @@ function setup() {
   const canQuitNatively = vi.fn(() => true);
   const showHistory = vi.fn();
   const pasteFromMenu = vi.fn();
+  const chooseResidentInput = vi.fn(async () => {});
   const status: Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit"> = {
     status: "ready", mode: "dictation", canPaste: true, canQuit: true,
   };
   const quitWhenIdle = vi.fn(() => status.canQuit && app.quit());
   installResidentWindow({ on: app.on }, floating, dispose, {
-    openFileTranscription, canQuitNatively, quitWhenIdle, showHistory, pasteFromMenu,
+    openFileTranscription, canQuitNatively, quitWhenIdle, showHistory, pasteFromMenu, chooseResidentInput,
     residentStatus: () => status,
   });
-  return { floating, dispose, openFileTranscription, canQuitNatively, showHistory, pasteFromMenu, status, quitWhenIdle };
+  return {
+    floating, dispose, openFileTranscription, canQuitNatively, showHistory, pasteFromMenu, status, quitWhenIdle,
+    chooseResidentInput,
+  };
 }
 
 function emit(name: string, action?: string) {
@@ -206,6 +210,22 @@ describe("resident recording window", () => {
       expect(showHistory).toHaveBeenCalledOnce();
       menu.command({ action: "open-recorder" });
       expect(floating.reopen).toHaveBeenLastCalledWith();
+    });
+  });
+
+  it("dispatches input choices only from the native helper without bringing the app forward", () => {
+    withPlatform("darwin", () => {
+      const { floating, menu, chooseResidentInput, pasteFromMenu } = setupMac();
+      const mic = { action: "select-microphone", id: 1, index: 0 } as const;
+      const speech = { action: "select-language", id: 2, index: 4 } as const;
+      menu.command(mic);
+      menu.command(speech);
+      emit("application-menu-clicked", speech.action);
+      emit("close");
+      menu.command(mic);
+      expect(chooseResidentInput.mock.calls).toEqual([[mic], [speech]]);
+      expect(floating.reopen).not.toHaveBeenCalled();
+      expect(pasteFromMenu).not.toHaveBeenCalled();
     });
   });
 

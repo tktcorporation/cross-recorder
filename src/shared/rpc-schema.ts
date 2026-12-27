@@ -24,6 +24,15 @@ import type {
   UpdateStatus,
 } from "./types.js";
 
+/** The renderer retains device IDs, mapping a choice only for this revision. */
+export type ResidentInputs = {
+  revision: string;
+  profile: "voice" | "meeting";
+  microphones: string[];
+  selected: number;
+  editable: boolean;
+};
+
 export type CrossRecorderRPC = {
   bun: RPCSchema<{
     requests: {
@@ -249,6 +258,7 @@ export type CrossRecorderRPC = {
       quitApp: Record<string, never>;
       keepRecordingAudioAvailable: { recordingId: string };
       floatingState: FloatingUpdate;
+      residentInputs: ResidentInputs;
       dictationCue: { cue: DictationCue };
       logFromRenderer: { level: string; message: string };
     };
@@ -257,6 +267,8 @@ export type CrossRecorderRPC = {
     requests: Record<string, never>;
     messages: {
       showRecorder: Record<string, never>;
+      chooseResidentMicrophone: { revision: string; index: number };
+      residentLanguageChanged: Record<string, never>;
       showHistory: Record<string, never>;
       fileTranscriptionStatus: FileTranscriptionState;
       dictationResult: DictationResult;

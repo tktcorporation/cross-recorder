@@ -2,7 +2,8 @@ import type { FloatingUpdate } from "../shared/floating.js";
 import type { FileTranscriptionCommand } from "../shared/fileTranscription.js";
 import { FileTranscription } from "./services/FileTranscription.js";
 import type { FloatingWindow } from "./services/FloatingWindow.js";
-import type { StatusSnapshot } from "./services/MacStatusItem.js";
+import type { StatusSelection, StatusSnapshot } from "./services/MacStatusItem.js";
+import { ResidentInputMenu } from "./services/ResidentInputMenu.js";
 import { pcmLevel } from "./services/pcmLevel.js";
 import { formatMeetingMinutes } from "../shared/meetingMinutes.js";
 import type { DictationAccessKind, PermissionKind } from "../shared/permissions.js";
@@ -212,12 +213,32 @@ function activity(): Pick<StatusSnapshot, "status" | "mode"> {
   return { status: "ready", mode: "recorder" };
 }
 
-export function residentStatus(): Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit"> {
+const inputMenu = new ResidentInputMenu();
+
+export function residentStatus(inspectId?: number): Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit" | "inputs"> {
   const { status, mode } = activity();
   const canQuit = status === "ready" && !applyingUpdate;
   const canPaste = !applyingUpdate && (status === "ready" || status === "exporting") && process.platform === "darwin" &&
     desktopControls.getState().pasteLastShortcutEnabled === true && dictation.canPasteLast();
-  return { status: applyingUpdate ? "busy" : status, mode, canPaste, canQuit };
+  const inputs = canQuit && process.platform === "darwin" && inspectId !== undefined
+    ? inputMenu.inspect(inspectId) : undefined;
+  return { status: applyingUpdate ? "busy" : status, mode, canPaste, canQuit, ...(inputs && { inputs }) };
+}
+
+async function setTranscriptionConfig(params: TranscriptionConfig) {
+  await runRequest(TranscriptionService.saveConfig(params));
+  dictation.terms?.discard();
+  termsLanguage = windowTermsLanguage(params);
+  return { success: true };
+}
+
+export async function chooseResidentInput(selection: StatusSelection): Promise<void> {
+  if (process.platform !== "darwin" || applyingUpdate || activity().status !== "ready") return;
+  const choice = inputMenu.choose(selection);
+  if (!choice) return;
+  if ("microphone" in choice) return rpc.send.chooseResidentMicrophone(choice.microphone);
+  await setTranscriptionConfig(choice.settings);
+  return rpc.send.residentLanguageChanged({});
 }
 
 // Electrobun also asks for native approval *during* an accepted update. Only
@@ -943,12 +964,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         };
       },
 
-      setTranscriptionConfig: async (params: TranscriptionConfig) => {
-        await runRequest(TranscriptionService.saveConfig(params));
-        dictation.terms?.discard();
-        termsLanguage = windowTermsLanguage(params);
-        return { success: true };
-      },
+      setTranscriptionConfig,
     },
 
     messages: {
@@ -962,6 +978,9 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         }
         if (playbackLeases.size >= 100 && !playbackLeases.has(recordingId)) return;
         playbackLeases.set(recordingId, now + LIBRARY_LEASE_MS);
+      },
+      residentInputs: (message) => {
+        if (process.platform === "darwin") inputMenu.update(message);
       },
       floatingState: (state: FloatingUpdate) => {
         if (process.platform === "darwin" && !applyingUpdate) {

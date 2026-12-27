@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PermissionReport } from "@shared/permissions.js";
 import type { DesktopControls } from "../../hooks/useDesktopControls.js";
 import { useRpc } from "../../hooks/useRpc.js";
+import { useWindowEvent } from "../../hooks/useWindowEvent.js";
 import { useDictationStore } from "../../stores/dictationStore.js";
 import { selectRecordingState, useRecordingStore } from "../../stores/recordingStore.js";
 import { nextPermission, permissionAction, setupStatus, speechAction, speechConfig, usesWebViewMic } from "./setupStatus.js";
@@ -86,6 +87,10 @@ export function useRecorderSetup(
   const { request } = useRpc();
   const mac = useRecordingStore((s) => s.platform === "darwin");
   const [speech, setSpeech] = useState<{ action: string | null; appleSpeech: boolean }>();
+  const [speechRevision, setSpeechRevision] = useState(0);
+  useWindowEvent("resident-language-changed", () => {
+    if (mac && active) setSpeechRevision((value) => value + 1);
+  }, [mac, active]);
   const { microphone, nativeMic } = useMicrophonePermission(active);
   useEffect(() => {
     if (!active) {
@@ -110,7 +115,7 @@ export function useRecorderSetup(
     return () => {
       current = false;
     };
-  }, [active, request]);
+  }, [active, request, speechRevision]);
   const status = active && !desktop.pending && speech
     ? setupStatus(speech.action, desktop, enabled, microphone)
     : null;

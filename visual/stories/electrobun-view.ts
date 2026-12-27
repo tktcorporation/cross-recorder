@@ -166,6 +166,7 @@ const messages: MessageFixtures = {
   dictationCue: () => {},
   floatingState: () => {},
   keepRecordingAudioAvailable: () => {},
+  residentInputs: () => {},
 };
 
 function unsupported(kind: string, method: PropertyKey) {

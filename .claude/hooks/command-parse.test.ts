@@ -33,17 +33,27 @@ function destination(source: string): string | undefined {
 
 describe('worktreeAddDestination', () => {
   test('値を取るオプションを読み飛ばして最初の位置引数を返す', () => {
-    expect(destination('git worktree add -b topic .claude/worktrees/topic origin/main')).toBe('.claude/worktrees/topic');
+    expect(destination('git worktree add -b topic .claude/worktrees/topic origin/main')).toBe(
+      '.claude/worktrees/topic',
+    );
     expect(destination('git worktree add -B t --lock --reason wip ../out')).toBe('../out');
-    expect(destination("git worktree add --lock --reason 'in progress' -f .claude/worktrees/t")).toBe(
+    expect(
+      destination("git worktree add --lock --reason 'in progress' -f .claude/worktrees/t"),
+    ).toBe('.claude/worktrees/t');
+    expect(destination('git worktree add --detach .claude/worktrees/d HEAD~1')).toBe(
+      '.claude/worktrees/d',
+    );
+    expect(destination('git worktree add -- -odd')).toBe('-odd');
+    expect(destination('git worktree add --lock --reas wip .claude/worktrees/t')).toBe(
       '.claude/worktrees/t',
     );
-    expect(destination('git worktree add --detach .claude/worktrees/d HEAD~1')).toBe('.claude/worktrees/d');
-    expect(destination('git worktree add -- -odd')).toBe('-odd');
-    expect(destination('git worktree add --lock --reas wip .claude/worktrees/t')).toBe('.claude/worktrees/t');
-    expect(destination('git worktree add --lock --r wip .claude/worktrees/t')).toBe('.claude/worktrees/t');
+    expect(destination('git worktree add --lock --r wip .claude/worktrees/t')).toBe(
+      '.claude/worktrees/t',
+    );
     expect(destination('git worktree add -fb t .claude/worktrees/t')).toBe('.claude/worktrees/t');
-    expect(destination('git worktree add -bweb .claude/worktrees/web HEAD')).toBe('.claude/worktrees/web');
+    expect(destination('git worktree add -bweb .claude/worktrees/web HEAD')).toBe(
+      '.claude/worktrees/web',
+    );
     expect(destination('git worktree add -fBjob .claude/worktrees/j')).toBe('.claude/worktrees/j');
   });
 

@@ -11,10 +11,13 @@
  *   - `.codex/hooks.json`
  *   - `.cursor/rules/` 配下の `*.mdc`
  *
- * 使い方:
- *   pnpm agent-adapters:generate
- *   pnpm agent-adapters:check
+ * 使い方（package.json に script を持つリポジトリでは `pnpm agent-adapters:generate` / `:check`）:
+ *   bun scripts/generate-agent-adapters.ts
+ *   bun scripts/generate-agent-adapters.ts --check
+ *
+ * JSON は中身で比べ、整形の違いは差分にしない。そのため formatter を持たないリポジトリでも動く。
  */
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -72,13 +75,43 @@ function writeText(path: string, content: string): void {
   writeFileSync(path, content.endsWith('\n') ? content : `${content}\n`);
 }
 
-/**
- * 生成物間で差分が出ないよう、フォーマッタに依存せず決定的な JSON 文字列を返す。
- * `pnpm install` だけで揃う Node 組み込み機能のみで完結させ、この生成器自体を
- * 外部ツール（vp / oxfmt 等）の有無に依存させない。
- */
-function stableStringify(value: unknown): string {
-  return `${JSON.stringify(value, null, 2)}\n`;
+const jsonText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+
+/** 整形に使えるもの。無ければ `JSON.stringify` の形のまま書く。 */
+function localFormatter(): string[] | null {
+  for (const [name, ...args] of [['vp', 'fmt'], ['oxfmt']]) {
+    const path = join(repoRoot, 'node_modules/.bin', name);
+    if (existsSync(path)) return [path, ...args];
+  }
+  return null;
+}
+
+/** 書き出した JSON をリポジトリの formatter に通す。整形できなくても中身は正しいので、警告だけ出して続ける。 */
+function formatWritten(path: string): void {
+  const formatter = localFormatter();
+  if (!formatter) return;
+  const [command, ...args] = formatter;
+  const result = spawnSync(command, [...args, path], { cwd: repoRoot, encoding: 'utf8' });
+  if (result.status !== 0)
+    console.warn(`could not format ${path}: ${result.stderr || result.stdout || 'unknown error'}`);
+}
+
+/** 既存の生成物が next と同じ中身か。競合マーカーなどで読めない生成物は「違う」とみなし、作り直しで直せるようにする。 */
+function hasSameJson(abs: string, next: unknown): boolean {
+  if (!existsSync(abs)) return false;
+  try {
+    return jsonText(JSON.parse(readFileSync(abs, 'utf8'))) === jsonText(next);
+  } catch {
+    return false;
+  }
+}
+
+/** JSON の生成物を中身で比べ、違うときだけ書く（`--check` では報告だけする）。 */
+function ensureOrCheckJson(path: string, next: unknown): boolean {
+  if (hasSameJson(resolve(repoRoot, path), next)) return false;
+  const outdated = ensureOrCheck(path, jsonText(next));
+  if (!checkMode) formatWritten(path);
+  return outdated;
 }
 
 function listFiles(dir: string, suffix: string): string[] {
@@ -312,12 +345,10 @@ function main(): void {
   const settingsPath = join(repoRoot, '.claude/settings.json');
   const settings = readSettings(settingsPath);
   settings.hooks = buildClaudeHooks(manifest.hooks);
-  dirty = ensureOrCheck('.claude/settings.json', stableStringify(settings)) || dirty;
+  dirty = ensureOrCheckJson('.claude/settings.json', settings) || dirty;
 
-  dirty =
-    ensureOrCheck('.cursor/hooks.json', stableStringify(buildCursorHooks(manifest.hooks))) || dirty;
-  dirty =
-    ensureOrCheck('.codex/hooks.json', stableStringify(buildCodexHooks(manifest.hooks))) || dirty;
+  dirty = ensureOrCheckJson('.cursor/hooks.json', buildCursorHooks(manifest.hooks)) || dirty;
+  dirty = ensureOrCheckJson('.codex/hooks.json', buildCodexHooks(manifest.hooks)) || dirty;
 
   const ruleFiles = listFiles(join(repoRoot, '.claude/rules'), '.md');
   const generatedRules = ruleFiles.map(buildCursorRuleMdc);
@@ -343,7 +374,9 @@ function main(): void {
   }
 
   if (checkMode && dirty) {
-    console.error('Agent adapter artifacts are out of date. Run `pnpm agent-adapters:generate`.');
+    console.error(
+      'Agent adapter artifacts are out of date. Run `bun scripts/generate-agent-adapters.ts`.',
+    );
     process.exit(1);
   }
   if (checkMode) console.log('agent adapter artifacts are up to date');

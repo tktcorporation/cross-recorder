@@ -355,7 +355,7 @@ describe("useRecording lifecycle", () => {
       }
     });
 
-    it.each(["held", "locked", "reset", "unmount"])("retries early Fn only after mic cleanup (%s)", async (mode) => {
+    it.each(["held", "locked", "toggle", "reset", "unmount"])("retries early Fn only after mic cleanup (%s)", async (mode) => {
       vi.stubGlobal("window", new EventTarget());
       try {
         const retry = vi.fn(() => useRecordingStore.getState().sessionState.type);
@@ -366,8 +366,9 @@ describe("useRecording lifecycle", () => {
         fixtures.manager.cancel.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
         mount();
         const toggle = fixtures.handlers.get("toggle-recording");
-        toggle?.({ globe: "down" });
+        toggle?.({ globe: mode === "toggle" ? "toggle" : "down" });
         await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledOnce());
+        if (mode === "toggle") toggle?.({ globe: "toggle" });
         if (mode === "locked") {
           toggle?.({ globe: "lock" });
           toggle?.({ globe: "up" });
@@ -382,7 +383,7 @@ describe("useRecording lifecycle", () => {
         if (mode === "unmount") unmount();
         release();
         await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
-        if (mode === "held" || mode === "locked") {
+        if (mode === "held") {
           expect(retry).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: { key: "Fn" } }));
           expect(retry).toHaveReturnedWith("idle");
         } else expect(retry).not.toHaveBeenCalled();

@@ -623,7 +623,7 @@ export function useRecording() {
           else stopRecording();
         } else if ((globe === "up" && globeMode.current === "held") ||
           ((globe === "down" || globe === "toggle") && globeMode.current === "locked")) {
-          earlyFnRelease.current = sessionRef.current?.getState().type === "acquiring";
+          earlyFnRelease.current = globeMode.current === "held" && sessionRef.current?.getState().type === "acquiring";
           stopRecording();
         }
         return;

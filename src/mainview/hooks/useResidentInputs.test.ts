@@ -215,6 +215,22 @@ describe("resident inputs", () => {
     expect(recorder().selectedMicId).toBe(second.deviceId);
   });
 
+  it("reports a failed choice until the profile gets a new selection, without persisting the failed ID", async () => {
+    recorder().setSelectedMicId(first.deviceId);
+    useResidentInputs(true);
+    fixture.list.mockResolvedValueOnce([first]);
+    choose(2);
+    expect(await recorder().pendingMicChoice).toBe(false);
+    expect(recorder().selectedMicId).toBe(first.deviceId);
+    expect(recorder().failedMicChoices.voice).toBe(true);
+    selectMode("meeting");
+    choose(0);
+    selectMode("voice");
+    expect(recorder().failedMicChoices.voice).toBe(true);
+    choose(0);
+    expect(recorder().failedMicChoices.voice).toBeFalsy();
+  });
+
   it("does not publish or handle choices outside the Mac workspace", () => {
     useResidentInputs(false);
     choose(1, "inactive");

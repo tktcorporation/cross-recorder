@@ -205,7 +205,7 @@ function activity(): Pick<StatusSnapshot, "status" | "mode"> {
   if (TranscriptionService.isTranscribing() || fileTranscription.state.phase === "working") {
     return { status: "transcribing", mode: "recorder" };
   }
-  if (fileTranscription.isBusy() || permissionRequest) return { status: "busy", mode: "recorder" };
+  if (fileTranscription.isBusy() || permissionRequest || choosingMic) return { status: "busy", mode: "recorder" };
   if (shortcut && now - shortcut.at <= shortcutLifetimeMs) return { status: "starting", mode: "dictation" };
   // An independent export blocks exit, but must never mask a recording
   // or prevent the user from explicitly pasting a completed dictation.
@@ -214,6 +214,7 @@ function activity(): Pick<StatusSnapshot, "status" | "mode"> {
 }
 
 const inputMenu = new ResidentInputMenu();
+let choosingMic = false;
 
 export function residentStatus(inspectId?: number): Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit" | "inputs"> {
   const { status, mode } = activity();
@@ -241,7 +242,15 @@ export async function chooseResidentInput(selection: StatusSelection): Promise<v
   if (process.platform !== "darwin" || applyingUpdate || activity().status !== "ready") return;
   const choice = inputMenu.choose(selection);
   if (!choice) return;
-  if ("microphone" in choice) return rpc.send.chooseResidentMicrophone(choice.microphone);
+  if ("microphone" in choice) {
+    choosingMic = true;
+    // Allow the native five-second probe to finish without keeping quit
+    // blocked indefinitely if the renderer has disconnected.
+    await Promise.resolve().then(() =>
+      rpc.request.chooseResidentMicrophone(choice.microphone, { maxRequestTime: 8_000 }),
+    ).finally(() => { choosingMic = false; });
+    return;
+  }
   await setTranscriptionConfig(choice.settings);
   return rpc.send.residentLanguageChanged({});
 }

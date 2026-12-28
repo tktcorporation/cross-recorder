@@ -264,11 +264,15 @@ export type CrossRecorderRPC = {
     };
   }>;
   webview: RPCSchema<{
-    requests: Record<string, never>;
+    requests: {
+      chooseResidentMicrophone: {
+        params: { revision: string; index: number };
+        response: null;
+      };
+    };
     messages: {
       showRecorder: Record<string, never>;
       refreshResidentMicrophones: Record<string, never>;
-      chooseResidentMicrophone: { revision: string; index: number };
       residentLanguageChanged: Record<string, never>;
       showHistory: Record<string, never>;
       fileTranscriptionStatus: FileTranscriptionState;

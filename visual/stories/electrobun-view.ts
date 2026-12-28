@@ -180,7 +180,7 @@ Object.defineProperty(window, "__crossRecorderUnexpectedRpc", { value: unexpecte
 
 type Schema = {
   bun: { requests: Record<string, { params: unknown; response: unknown }>; messages: object };
-  webview: { messages: object };
+  webview: { requests: Record<string, { params: unknown; response: unknown }>; messages: object };
 };
 type Methods<Protocol extends Schema> = {
   request: {
@@ -192,7 +192,9 @@ type Methods<Protocol extends Schema> = {
 };
 type Options<Protocol extends Schema> = {
   handlers: {
-    requests: Record<string, never>;
+    requests: { [K in keyof Protocol["webview"]["requests"]]: (
+      params: Protocol["webview"]["requests"][K]["params"],
+    ) => Promise<Protocol["webview"]["requests"][K]["response"]> };
     messages: { [K in keyof Protocol["webview"]["messages"]]: (params: Protocol["webview"]["messages"][K]) => void };
   };
   maxRequestTime?: number;

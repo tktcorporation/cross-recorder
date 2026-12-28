@@ -196,8 +196,9 @@ export function useRecording() {
       // foreground start, before the platform RPC has populated the store.
       // A menu selection may still be checking the device. A shortcut
       // must never open the previous microphone during that check.
-      const { selectedMicId: savedMic, pendingMicChoice } = useRecordingStore.getState();
-      const choice = requestedTracks.includes("mic") ? pendingMicChoice : null;
+      const { selectedMicId: savedMic, pendingMicChoice, audioMode, failedMicChoices } = useRecordingStore.getState();
+      const choice = requestedTracks.includes("mic")
+        ? pendingMicChoice ?? (failedMicChoices[audioMode] ? false : null) : null;
       const needsPlatform = backgroundStart.current || requestedTracks.includes("system") ||
         savedMic?.startsWith("avf:") || choice !== null;
       // Device acquisition has not started. A cancelled hold can release
@@ -213,7 +214,10 @@ export function useRecording() {
         return;
       }
 
-      if (confirmed === false) throw new Error(MIC_UNAVAILABLE_ERROR);
+      if (confirmed === false) {
+        useRecordingStore.setState(s => ({ failedMicChoices: { ...s.failedMicChoices, [audioMode]: false } }));
+        throw new Error(MIC_UNAVAILABLE_ERROR);
+      }
 
       // The shortcut can arrive before the initial platform query resolves.
       // Never try a display picker from a hidden owner or consume a stale click.

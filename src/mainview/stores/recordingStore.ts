@@ -54,6 +54,7 @@ type RecordingStore = AudioPreferences & {
   audioMode: AudioMode;
   inactiveAudio: AudioPreferences;
   pendingMicChoice: Promise<boolean> | null;
+  failedMicChoices: Partial<Record<AudioMode, boolean>>;
   sessionState: SessionState;
   devices: AudioDevice[];
   recordings: LibraryRecording[];
@@ -124,6 +125,7 @@ const initialState = {
   audioMode: "voice" as const,
   inactiveAudio: profiles.meeting,
   pendingMicChoice: null,
+  failedMicChoices: {},
   nativeMicAvailable: false,
   nativeMicLevel: 0,
   nativeMicReceiveState: null,
@@ -225,6 +227,7 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   setSessionState: (state) => set({ sessionState: state }),
   setSelectedMicId: (id) => set((state) => ({
     pendingMicChoice: null,
+    failedMicChoices: { ...state.failedMicChoices, [state.audioMode]: false },
     ...reconcileSelectedMic(state.devices, id, state.devices.find((d) => d.deviceId === id)?.label ?? null),
     recordingError: state.recordingError === MIC_UNAVAILABLE_ERROR || state.recordingError === SHORTCUT_MIC_ERROR
       ? null : state.recordingError,

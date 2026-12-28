@@ -728,6 +728,15 @@ describe("useRecording lifecycle", () => {
       }
     });
 
+    it("reports a menu failure even when the scan ended before a shortcut", async () => {
+      fixtures.request.getPlatform.mockResolvedValue({ platform: "darwin", nativeMicAvailable: true });
+      useRecordingStore.setState({ selectedMicId: "avf:1111", failedMicChoices: { voice: true } });
+      dictate();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("error"));
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      expect(useRecordingStore.getState().failedMicChoices.voice).toBeFalsy();
+    });
+
     it("recovers the saved native mic when the startup query fails during a hidden shortcut", async () => {
       vi.stubGlobal("document", { hidden: true });
       try {

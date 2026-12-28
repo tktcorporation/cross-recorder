@@ -7,16 +7,21 @@ const rpc = Electroview.defineRPC<CrossRecorderRPC>({
   // Keep the RPC alive through both phases so the session retains its owner.
   maxRequestTime: 30_000,
   handlers: {
-    requests: {},
+    requests: {
+      chooseResidentMicrophone: async (detail) => {
+        window.dispatchEvent(new CustomEvent("choose-resident-microphone", { detail }));
+        // The listener installs the pending choice synchronously. Acknowledge
+        // only after discovery and the synchronous profile save have settled.
+        await useRecordingStore.getState().pendingMicChoice;
+        return null;
+      },
+    },
     messages: {
       showRecorder: (detail) => {
         window.dispatchEvent(new CustomEvent("show-recorder", { detail }));
       },
       refreshResidentMicrophones: (detail) => {
         window.dispatchEvent(new CustomEvent("refresh-resident-microphones", { detail }));
-      },
-      chooseResidentMicrophone: (detail) => {
-        window.dispatchEvent(new CustomEvent("choose-resident-microphone", { detail }));
       },
       residentLanguageChanged: (detail) => {
         window.dispatchEvent(new CustomEvent("resident-language-changed", { detail }));

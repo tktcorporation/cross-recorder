@@ -5,7 +5,7 @@ import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { recordingBusy, useRecordingStore } from "../stores/recordingStore.js";
 
-type Choice = CrossRecorderRPC["webview"]["messages"]["chooseResidentMicrophone"];
+type Choice = CrossRecorderRPC["webview"]["requests"]["chooseResidentMicrophone"]["params"];
 type Menu = Pick<ResidentInputs, "revision" | "profile" | "editable"> & {
   selectedMicId: string | null;
   devices: AudioDevice[];
@@ -124,8 +124,13 @@ export function useResidentInputs(active: boolean) {
         })
         .catch(() => false)
         .finally(() => {
-          if (useRecordingStore.getState().pendingMicChoice === pending) {
-            useRecordingStore.setState({ pendingMicChoice: null });
+          const state = useRecordingStore.getState();
+          if (state.pendingMicChoice === pending) {
+            // Successful choices clear the pending request when the selection
+            // is saved. A failure must reach even a shortcut pressed later.
+            useRecordingStore.setState({
+              pendingMicChoice: null, failedMicChoices: { ...state.failedMicChoices, [state.audioMode]: true },
+            });
           }
         });
       useRecordingStore.setState({ pendingMicChoice: pending });

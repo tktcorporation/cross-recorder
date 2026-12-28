@@ -107,6 +107,23 @@ final class FileTranscript {
         return nil
     }
 
+    // Near zero, a matching start can be a restarted clock. For a revision
+    // of the very first phrase, require a shared timed word and next onset.
+    private func sharesOpening(_ old: Result, _ update: Result) -> Bool {
+        guard old.words.count >= 2, update.words.count >= 2 else { return false }
+        let first = old.words[0], next = old.words[1]
+        let other = update.words[0], following = update.words[1]
+        guard first.offset == 0, other.offset == 0, next.offset > 0, following.offset > 0,
+              first.start == old.first, other.start == update.first,
+              first.end > first.start, other.end > other.start,
+              !isEarlier(next.start, than: first.end), !isEarlier(following.start, than: other.end),
+              abs(first.end - other.end) <= timeTolerance,
+              abs(next.start - following.start) <= timeTolerance,
+              let a = Range(NSRange(location: 0, length: next.offset), in: old.text),
+              let b = Range(NSRange(location: 0, length: following.offset), in: update.text) else { return false }
+        return old.text[a] == update.text[b]
+    }
+
     private func merge(_ result: Result) {
         guard fileTimes, let start = result.first, let stop = result.end,
               start >= 0, stop.isFinite, stop > start else { return mergeWithoutFileTimes(result) }
@@ -130,8 +147,8 @@ final class FileTranscript {
         if needsAnchor && revision == nil {
             // The file clock has advanced and the replacement starts at an
             // utterance boundary. A final correction may extend the last word.
-            guard utterances.count > 1, let first = target.first,
-                  abs(start - first) <= timeTolerance
+            guard let first = target.first, abs(start - first) <= timeTolerance,
+                  utterances.count > 1 || sharesOpening(target, result)
             else { return mergeWithoutFileTimes(result) }
         }
         utterances.replaceSubrange(index..., with: [revision ?? result])

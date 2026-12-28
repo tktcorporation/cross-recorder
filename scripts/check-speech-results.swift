@@ -151,6 +151,24 @@ for (locale, original, boundary, stop, offset, revised, expected) in [
     precondition(final?.words.map { $0.start } == [0.1, boundary])
 }
 
+// A complete revision starting in the first second can share the first
+// word and the next boundary. A restarted clock alone is not enough.
+for (value, boundary, expected) in [
+    ("Turn left.", 0.5, "Turn left."),
+    ("Walk left.", 0.5, "Turn right. Walk left."),
+    ("Turn left.", 0.6, "Turn right. Turn left."),
+] {
+    let full = FileTranscript(language: "en")
+    _ = full.receive("Turn right.", 0.1, 1.1, final: false, words: [
+        .init(offset: 0, start: 0.1, end: 0.4), .init(offset: 5, start: 0.5, end: 1.1),
+    ])
+    let revised = full.receive(value, 0.1, 1.1, final: true, words: [
+        .init(offset: 0, start: 0.1, end: 0.4), .init(offset: 5, start: boundary, end: 1.1),
+    ])
+    precondition(revised?.text == expected)
+    precondition(revised?.words.map { $0.offset } == (expected == value ? [0, 5] : []))
+}
+
 // A correction can start in an earlier utterance and cover the latest one too.
 let across = FileTranscript(language: "en")
 _ = across.receive("Turn right", 0.1, 0.6, final: false, words: [

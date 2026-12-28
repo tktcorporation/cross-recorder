@@ -249,7 +249,9 @@ type Chunk = {
   untimedStart?: boolean;
   untimedEnd?: boolean;
 };
-const wordCharacter = /[\p{L}\p{N}]/u;
+// A modifier letter can extend a word (e.g. トーク), but ー or 々 alone
+// cannot prove that a retry recovered the missing speech.
+const wordCharacter = /(?!\p{Lm})[\p{L}\p{N}]/u;
 
 // A missing interval can straddle a cut. Validate and store the same
 // contiguous ranges, without merging across recognized text or silence.
@@ -491,19 +493,20 @@ async function transcribe(
         untimedStart: !left.ranges.length && left.parts.some(part => "text" in part),
         untimedEnd: !right.ranges.length && right.parts.some(part => "text" in part),
       };
-      if (!original) return combined;
       const tail = left.parts.at(-1);
       const head = right.parts[0];
-      if (!separator && tail && head && "text" in tail && "text" in head &&
+      if (!separator && (original || mode === "meeting") && tail && head && "text" in tail && "text" in head &&
           joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) {
-        // Only new meeting turns inside the same gap can be separated safely.
-        // The Library repair below will keep their timestamps and add a space.
+        // A no-speech retry starts with the whole request missing. With an
+        // earlier transcript, both words must be new and inside the same gap.
         const before = left.ranges.at(-1);
         const after = right.ranges[0];
-        if (mode !== "meeting" || !repair || !before || !after ||
-            !original.parts.some(g => "start" in g && g.start <= before.start && after.end <= g.end)) return original;
+        if (original && (mode !== "meeting" || !before || !after ||
+            !original.parts.some(g => "start" in g && g.start <= before.start && after.end <= g.end))) return original;
+        // Library checks all its boundaries together, including this one.
+        if (!repair) head.text = " " + head.text;
       }
-      return preservesSpeech(original, combined, offset, pcm.length, rate, frame) ? combined : original;
+      return !original || preservesSpeech(original, combined, offset, pcm.length, rate, frame) ? combined : original;
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {

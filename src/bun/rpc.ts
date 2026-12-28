@@ -34,7 +34,7 @@ import { DesktopControlsService } from "./services/DesktopControls.js";
 import { createMacAudioStorage, resolvePlaybackPath } from "./services/AudioStorage.js";
 import { playDictationCue } from "./services/DictationCue.js";
 import { dictation, hostHelperPath, windowTermsLanguage } from "./services/DictationService.js";
-import { fillerAvailable } from "./services/LocalFillers.js";
+import { fillerAvailable, prepareOllamaFillers } from "./services/LocalFillers.js";
 import { LibrarySessions } from "./services/LibrarySessions.js";
 import { openLibraryAudio } from "./services/LibraryAudio.js";
 import { exportLibraryMp3 } from "./services/LibraryMp3.js";
@@ -1017,6 +1017,12 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (process.platform === "darwin" && (message?.cue === "start" || message?.cue === "complete")) {
           playDictationCue(message.cue);
         }
+      },
+      prepareOllamaFillers: (message) => {
+        if (!pending?.sessionId || pending.saved || pending.token !== message?.token ||
+            pending.sessionId !== message.sessionId || opening.has(pending.sessionId) ||
+            captureMode !== "dictation" || !FileService.hasActiveRecording()) return;
+        void prepareOllamaFillers();
       },
       logFromRenderer: (payload: { level: string; message: string }) => {
         console.log(`[renderer:${payload.level}]`, payload.message);

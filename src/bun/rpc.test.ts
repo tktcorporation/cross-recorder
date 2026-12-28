@@ -1147,6 +1147,38 @@ describe("RPC WAV track limit notifications", () => {
     },
   );
 
+  it("accepts a preload message only from the active dictation after startup", async ({ onTestFinished }) => {
+    const { prepareOllamaFillers } = (rpc as unknown as {
+      handlers: { messages: { prepareOllamaFillers: (message: unknown) => void } };
+    }).handlers.messages;
+    const prepare = vi.spyOn(localFillers, "prepareOllamaFillers").mockResolvedValue(undefined);
+    const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });
+    onTestFinished(() => {
+      state.mockRestore();
+      prepare.mockRestore();
+      mocks.hasActiveRecording.mockReset();
+      disposeDictation();
+    });
+    onRecordingShortcut();
+    const { token } = await requests.beginDictation({});
+    const owner = { token, sessionId: mixed.sessionId };
+    const start = requests.startRecordingSession({
+      ...mixed, config: { ...mixed.config, systemAudioEnabled: false }, nativeSystemAudio: false,
+      tracks: [{ trackKind: "mic", channels: 1 }], dictationToken: token,
+    });
+    mocks.hasActiveRecording.mockReturnValue(true);
+    prepareOllamaFillers(owner);
+    await start;
+    prepareOllamaFillers(null);
+    prepareOllamaFillers({ ...owner, token: "stale" });
+    prepareOllamaFillers({ ...owner, sessionId: "other" });
+    expect(prepare).not.toHaveBeenCalled();
+    prepareOllamaFillers(owner);
+    await requests.discardDictation({ token });
+    prepareOllamaFillers(owner);
+    expect(prepare).toHaveBeenCalledExactlyOnceWith();
+  });
+
   it("rejects stale and replayed dictation tokens before opening files or microphone", async ({ onTestFinished }) => {
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });
     onTestFinished(() => {

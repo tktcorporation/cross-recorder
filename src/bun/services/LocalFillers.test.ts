@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fillerAvailable, selectFillers } from "./LocalFillers.js";
+import { fillerAvailable, prepareOllamaFillers, selectFillers } from "./LocalFillers.js";
 import { withPlatform } from "./testHelpers/platformMock.js";
 
 const request = vi.hoisted(() => vi.fn());
@@ -120,6 +120,35 @@ describe("Ollama", () => {
     return response;
   }
 
+  it("空のメッセージで一度だけ先読みし、選択時と次の先読み時にもローカルか確かめる", async () => {
+    reply(local);
+    reply({ done: true, done_reason: "load" });
+    await Promise.all([prepareOllamaFillers(), prepareOllamaFillers()]);
+    expect(request.mock.calls.map(([options]) => options.path)).toEqual(["/api/show", "/api/chat"]);
+    expect(sent.map((payload) => JSON.parse(payload))).toEqual([
+      { model: "qwen3:0.6b" },
+      { model: "qwen3:0.6b", messages: [], stream: false, options: { num_ctx: 2048 } },
+    ]);
+    reply({ ...local, cloud: true });
+    expect(await select()).toEqual([]);
+    reply({ ...local, remote_model: "qwen3" });
+    await prepareOllamaFillers();
+    expect(request.mock.calls.slice(2).map(([options]) => options.path)).toEqual(["/api/show", "/api/show"]);
+  });
+
+  it("先読みが応答しなくても、候補の選択を待たせない", async () => {
+    reply(local);
+    const stalled = Object.assign(new EventEmitter(), { end: vi.fn() });
+    request.mockReturnValueOnce(stalled);
+    const loading = prepareOllamaFillers();
+    await vi.waitFor(() => expect(stalled.end).toHaveBeenCalledOnce());
+    reply(local);
+    reply(chat);
+    expect(await select()).toEqual([1, 2]);
+    stalled.emit("error", new Error("unavailable"));
+    await loading;
+  });
+
   it("選択のたびにローカルモデルを確かめ、指定した候補だけを送る", async () => {
     reply(local);
     reply(local);
@@ -200,16 +229,17 @@ describe("Ollama", () => {
     expect(await fillerAvailable("ollama")).toBe(false);
   }, 500);
 
-  it.each([2000, 4000])("確認または選択を制限時間で打ち切る (%d ms)", async (ms) => {
+  it.each([2000, 4000, 10_000])("確認・選択・先読みを制限時間で打ち切る (%d ms)", async (ms) => {
     const timer = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timer.signal);
-    if (ms === 4000) reply(local);
+    if (ms !== 2000) reply(local);
     const stalled = Object.assign(new EventEmitter(), { end() { timer.abort(); } });
     request.mockImplementationOnce(({ signal }) => {
       signal.addEventListener("abort", () => stalled.emit("error", signal.reason));
       return stalled;
     });
     if (ms === 2000) expect(await fillerAvailable("ollama")).toBe(false);
+    else if (ms === 10_000) await prepareOllamaFillers();
     else expect(await select()).toEqual([]);
     expect(timeout).toHaveBeenCalledWith(ms);
     expect(timer.signal.aborted).toBe(true);

@@ -264,6 +264,7 @@ export type CrossRecorderRPC = {
       floatingState: FloatingUpdate;
       residentInputs: ResidentInputs;
       dictationCue: { cue: DictationCue };
+      prepareOllamaFillers: { token: string; sessionId: string };
       logFromRenderer: { level: string; message: string };
     };
   }>;

@@ -230,6 +230,20 @@ _ = repeatedOpening.receive("はい。", 0, 0.4, final: false)
 _ = repeatedOpening.receive("はい。", 0.4, 0.8, final: false)
 precondition(repeatedOpening.receive("はい。", 0, 1, final: true)?.text == "はい。はい。")
 
+// A reset with "logo" cannot claim the previous word "Go". Even when
+// the outer words match, do not lose a different utterance between them.
+for (middle, value, expected) in [
+    (false, "No logo.", "No. Go. No logo."),
+    (true, "No go.", "No. Wait. Go. No go."),
+    (true, "No. Wait to go.", "No. Wait to go."),
+] {
+    let opening = FileTranscript(language: "en")
+    _ = opening.receive("No.", 0, 0.3, final: false)
+    if middle { _ = opening.receive("Wait.", 0.3, 0.5, final: false) }
+    _ = opening.receive("Go.", 0.5, 0.7, final: false)
+    precondition(opening.receive(value, 0, 1.2, final: true)?.text == expected)
+}
+
 let invalid = FileTranscript(language: "en")
 _ = invalid.receive("Test", 0, 0, final: false)
 _ = invalid.receive("Test test", nil, nil, final: false)

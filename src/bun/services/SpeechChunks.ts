@@ -240,14 +240,18 @@ export class SpeechSectionError extends Error {}
 type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
 type Token = { text: string; range: AudioRange; joinsPrevious: boolean };
-type Section = { parts: TranscriptPart[]; original?: TranscriptPart[] };
-type Chunk = Section & {
+type Section = { parts: TranscriptPart[] };
+type Choice<T extends Section = Section> = { current: T; original?: T };
+type TimedSection = Section & {
   ranges: AudioRange[];
-  tokens: Token[];
-  cannotReplaceOriginal?: boolean;
   // Only untimed text blocks a boundary check. A gap has known PCM bounds.
   untimedStart?: boolean;
   untimedEnd?: boolean;
+};
+type Chunk = TimedSection & {
+  original?: TimedSection;
+  tokens: Token[];
+  cannotReplaceOriginal?: boolean;
 };
 // A modifier letter can extend a word (e.g. トーク), but ー or 々 alone
 // cannot prove that a retry recovered the missing speech.
@@ -265,41 +269,47 @@ function appendParts(parts: TranscriptPart[], next: TranscriptPart[]) {
 
 // Check a repair against the whole transcript. A recovered prefix can
 // turn the previous section's "15" into "150", even across a silent clip.
-// Unchanged cuts may still be inside a word. Keep only text and markers
-// here so that word timings and audio stay local to adjacent requests.
-function joinSections(sections: Section[], separator: string, separateNewTurns: boolean) {
-  const results: TranscriptPart[] = [];
-  if (!separator && sections.some(section => section.original)) {
-    let candidate = "";
-    const checks = sections.map(section => {
-      const positions = [candidate.length];
-      for (const part of section.parts) {
-        candidate += "text" in part ? part.text : "\n";
-        positions.push(candidate.length);
+// Revert both the text and its timing before examining adjacent sections.
+function checkJoins<T extends Section>(choices: Choice<T>[], separator: string, separateNewTurns: boolean) {
+  if (separator || !choices.some(choice => choice.original)) return;
+  let candidate = "";
+  const checks = choices.map((choice, index) => {
+    // Adjacent failed requests would form a single marker in Library.
+    const previous = choices[index - 1]?.original?.parts.at(-1);
+    const first = choice.original?.parts[0];
+    const continuesGap = previous && "end" in previous && first && "start" in first && previous.end === first.start;
+    const positions = [candidate.length];
+    for (const part of choice.current.parts) {
+      candidate += "text" in part ? part.text : "\n";
+      positions.push(candidate.length);
+    }
+    return { choice, positions, continuesGap };
+  });
+  const words = wordSegmenter.segment(candidate);
+  for (const [i, { choice, positions, continuesGap }] of checks.entries()) {
+    const { current: { parts }, original } = choice;
+    if (!original) continue;
+    for (const [index, position] of positions.entries()) {
+      if (index === parts.length && checks[i + 1]?.continuesGap) continue;
+      const outside = (index === 0 && !continuesGap) || index === parts.length;
+      const edge = index === 0 ? original.parts[0] : original.parts.at(-1);
+      if (outside && (!edge || !("start" in edge))) continue;
+      if (!joinsWord(words, position)) continue;
+      const next = parts[index];
+      if (outside || !separateNewTurns || !next || !("text" in next)) {
+        choice.current = original;
+        break;
       }
-      return { section, positions };
-    });
-    const words = wordSegmenter.segment(candidate);
-    for (const { section, positions } of checks) {
-      const { parts, original } = section;
-      if (!original) continue;
-      for (const [index, position] of positions.entries()) {
-        const outside = index === 0 || index === parts.length;
-        const edge = index === 0 ? original[0] : original.at(-1);
-        if (outside && (!edge || !("start" in edge))) continue;
-        if (!joinsWord(words, position)) continue;
-        const next = parts[index];
-        if (outside || !separateNewTurns || !next || !("text" in next)) {
-          section.parts = original;
-          break;
-        }
-        // Keep separate responses inside the same gap distinct in plain
-        // text as well as in the timed turns. Never edit a single response.
-        next.text = " " + next.text;
-      }
+      // Keep separate responses inside the same gap distinct in plain
+      // text as well as in the timed turns. Never edit a single response.
+      next.text = " " + next.text;
     }
   }
-  for (const section of sections) appendParts(results, section.parts);
+}
+
+function joinSections(choices: Choice[]) {
+  const results: TranscriptPart[] = [];
+  for (const { current } of choices) appendParts(results, current.parts);
   return results;
 }
 
@@ -382,12 +392,13 @@ function preservesSpeech(original: Chunk, retry: Chunk, offset: number, length: 
   function accountsForGap(gap: AudioRange, start: number, end = retry.tokens.length) {
     // Apply the same boundary check as a manual repair to both ends of the addition.
     if (start < end && (retry.tokens[start]?.joinsPrevious || retry.tokens[end]?.joinsPrevious)) return false;
-    const additions = retry.tokens.slice(start, end);
-    if (additions.some(({ text, range }) => wordCharacter.test(text) && overlaps(gap, range))) {
+    const additions = retry.tokens.slice(start, end).filter(({ text }) => wordCharacter.test(text));
+    if (additions.length) {
+      if (!additions.every(({ range }) => overlaps(gap, range))) return false;
       recovered = true;
       return true;
     }
-    return gaps.some(marker => marker.start <= gap.start && marker.end >= gap.end);
+    return start === end && gaps.some(marker => marker.start <= gap.start && marker.end >= gap.end);
   }
   let position = 0;
   let nextGap = 0;
@@ -484,7 +495,7 @@ async function transcribe(
     // Two short unmarked pauses can add up to eight seconds across a cut.
     // Reuse retry PCM, or reread just the adjacent requests for a candidate gap.
     async function checkBoundary(
-      left: Chunk, right: Chunk, offset: number, cut: number, end: number, pcm?: Buffer,
+      left: TimedSection, right: TimedSection, offset: number, cut: number, end: number, pcm?: Buffer,
     ) {
       const tail = left.parts.at(-1);
       const head = right.parts[0];
@@ -547,9 +558,9 @@ async function transcribe(
             !original.parts.some(g => "start" in g && g.start <= before.start && after.end <= g.end)) return original;
       }
       if (original && !preservesSpeech(original, combined, offset, pcm.length, rate, frame)) return original;
-      if (mode === "strict") return combined;
+      if (mode === "strict" || repair) return combined;
       // A no-speech retry starts with the whole request missing.
-      return { ...combined, original: original?.parts ?? [{ start: offset, end: offset + pcm.length }] };
+      return { ...combined, original: original ?? { parts: [{ start: offset, end: offset + pcm.length }], ranges: [] } };
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {
@@ -648,9 +659,24 @@ async function transcribe(
       return split ? splitPart(pcm, offset, chunk) : chunk;
     }
 
+    // Boundary checks need only the first and last word of each run between
+    // long pauses. Release per-character tokens and word lists after a cut.
+    function boundarySection(section: TimedSection): TimedSection {
+      const ranges: AudioRange[] = [];
+      if (mode === "dictation") {
+        const threshold = MIN_GAP_SECONDS * second - byteTolerance(second, bytes);
+        for (const { start, end } of section.ranges) {
+          const last = ranges.at(-1);
+          if (last && start - last.end < threshold) last.end = end;
+          else ranges.push({ start, end });
+        }
+      }
+      return { parts: section.parts, ranges, untimedStart: section.untimedStart, untimedEnd: section.untimedEnd };
+    }
+
     async function processRange(offset: number, end: number, cache?: MeetingSpeechCache) {
-      const sections: Section[] = [];
-      let previous: { offset: number; chunk: Chunk } | undefined;
+      type Request = Choice<TimedSection> & AudioRange;
+      const requests: Request[] = [];
       while (offset < end) {
         const remaining = end - offset;
         const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
@@ -680,27 +706,29 @@ async function transcribe(
           }
         }
         const current = await processPart(chunk, offset, false, reused);
-        // Finalize each request only after checking its trailing edge.
-        // Keep metadata for one neighbor, never a whole pause in memory.
-        if (previous) {
-          if (mode === "dictation") await checkBoundary(previous.chunk, current, previous.offset, offset, offset + chunk.length);
-          sections.push({ parts: previous.chunk.parts, original: previous.chunk.original });
-        }
-        previous = { offset, chunk: current };
+        requests.push({ start: offset, end: offset + chunk.length, current: boundarySection(current),
+          original: current.original && boundarySection(current.original) });
         // For dictation the silent neighbor still provides context for
         // unrecognized speech at the end of the preview. It costs no ASR call.
         if (silentTail && mode !== "dictation") break;
         offset += chunk.length;
       }
-      if (previous) sections.push({ parts: previous.chunk.parts, original: previous.chunk.original });
-      // Preserve both new phrases after an initial no-speech result. When
-      // editing a saved dictation, leave ambiguous joins for a later retry.
-      return joinSections(sections, separator, mode === "meeting" || !repair);
+      // In Library the entire saved gap is one repair, even if recognition
+      // split it again. Its outer boundaries are checked with the saved text.
+      if (!repair) checkJoins(requests, separator, true);
+      if (mode === "dictation") {
+        let previous: Request | undefined;
+        for (const request of requests) {
+          if (previous) await checkBoundary(previous.current, request.current, previous.start, request.start, request.end);
+          previous = request;
+        }
+      }
+      return joinSections(requests);
     }
 
     let results: TranscriptPart[];
     if (repair) {
-      const sections: Section[] = [];
+      const sections: Choice[] = [];
       let position = 0;
       let index = 0;
       for (const gap of repair.plan.gaps) {
@@ -708,12 +736,14 @@ async function transcribe(
           segments: repair.segments.slice(index, gap.segmentIndex) };
         const original = { start: gap.startFrame * frame, end: gap.endFrame * frame };
         const parts = await processRange(original.start, original.end);
-        sections.push({ parts: [before] }, { original: [original], parts });
+        sections.push({ current: { parts: [before] } }, { original: { parts: [original] }, current: { parts } });
         position = gap.textOffset + marker(gap.startFrame, gap.endFrame, rate, language).length;
         index = gap.segmentIndex + 1;
       }
-      sections.push({ parts: [{ verbatim: true, text: repair.text.slice(position), segments: repair.segments.slice(index) }] });
-      results = joinSections(sections, separator, mode === "meeting");
+      const tail: TranscriptPart = { verbatim: true, text: repair.text.slice(position), segments: repair.segments.slice(index) };
+      sections.push({ current: { parts: [tail] } });
+      checkJoins(sections, separator, mode === "meeting");
+      results = joinSections(sections);
       if (!results.some(part => "text" in part && !part.verbatim)) {
         throw new Error("No additional speech recognized in the missing sections.");
       }

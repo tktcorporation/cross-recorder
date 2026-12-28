@@ -58,6 +58,27 @@ final class FileTranscript {
         return (words.isEmpty ? text : words.joined(separator: separator)) + separator
     }
 
+    // A cumulative response may add words between utterances. Match each
+    // utterance once in order, including both word boundaries in English.
+    private func isCumulative(_ text: String) -> Bool {
+        guard utterances.count > 1, let first = utterances.first else { return false }
+        let next = key(text)
+        let opening = key(first.text)
+        guard next.hasPrefix(opening) else { return false }
+        var remaining = next.dropFirst(opening.count)
+        for part in utterances.dropFirst() {
+            let words = key(part.text)
+            if remaining.hasPrefix(words) {
+                remaining = remaining.dropFirst(words.count)
+            } else if let match = remaining.range(of: separator + words) {
+                remaining = remaining[match.upperBound...]
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
     // Some recognizers restart timestamps at each utterance, or supply (0, 0).
     // With partial reporting disabled, retain distinct utterances, but replace
     // repeated or extended hypotheses. Never report local times as file times.
@@ -147,12 +168,8 @@ final class FileTranscript {
         if needsAnchor && revision == nil {
             // A later utterance can anchor a revision. A return to the
             // first utterance could also be a clock reset.
-            let next = key(result.text)
-            let opening = key(target.text)
-            let cumulative = utterances.count > 1 && next.hasPrefix(opening) &&
-                next.dropFirst(opening.count).contains(key(last.text))
             guard let first = target.first, abs(start - first) <= timeTolerance,
-                  index > 0 || cumulative || sharesOpening(target, result)
+                  index > 0 || isCumulative(result.text) || sharesOpening(target, result)
             else { return mergeWithoutFileTimes(result) }
         }
         utterances.replaceSubrange(index..., with: [revision ?? result])

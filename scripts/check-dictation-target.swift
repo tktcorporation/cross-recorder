@@ -18,6 +18,91 @@ for args in [["--unknown"], ["--paste-last-pid"], ["--paste-last-pid", "1"],
     expect(InsertionRequest(arguments: args[...]) == nil, "Reject unknown or additional selectors")
 }
 
+expect(windowTerms(from: "pnpmでTypeScriptを使う | GitHub") == ["pnpm", "TypeScript", "GitHub"],
+       "Preserve Latin terms next to Japanese text")
+expect(windowTerms(from: "New Tab — SQL sql CSS Node.js pnpm") == ["SQL", "CSS", "Node.js"],
+       "Deduplicate ignoring case and keep at most three terms")
+for title in ["", "Read the notes for our next meeting", "https://example.test/GitHub",
+              "UserName@example.test", "/Users/PrivateName/Notes", "ghp_PrivateValue",
+              "API key PrivateValue", "Password: PrivateValue", "Bearer PrivateValue",
+              "LongIdentifierThatShouldStayPrivate", String(repeating: "日本語", count: 100) + "SQL"] {
+    expect(windowTerms(from: title).isEmpty, "Ignore prose, sensitive tokens and long titles")
+}
+
+expect(windowTerms(from: "pnpm-lock.yaml — project — Visual Studio Code") == ["pnpm"],
+       "Keep the package manager spelling without adding editor or filename words")
+expect(windowTerms(from: "【npm-lock.json】pnpm-lock.ymlとPNPM") == ["npm", "pnpm"],
+       "Recognize the lockfile shape and preserve the first spelling")
+expect(windowTerms(from: "pnpm、TypeScriptとNode.js") == ["pnpm", "TypeScript", "Node.js"],
+       "Handle Japanese punctuation and particles without a space")
+expect(windowTerms(from: "「C++」とC#、F#") == ["C++", "C#", "F#"],
+       "Keep language symbols intact")
+expect(windowTerms(from: "OAuth2をIPv6とk8sで試す") == ["OAuth2", "IPv6", "k8s"],
+       "Keep short version numbers and numeronyms")
+expect(windowTerms(from: "TypeScript — Keyboard Shortcuts") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — User Keyboard Shortcuts") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — CUSTOMER KEYBOARD") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — Client Keynote") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — Login CodeEditor") == ["TypeScript", "CodeEditor"] &&
+       windowTerms(from: "TypeScript — KEYBOARD SHORTCUTS") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — HOTKEYS") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — MONKEYTYPE") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — useKeyboard.ts") == ["TypeScript"] &&
+       windowTerms(from: "VirtualKeyboard") == ["VirtualKeyboard"] &&
+       windowTerms(from: "TypeScript — useHotkeyHandler.ts") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — useHotKeyHandler.ts") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — KeyDown") == ["TypeScript", "KeyDown"] &&
+       windowTerms(from: "MonkeyType") == ["MonkeyType"] &&
+       windowTerms(from: "pnpm — Keynote") == ["pnpm"] &&
+       windowTerms(from: "KeyboardLayout（OAuth2）") == ["KeyboardLayout", "OAuth2"],
+       "Ordinary words containing key must not suppress the other hints")
+expect(windowTerms(from: "OAuth2０ C++１７ pnpm-lock.yaml．bak C#７ TypeScriptＸ") == [],
+       "Width variants must not split identifiers into plausible fragments")
+expect(windowTerms(from: "C++١٧ OAuth2٠ C#७ ๑pnpm-lock.yaml") == [],
+       "Keep non-ASCII number extensions attached until validation")
+expect(windowTerms(from: "TypeScript一覧 GitHub一覧 pnpm-lock.yaml一覧") == ["TypeScript", "GitHub", "pnpm"],
+       "Japanese words that begin with a Han numeral still delimit a term")
+expect(windowTerms(from: "Vue.js、Next.js、i18n、a11y") == ["Vue.js", "Next.js", "i18n"],
+       "Limit the combined forms to three in title order")
+expect(windowTerms(from: "pnpm-lock.yaml PNPM C++ C++ C# Node.js") == ["pnpm", "C++", "C#"],
+       "Deduplicate before applying the limit")
+expect(windowTerms(from: "SpeechRecognizer SpeechRecognizers") == ["SpeechRecognizer"],
+       "Keep 16-byte terms without truncating longer names")
+expect(windowTerms(from: "C# IDisposable — TypeScript") == ["C#", "IDisposable", "TypeScript"] &&
+       windowTerms(from: "UIDevice") == ["UIDevice"],
+       "ID within a type name is not an identifier label")
+expect(windowTerms(from: "TypeScript！pnpm？C++！") == ["TypeScript", "pnpm", "C++"],
+       "Question and exclamation marks separate names in Japanese text")
+expect(windowTerms(from: "a11y、l10n、IPv4") == ["a11y", "l10n", "IPv4"],
+       "Allow known technical spellings with digits")
+expect(windowTerms(from: "AVCaptureSession と GitHub") == ["AVCaptureSession", "GitHub"] &&
+       windowTerms(from: "URLSession、HTTPCookie") == ["URLSession", "HTTPCookie"],
+       "Framework type names are not standalone session or cookie labels")
+for title in ["report-lock.json", "ReleasePlan-lock.yaml", "pnpm.yaml", "pnpm-lock.yaml.bak",
+              "ABcde7 q9z f17q", "パスコード ABcde7", "APIキー ABcde7",
+              "pnpm-private-lock.yaml", "pnpm-lock.jsonl", ".pnpm-lock.yaml", "pnpm-lock.YAML",
+              "C+ C+++ C#7 A# C++17", "OAuth20 OAuth0 Ab123 2359 a012b x0y x1z x95y",
+              "Ｃ＋＋ ｐｎｐｍ ｋ８ｓ",
+              "customer42 UserID4 build-123 example.net npm.test", "Next.js.example", "foo.js"] {
+    expect(windowTerms(from: title).isEmpty, "Never mine arbitrary files, domains, IDs or symbol fragments")
+}
+for sensitive in ["https://example.test", "UserName@example.test", "example＠example.test",
+                  "OAuth2 / C#", "a\\b", "foo_bar", "name=value", "a%20b", "app:note", "\n",
+                  "API key", "ＡＰＩ ｋｅｙ", "key", "Access-Key", "SSHKey", "clientSecret", "SessionID", "Token",
+                  "sshkey", "PrivateKeyValue", "keyValue", "UserKey", "client-key", "APIKEYFILE",
+                  "UserID", "AccountId", "IDcode7", "IDname", "IDvalue", "IDnumber", "IDabc3", "AccessCode", "verification-code", "JWT",
+                  "Session", "cookie", "SessionId", "userSessionID", "cookieValue",
+                  "credentials.json", ".env.local", "private.pem", "pwd-lock.yaml", "OTP", "ID",
+                  "パスワード", "パスコード", "ﾊﾟｽｺｰﾄﾞ", "ワンタイム", "暗証番号", "認証",
+                  "APIキー", "ＡＰＩ キー", "API キー", "アクセスキー", "アクセスコード", "サインインコード",
+                  "確認コード", "トークン", "秘密鍵", "機密"] {
+    expect(windowTerms(from: "pnpm-lock.yaml C++ k8s " + sensitive).isEmpty,
+           "An unsafe suffix must veto even a complete set of candidates")
+}
+let boundedTitle = "C++" + String(repeating: " ", count: 253)
+expect(windowTerms(from: boundedTitle) == ["C++"] && windowTerms(from: boundedTitle + "X").isEmpty,
+       "Keep the title byte limit")
+
 #if canImport(AppKit)
 import AppKit
 
@@ -135,17 +220,6 @@ expect(!reportsEnabledField(role: kAXTextAreaRole, status: .attributeUnsupported
 let front = ForegroundApplication(pid: 1234, bundleIdentifier: "test.editor")
 let other = ForegroundApplication(pid: 4321, bundleIdentifier: "test.other")
 let own = ForegroundApplication(pid: 1234, bundleIdentifier: "dev.crossrecorder.app")
-
-expect(windowTerms(from: "pnpmでTypeScriptを使う | GitHub") == ["pnpm", "TypeScript", "GitHub"],
-       "Preserve Latin terms next to Japanese text")
-expect(windowTerms(from: "New Tab — SQL sql CSS Node.js pnpm") == ["SQL", "CSS", "Node.js"],
-       "Deduplicate ignoring case and keep at most three terms")
-for title in ["", "Read the notes for our next meeting", "https://example.test/GitHub",
-              "UserName@example.test", "/Users/PrivateName/Notes", "ghp_PrivateValue",
-              "API key PrivateValue", "Password: PrivateValue", "Bearer PrivateValue",
-              "LongIdentifierThatShouldStayPrivate", String(repeating: "日本語", count: 100) + "SQL"] {
-    expect(windowTerms(from: title).isEmpty, "Ignore prose, sensitive tokens and long titles")
-}
 
 do {
     let pinned = AXUIElementCreateApplication(5678)

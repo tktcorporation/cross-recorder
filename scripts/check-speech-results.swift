@@ -18,8 +18,31 @@ func contextualTerms(_ json: String) -> [String] {
                       requiresOnDevice: true) { Data(json.utf8) }
 }
 precondition(contextualTerms(#"["pnpm","TypeScript","Node.js"]"#) == ["pnpm", "TypeScript", "Node.js"])
-for invalid in ["", "malformed", #"["full window title"]"#, #"["SQL","sql"]"#,
-                #"["One","Two","Three","Four"]"#, #"["TooLongForAnIdentifier"]"#,
+precondition(contextualTerms(#"["C++","C#","F#"]"#) == ["C++", "C#", "F#"])
+precondition(contextualTerms(#"["OAuth2","IPv6","k8s"]"#) == ["OAuth2", "IPv6", "k8s"])
+precondition(contextualTerms(#"["KeyboardShortcuts"]"#).isEmpty)
+precondition(contextualTerms(#"["KeyboardLayout","pnpm"]"#) == ["KeyboardLayout", "pnpm"])
+precondition(contextualTerms(#"["VirtualKeyboard","pnpm"]"#) == ["VirtualKeyboard", "pnpm"])
+precondition(contextualTerms(#"["MonkeyType","HotkeyHandler"]"#) == ["MonkeyType", "HotkeyHandler"])
+precondition(contextualTerms(#"["KEYS","TypeScript"]"#) == ["KEYS", "TypeScript"])
+precondition(contextualTerms(#"["UserKeyboard","ClientKeynote"]"#) == ["UserKeyboard", "ClientKeynote"])
+precondition(contextualTerms(#"["AVCaptureSession","HTTPCookie","GitHub"]"#) == ["AVCaptureSession", "HTTPCookie", "GitHub"])
+precondition(contextualTerms(#"["useHotKeyHandler","KeyDown","k8s"]"#) == ["useHotKeyHandler", "KeyDown", "k8s"])
+precondition(contextualTerms(#"["Vue.js","Next.js","i18n"]"#) == ["Vue.js", "Next.js", "i18n"])
+precondition(contextualTerms(#"["SpeechRecognizer","NativeRecognizer","WindowRecognizer"]"#) ==
+             ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"])
+precondition(contextualTerms(#"["IDisposable","UIDevice","C#"]"#) == ["IDisposable", "UIDevice", "C#"])
+for invalid in [#"["IDname"]"#, #"["IDvalue"]"#, #"["IDnumber"]"#, #"["IDabc3"]"#,
+                #"["ABcde7"]"#, #"["q9z"]"#, #"["f17q"]"#,
+                "", "malformed", #"["full window title"]"#, #"["SQL","sql"]"#,
+                #"["One","Two","Three","Four"]"#, #"["SpeechRecognizers"]"#,
+                #"["SQL","pnpm","C++","C#"]"#, #"["TooLongForAnIdentifier"]"#,
+                #"["k8s","pnpm-lock.yaml"]"#, #"["C++","C++"]"#, #"["C#","APIKey"]"#,
+                #"["Bearer","C++"]"#, #"["Credential"]"#, #"["OAuth2","AccessToken"]"#,
+                #"["C+++"]"#, #"["A#"]"#, #"["C++17"]"#, #"["IDcode7"]"#, #"["i018n"]"#,
+                #"["ClientID"]"#, #"["AccountId"]"#, #"["AccessCode"]"#, #"["x1z"]"#,
+                #"["SSHKey"]"#, #"["PrivateKeyValue"]"#, #"["keyValue"]"#, #"["UserKey"]"#,
+                #"["OAuth20"]"#, #"["k8s\n"]"#, #"["Notes"]"#, #"["project"]"#,
                 #"["abc@example.test"]"#, #"["SQL"]"# + String(repeating: " ", count: 128)] {
     precondition(contextualTerms(invalid).isEmpty)
 }

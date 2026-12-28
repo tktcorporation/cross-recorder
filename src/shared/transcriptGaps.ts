@@ -81,19 +81,19 @@ function joinsNotation(characters: Intl.Segments, boundary: number) {
   if (!before || !after) return false;
   const left = before.segment;
   const right = after.segment;
-  if (before.index + left.length !== after.index) {
-    return (affix.test(left) && (digit(right) || affix.test(right))) ||
-      (digit(left) && affix.test(right));
-  }
+  const spaced = before.index + left.length !== after.index;
+  const operand = spaced ? digit : (c: string) => hanNumeral.test(c) || protectedWord.test(c);
+  if (affix.test(left)) return operand(right) || affix.test(right);
+  if (affix.test(right)) return operand(left);
+  // Default formatting can remove a space before punctuation. In "15 ,000"
+  // the comma then extends the old number. A space after it still separates.
+  const next = () => characters.containing(after.index + right.length)?.segment ?? "";
+  if (infix.test(right)) return operand(left) && operand(next());
+  if (spaced) return false;
   // Word segmentation can split even adjacent numbers, e.g. 1½ and 2².
   // Keep the two scripts distinct as a spoken unit can separate digits (1万5).
   if ((hanNumeral.test(left) && hanNumeral.test(right)) || (/\p{N}/u.test(left) && /\p{N}/u.test(right))) return true;
-  const operand = (c: string) => hanNumeral.test(c) || protectedWord.test(c);
-  if (affix.test(left)) return operand(right) || affix.test(right);
-  if (affix.test(right)) return operand(left);
   const previous = () => characters.containing(before.index - 1)?.segment ?? "";
-  const next = () => characters.containing(boundary + right.length)?.segment ?? "";
-  if (infix.test(right)) return operand(left) && operand(next());
   if (infix.test(left)) return operand(previous()) && operand(right);
   // A decimal point can arrive alone in a repair, e.g. 二 | 点 | 五.
   const point = /[点點]/u;

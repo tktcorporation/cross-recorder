@@ -194,6 +194,13 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
     ("Say “no”", 5, "“don’t”", 1, "Say “don’t”", 5),
     ("Say “no”", 5, "don’t”", 0, "Say “don’t”", 5),
     ("Say “no”", 5, "don’t", 0, "Say don’t", 4),
+    ("Say \"no\"", 5, "yes", 0, "Say yes", 4),
+    ("Say \"no\"", 4, "yes\"", 0, "Say \"yes\"", 5),
+    ("Say \"no\"", 5, "\"yes\"", 1, "Say \"yes\"", 5),
+    ("Say 'no'", 5, "don't", 0, "Say don't", 4),
+    ("Say 'no'", 4, "don't'.", 0, "Say 'don't'.", 5),
+    ("次は＂赤＂", 3, "青", 0, "次は青", 2),
+    ("次は＇赤＇", 2, "青＇。", 0, "次は＇青＇。", 3),
 ] {
     let phrase = FileTranscript(language: "en")
     _ = phrase.receive(original, 0.1, 1.7, final: false, words: [

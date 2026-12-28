@@ -120,7 +120,19 @@ final class FileTranscript {
         text.prefix { $0.isPunctuation || $0.isWhitespace || isAmountSymbol($0) }
     }
 
-    private func delimiter(_ character: Character) -> Int {
+    // Straight quotes have the same character on both sides of a word.
+    // Ignore apostrophes in contractions like don't without treating
+    // unspaced quotes in 次は＇赤＇ as part of the surrounding words.
+    private func delimiter(in text: String, at i: String.Index) -> Int {
+        let character = text[i]
+        let previous = text[..<i].last
+        let next = text[text.index(after: i)...].first
+        if (character == "’" || character == "'" || character == "＇"),
+           previous?.isCased == true, next?.isCased == true { return 0 }
+        if character == "\"" || character == "＂" || character == "'" || character == "＇" {
+            guard let next, !next.isWhitespace else { return -1 }
+            return next.isPunctuation && previous?.isWhitespace == false ? -1 : 1
+        }
         switch character.unicodeScalars.first?.properties.generalCategory {
         case .openPunctuation, .initialPunctuation: return 1
         case .closePunctuation, .finalPunctuation: return -1
@@ -128,13 +140,10 @@ final class FileTranscript {
         }
     }
 
-    // A single quote between letters belongs to the word, as in “don’t”.
     private func requiredOpenings(_ text: String) -> Int {
         var count = 0
         for i in text.indices.reversed() {
-            if text[i] == "’", i != text.startIndex, text[text.index(before: i)].isLetter,
-               text.index(after: i) < text.endIndex, text[text.index(after: i)].isLetter { continue }
-            count = max(0, count - delimiter(text[i]))
+            count = max(0, count - delimiter(in: text, at: i))
         }
         return count
     }
@@ -159,9 +168,11 @@ final class FileTranscript {
         }
         // At 次は「『赤』」 the cut can be before, inside or after 「『.
         // If the update is 『青』」 it still needs the original outer 「.
-        let end = text[cut...].prefix { delimiter($0) == 1 }.endIndex
+        var end = cut
+        while end < text.endIndex && delimiter(in: text, at: end) == 1 { end = text.index(after: end) }
         var prefix = text[..<end]
-        while let last = prefix.last, delimiter(last) == 1, prefix.dropLast().utf16.count >= protectedEnd {
+        while !prefix.isEmpty, delimiter(in: text, at: text.index(before: prefix.endIndex)) == 1,
+              prefix.dropLast().utf16.count >= protectedEnd {
             prefix.removeLast()
         }
         if prefix.endIndex < end {

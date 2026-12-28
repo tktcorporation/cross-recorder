@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
+import { formatDictation } from "../../shared/formatDictation.js";
 import { createMeetingPreview } from "./MeetingPreview.js";
 import * as PcmWave from "./PcmWave.js";
 import {
@@ -872,6 +873,25 @@ it.each([
     const saved = { text: partial.text, segments: partial.segments, plan: partial.plan };
     await expect(transcribe(file, "ja", async () => addition, undefined, saved))
       .rejects.toThrow(/No additional speech/);
+  }
+});
+
+it.each([[",000 dollars", 5], ["，０００円", 4]] as const)("標準整形で空白が消えても元の15に %s を連結しない", async (addition, unit) => {
+  expect(formatDictation("15 " + addition)).toBe("15" + addition);
+  writeRecording(Buffer.alloc(Math.round(10.04 * 48_000) * 2, 7), 1, 48_000);
+  for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {
+    const original = { text: "15", firstWord: 0, lastWordEnd: 2.04 };
+    const recognize = vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce(original).mockResolvedValueOnce(original)
+      .mockResolvedValueOnce({ text: addition, firstWord: 0, lastWordEnd: 4, words: [[1, 0, 2], [unit, 2, 4]] });
+    const partial = await transcribe(file, "en", recognize);
+    expect(partial).toMatchObject({ text: "15 [00:02–00:10 Unrecognized]", incomplete: true });
+    ok(partial.plan && partial.segments);
+    const saved = { text: partial.text, segments: partial.segments, plan: partial.plan };
+    await expect(transcribe(file, "en", async () => addition, undefined, saved))
+      .rejects.toThrow(/No additional speech/);
+    expect(await transcribe(file, "en", async () => ", 20 dollars", undefined, saved))
+      .toMatchObject({ text: "15 , 20 dollars", repaired: true });
   }
 });
 

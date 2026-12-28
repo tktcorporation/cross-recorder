@@ -58,10 +58,10 @@ final class FileTranscript {
         return (words.isEmpty ? text : words.joined(separator: separator)) + separator
     }
 
-    // A cumulative response may add words between utterances. Match each
-    // utterance once in order, including both word boundaries in English.
+    // A cumulative response can extend one utterance or combine several.
+    // Match each once in order, including both word boundaries in English.
     private func isCumulative(_ text: String) -> Bool {
-        guard utterances.count > 1, let first = utterances.first else { return false }
+        guard let first = utterances.first else { return false }
         let next = key(text)
         let opening = key(first.text)
         guard next.hasPrefix(opening) else { return false }
@@ -132,9 +132,6 @@ final class FileTranscript {
     // of the very first phrase, require a shared timed word and next onset.
     private func sharesOpening(with update: Result) -> Bool {
         let old = combinedResult()
-        // Speech can revise just the punctuation, even for a single word.
-        if let end = old.end, let stop = update.end, abs(end - stop) <= timeTolerance,
-           key(old.text) == key(update.text) { return true }
         // The callback count is arbitrary. A revision must account for each
         // previous onset and cover the spoken interval, but it can extend it.
         guard old.words.count >= 2, old.words.count <= update.words.count,

@@ -225,6 +225,19 @@ let notCumulative = resetAfterOpening.receive("Turn left.", 0.1, 2.7, final: tru
 ])
 precondition(notCumulative?.text == "Turn right. Wait. Turn left." && notCumulative?.first == nil)
 
+// Extending the last word does not turn the next repetition into a duplicate.
+for hasTiming in [false, true] {
+    let extended = FileTranscript(language: "en")
+    _ = extended.receive("Yes", 0.1, 0.5, final: false,
+                         words: hasTiming ? [.init(offset: 0, start: 0.1, end: 0.5)] : [])
+    _ = extended.receive("Yes.", 0.1, 0.6, final: false,
+                         words: hasTiming ? [.init(offset: 0, start: 0.1, end: 0.6)] : [])
+    let both = extended.receive("Yes.", 0.6, 1.0, final: true,
+                                words: hasTiming ? [.init(offset: 0, start: 0.6, end: 1)] : [])
+    precondition(both?.text == "Yes. Yes." && both?.first == 0.1 && both?.end == 1)
+    precondition(both?.words.map { $0.offset } == (hasTiming ? [0, 5] : []))
+}
+
 // Revising punctuation at the same time must not disable the file clock:
 // the same words at the next time really were spoken twice.
 for (firstText, finalText, oldOffset, newOffset) in [("Yes please.", "Yes, please.", 4, 5), ("Yes", "Yes.", 0, 0)] {

@@ -852,6 +852,25 @@ it.each(["dictation", "meeting"])("冒頭だけを回復するときに元の末
   expect(await transcribe(file, "ja", recognize)).toMatchObject({ text: "[00:00–00:08 未認識]予算は二", incomplete: true });
 });
 
+it.each([
+  ["1", "/2"], ["１", "／２"], ["二/", "三"], ["9", ":30"], ["９：", "３０"],
+  ["Node", ".js"], ["A/", "B"], ["user", "@example.org"],
+] as const)("再認識した記号の前後で別々の数や英字をつなげない（%s｜%s）", async (original, addition) => {
+  writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
+  for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {
+    const recognize = vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce({ text: original, firstWord: 0, lastWordEnd: 2 })
+      .mockResolvedValueOnce({ text: original, firstWord: 0, lastWordEnd: 2 })
+      .mockResolvedValueOnce({ text: addition, firstWord: 0, lastWordEnd: 4 });
+    const partial = await transcribe(file, "ja", recognize);
+    expect(partial).toMatchObject({ text: original + "[00:02–00:10 未認識]", incomplete: true });
+    ok(partial.plan && partial.segments);
+    const saved = { text: partial.text, segments: partial.segments, plan: partial.plan };
+    await expect(transcribe(file, "ja", async () => addition, undefined, saved))
+      .rejects.toThrow(/No additional speech/);
+  }
+});
+
 it.each(["−", "-", "+", "￥", "− "])("再認識で元の金額に %j を付けない", async sign => {
   writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
   for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {

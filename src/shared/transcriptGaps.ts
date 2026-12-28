@@ -59,6 +59,9 @@ const hanNumeral = /[〇零一二三四五六七八九十百千万億兆壱弐�
 // Intl separates signs, currency and operators from their operands. A repair
 // ending in "−" can otherwise silently change an existing "15円" to "−15円".
 const affix = /[\p{Sm}\p{Sc}\p{Pd}\p{Pc}#＃%％‰‱]/u;
+// Unicode word boundaries can fall on either side of the punctuation in
+// 1/2, ９：３０ or Node.js. Require operands on both sides of an infix.
+const infix = /(?![、。！？!?;；])\p{Po}/u;
 function joinsNotation(text: string, boundary: number) {
   const left = text.charAt(boundary - 1);
   const right = text.charAt(boundary);
@@ -66,8 +69,10 @@ function joinsNotation(text: string, boundary: number) {
   const operand = (c: string) => hanNumeral.test(c) || /[\p{N}\p{Script=Latin}]/u.test(c);
   if (affix.test(left)) return operand(right) || affix.test(right);
   if (affix.test(right)) return operand(left);
+  if (infix.test(right)) return operand(left) && operand(text.charAt(boundary + 1));
+  if (infix.test(left)) return operand(text.charAt(boundary - 2)) && operand(right);
   // A decimal point can arrive alone in a repair, e.g. 二 | 点 | 五.
-  const point = /[点點.．]/u;
+  const point = /[点點]/u;
   const at = point.test(right) ? boundary : point.test(left) ? boundary - 1 : -1;
   if (at < 1) return false;
   const digit = (c: string) => hanNumeral.test(c) || /\p{N}/u.test(c);

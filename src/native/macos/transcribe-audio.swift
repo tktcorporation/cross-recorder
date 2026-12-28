@@ -108,10 +108,9 @@ final class FileTranscript {
     }
 
     private func isAmountSymbol(_ c: Character) -> Bool {
-        switch c.unicodeScalars.first?.properties.generalCategory {
-        case .mathSymbol, .currencySymbol, .dashPunctuation: return true
-        default: return false
-        }
+        // An operator such as = or ≤ must stay outside the revised amount.
+        c.unicodeScalars.first?.properties.generalCategory == .currencySymbol ||
+            "+-−±∓＋－﹢﹣➕➖".contains(c)
     }
 
     // The first timed range may start on the opening quote or on the
@@ -152,19 +151,23 @@ final class FileTranscript {
     // Never consume the preceding timed word, even if it is punctuation.
     private func prefixBeforeCorrection(_ text: String, cut: String.Index,
                                         protectedEnd: Int, update: String) -> Substring {
-        // A signed amount can be revised with a different sign or currency.
-        // Include its unassigned symbols in the replacement, never a symbol
-        // belonging to an earlier word such as C++.
-        var cut = cut
         var leading = leadingPunctuation(update)
-        if leading.contains(where: isAmountSymbol), update[leading.endIndex...].first?.isNumber == true,
-           text[cut...].drop(while: { $0.isWhitespace || isAmountSymbol($0) }).first?.isNumber == true {
+        // Find the beginning of the original amount before matching quotes.
+        // Its sign belongs to that amount even if the new amount is unsigned.
+        // Never take a symbol inside the preceding timed word, such as C++.
+        var cut = cut
+        if text[cut...].drop(while: { $0.isWhitespace || isAmountSymbol($0) }).first?.isNumber == true {
             var left = text[..<cut]
+            var start = cut
             while let c = left.last, (c.isWhitespace || isAmountSymbol(c)),
                   left.dropLast().utf16.count >= protectedEnd {
                 left.removeLast()
-                if isAmountSymbol(c) { cut = left.endIndex }
+                if isAmountSymbol(c) { start = left.endIndex }
             }
+            // An operator in 10 + 15 or a suffix in C++ 15 can also sit
+            // between word ranges. Preserve it unless explicitly replaced.
+            let attached = left.last?.isNumber == true || text[..<start].last?.isCased == true
+            if !attached || leading.contains(where: isAmountSymbol) { cut = start }
         }
         // At 次は「『赤』」 the cut can be before, inside or after 「『.
         // If the update is 『青』」 it still needs the original outer 「.

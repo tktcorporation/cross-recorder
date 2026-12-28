@@ -338,7 +338,7 @@ function reconcileJoins(
     positions.push(candidate.text.length);
     return { choice, positions, continuesGap };
   });
-  // "15 um" and ",000" can form a different number after cleanup. Inspect
+  // "15 um" and ",000" can become adjacent after cleanup. Inspect
   // both readings without formatting the saved transcript or moving a cut.
   const text = candidate.text + (saved?.after ?? "");
   const projection = dictationLanguage ? dictationProjection(text, dictationLanguage) : undefined;

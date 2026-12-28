@@ -24,6 +24,12 @@ final class FileTranscript {
         func shifted(by delta: Int) -> Word {
             Word(offset: offset + delta, start: start, end: end, length: length)
         }
+
+        func clipped(to visible: NSRange) -> Word? {
+            let kept = NSIntersectionRange(visible, NSRange(location: offset, length: length))
+            guard kept.length > 0 else { return nil }
+            return Word(offset: kept.location - visible.location, start: start, end: end, length: kept.length)
+        }
     }
 
     struct Result {
@@ -139,7 +145,8 @@ final class FileTranscript {
         func operation(_ c: Character) -> Bool {
             isSign(c) || c.unicodeScalars.first?.properties.generalCategory == .mathSymbol || "/／*＊".contains(c)
         }
-        guard left.last?.isLetter == true else { return false }
+        guard let last = left.last, last.isLetter || last.isNumber ||
+                last.unicodeScalars.first?.properties.generalCategory == .closePunctuation else { return false }
         if let boundary = left.lastIndex(where: { !$0.unicodeScalars.allSatisfy { $0.properties.isXIDContinue } }),
            let op = left[...boundary].last(where: {
                !$0.isWhitespace && $0.unicodeScalars.first?.properties.generalCategory != .openPunctuation
@@ -193,7 +200,7 @@ final class FileTranscript {
     // A separator can be timed with either word or neither. Read through
     // it in the original string (15.5, 10:15, Node.js). Only a sign and
     // currency belonging to the new operand move with a number.
-    private func replacementStart(in text: String, at cut: String.Index, previous: Word) -> String.Index {
+    private func replacementStart(in text: String, at cut: String.Index) -> String.Index {
         let content = text[cut...].drop { c in
             c.isWhitespace || c.isPunctuation || isAmountSymbol(c) ||
                 c.unicodeScalars.first?.properties.generalCategory == .mathSymbol
@@ -203,8 +210,9 @@ final class FileTranscript {
         var left = text[..<content.startIndex]
         var start = content.startIndex
         var sign = false, currency = false
-        while let c = left.last, left.dropLast().utf16.count >= previous.endOffset {
+        while let c = left.last {
             left.removeLast()
+            if c.isNewline { break }
             if c.isWhitespace { continue }
             guard isAmountSymbol(c) else { break }
             if isSign(c) {
@@ -220,7 +228,7 @@ final class FileTranscript {
                 } else if !spaceBefore, let before {
                     if before.isCased { break }
                     if operatorKey(before) == operatorKey(c), left.dropLast().last?.isCased == true,
-                       spaceAfter, !currency { break }
+                       spaceAfter { break }
                 }
                 sign = true
             } else {
@@ -266,11 +274,10 @@ final class FileTranscript {
         return count
     }
 
-    // Match the punctuation at the cut in the two formatted strings.
-    // Never consume the preceding timed word, even if it is punctuation.
-    private func prefixBeforeCorrection(_ text: String, cut wordStart: String.Index,
-                                        previous: Word, update: String) -> Substring {
-        let cut = replacementStart(in: text, at: wordStart, previous: previous)
+    // Match the punctuation in the two formatted strings. A symbol can
+    // belong to the next amount even if it is timed with the previous word.
+    private func prefixBeforeCorrection(_ text: String, cut wordStart: String.Index, update: String) -> Substring {
+        let cut = replacementStart(in: text, at: wordStart)
         // If Speech repeats the operator with the right operand (10−15
         // then −20), the replacement starts at that operator. A separate
         // unary sign in 10−−15 and a symbol in C++ remain independent.
@@ -288,8 +295,7 @@ final class FileTranscript {
         var end = cut
         while end < text.endIndex && delimiter(in: text, at: end) == 1 { end = text.index(after: end) }
         var prefix = text[..<end]
-        while !prefix.isEmpty, delimiter(in: text, at: text.index(before: prefix.endIndex)) == 1,
-              prefix.dropLast().utf16.count >= previous.endOffset {
+        while !prefix.isEmpty, delimiter(in: text, at: text.index(before: prefix.endIndex)) == 1 {
             prefix.removeLast()
         }
         if prefix.endIndex < end {
@@ -337,19 +343,21 @@ final class FileTranscript {
         guard let index = closest, !needsExactStart || distance <= timeTolerance else { return nil }
         if index == 0 { return update }
         guard let range = Range(NSRange(location: 0, length: old.words[index].offset), in: old.text) else { return nil }
-        let previous = old.words[index - 1]
-        let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound, previous: previous, update: update.text)
+        let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound, update: update.text)
         let offset = prefix.utf16.count
-        let revised = update.words.compactMap { word -> Word? in
-            let shifted = word.shifted(by: offset)
-            // A repeated comma may be timed with the last retained word.
-            // Keep it once in the text and assign it only one timestamp.
-            let from = max(previous.endOffset, shifted.offset)
-            guard from < shifted.endOffset else { return nil }
-            return Word(offset: from, start: word.start, end: word.end, length: shifted.endOffset - from)
+        // A repeated separator may already be timed with the previous word.
+        // Keep its timing once. Clip away any replaced sign or currency.
+        let repeated = update.text.prefix { $0.isPunctuation && !isAmountSymbol($0) }
+        var keep = offset
+        if !repeated.isEmpty, old.text[prefix.endIndex...].hasPrefix(repeated) {
+            keep = max(keep, min(old.words[index - 1].endOffset, offset + repeated.utf16.count))
         }
-        return Result(text: String(prefix) + update.text, first: first, end: update.end,
-                      words: old.words.prefix(index) + revised)
+        let retained = old.words.prefix(index).compactMap { $0.clipped(to: NSRange(location: 0, length: keep)) }
+        let visible = NSRange(location: keep - offset, length: update.text.utf16.count - (keep - offset))
+        let revised = update.words.compactMap { $0.clipped(to: visible)?.shifted(by: keep) }
+        guard let onset = retained.first?.start ?? revised.first?.start else { return nil }
+        return Result(text: String(prefix) + update.text, first: onset, end: update.end,
+                      words: retained + revised)
     }
 
     // A restarted clock can look like a revision. Require matching word
@@ -373,7 +381,7 @@ final class FileTranscript {
         }
         if index > 0, let prior = utterances[index - 1].words.last,
            prior.end > prior.start, !isEarlier(old.words[0].start, than: prior.end) { return true }
-        if old.words.count == 1 { return key(old.text) == key(update.text) }
+        if old.words.count == 1 { return key(update.text).hasPrefix(key(old.text)) }
         let first = old.words[0], next = old.words[1]
         let other = update.words[0], following = update.words[1]
         guard next.offset > first.offset, following.offset > other.offset,
@@ -435,14 +443,22 @@ final class FileTranscript {
                 guard word.offset >= 0, word.length > 0,
                       word.length <= value.utf16.count - word.offset,
                       word.start.isFinite, word.end.isFinite else { return nil }
-                let kept = NSIntersectionRange(visible, NSRange(location: word.offset, length: word.length))
-                guard kept.length > 0 else { return nil }
-                return Word(offset: kept.location - visible.location, start: word.start, end: word.end, length: kept.length)
+                return word.clipped(to: visible)
             }
             let result = Result(text: text, first: first, end: end, words: aligned)
             merge(result)
         }
         return final ? combinedResult() : nil
+    }
+
+    // A decimal or thousands separator can be on either side of a cut.
+    // Inspect only the join, never split a number within one response.
+    private func separatesValues(_ left: String, _ right: String) -> Bool {
+        guard let a = left.last, let b = right.first else { return false }
+        if a.isCased && b.isCased || a.isNumber && b.isNumber { return true }
+        let infix = ".,:/'’．，：／٫٬点點"
+        return (b.isNumber && infix.contains(a) && left.dropLast().last?.isNumber == true) ||
+               (a.isNumber && infix.contains(b) && right.dropFirst().first?.isNumber == true)
     }
 
     private func combinedResult(from index: Int = 0) -> Result {
@@ -458,9 +474,8 @@ final class FileTranscript {
             // In Japanese and Chinese most phrases can touch. Never turn
             // separate values ("15", "0") into a new number or run two
             // Latin words together. Leave each response's spelling intact.
-            if let left = text.last, let right = part.text.first {
-                let separate = (left.isNumber && right.isNumber) || (left.isCased && right.isCased)
-                let join = separate ? " " : separator
+            if !text.isEmpty {
+                let join = separator.isEmpty && separatesValues(text, part.text) ? " " : separator
                 text += join
                 offset += join.utf16.count
             }

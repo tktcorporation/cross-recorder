@@ -64,29 +64,34 @@ const protectedWord = /\p{N}|(?!\p{scx=Han}|\p{scx=Hiragana}|\p{scx=Katakana})\p
 // ending in "−" can otherwise silently change an existing "15円" to "−15円".
 const affix = /[\p{Sm}\p{Sc}\p{Pd}\p{Pc}#＃%％﹪٪‰‱؉➕➖]/u;
 const spacing = /^[\p{Zs}\p{Cf}\t]+$/u;
-const digit = (c: string) => hanNumeral.test(c) || /\p{N}/u.test(c);
+export const isSpeechDigit = (c: string) => hanNumeral.test(c) || /\p{N}/u.test(c);
 // Unicode word boundaries can fall on either side of the punctuation in
 // 1/2, ９：３０ or Node.js. Require operands on both sides of an infix.
 const infix = /(?![、。！？!?;；])\p{Po}/u;
+function beforeSpace(characters: Intl.Segments, end: number) {
+  let previous = characters.containing(end - 1);
+  while (previous && spacing.test(previous.segment)) previous = characters.containing(previous.index - 1);
+  return previous;
+}
+
 function joinsNotation(characters: Intl.Segments, boundary: number, addSpace = false) {
-  let before = characters.containing(boundary - 1);
+  const before = beforeSpace(characters, boundary);
   let after = characters.containing(boundary);
   if (!before || !after) return false;
   // A combining mark, for example, can change the previous letter by itself.
   if (after.index !== boundary) return true;
   // Spaces separate words, but not a sign or currency from its amount.
   // Never look through a line break, which can stand for a missing interval.
-  while (before && spacing.test(before.segment)) before = characters.containing(before.index - 1);
   while (after && spacing.test(after.segment)) after = characters.containing(after.index + after.segment.length);
-  if (!before || !after) return false;
+  if (!after) return false;
   const left = before.segment;
   const right = after.segment;
   const spaced = addSpace || before.index + left.length !== after.index;
-  const operand = spaced ? digit : (c: string) => hanNumeral.test(c) || protectedWord.test(c);
+  const operand = spaced ? isSpeechDigit : (c: string) => hanNumeral.test(c) || protectedWord.test(c);
   if (affix.test(left)) return operand(right) || affix.test(right);
   if (affix.test(right)) return operand(left);
-  // Default formatting can remove a space before punctuation. In "15 ,000"
-  // the comma then extends the old number. A space after it still separates.
+  // In "15 ,000" a repair may have contributed either the comma or
+  // the digits. Check both cuts. A space after the comma still separates.
   const next = () => characters.containing(after.index + right.length)?.segment ?? "";
   if (infix.test(right)) return operand(left) && operand(next());
   if (spaced) return false;
@@ -94,11 +99,14 @@ function joinsNotation(characters: Intl.Segments, boundary: number, addSpace = f
   // Keep the two scripts distinct as a spoken unit can separate digits (1万5).
   if ((hanNumeral.test(left) && hanNumeral.test(right)) || (/\p{N}/u.test(left) && /\p{N}/u.test(right))) return true;
   const previous = () => characters.containing(before.index - 1)?.segment ?? "";
-  if (infix.test(left)) return operand(previous()) && operand(right);
+  if (infix.test(left)) {
+    return (operand(previous()) && operand(right)) ||
+      (isSpeechDigit(right) && isSpeechDigit(beforeSpace(characters, before.index)?.segment ?? ""));
+  }
   // A decimal point can arrive alone in a repair, e.g. 二 | 点 | 五.
   const point = /[点點]/u;
-  return (point.test(right) && digit(left) && digit(next())) ||
-    (point.test(left) && digit(previous()) && digit(right));
+  return (point.test(right) && isSpeechDigit(left) && isSpeechDigit(next())) ||
+    (point.test(left) && isSpeechDigit(previous()) && isSpeechDigit(right));
 }
 
 // Inspect the same UTF-16 offsets at both granularities. Never normalize the
@@ -112,8 +120,8 @@ export function speechBoundaries(text: string) {
     return Boolean(joined && joined.index < boundary && protectedWord.test(joined.segment)) ||
       joinsNotation(characters, boundary);
   }
-  // A space can separate two new turns ("15 0"), but normal cleanup
-  // would remove it before the comma in "15 ,000".
+  // A space separates two new values ("15 0"). A leading comma in
+  // a repair ("15 ,000") can still be part of the original value.
   return { words, joinsWord, joinsAcrossSpace: (offset: number) => joinsNotation(characters, offset, true) };
 }
 

@@ -1,4 +1,5 @@
 import { normalizePreferences, supportsFillerRemoval, type DictationPreferences } from "./dictationPreferences.js";
+import { isSpeechDigit } from "./transcriptGaps.js";
 
 // Only remove standalone hesitations. Words such as "like", "well", あの and
 // その are meaningful too often to guess from a transcript alone.
@@ -49,7 +50,11 @@ function hideDictionary(text: string, rules: DictationPreferences["replacements"
 function cleanProse(text: string, removeFillers: boolean): string {
   return (removeFillers ? text.replace(hesitation, "$1") : text)
     .replace(/[ \t　]+/gu, " ")
-    .replace(/ +([、。，！？,]|[.!?](?![\w./]))/gu, "$1")
+    // A space may be the only separation between two results. Removing
+    // it in "15 ,000" would turn unrelated values into a new amount.
+    .replace(/(?<=(.)|^) ([、。，！？,]|[.!?](?![\w./]))(?=(.)|$)/gu,
+      (gap, left = "", mark: string, right = "") =>
+        /[,，.]/u.test(mark) && isSpeechDigit(left) && isSpeechDigit(right) ? gap : mark)
     .replace(/([、。！？]) +(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/gu, "$1")
     .replace(/(?<=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]) (は|が|を|に|へ|で|と|も|の|から|まで) (?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/gu, "$1");
 }

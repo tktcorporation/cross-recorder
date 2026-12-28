@@ -786,7 +786,7 @@ it.each([
   ["ja", "予算は15", ",000円"], ["ja", "予算は１５", "，０００円"], ["en", "Budget 15", ",000 dollars"],
 ] as const)("発話なしの再認識でも標準整形で %s の金額の桁を変えない", async (locale, left, right) => {
   writeRecording(Buffer.alloc(16 * rate * 2, 7));
-  expect(formatDictation(left + " " + right, undefined, locale)).toBe(left + right);
+  expect(formatDictation(left + " " + right, undefined, locale)).toBe(left + " " + right);
   const recognize = vi.fn<() => Promise<SpeechResult>>()
     .mockRejectedValueOnce(new NoSpeechError("not detected", true))
     .mockResolvedValueOnce({ text: left, firstWord: 0.5, lastWordEnd: 4 })
@@ -811,7 +811,7 @@ it.each(["um ,000円", "Uh ,000円", "um uh ,000円", "Ummm ，０００円"])(
   "再認識した「%s」の前に足す空白で金額が変わるときは元の数字と再試行位置を保つ", async right => {
     writeRecording(Buffer.alloc(16 * rate * 2, 7));
     const left = "予算は15";
-    expect(formatDictation(left + " " + right, undefined, "ja-JP")).toMatch(/^予算は15[,，][0０]{3}円$/);
+    expect(formatDictation(left + " " + right, undefined, "ja-JP")).toMatch(/^予算は15 [,，][0０]{3}円$/);
     const recognize = vi.fn<() => Promise<SpeechResult>>()
       .mockRejectedValueOnce(new NoSpeechError("not detected", true))
       .mockResolvedValueOnce({ text: left, firstWord: 0.5, lastWordEnd: 3 })
@@ -834,7 +834,7 @@ it.each([true, false])("標準整形でフィラーが消えても別の応答�
   const original = { text: "Budget 15", firstWord: 0.5, lastWordEnd: 2, words: [[0, 0.5, 1], [7, 1, 2]] };
   const left = { ...original, text: "Budget 15 um", lastWordEnd: 4, words: [...original.words, [10, 3, 4]] };
   const right = { text: ",000 dollars", firstWord: 0.8, lastWordEnd: 3, words: [[1, 0.8, 2], [5, 2, 3]] };
-  expect(formatDictation(left.text + " " + right.text, undefined, "en")).toBe("Budget 15,000 dollars");
+  expect(formatDictation(left.text + " " + right.text, undefined, "en")).toBe("Budget 15 ,000 dollars");
   const recognize = vi.fn<() => Promise<SpeechResult>>();
   if (initial) recognize.mockResolvedValueOnce(original);
   else recognize.mockRejectedValueOnce(new NoSpeechError("not detected", true));
@@ -855,11 +855,11 @@ it.each([
   ["en", "Budget 15 um uh", true], ["ja", "予算は15 えー えっと、", true], ["de", "Budget 15 um", false],
   ["en", "Budget 15 “um”", false], ["en", "const budget = 15 um", false],
 ] as const)(
-  "標準整形で桁がつながる %s の発話だけを保護する（%s）", async (language, before, risk) => {
+  "標準整形で桁が隣り合う %s の発話だけを保護する（%s）", async (language, before, risk) => {
     writeRecording(Buffer.alloc(16 * rate * 2, 7));
     const left = before + (language === "ja" ? "" : " ");
     const addition = ",000 dollars";
-    expect(formatDictation(left + addition, undefined, language).includes("15,000")).toBe(risk);
+    expect(formatDictation(left + addition, undefined, language).includes("15 ,000")).toBe(risk);
     const recognize = vi.fn<() => Promise<SpeechResult>>()
       .mockRejectedValueOnce(new NoSpeechError("not detected", true))
       .mockResolvedValueOnce(before).mockResolvedValueOnce(addition);
@@ -1123,8 +1123,8 @@ it.each([
   }
 });
 
-it.each([[",000 dollars", 5], ["，０００円", 4]] as const)("標準整形で空白が消えても元の15に %s を連結しない", async (addition, unit) => {
-  expect(formatDictation("15 " + addition)).toBe("15" + addition);
+it.each([[",000 dollars", 5], ["，０００円", 4]] as const)("標準整形の有無にかかわらず元の15に %s を連結しない", async (addition, unit) => {
+  expect(formatDictation("15 " + addition)).toBe("15 " + addition);
   writeRecording(Buffer.alloc(Math.round(10.04 * 48_000) * 2, 7), 1, 48_000);
   for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {
     const original = { text: "15", firstWord: 0, lastWordEnd: 2.04 };
@@ -1146,7 +1146,7 @@ it.each(["15 ,", "１５　，", "15 えー ,", "15 \t えっと、　，", "�
   "語の末尾 %s の空白を整えても元の金額に再認識した桁を加えない", async ending => {
     const before = "予算は" + ending;
     const addition = "000円";
-    expect(formatDictation(before + addition, undefined, "ja")).toMatch(/(15|１５|𝟙𝟝)[,，]000円$/);
+    expect(formatDictation(before + addition, undefined, "ja")).toMatch(/(15|１５|𝟙𝟝) [,，]000円$/);
     writeRecording(Buffer.alloc(10 * rate * 2, 7));
     const original = { text: before, firstWord: 0, lastWordEnd: 2 };
     const recognize = vi.fn<() => Promise<SpeechResult>>()

@@ -333,6 +333,30 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
     precondition(fixed?.text == expected && fixed?.words.map { $0.offset } == [0, newOffset])
 }
 
+// Amount symbols may have their own timing or be inside the previous
+// word. Only the surviving part of its range belongs in the revision.
+for prefix in ["価格は", "📆 予算は", "C++ "] {
+    for affix in ["￥", "−", "−$", "￥\u{00a0}"] {
+        let width = prefix.utf16.count
+        let start = width + affix.utf16.count
+        for split in [false, true] {
+            for update in ["￥20", "$20", "+20", "20"] {
+                let file = FileTranscript(language: "ja")
+                var words = [FileTranscript.Word(offset: 0, start: 0.1, end: 0.5, length: split ? width : start)]
+                if split { words.append(.init(offset: width, start: 0.6, end: 1, length: start - width)) }
+                words.append(.init(offset: start, start: 1.2, end: 1.7, length: 2))
+                _ = file.receive(prefix + affix + "15", 0.1, 1.7, final: false, words: words)
+                let result = file.receive(update, 1.2, 1.8, final: true, words: [
+                    .init(offset: 0, start: 1.2, end: 1.8, length: update.utf16.count),
+                ])
+                precondition(result?.text == prefix + update, "\(prefix)\(affix)15 → \(update)")
+                precondition(result?.words.map { $0.offset } == [0, width])
+                precondition(result?.words.map { $0.length } == [width, update.utf16.count])
+            }
+        }
+    }
+}
+
 // A variable and the corrected amount can have distinct timestamps.
 for op in ["＋", "−"] {
     let file = FileTranscript(language: "ja")
@@ -350,8 +374,8 @@ for op in ["＋", "−"] {
 
 // An expression may start with a variable. Use the original formatted
 // expression even when the operator is inside the corrected word's range.
-for variable in ["甲", "残高", "رصيد", "X"] {
-    for op in ["＋", "−", "-", "+"] {
+for variable in ["甲", "残高", "رصيد", "X", "100", "（残高）"] {
+    for op in ["＋", "−", "-", "+", " −", " +"] {
         let prefix = variable + op
         for cut in [variable.utf16.count, prefix.utf16.count] {
             let file = FileTranscript(language: "ja")
@@ -651,6 +675,10 @@ for (firstText, finalText, oldOffset, newOffset) in [("Yes please.", "Yes, pleas
 // offsets. A single callback with two timed ranges keeps its spelling.
 for language in ["ja", "zh-Hant"] {
     for (left, right, expected) in [("15", "0", "15 0"), ("📆１５", "０円", "📆１５ ０円"),
+                                     ("15,", "000円", "15, 000円"), ("15.", "5円", "15. 5円"),
+                                     ("３：", "００", "３： ００"), ("二点", "五", "二点 五"),
+                                     ("15", ",000円", "15 ,000円"), ("５", "．５０", "５ ．５０"),
+                                     ("今日は、", "5日", "今日は、5日"), ("v1。", "2", "v1。2"),
                                      ("十五", "三", "十五 三"), ("pnpm", "install", "pnpm install"),
                                      ("東京", "駅", "東京駅"), ("15", "円", "15円")] {
         let file = FileTranscript(language: language)
@@ -710,6 +738,24 @@ for divided in [true, false] {
         .init(offset: 0, start: 0.5, end: 1.09, length: 4),
     ])
     precondition(corrected?.text == "Turn left." && corrected?.words.map { $0.offset } == [0, 5])
+}
+
+// A one-word hypothesis can grow while its estimated duration shrinks.
+// The first start and the opening still identify that utterance.
+for start in [0.1, 1.2] {
+    let file = FileTranscript(language: "en")
+    _ = file.receive("Yes", start, start + 0.8, final: false, words: [
+        .init(offset: 0, start: start, end: start + 0.8, length: 3),
+    ])
+    func words(_ at: Double) -> [FileTranscript.Word] { [
+        .init(offset: 0, start: at, end: at + 0.3, length: 3),
+        .init(offset: 5, start: at + 0.4, end: at + 0.79, length: 6),
+    ] }
+    _ = file.receive("Yes, please.", start, start + 0.79, final: false, words: words(start))
+    let later = start + 0.79 + 8
+    let result = file.receive("Yes, please.", later, later + 0.79, final: true, words: words(later))
+    precondition(result?.text == "Yes, please. Yes, please.")
+    precondition(result?.words.map { $0.start } == [start, start + 0.4, later, later + 0.4])
 }
 
 // A correction can start in an earlier utterance and cover the latest one too.

@@ -352,14 +352,15 @@ final class FileTranscript {
                       words: old.words.prefix(index) + revised)
     }
 
-    // Near zero, a matching start can be a restarted clock. For a revision
-    // of the very first phrase, require a shared timed word and next onset.
-    private func sharesOpening(with update: Result) -> Bool {
-        let old = combinedResult()
-        // A revision must account for every previous onset. The enclosing
-        // interval is checked by merge. Individual durations can change.
-        guard old.words.count >= 2, old.words.count <= update.words.count,
-              utterances.allSatisfy({ !$0.words.isEmpty }) else { return false }
+    // A restarted clock can look like a revision. Require matching word
+    // starts, anchored by a retained word or a shared opening.
+    private func matchesRevision(_ old: Result, with update: Result, from index: Int) -> Bool {
+        // A revision must account for every previous onset. Individual
+        // durations can change, including the end of the last word.
+        guard utterances[index...].allSatisfy({ !$0.words.isEmpty }),
+              !old.words.isEmpty, old.words.count <= update.words.count,
+              old.words.first?.start == old.first, update.words.first?.start == update.first,
+              old.words.last?.end == old.end, update.words.last?.end == update.end else { return false }
         // A duration can extend beyond the next onset in either response.
         // Only distinct, ordered starts can identify the same spoken words.
         var oldStart = -Double.infinity, newStart = -Double.infinity
@@ -370,10 +371,12 @@ final class FileTranscript {
             oldStart = before.start
             newStart = after.start
         }
+        if index > 0, let prior = utterances[index - 1].words.last,
+           prior.end > prior.start, !isEarlier(old.words[0].start, than: prior.end) { return true }
+        if old.words.count == 1 { return key(old.text) == key(update.text) }
         let first = old.words[0], next = old.words[1]
         let other = update.words[0], following = update.words[1]
         guard next.offset > first.offset, following.offset > other.offset,
-              first.start == old.first, other.start == update.first,
               let a = Range(NSRange(location: first.offset, length: next.offset - first.offset), in: old.text),
               let b = Range(NSRange(location: other.offset, length: following.offset - other.offset), in: update.text),
               first.offset <= leadingPunctuation(old.text).utf16.count,
@@ -391,8 +394,7 @@ final class FileTranscript {
             utterances.append(result)
             return
         }
-        if isEarlier(stop, than: end) { return mergeWithoutFileTimes(result) }
-
+        let shorter = isEarlier(stop, than: end)
         var index = utterances.count - 1
         while index > 0, let priorEnd = utterances[index - 1].end, isEarlier(start, than: priorEnd) {
             index -= 1
@@ -401,20 +403,26 @@ final class FileTranscript {
         // throughout the affected tail, independent of how Speech split it.
         let target = combinedResult(from: index)
         let needsAnchor = start < 1
-        let revision = replacingSuffix(of: target, with: result, at: start, needsExactStart: needsAnchor)
+        let revision = replacingSuffix(of: target, with: result, at: start, needsExactStart: needsAnchor || shorter)
         // If an update starts inside a timed phrase, a missing or ambiguous
         // cut cannot authorize erasing the entire phrase.
         if revision == nil, !target.words.isEmpty, let first = target.first, isEarlier(first, than: start) {
             return mergeWithoutFileTimes(result)
         }
-        if needsAnchor && revision == nil {
+        let revised = revision ?? result
+        if shorter {
+            // A change in duration alone is not a clock reset. A shorter
+            // response without the previous onsets could be another phrase.
+            guard matchesRevision(target, with: revised, from: index)
+            else { return mergeWithoutFileTimes(result) }
+        } else if needsAnchor && revision == nil {
             // A later utterance can anchor a revision. A return to the
             // first utterance could also be a clock reset.
             guard let first = target.first, abs(start - first) <= timeTolerance,
-                  index > 0 || isCumulative(result.text) || sharesOpening(with: result)
+                  index > 0 || isCumulative(result.text) || matchesRevision(target, with: result, from: index)
             else { return mergeWithoutFileTimes(result) }
         }
-        utterances.replaceSubrange(index..., with: [revision ?? result])
+        utterances.replaceSubrange(index..., with: [revised])
     }
 
     func receive(_ value: String, _ first: Double?, _ end: Double?, final: Bool, words: [Word] = []) -> Result? {
@@ -443,17 +451,28 @@ final class FileTranscript {
         // stdout string, including punctuation and inter-utterance separators.
         let parts = utterances[index...]
         if fileTimes, parts.count == 1, let only = parts.first { return only }
+        var text = ""
         var offset = 0
         var aligned: [Word] = []
-        if fileTimes {
-            for part in parts {
+        for part in parts {
+            // In Japanese and Chinese most phrases can touch. Never turn
+            // separate values ("15", "0") into a new number or run two
+            // Latin words together. Leave each response's spelling intact.
+            if let left = text.last, let right = part.text.first {
+                let separate = (left.isNumber && right.isNumber) || (left.isCased && right.isCased)
+                let join = separate ? " " : separator
+                text += join
+                offset += join.utf16.count
+            }
+            if fileTimes {
                 for word in part.words {
                     aligned.append(word.shifted(by: offset))
                 }
-                offset += part.text.utf16.count + separator.utf16.count
             }
+            text += part.text
+            offset += part.text.utf16.count
         }
-        return Result(text: parts.map { $0.text }.joined(separator: separator),
+        return Result(text: text,
                       first: fileTimes ? parts.first?.first : nil,
                       end: fileTimes ? parts.last?.end : nil, words: aligned)
     }

@@ -647,6 +647,71 @@ for (firstText, finalText, oldOffset, newOffset) in [("Yes please.", "Yes, pleas
     if newOffset != 0 { precondition(result?.words.map { $0.offset } == [0, 5, 13, 18]) }
 }
 
+// Separate numeric utterances before assigning the final UTF-16
+// offsets. A single callback with two timed ranges keeps its spelling.
+for language in ["ja", "zh-Hant"] {
+    for (left, right, expected) in [("15", "0", "15 0"), ("📆１５", "０円", "📆１５ ０円"),
+                                     ("十五", "三", "十五 三"), ("pnpm", "install", "pnpm install"),
+                                     ("東京", "駅", "東京駅"), ("15", "円", "15円")] {
+        let file = FileTranscript(language: language)
+        _ = file.receive(left, 0.1, 1.1, final: false, words: [
+            .init(offset: 0, start: 0.1, end: 1.1, length: left.utf16.count),
+        ])
+        let separate = file.receive(right, 3, 4.1, final: true, words: [
+            .init(offset: 0, start: 3, end: 4.1, length: right.utf16.count),
+        ])
+        precondition(separate?.text == expected)
+        precondition(separate?.words.map { $0.offset } == [0, expected.utf16.count - right.utf16.count])
+        let single = FileTranscript(language: language)
+        let together = single.receive(left + right, 0.1, 4.1, final: true, words: [
+            .init(offset: 0, start: 0.1, end: 1.1, length: left.utf16.count),
+            .init(offset: left.utf16.count, start: 3, end: 4.1, length: right.utf16.count),
+        ])
+        precondition(together?.text == left + right)
+    }
+}
+
+// The last duration can shrink on a correction. The same words spoken
+// again much later must not be lost to a reset of the file clock.
+for start in [0.1, 1.2] {
+    for suffix in [false, true] {
+        let file = FileTranscript(language: "en")
+        _ = file.receive("Yes please.", start, 2.1, final: false, words: [
+            .init(offset: 0, start: start, end: start + 0.3, length: 3),
+            .init(offset: 4, start: start + 0.4, end: 2.1, length: 6),
+        ])
+        let next = suffix ? "please." : "Yes, please."
+        var words = [FileTranscript.Word(offset: suffix ? 0 : 5, start: start + 0.4, end: 2.09, length: 6)]
+        if !suffix { words.insert(.init(offset: 0, start: start, end: start + 0.3, length: 3), at: 0) }
+        _ = file.receive(next, words[0].start, 2.09, final: false, words: words)
+        let end = file.receive("Yes, please.", 10.1, 11.1, final: true, words: [
+            .init(offset: 0, start: 10.1, end: 10.4), .init(offset: 5, start: 10.5, end: 11.1),
+        ])
+        let corrected = suffix ? "Yes please." : "Yes, please."
+        precondition(end?.text == corrected + " Yes, please." && end?.first == start && end?.end == 11.1)
+        precondition(end?.words.map { $0.start } == [start, start + 0.4, 10.1, 10.5])
+        precondition(end?.words[1].end == 2.09)
+    }
+}
+
+// The previous timed word can also anchor a shorter one-word revision
+// when the recognizer places it in a separate callback.
+for divided in [true, false] {
+    let file = FileTranscript(language: "en")
+    let first = FileTranscript.Word(offset: 0, start: 0.1, end: 0.4, length: 4)
+    let last = FileTranscript.Word(offset: 0, start: 0.5, end: 1.1, length: 5)
+    if divided {
+        _ = file.receive("Turn", 0.1, 0.4, final: false, words: [first])
+        _ = file.receive("right.", 0.5, 1.1, final: false, words: [last])
+    } else {
+        _ = file.receive("Turn right.", 0.1, 1.1, final: false, words: [first, last.shifted(by: 5)])
+    }
+    let corrected = file.receive("left.", 0.5, 1.09, final: true, words: [
+        .init(offset: 0, start: 0.5, end: 1.09, length: 4),
+    ])
+    precondition(corrected?.text == "Turn left." && corrected?.words.map { $0.offset } == [0, 5])
+}
+
 // A correction can start in an earlier utterance and cover the latest one too.
 let across = FileTranscript(language: "en")
 _ = across.receive("Turn right", 0.1, 0.6, final: false, words: [

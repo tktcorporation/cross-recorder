@@ -1152,10 +1152,16 @@ describe("RPC WAV track limit notifications", () => {
       handlers: { messages: { prepareOllamaFillers: (message: unknown) => void } };
     }).handlers.messages;
     const prepare = vi.spyOn(localFillers, "prepareOllamaFillers").mockResolvedValue(undefined);
+    const setLanguage = (language: string) => {
+      mocks.loadConfig.mockReturnValueOnce(Effect.succeed({ language }));
+      loadDictationSettings();
+    };
+    setLanguage("ja");
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });
     onTestFinished(() => {
       state.mockRestore();
       prepare.mockRestore();
+      setLanguage("");
       mocks.hasActiveRecording.mockReset();
       disposeDictation();
     });
@@ -1172,7 +1178,12 @@ describe("RPC WAV track limit notifications", () => {
     prepareOllamaFillers(null);
     prepareOllamaFillers({ ...owner, token: "stale" });
     prepareOllamaFillers({ ...owner, sessionId: "other" });
+    setLanguage("de");
+    prepareOllamaFillers(owner);
+    setLanguage("");
+    prepareOllamaFillers(owner);
     expect(prepare).not.toHaveBeenCalled();
+    setLanguage("en_GB");
     prepareOllamaFillers(owner);
     await requests.discardDictation({ token });
     prepareOllamaFillers(owner);

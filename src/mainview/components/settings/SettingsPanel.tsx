@@ -835,7 +835,7 @@ export function SettingsPanel({
           {speechFields}
         </details>
       )}
-      <DictionaryEditor />
+      <DictionaryEditor language={saved?.language} />
       {platform && !preview && <DesktopExit saving={saving} />}
     </section>
   );

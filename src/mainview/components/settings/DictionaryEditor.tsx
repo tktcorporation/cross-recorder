@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { normalizePreferences, type DictationPreferences } from "@shared/dictationPreferences.js";
+import { normalizePreferences, supportsFillerRemoval, type DictationPreferences } from "@shared/dictationPreferences.js";
 import { formatDictation } from "@shared/formatDictation.js";
 import { loadPreferences, savePreferences, saveRule } from "../../lib/dictationPreferences.js";
 import { rpc } from "../../rpc.js";
@@ -49,12 +49,13 @@ function FillerStatus({ model, onRetry }: {
   );
 }
 
-export function DictionaryEditor() {
+export function DictionaryEditor({ language }: { language?: string }) {
   const platform = useRecordingStore((s) => s.platform);
   const desktop = Boolean(platform) && platform !== "browser-preview";
   const [open, setOpen] = useState(false);
   const [{ preferences, error }, setState] = useState(loadPreferences);
   const { cleanup, fillerModel, replacements } = preferences;
+  const supported = language === undefined || supportsFillerRemoval(language);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState(empty);
   const [sample, setSample] = useState("Um, send the notes.");
@@ -114,7 +115,9 @@ export function DictionaryEditor() {
               <option value="ollama" disabled={!desktop}>Local Qwen3 (Ollama)</option>
             </select>
           </div>
-          {fillerModel
+          {cleanup && !supported
+            ? <p role="status" id="dictionary-cleanup-hint">To remove fillers, choose English or Japanese in Speech recognition.</p>
+            : fillerModel
             ? open && desktop && (
               <FillerStatus key={fillerModel} model={fillerModel} onRetry={() => cleanupSelect.current?.focus()} />
             )
@@ -150,7 +153,7 @@ export function DictionaryEditor() {
               }} />
           </label>
           <output aria-label={fillerModel ? "Dictionary preview" : "Dictation preview"} className="mt-2 block min-h-5 wrap-anywhere whitespace-pre-wrap text-playback not-empty:before:content-['→_']">
-            {formatDictation(sample, preferences)}
+            {formatDictation(sample, preferences, language)}
           </output>
         </div>
         {replacements.length > 0 && (

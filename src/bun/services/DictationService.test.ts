@@ -13,6 +13,7 @@ function setup(status = "inserted", preferences?: DictationPreferences, recordin
   const callbacks: Array<(result: TranscriptionResult) => void> = [];
   const service = new DictationService(open, (_id, _kind, notify, options) => {
     expect(options?.allowNativeFallback).toBe(false);
+    options?.onLanguage?.("en-US");
     callbacks.push(notify);
     return { status: "transcribing" };
   }, "linux");
@@ -313,6 +314,7 @@ function deliveryFixture(
   retainForPasteLast = false,
   recordingMs = 0,
   preferences?: DictationPreferences,
+  language: string | null = "ja",
 ) {
   vi.useFakeTimers();
   let focus = initialFocus;
@@ -328,7 +330,8 @@ function deliveryFixture(
       cancel,
     };
   });
-  const service = new DictationService(open, (_id, _kind, onResult) => {
+  const service = new DictationService(open, (_id, _kind, onResult, options) => {
+    if (language !== null) options?.onLanguage?.(language);
     recognize = onResult;
     return { status: "transcribing" };
   }, platform);
@@ -356,6 +359,31 @@ function macFixture(focus: string | null, retainForPasteLast = false, preference
 const local: DictationPreferences = {
   cleanup: true, fillerModel: "apple", replacements: [{ from: "voice", to: "Voice" }],
 };
+
+it.each([
+  ["pt-BR", "Quero um café."],
+  ["de", "Treffen um acht Uhr."],
+  ["", "Tenho um livro."],
+  [null, "Morgen um sieben fahren wir los."],
+] as const)("keeps ordinary words when recognition language is %s", async (language, raw) => {
+  const mac = deliveryFixture("darwin", "A", false, 0, local, language);
+  mac.done(raw + " voice");
+  expect(select).not.toHaveBeenCalled();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", raw + " Voice");
+});
+
+it.each(["en", "en_GB", "JA-Jpan-JP"])("offers fillers for %s dictation", async (language) => {
+  const mac = deliveryFixture("darwin", "A", false, 0, local, language);
+  select.mockResolvedValueOnce([1]);
+  mac.done("Um, voice");
+  expect(select).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(0);
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", "Voice");
+});
 
 it.each([
   { preferences: undefined, raw: "Um,   hello !", text: "hello!" },

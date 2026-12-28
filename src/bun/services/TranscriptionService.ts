@@ -30,6 +30,8 @@ import type { MeetingSpeechCache } from "./SpeechChunks.js";
 
 export type TranscriptionOptions = {
   allowNativeFallback?: boolean;
+  /** The job's own settings, not a later selection while recognition is in flight. */
+  onLanguage?: (language: string) => void;
   terms?: Pick<DictationTerms, "get" | "matches">;
   takePreview?: (id: string, kind: TrackKind, language: string, getTerms?: NativeTranscription.WindowTerms) => MeetingSpeechCache | undefined;
 };
@@ -223,6 +225,7 @@ export function transcribe(
       yield* updateHistory(recording.id, { pendingTranscripts }, true);
     }
     const config = yield* loadConfig();
+    options.onLanguage?.(config.language);
 
     const track = recording.tracks.find((t) => t.trackKind === trackKind);
     if (!track) {

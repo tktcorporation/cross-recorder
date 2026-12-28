@@ -1,4 +1,5 @@
 import type { FloatingUpdate } from "../shared/floating.js";
+import { supportsFillerRemoval } from "../shared/dictationPreferences.js";
 import type { FileTranscriptionCommand } from "../shared/fileTranscription.js";
 import { FileTranscription } from "./services/FileTranscription.js";
 import type { FloatingWindow } from "./services/FloatingWindow.js";
@@ -83,13 +84,18 @@ function copyDictationText(text: string): boolean {
 }
 
 let termsLanguage: string | undefined;
+let canPreloadFillers = false;
+
+function rememberDictationSettings(config?: TranscriptionConfig) {
+  termsLanguage = config && windowTermsLanguage(config);
+  canPreloadFillers = supportsFillerRemoval(config?.language);
+}
 
 // Run once before registering shortcuts. The capture path must not open the
 // config file, and a read failure leaves title access disabled.
 export function loadDictationSettings() {
-  if (process.platform !== "darwin") return;
   const loaded = Effect.runSyncExit(TranscriptionService.loadConfig());
-  termsLanguage = loaded._tag === "Success" ? windowTermsLanguage(loaded.value) : undefined;
+  rememberDictationSettings(loaded._tag === "Success" ? loaded.value : undefined);
 }
 
 function termsFor(sessionId: string) {
@@ -236,7 +242,7 @@ export function residentStatus(inspectId?: number): Pick<StatusSnapshot, "status
 async function setTranscriptionConfig(params: TranscriptionConfig) {
   await runRequest(TranscriptionService.saveConfig(params));
   dictation.terms?.discard();
-  termsLanguage = windowTermsLanguage(params);
+  rememberDictationSettings(params);
   return { success: true };
 }
 
@@ -1019,7 +1025,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         }
       },
       prepareOllamaFillers: (message) => {
-        if (!pending?.sessionId || pending.saved || pending.token !== message?.token ||
+        if (!canPreloadFillers || !pending?.sessionId || pending.saved || pending.token !== message?.token ||
             pending.sessionId !== message.sessionId || opening.has(pending.sessionId) ||
             captureMode !== "dictation" || !FileService.hasActiveRecording()) return;
         void prepareOllamaFillers();

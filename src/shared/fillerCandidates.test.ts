@@ -101,6 +101,13 @@ describe("planFillerRemoval", () => {
     expect(planFillerRemoval(raw, rules)?.apply([1, 2])).toBe("'teams' GitHub ‘notes’ GitHub ‘teams’");
   });
 
+  it("distinguishes a mixed-language possessive from a following quotation", () => {
+    const rules = { ...preferences, replacements: [{ from: "git hub", to: "GitHub" }] };
+    const raw = "東京's git hub page. 彼は'uh git hub'と書いた。 Um, go.";
+    expect(formatDictation(raw, rules)).toBe("東京's GitHub page. 彼は'uh git hub'と書いた。 Um, go.");
+    expect(planFillerRemoval(raw, rules)?.apply([1])).toBe("東京's GitHub page. 彼は'uh git hub'と書いた。 go.");
+  });
+
   it("also considers the spoken spelling ええと, without rewriting text after it", () => {
     const plan = planFillerRemoval("ええと、pnpm は、ええと 日本語でも使えます。", preferences);
     expect(plan?.candidates.map((choice) => choice.word)).toEqual(["ええと", "ええと"]);

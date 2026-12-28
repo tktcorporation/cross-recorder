@@ -1,4 +1,4 @@
-import { normalizePreferences, type DictationPreferences } from "./dictationPreferences.js";
+import { normalizePreferences, supportsFillerRemoval, type DictationPreferences } from "./dictationPreferences.js";
 
 // Only remove standalone hesitations. Words such as "like", "well", あの and
 // その are meaningful too often to guess from a transcript alone.
@@ -35,7 +35,9 @@ function hideDictionary(text: string, rules: DictationPreferences["replacements"
   let cursor = 0;
   const parts: string[] = [];
   for (const match of text.matchAll(pattern)) {
-    const end = match.index + match[1]!.length;
+    const phrase = match[1];
+    if (!phrase) continue;
+    const end = match.index + phrase.length;
     if (end <= cursor) continue;
     if (match.index > cursor) parts.push(text.slice(cursor, match.index));
     parts.push("\0".repeat(end - Math.max(cursor, match.index)));
@@ -44,9 +46,8 @@ function hideDictionary(text: string, rules: DictationPreferences["replacements"
   return parts.join("") + text.slice(cursor);
 }
 
-function cleanProse(text: string): string {
-  return text
-    .replace(hesitation, "$1")
+function cleanProse(text: string, removeFillers: boolean): string {
+  return (removeFillers ? text.replace(hesitation, "$1") : text)
     .replace(/[ \t　]+/gu, " ")
     .replace(/ +([、。，！？,]|[.!?](?![\w./]))/gu, "$1")
     .replace(/([、。！？]) +(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/gu, "$1")
@@ -54,7 +55,7 @@ function cleanProse(text: string): string {
 }
 
 function transformLines(
-  input: string, cleanup: boolean, substitute: (text: string) => string, protect = unchanged,
+  input: string, cleanup: false | ((text: string) => string), substitute: (text: string) => string, protect = unchanged,
 ) {
   let fence: string | undefined;
   const formatted = input.replace(/[^\r\n]+/g, (line) => {
@@ -67,7 +68,7 @@ function transformLines(
     // Preserve indentation and spacing in likely code or shell input.
     if (/^(?: {4}|\t)|^\s*(?:[$#]|\/\/|(?:const|let|def|class|function|import|return)\s)|=>|[{};]|^\s*[\w.]+\s*=/.test(line)) return protect(line);
     const result = line.split(literal)
-      .map((part, index) => index % 2 ? protect(part) : substitute(cleanup ? cleanProse(part) : part))
+      .map((part, index) => index % 2 ? protect(part) : substitute(cleanup ? cleanup(part) : part))
       .join("");
     return cleanup ? result.trim() : result;
   });
@@ -105,8 +106,8 @@ function hasLaterClose(raw: string, index: number, mark: string) {
   for (const { 0: next, index: offset } of rest.matchAll(quoteMarks)) {
     if (next === "‘") return false;
     if (next !== mark) continue;
-    if (!offset || /\s/u.test(rest[offset - 1]!)) return false;
-    if (!latinWord.test(rest[offset + 1] ?? "")) return true;
+    if (!offset || /\s/u.test(rest.charAt(offset - 1))) return false;
+    if (!latinWord.test(rest.charAt(offset + 1))) return true;
   }
   return false;
 }
@@ -124,6 +125,8 @@ function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
       const previous = raw.charAt(index - 1);
       const inside = closing.length && /[\p{L}\p{N}\p{M}]/u.test(previous);
       const next = raw.charAt(index + 1);
+      // A Japanese name can carry an English possessive (東京's).
+      if (/[\p{L}\p{N}\p{M}]/u.test(previous) && /^[sS](?:\s|[.,!?]|$)/u.test(raw.slice(index + 1, index + 3))) continue;
       if ((inside || latinWord.test(previous)) &&
           (closing.at(-1) !== mark || latinWord.test(next) ||
             (/\s/u.test(next) && hasLaterClose(raw, index, mark)))) continue;
@@ -181,7 +184,7 @@ export function prepareFillerText(raw: string, rules: DictationPreferences["repl
 }
 
 /** Local, conservative cleanup for dictated prose. Never invent sentence endings. */
-export function formatDictation(text: string, preferences?: DictationPreferences): string {
+export function formatDictation(text: string, preferences?: DictationPreferences, language?: string): string {
   const { cleanup, fillerModel, replacements } = normalizePreferences(preferences);
   if (fillerModel) {
     if (!replacements.length) return text;
@@ -192,5 +195,6 @@ export function formatDictation(text: string, preferences?: DictationPreferences
   const quotes = placeholders("\0");
   const masked = text.replace(quoted, quotes.protect);
   const input = cleanup ? masked.replace(/\r\n?/g, "\n") : masked;
-  return quotes.restore(transformLines(input, cleanup, dictionary(replacements)));
+  const removeFillers = language === undefined || supportsFillerRemoval(language);
+  return quotes.restore(transformLines(input, cleanup && ((part) => cleanProse(part, removeFillers)), dictionary(replacements)));
 }

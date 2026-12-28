@@ -142,6 +142,8 @@ Rules apply locally after recognition, before insertion or copying from the dict
 
 Under **Settings → Personal dictionary → Dictation cleanup**, **Standard** (the default) uses rules to remove common fillers and fix spacing. **Off** keeps fillers and spacing. Dictionary rules apply in every mode.
 
+Choose English or Japanese under **Speech recognition** to remove fillers. With other languages or automatic detection, words such as the Portuguese article “um” are left intact. Standard still fixes spacing.
+
 Cleanup uses a local model only if you choose one of these options. **Sample text** then previews dictionary rules only.
 
 - **Apple Intelligence** requires a Mac with Apple silicon running macOS 26 or later. Turn on Apple Intelligence and wait for the on-device model to be ready. Japanese fillers require Japanese language support in the model.

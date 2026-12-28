@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
-import { normalizePreferences, type DictationPreferences } from "../../shared/dictationPreferences.js";
+import { normalizePreferences, supportsFillerRemoval, type DictationPreferences } from "../../shared/dictationPreferences.js";
 import { planFillerRemoval } from "../../shared/fillerCandidates.js";
 import { formatDictation } from "../../shared/formatDictation.js";
 import type { DictationResult, TranscriptionConfig, TranscriptionResult } from "../../shared/types.js";
@@ -420,6 +420,8 @@ export class DictationService {
     session.phase = "transcribing";
     session.recordingId = recordingId;
     const settings = normalizePreferences(preferences);
+    // A coalesced Library job may have started before we subscribed.
+    let language = "";
 
     let settled = false;
     const transcriptionDeadline = operationDeadline(TRANSCRIPTION_TIMEOUT_MS);
@@ -485,7 +487,7 @@ export class DictationService {
       }
       if (this.last?.token === token) {
         if (update.status === "done" && update.text?.trim() && timeLeft(this.last.deadline) > 0) {
-          const text = formatDictation(update.text, settings);
+          const text = formatDictation(update.text, settings, language);
           if (safeForInsertion(update.text, text)) this.last.text = text;
         }
         if (!this.last.text) this.clearLast();
@@ -496,13 +498,14 @@ export class DictationService {
         complete({ status: "error", text: "", reason: update.error ?? "empty" });
         return;
       }
-      this.prepareInsertion(session, update.text, settings, complete);
+      this.prepareInsertion(session, update.text, settings, language, complete);
     };
     // If the selected native recognizer is unavailable, block automatic
     // fallback to the configured Whisper API. Explicit API use is unaffected.
     const started = Effect.runSyncExit(Effect.sync(() =>
       this.transcribe(recordingId, "mic", onTranscription, {
         allowNativeFallback: false, takePreview, terms,
+        onLanguage: (value) => { language = value ?? ""; },
       }),
     ));
     if (started._tag === "Failure") {
@@ -518,14 +521,15 @@ export class DictationService {
     session: Session,
     raw: string,
     preferences: DictationPreferences,
+    language: string,
     complete: Complete,
   ): void {
     clearTimeout(session.timer);
     const model = preferences.fillerModel;
-    const plan = model && (model !== "apple" || this.platform === "darwin") &&
+    const plan = model && supportsFillerRemoval(language) && (model !== "apple" || this.platform === "darwin") &&
       !unsafeForAutomaticInsertion.test(raw) && canStartWrite(session)
       ? planFillerRemoval(raw, preferences) : null;
-    if (!model || !plan) return this.insertPrepared(session, raw, formatDictation(raw, preferences), complete);
+    if (!model || !plan) return this.insertPrepared(session, raw, formatDictation(raw, preferences, language), complete);
 
     const budget = Math.min(FILLER_TIMEOUT_MS, timeLeft(session.writeStartDeadline));
     if (budget <= 0) return this.insertPrepared(session, raw, plan.apply([]), complete);

@@ -6,6 +6,12 @@ export type DictationPreferences = {
 
 export const defaultPreferences: DictationPreferences = { cleanup: true, replacements: [] };
 
+// "um" is an article in Portuguese and a preposition in German. Auto
+// detection provides no reliable language tag with the plain-text result.
+export function supportsFillerRemoval(language: unknown): boolean {
+  return typeof language === "string" && /^(?:ja|jpn|en|eng)(?:[-_][a-z]{4})?(?:[-_](?:[a-z]{2}|\d{3}))?$/i.test(language);
+}
+
 function validField(value: unknown): value is string {
   // Reject controls before trimming, including line breaks at either end.
   return typeof value === "string" && value.length <= 160 &&

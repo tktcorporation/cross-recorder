@@ -83,6 +83,25 @@ export const Checking: Story = {
   },
 };
 
+export const OtherLanguage: Story = {
+  tags: ["visual"],
+  args: { language: "pt-BR" },
+  beforeEach() {
+    savePreferences({ cleanup: true, fillerModel: "ollama", replacements: [rule] });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await expect(select).toHaveAccessibleDescription(/choose English or Japanese/);
+    await expect(probe).not.toHaveBeenCalled();
+    await userEvent.selectOptions(select, "standard");
+    const sample = canvas.getByLabelText("Sample text");
+    await userEvent.clear(sample);
+    await userEvent.type(sample, "Quero um café.");
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("Quero um café.");
+  },
+};
+
 export const AppleUnavailable: Story = {
   tags: ["visual"],
   beforeEach() {

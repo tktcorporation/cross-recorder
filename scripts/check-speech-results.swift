@@ -346,12 +346,17 @@ for prefix in ["価格は", "📆 予算は", "C++ "] {
                 if split { words.append(.init(offset: width, start: 0.6, end: 1, length: start - width)) }
                 words.append(.init(offset: start, start: 1.2, end: 1.7, length: 2))
                 _ = file.receive(prefix + affix + "15", 0.1, 1.7, final: false, words: words)
-                let result = file.receive(update, 1.2, 1.8, final: true, words: [
-                    .init(offset: 0, start: 1.2, end: 1.8, length: update.utf16.count),
+                let end = split ? 1.69 : 1.8
+                _ = file.receive(update, 1.2, end, final: false, words: [
+                    .init(offset: 0, start: 1.2, end: end, length: update.utf16.count),
                 ])
-                precondition(result?.text == prefix + update, "\(prefix)\(affix)15 → \(update)")
-                precondition(result?.words.map { $0.offset } == [0, width])
-                precondition(result?.words.map { $0.length } == [width, update.utf16.count])
+                let result = file.receive("以上", end + 8, end + 9, final: true, words: [
+                    .init(offset: 0, start: end + 8, end: end + 9, length: 2),
+                ])
+                precondition(result?.text == prefix + update + "以上", "\(prefix)\(affix)15 → \(update)")
+                precondition(result?.words.map { $0.offset } == [0, width, width + update.utf16.count])
+                precondition(result?.words.map { $0.length } == [width, update.utf16.count, 2])
+                precondition(result?.words.map { $0.start } == [0.1, 1.2, end + 8])
             }
         }
     }
@@ -547,6 +552,21 @@ for term in ["C++", "C#", "📆 C++"] {
     precondition(fixed?.text == term + " +30")
     precondition(fixed?.words.map { $0.offset } == [0, width + 2])
     precondition(fixed?.words.map { $0.length } == [width, 2])
+}
+
+// A repeated operator inside a timed name belongs to that name even
+// immediately before the currency. A separately spoken sign can change.
+for (stem, symbol, expected) in [("C++", "$", "C++"), ("X", "−− $ ", "X−")] {
+    let file = FileTranscript(language: "ja")
+    let old = stem + symbol
+    _ = file.receive(old + "15", 0.1, 1.7, final: false, words: [
+        .init(offset: 0, start: 0.1, end: 0.5, length: stem.utf16.count),
+        .init(offset: old.utf16.count, start: 1.2, end: 1.7, length: 2),
+    ])
+    let result = file.receive("20", 1.2, 1.8, final: true, words: [
+        .init(offset: 0, start: 1.2, end: 1.8, length: 2),
+    ])
+    precondition(result?.text == expected + "20")
 }
 
 // A complete revision starting in the first second can share the first
@@ -756,6 +776,30 @@ for start in [0.1, 1.2] {
     let result = file.receive("Yes, please.", later, later + 0.79, final: true, words: words(later))
     precondition(result?.text == "Yes, please. Yes, please.")
     precondition(result?.words.map { $0.start } == [start, start + 0.4, later, later + 0.4])
+}
+
+// A revision can move a frame across an earlier callback. Join the
+// revised words, never reuse a space chosen for the superseded text.
+for (left, old, update, expected) in [
+    ("予算は15", "円", "0円", "予算は15 0円"), ("📆１５", "円", "０円", "📆１５ ０円"),
+    ("15,", "円", "000円", "15, 000円"), ("pnpm", "で", "install", "pnpm install"),
+    ("15", "0円", "円", "15円"), ("今日は", "晴れ", "雨", "今日は雨"),
+] {
+    for start in [1.19, 1.2 - frame, 1.20, 1.21] {
+        let recording = FileTranscript(language: "ja")
+        _ = recording.receive(left, 0.1, 1.2, final: false, words: [
+            .init(offset: 0, start: 0.1, end: 1.2, length: left.utf16.count),
+        ])
+        _ = recording.receive(old, 1.2, 1.7, final: false, words: [
+            .init(offset: 0, start: 1.2, end: 1.7, length: old.utf16.count),
+        ])
+        let words = [FileTranscript.Word(offset: 0, start: start, end: 1.8, length: update.utf16.count)]
+        _ = recording.receive(update, start, 1.8, final: false, words: words)
+        let result = recording.receive(update, start, 1.8, final: true, words: words)
+        precondition(result?.text == expected, "Unexpected join at \(start): \(result?.text ?? "")")
+        precondition(result?.words.map { $0.offset } == [0, expected.utf16.count - update.utf16.count])
+        precondition(result?.words.map { $0.start } == [0.1, start])
+    }
 }
 
 // A correction can start in an earlier utterance and cover the latest one too.

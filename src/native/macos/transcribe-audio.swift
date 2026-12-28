@@ -200,7 +200,7 @@ final class FileTranscript {
     // A separator can be timed with either word or neither. Read through
     // it in the original string (15.5, 10:15, Node.js). Only a sign and
     // currency belonging to the new operand move with a number.
-    private func replacementStart(in text: String, at cut: String.Index) -> String.Index {
+    private func replacementStart(in text: String, at cut: String.Index, previousEnd: Int) -> String.Index {
         let content = text[cut...].drop { c in
             c.isWhitespace || c.isPunctuation || isAmountSymbol(c) ||
                 c.unicodeScalars.first?.properties.generalCategory == .mathSymbol
@@ -228,7 +228,7 @@ final class FileTranscript {
                 } else if !spaceBefore, let before {
                     if before.isCased { break }
                     if operatorKey(before) == operatorKey(c), left.dropLast().last?.isCased == true,
-                       spaceAfter { break }
+                       left.utf16.count < previousEnd || (spaceAfter && !currency) { break }
                 }
                 sign = true
             } else {
@@ -276,8 +276,9 @@ final class FileTranscript {
 
     // Match the punctuation in the two formatted strings. A symbol can
     // belong to the next amount even if it is timed with the previous word.
-    private func prefixBeforeCorrection(_ text: String, cut wordStart: String.Index, update: String) -> Substring {
-        let cut = replacementStart(in: text, at: wordStart)
+    private func prefixBeforeCorrection(_ text: String, cut wordStart: String.Index,
+                                        previousEnd: Int, update: String) -> Substring {
+        let cut = replacementStart(in: text, at: wordStart, previousEnd: previousEnd)
         // If Speech repeats the operator with the right operand (10−15
         // then −20), the replacement starts at that operator. A separate
         // unary sign in 10−−15 and a symbol in C++ remain independent.
@@ -314,36 +315,46 @@ final class FileTranscript {
         return prefix
     }
 
-    // A correction may cover only the last few words of a phrase. Slice
-    // the formatted string at the first replaced word, preserving separators.
-    private func replacingSuffix(of old: Result, with update: Result, at start: Double,
-                                 needsExactStart: Bool) -> Result? {
-        guard let first = old.first, isEarlier(first, than: start),
-              old.words.first?.start == first, old.words.last?.end == old.end else { return nil }
+    // Search across callbacks but keep the result and its local word
+    // together. A correction can change how two distinct results join.
+    private func revisionStart(from index: Int, at start: Double,
+                               needsExactStart: Bool) -> (part: Int, word: Int)? {
+        guard let first = utterances[index].first, isEarlier(first, than: start) else { return nil }
         // Durations can overlap and a revised onset can move in either
         // direction. Among words not yet finished, use the unique closest
         // onset. Cutting at the first overlapping duration can erase "not"
         // from "Do not wait." when only "wait" is revised.
-        var closest: Int?
+        var closest: (part: Int, word: Int)?
         var distance = Double.infinity
-        for (i, word) in old.words.enumerated() {
-            if i > 0 {
-                let prior = old.words[i - 1]
-                guard prior.endOffset <= word.offset, isEarlier(prior.start, than: word.start) else { return nil }
-            }
-            guard isEarlier(start, than: word.end) else { continue }
-            let delta = abs(start - word.start)
-            if isEarlier(delta, than: distance) {
-                closest = i
-                distance = delta
-            } else if !isEarlier(distance, than: delta) {
-                closest = nil
+        var previousStart = -Double.infinity
+        for i in index..<utterances.count {
+            let part = utterances[i]
+            guard part.words.first?.start == part.first, part.words.last?.end == part.end else { return nil }
+            var endOffset = 0
+            for (j, word) in part.words.enumerated() {
+                guard endOffset <= word.offset, isEarlier(previousStart, than: word.start) else { return nil }
+                previousStart = word.start
+                endOffset = word.endOffset
+                guard isEarlier(start, than: word.end) else { continue }
+                let delta = abs(start - word.start)
+                if isEarlier(delta, than: distance) {
+                    closest = (i, j)
+                    distance = delta
+                } else if !isEarlier(distance, than: delta) {
+                    closest = nil
+                }
             }
         }
-        guard let index = closest, !needsExactStart || distance <= timeTolerance else { return nil }
+        return needsExactStart && distance > timeTolerance ? nil : closest
+    }
+
+    // Slice only the affected response. Earlier utterances keep their
+    // boundaries until combinedResult determines the final spacing.
+    private func replacingSuffix(of old: Result, with update: Result, at index: Int) -> Result? {
         if index == 0 { return update }
         guard let range = Range(NSRange(location: 0, length: old.words[index].offset), in: old.text) else { return nil }
-        let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound, update: update.text)
+        let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound,
+                                            previousEnd: old.words[index - 1].endOffset, update: update.text)
         let offset = prefix.utf16.count
         // A repeated separator may already be timed with the previous word.
         // Keep its timing once. Clip away any replaced sign or currency.
@@ -362,23 +373,26 @@ final class FileTranscript {
 
     // A restarted clock can look like a revision. Require matching word
     // starts, anchored by a retained word or a shared opening.
-    private func matchesRevision(_ old: Result, with update: Result, from index: Int) -> Bool {
-        // A revision must account for every previous onset. Individual
-        // durations can change, including the end of the last word.
+    private func matchesRevision(_ old: Result, with update: Result, from index: Int, at word: Int = 0) -> Bool {
+        // Compare the original timed suffix to the incoming response
+        // before transferring punctuation. A symbol in the retained prefix
+        // may have a timestamp of its own that disappears on replacement.
+        let replaced = old.words.dropFirst(word)
         guard utterances[index...].allSatisfy({ !$0.words.isEmpty }),
-              !old.words.isEmpty, old.words.count <= update.words.count,
+              !replaced.isEmpty, replaced.count <= update.words.count,
               old.words.first?.start == old.first, update.words.first?.start == update.first,
               old.words.last?.end == old.end, update.words.last?.end == update.end else { return false }
         // A duration can extend beyond the next onset in either response.
         // Only distinct, ordered starts can identify the same spoken words.
         var oldStart = -Double.infinity, newStart = -Double.infinity
-        for (before, after) in zip(old.words, update.words) {
+        for (before, after) in zip(replaced, update.words) {
             guard before.end > before.start, after.end > after.start,
                   isEarlier(oldStart, than: before.start), isEarlier(newStart, than: after.start),
                   abs(before.start - after.start) <= timeTolerance else { return false }
             oldStart = before.start
             newStart = after.start
         }
+        if word > 0 { return true }
         if index > 0, let prior = utterances[index - 1].words.last,
            prior.end > prior.start, !isEarlier(old.words[0].start, than: prior.end) { return true }
         if old.words.count == 1 { return key(update.text).hasPrefix(key(old.text)) }
@@ -409,9 +423,11 @@ final class FileTranscript {
         }
         // The revised onset can cross a callback boundary. Compare words
         // throughout the affected tail, independent of how Speech split it.
-        let target = combinedResult(from: index)
         let needsAnchor = start < 1
-        let revision = replacingSuffix(of: target, with: result, at: start, needsExactStart: needsAnchor || shorter)
+        let point = revisionStart(from: index, at: start, needsExactStart: needsAnchor || shorter)
+        if let point { index = point.part }
+        let target = combinedResult(from: index)
+        let revision = point.flatMap { replacingSuffix(of: utterances[$0.part], with: result, at: $0.word) }
         // If an update starts inside a timed phrase, a missing or ambiguous
         // cut cannot authorize erasing the entire phrase.
         if revision == nil, !target.words.isEmpty, let first = target.first, isEarlier(first, than: start) {
@@ -421,7 +437,7 @@ final class FileTranscript {
         if shorter {
             // A change in duration alone is not a clock reset. A shorter
             // response without the previous onsets could be another phrase.
-            guard matchesRevision(target, with: revised, from: index)
+            guard matchesRevision(target, with: result, from: index, at: point?.word ?? 0)
             else { return mergeWithoutFileTimes(result) }
         } else if needsAnchor && revision == nil {
             // A later utterance can anchor a revision. A return to the

@@ -240,6 +240,36 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
     precondition(fixed?.text == expected && fixed?.words.map { $0.offset } == [0, newOffset])
 }
 
+// Units can have a separate timestamp. They still belong to the quantity
+// before a binary operator, even without spaces on either side.
+for unit in ["円", "分", "キロ", "㎏", "%", "元"] {
+    for op in ["+", "−", "＋", "－"] {
+        let amount = FileTranscript(language: "ja")
+        let prefix = "100" + unit + op
+        let pos = prefix.utf16.count
+        _ = amount.receive(prefix + "15円", 0.1, 1.7, final: false, words: [
+            .init(offset: 0, start: 0.1, end: 0.4, length: 3),
+            .init(offset: 3, start: 0.4, end: 0.5, length: unit.utf16.count),
+            .init(offset: pos, start: 1.2, end: 1.5, length: 2),
+            .init(offset: pos + 2, start: 1.5, end: 1.7),
+        ])
+        let updated = amount.receive("20円", 1.2, 1.8, final: true, words: [
+            .init(offset: 0, start: 1.2, end: 1.6, length: 2), .init(offset: 2, start: 1.6, end: 1.8),
+        ])
+        precondition(updated?.text == prefix + "20円" && updated?.words.map { $0.offset } == [0, 3, pos, pos + 2])
+    }
+}
+
+let datedAmount = FileTranscript(language: "ja")
+_ = datedAmount.receive("3月の残額は−15円", 0.1, 1.7, final: false, words: [
+    .init(offset: 0, start: 0.1, end: 0.4, length: 3), .init(offset: 3, start: 0.4, end: 0.5, length: 3),
+    .init(offset: 7, start: 1.2, end: 1.7, length: 3),
+])
+let datedResult = datedAmount.receive("20円", 1.2, 1.8, final: true, words: [
+    .init(offset: 0, start: 1.2, end: 1.8, length: 3),
+])
+precondition(datedResult?.text == "3月の残額は20円" && datedResult?.words.map { $0.offset } == [0, 3, 6])
+
 // Symbols inside a previous word belong to that word, including after
 // trimming the callback and shifting its positions across a second revision.
 for term in ["C++", "C#", "📆 C++"] {
@@ -304,6 +334,24 @@ for (language, first, second, finalText, offset) in [
             precondition(revised?.words.map { $0.offset } == [0, offset])
         }
     }
+}
+
+// A correction can shorten an intermediate word. Preserve the clock for
+// the next utterance so a subsequent eight-second gap stays detectable.
+for (firstEnd, middleEnd) in [(0.5, 1.0), (0.45, 1.1), (0.55, 1.15)] {
+    let file = FileTranscript(language: "en")
+    _ = file.receive("Turn right", 0.1, 1.1, final: false, words: [
+        .init(offset: 0, start: 0.1, end: 0.5), .init(offset: 5, start: 0.6, end: 1.1),
+    ])
+    _ = file.receive("now.", 1.2, 1.7, final: false, words: [.init(offset: 0, start: 1.2, end: 1.7)])
+    _ = file.receive("Turn left now.", 0.1, 1.7, final: false, words: [
+        .init(offset: 0, start: 0.1, end: firstEnd), .init(offset: 5, start: 0.6, end: middleEnd),
+        .init(offset: 10, start: 1.2, end: 1.7),
+    ])
+    let result = file.receive("Again.", 9.7, 10.2, final: true, words: [.init(offset: 0, start: 9.7, end: 10.2)])
+    precondition(result?.text == "Turn left now. Again." && result?.first == 0.1 && result?.end == 10.2)
+    precondition(result?.words.map { $0.offset } == [0, 5, 10, 15])
+    precondition(result?.words.map { $0.end } == [firstEnd, middleEnd, 1.7, 10.2])
 }
 
 // Speech's first range may start after a quote in the formatted string.

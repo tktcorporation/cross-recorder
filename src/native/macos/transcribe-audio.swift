@@ -19,6 +19,7 @@ final class FileTranscript {
         let start: Double
         let end: Double
         var length = 1 // UTF-16 length. Older callback fixtures supply only the onset.
+        var endOffset: Int { offset + length }
 
         func shifted(by delta: Int) -> Word {
             Word(offset: offset + delta, start: start, end: end, length: length)
@@ -115,15 +116,32 @@ final class FileTranscript {
         c.unicodeScalars.first?.properties.generalCategory == .currencySymbol || isSign(c)
     }
 
+    // In 100円+15円 Speech can give 円 a separate time from 100. Look
+    // through the last unit to the adjacent number, but not past that
+    // word into unrelated speech (e.g. a date before a balance).
+    private func endsInQuantity(_ prefix: Substring, wordStart: Int) -> Bool {
+        var left = prefix
+        while left.last?.isWhitespace == true { left.removeLast() }
+        while let c = left.last {
+            if c.isNumber { return true }
+            let category = c.unicodeScalars.first?.properties.generalCategory
+            guard left.utf16.count > wordStart, !isSign(c),
+                  c.isLetter || category == .otherSymbol || category == .currencySymbol ||
+                  "%％‰‱٪/／".contains(c) else { break }
+            left.removeLast()
+        }
+        return false
+    }
+
     // A timed range can start anywhere in −$15. Walk back from the
     // digits, allowing one sign and one currency, never a previous word.
-    private func amountStart(in text: String, at cut: String.Index, protectedEnd: Int) -> String.Index {
+    private func amountStart(in text: String, at cut: String.Index, previous: Word) -> String.Index {
         let digits = text[cut...].drop(while: { $0.isWhitespace || isAmountSymbol($0) })
         guard digits.first?.isNumber == true else { return cut }
         var left = text[..<digits.startIndex]
         var start = cut
         var sign = false, currency = false
-        while let c = left.last, left.dropLast().utf16.count >= protectedEnd {
+        while let c = left.last, left.dropLast().utf16.count >= previous.endOffset {
             left.removeLast()
             if c.isWhitespace { continue }
             guard isAmountSymbol(c) else { break }
@@ -134,11 +152,12 @@ final class FileTranscript {
                 let before = left.last(where: { !$0.isWhitespace })
                 let spaceBefore = left.last?.isWhitespace == true
                 let spaceAfter = text[text.index(after: left.endIndex)].isWhitespace
+                if (!spaceBefore || spaceAfter) && endsInQuantity(left, wordStart: previous.offset) { break }
                 if spaceBefore && spaceAfter {
-                    if before?.isNumber == true || before?.isLetter == true { break }
+                    if before?.isLetter == true { break }
                 } else if !spaceBefore, let before {
-                    if before.isNumber || before.isCased { break }
-                    if isSign(before), left.utf16.count > protectedEnd, spaceAfter { break }
+                    if before.isCased { break }
+                    if isSign(before), left.utf16.count > previous.endOffset, spaceAfter { break }
                 }
                 sign = true
             } else {
@@ -187,15 +206,15 @@ final class FileTranscript {
     // Match the punctuation at the cut in the two formatted strings.
     // Never consume the preceding timed word, even if it is punctuation.
     private func prefixBeforeCorrection(_ text: String, cut: String.Index,
-                                        protectedEnd: Int, update: String) -> Substring {
-        let cut = amountStart(in: text, at: cut, protectedEnd: protectedEnd)
+                                        previous: Word, update: String) -> Substring {
+        let cut = amountStart(in: text, at: cut, previous: previous)
         // At 次は「『赤』」 the cut can be before, inside or after 「『.
         // If the update is 『青』」 it still needs the original outer 「.
         var end = cut
         while end < text.endIndex && delimiter(in: text, at: end) == 1 { end = text.index(after: end) }
         var prefix = text[..<end]
         while !prefix.isEmpty, delimiter(in: text, at: text.index(before: prefix.endIndex)) == 1,
-              prefix.dropLast().utf16.count >= protectedEnd {
+              prefix.dropLast().utf16.count >= previous.endOffset {
             prefix.removeLast()
         }
         if prefix.endIndex < end {
@@ -210,7 +229,7 @@ final class FileTranscript {
         while !leading.isEmpty {
             if stem.hasSuffix(leading) {
                 let kept = stem.dropLast(leading.count)
-                if kept.utf16.count >= protectedEnd { return kept }
+                if kept.utf16.count >= previous.endOffset { return kept }
             }
             leading.removeLast()
         }
@@ -232,14 +251,14 @@ final class FileTranscript {
                 guard index > 0, !needsExactStart || abs(start - word.start) <= timeTolerance,
                       let range = Range(NSRange(location: 0, length: word.offset), in: old.text) else { return nil }
                 let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound,
-                                                    protectedEnd: protectedEnd, update: update.text)
+                                                    previous: old.words[index - 1], update: update.text)
                 let offset = prefix.utf16.count
                 let revised = update.words.map { $0.shifted(by: offset) }
                 return Result(text: String(prefix) + update.text, first: first, end: update.end,
                               words: old.words.prefix(index) + revised)
             }
             previousEnd = word.end
-            protectedEnd = word.offset + word.length
+            protectedEnd = word.endOffset
         }
         return nil
     }
@@ -248,21 +267,22 @@ final class FileTranscript {
     // of the very first phrase, require a shared timed word and next onset.
     private func sharesOpening(with update: Result) -> Bool {
         let old = combinedResult()
-        // The callback count is arbitrary. A revision must account for each
-        // previous onset and cover the spoken interval, but it can extend it.
+        // A revision must account for every previous onset. The enclosing
+        // interval is checked by merge. Individual durations can change.
         guard old.words.count >= 2, old.words.count <= update.words.count,
               utterances.allSatisfy({ !$0.words.isEmpty }) else { return false }
+        var oldEnd = 0.0, newEnd = 0.0
         for (before, after) in zip(old.words, update.words) {
             guard before.end > before.start, after.end > after.start,
-                  abs(before.start - after.start) <= timeTolerance,
-                  !isEarlier(after.end, than: before.end) else { return false }
+                  !isEarlier(before.start, than: oldEnd), !isEarlier(after.start, than: newEnd),
+                  abs(before.start - after.start) <= timeTolerance else { return false }
+            oldEnd = before.end
+            newEnd = after.end
         }
         let first = old.words[0], next = old.words[1]
         let other = update.words[0], following = update.words[1]
         guard next.offset > first.offset, following.offset > other.offset,
               first.start == old.first, other.start == update.first,
-              !isEarlier(next.start, than: first.end), !isEarlier(following.start, than: other.end),
-              abs(first.end - other.end) <= timeTolerance,
               let a = Range(NSRange(location: first.offset, length: next.offset - first.offset), in: old.text),
               let b = Range(NSRange(location: other.offset, length: following.offset - other.offset), in: update.text),
               first.offset <= leadingPunctuation(old.text).utf16.count,

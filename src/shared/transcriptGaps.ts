@@ -68,7 +68,7 @@ const digit = (c: string) => hanNumeral.test(c) || /\p{N}/u.test(c);
 // Unicode word boundaries can fall on either side of the punctuation in
 // 1/2, ９：３０ or Node.js. Require operands on both sides of an infix.
 const infix = /(?![、。！？!?;；])\p{Po}/u;
-function joinsNotation(characters: Intl.Segments, boundary: number) {
+function joinsNotation(characters: Intl.Segments, boundary: number, addSpace = false) {
   let before = characters.containing(boundary - 1);
   let after = characters.containing(boundary);
   if (!before || !after) return false;
@@ -81,7 +81,7 @@ function joinsNotation(characters: Intl.Segments, boundary: number) {
   if (!before || !after) return false;
   const left = before.segment;
   const right = after.segment;
-  const spaced = before.index + left.length !== after.index;
+  const spaced = addSpace || before.index + left.length !== after.index;
   const operand = spaced ? digit : (c: string) => hanNumeral.test(c) || protectedWord.test(c);
   if (affix.test(left)) return operand(right) || affix.test(right);
   if (affix.test(right)) return operand(left);
@@ -112,7 +112,9 @@ export function speechBoundaries(text: string) {
     return Boolean(joined && joined.index < boundary && protectedWord.test(joined.segment)) ||
       joinsNotation(characters, boundary);
   }
-  return { words, joinsWord };
+  // A space can separate two new turns ("15 0"), but normal cleanup
+  // would remove it before the comma in "15 ,000".
+  return { words, joinsWord, joinsAcrossSpace: (offset: number) => joinsNotation(characters, offset, true) };
 }
 
 // Match the surrounding speech too. A stale offset could point at a literal

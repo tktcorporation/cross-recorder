@@ -151,6 +151,40 @@ for (locale, original, boundary, stop, offset, revised, expected) in [
     precondition(final?.words.map { $0.start } == [0.1, boundary])
 }
 
+// The anchors of a suffix do not depend on earlier word durations.
+for overlap in [0.0, frame, 0.03] {
+    for onset in [0.7, 1.2] {
+        let phrase = FileTranscript(language: "en")
+        _ = phrase.receive("Do not wait.", 0.1, 1.7, final: false, words: [
+            .init(offset: 0, start: 0.1, end: 0.4 + overlap, length: 2),
+            .init(offset: 3, start: 0.4, end: onset + overlap, length: 3),
+            .init(offset: 7, start: onset, end: 1.7, length: 4),
+        ])
+        let revised = phrase.receive("send.", onset, 1.8, final: true, words: [
+            .init(offset: 0, start: onset, end: 1.8, length: 4),
+        ])
+        precondition(revised?.text == "Do not send.")
+        precondition(revised?.words.map { $0.offset } == [0, 3, 7])
+    }
+}
+
+// Punctuation may already be covered by the previous timed range.
+for firstLength in [2, 3] {
+    for newOffset in [0, 1] {
+        let phrase = FileTranscript(language: "ja")
+        _ = phrase.receive("私は、東京", 0.1, 1.7, final: false, words: [
+            .init(offset: 0, start: 0.1, end: 0.5, length: firstLength),
+            .init(offset: 3, start: 1.2, end: 1.7, length: 2),
+        ])
+        let revised = phrase.receive("、福岡", 1.2, 1.8, final: true, words: [
+            .init(offset: newOffset, start: 1.2, end: 1.8, length: 3 - newOffset),
+        ])
+        precondition(revised?.text == "私は、福岡")
+        precondition(revised?.words.map { $0.offset } == [0, max(firstLength, 2 + newOffset)])
+        precondition(revised?.words.last?.endOffset == 5)
+    }
+}
+
 // A quote can be inside or outside the timed word in either callback.
 // Realign all following UTF-16 positions, even after emoji.
 for (original, oldOffset, update, leading, expected, newOffset) in [
@@ -238,6 +272,28 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
         .init(offset: leading, start: 1.2, end: 1.8),
     ])
     precondition(fixed?.text == expected && fixed?.words.map { $0.offset } == [0, newOffset])
+}
+
+// The start of the timed word does not determine who owns the operator.
+for left in ["10", "10円", "𝟙𝟘", "100米ドル", "X"] {
+    for op in ["+", "−", "＝", "×", " / ", " + "] {
+        for sign in ["", "￥", "−$"] {
+            let prefix = left + op
+            let old = prefix + sign + "15"
+            for cut in left.utf16.count...(prefix + sign).utf16.count {
+                let file = FileTranscript(language: "ja")
+                _ = file.receive(old, 0.1, 1.7, final: false, words: [
+                    .init(offset: 0, start: 0.1, end: 0.5, length: left.utf16.count),
+                    .init(offset: cut, start: 1.2, end: 1.7, length: old.utf16.count - cut),
+                ])
+                let revised = file.receive("20", 1.2, 1.8, final: true, words: [
+                    .init(offset: 0, start: 1.2, end: 1.8, length: 2),
+                ])
+                precondition(revised?.text == prefix + "20")
+                precondition(revised?.words.map { $0.offset } == [0, prefix.utf16.count])
+            }
+        }
+    }
 }
 
 // Even compound units can be split into several timed segments.

@@ -257,6 +257,7 @@ type TimedSection = Section & {
 };
 type Chunk = TimedSection & {
   original?: TimedSection;
+  following?: { start: number; section: TimedSection };
   tokens: Token[];
   cannotReplaceOriginal?: boolean;
 };
@@ -311,7 +312,7 @@ function checkJoins<T extends Section>(
     positions.push(candidate.text.length);
     return { choice, positions, continuesGap };
   });
-  const { joinsWord } = speechBoundaries(candidate.text + (saved?.after ?? ""));
+  const { joinsWord, joinsAcrossSpace } = speechBoundaries(candidate.text + (saved?.after ?? ""));
   for (const [i, { choice, positions, continuesGap }] of checks.entries()) {
     const { current: { parts }, original } = choice;
     if (!original) continue;
@@ -332,7 +333,7 @@ function checkJoins<T extends Section>(
       if (!joinsWord(position)) continue;
       const next = parts[index];
       if (!outside && next && "text" in next && next.continuesOriginal) continue;
-      if (outside || !separateNewTurns || !next || !("text" in next)) {
+      if (outside || !separateNewTurns || !next || !("text" in next) || joinsAcrossSpace(position)) {
         choice.current = original;
         break;
       }
@@ -612,6 +613,13 @@ async function transcribe(
       if (original && left.cannotReplaceOriginal) return original;
       const right = await processPart(pcm.subarray(cut), offset + cut, true);
       if (original && right.cannotReplaceOriginal) return original;
+      // Two new phrases without earlier words are independent. Rejecting
+      // an unsafe join can keep the first. A silent half still belongs to
+      // its phrase for pause detection. Library checks the whole saved gap.
+      const last = left.parts.at(-1), first = right.parts[0];
+      if (!original && mode !== "strict" && !repair && last && "text" in last && first && "text" in first) {
+        return { ...left, following: { start: offset + cut, section: right } };
+      }
       if (mode === "dictation" || original) await checkBoundary(left, right, offset, offset + cut, offset + pcm.length, pcm);
       const parts: TranscriptPart[] = [];
       appendParts(parts, left.parts);
@@ -625,9 +633,7 @@ async function transcribe(
       if (original && !verifyEdits(original, combined, offset, pcm.length, rate, frame, separator,
         left.tokens.length, mode === "meeting")) return original;
       if (mode === "strict" || (repair && !original)) return combined;
-      // A no-speech retry starts with the whole request missing.
-      return { ...combined,
-        original: original ?? { parts: [{ start: offset, end: offset + pcm.length }], ranges: [] } };
+      return { ...combined, original: original ?? { parts: [{ start: offset, end: offset + pcm.length }], ranges: [] } };
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {
@@ -745,6 +751,9 @@ async function transcribe(
     async function processRange(offset: number, end: number, cache?: MeetingSpeechCache, saved?: SavedContext) {
       type Request = Choice<TimedSection> & AudioRange;
       const requests: Request[] = [];
+      function recovered(start: number, end: number, section: TimedSection) {
+        requests.push({ start, end, current: boundarySection(section), original: { parts: [{ start, end }], ranges: [] } });
+      }
       while (offset < end) {
         const remaining = end - offset;
         const pcm = await readExactly(input, pcmOffset + offset, Math.min(remaining, limit));
@@ -774,8 +783,13 @@ async function transcribe(
           }
         }
         const current = await processPart(chunk, offset, false, reused);
-        requests.push({ start: offset, end: offset + chunk.length, current: boundarySection(current),
-          original: current.original && boundarySection(current.original) });
+        if (current.following) {
+          recovered(offset, current.following.start, current);
+          recovered(current.following.start, offset + chunk.length, current.following.section);
+        } else {
+          requests.push({ start: offset, end: offset + chunk.length, current: boundarySection(current),
+            original: current.original && boundarySection(current.original) });
+        }
         // For dictation the silent neighbor still provides context for
         // unrecognized speech at the end of the preview. It costs no ASR call.
         if (silentTail && mode !== "dictation") break;

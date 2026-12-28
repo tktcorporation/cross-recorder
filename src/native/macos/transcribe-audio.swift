@@ -132,6 +132,11 @@ final class FileTranscript {
             left.removeLast()
         }
         let unit = prefix[left.endIndex..<end]
+        // 円/月 is a unit. A division followed by the currency of the
+        // next amount (円/￥−15) is not.
+        if let slash = unit.lastIndex(where: { "/／".contains($0) }) {
+            guard slash != unit.startIndex, unit[unit.index(after: slash)...].first?.isLetter == true else { return false }
+        }
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         guard left.last?.isNumber == true else { return false }
         // Hiragana may include a particle (3月は−15円). Require
@@ -142,13 +147,18 @@ final class FileTranscript {
         return true
     }
 
-    // A timed range can start anywhere in −$15. Walk back from the
-    // digits, allowing one sign and one currency, never a previous word.
+    // Speech can attach the operator in 10+15 to either word or neither.
+    // Anchor the cut on the digits, then include only the unary sign and
+    // currency of this operand. Never consume a previous timed word.
     private func amountStart(in text: String, at cut: String.Index, previous: Word) -> String.Index {
-        let digits = text[cut...].drop(while: { $0.isWhitespace || isAmountSymbol($0) })
+        let digits = text[cut...].drop { c in
+            let category = c.unicodeScalars.first?.properties.generalCategory
+            return c.isWhitespace || isAmountSymbol(c) || category == .mathSymbol ||
+                   category == .dashPunctuation || "/／".contains(c)
+        }
         guard digits.first?.isNumber == true else { return cut }
         var left = text[..<digits.startIndex]
-        var start = cut
+        var start = digits.startIndex
         var sign = false, currency = false
         while let c = left.last, left.dropLast().utf16.count >= previous.endOffset {
             left.removeLast()
@@ -165,15 +175,15 @@ final class FileTranscript {
                 if spaceBefore && spaceAfter {
                     if before?.isLetter == true { break }
                 } else if !spaceBefore, let before {
-                    if before.isCased { break }
-                    if isSign(before), left.utf16.count > previous.endOffset, spaceAfter { break }
+                    if before.isCased || before.unicodeScalars.first?.properties.generalCategory == .closePunctuation { break }
+                    if before == c, left.dropLast().last?.isCased == true, spaceAfter, !currency { break }
                 }
                 sign = true
             } else {
                 guard !currency else { break }
                 currency = true
             }
-            start = min(start, left.endIndex)
+            start = left.endIndex
         }
         return start
     }
@@ -236,10 +246,7 @@ final class FileTranscript {
         var stem = prefix
         while stem.last?.isWhitespace == true { stem.removeLast() }
         while !leading.isEmpty {
-            if stem.hasSuffix(leading) {
-                let kept = stem.dropLast(leading.count)
-                if kept.utf16.count >= previous.endOffset { return kept }
-            }
+            if stem.hasSuffix(leading) { return stem.dropLast(leading.count) }
             leading.removeLast()
         }
         return prefix
@@ -251,25 +258,30 @@ final class FileTranscript {
                                  needsExactStart: Bool) -> Result? {
         guard let first = old.first, isEarlier(first, than: start),
               old.words.first?.start == first, old.words.last?.end == old.end else { return nil }
-        var previousEnd = first
-        var protectedEnd = 0
-        for (index, word) in old.words.enumerated() {
-            guard word.offset >= protectedEnd, word.end > word.start,
-                  !isEarlier(word.start, than: previousEnd) else { return nil }
-            if isEarlier(start, than: word.end) {
-                guard index > 0, !needsExactStart || abs(start - word.start) <= timeTolerance,
-                      let range = Range(NSRange(location: 0, length: word.offset), in: old.text) else { return nil }
-                let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound,
-                                                    previous: old.words[index - 1], update: update.text)
-                let offset = prefix.utf16.count
-                let revised = update.words.map { $0.shifted(by: offset) }
-                return Result(text: String(prefix) + update.text, first: first, end: update.end,
-                              words: old.words.prefix(index) + revised)
-            }
-            previousEnd = word.end
-            protectedEnd = word.endOffset
+        // Durations can overlap even when the starts identify the revised
+        // word exactly. Do not let an earlier word absorb that boundary.
+        let exact = old.words.firstIndex { abs(start - $0.start) <= timeTolerance }
+        guard let index = exact ?? old.words.firstIndex(where: { isEarlier(start, than: $0.end) }),
+              index > 0, !needsExactStart || exact != nil else { return nil }
+        for i in 1...index {
+            let prior = old.words[i - 1], next = old.words[i]
+            guard prior.endOffset <= next.offset, isEarlier(prior.start, than: next.start),
+                  exact != nil || !isEarlier(next.start, than: prior.end) else { return nil }
         }
-        return nil
+        guard let range = Range(NSRange(location: 0, length: old.words[index].offset), in: old.text) else { return nil }
+        let previous = old.words[index - 1]
+        let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound, previous: previous, update: update.text)
+        let offset = prefix.utf16.count
+        let revised = update.words.compactMap { word -> Word? in
+            let shifted = word.shifted(by: offset)
+            // A repeated comma may be timed with the last retained word.
+            // Keep it once in the text and assign it only one timestamp.
+            let from = max(previous.endOffset, shifted.offset)
+            guard from < shifted.endOffset else { return nil }
+            return Word(offset: from, start: word.start, end: word.end, length: shifted.endOffset - from)
+        }
+        return Result(text: String(prefix) + update.text, first: first, end: update.end,
+                      words: old.words.prefix(index) + revised)
     }
 
     // Near zero, a matching start can be a restarted clock. For a revision
@@ -320,6 +332,10 @@ final class FileTranscript {
         let target = utterances[index]
         let needsAnchor = start < 1
         let revision = replacingSuffix(of: target, with: result, at: start, needsExactStart: needsAnchor)
+        // An inconsistent range cannot authorize erasing earlier speech.
+        if revision == nil && target.words.contains(where: { !isEarlier(start, than: $0.end) }) {
+            return mergeWithoutFileTimes(result)
+        }
         if needsAnchor && revision == nil {
             // A later utterance can anchor a revision. A return to the
             // first utterance could also be a clock reset.

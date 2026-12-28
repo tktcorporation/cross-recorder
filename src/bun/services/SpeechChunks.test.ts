@@ -782,6 +782,31 @@ it("音声入力で最初に発話なしと判定された録音を復元した�
   expect(await transcribeDictationWav(file, "ja", recognize)).toEqual({ text: "15 0", incomplete: false });
 });
 
+it.each([
+  ["ja", "予算は15", ",000円"], ["ja", "予算は１５", "，０００円"], ["en", "Budget 15", ",000 dollars"],
+] as const)("発話なしの再認識でも標準整形で %s の金額の桁を変えない", async (locale, left, right) => {
+  writeRecording(Buffer.alloc(16 * rate * 2, 7));
+  expect(formatDictation(left + " " + right, undefined, locale)).toBe(left + right);
+  const recognize = vi.fn<() => Promise<SpeechResult>>()
+    .mockRejectedValueOnce(new NoSpeechError("not detected", true))
+    .mockResolvedValueOnce({ text: left, firstWord: 0.5, lastWordEnd: 4 })
+    .mockResolvedValueOnce({ text: right, firstWord: 0.8, lastWordEnd: 3 });
+  const partial = await transcribeDictationWav(file, locale, recognize);
+  expect(partial.incomplete).toBe(true);
+  expect(partial.text.startsWith(left)).toBe(true);
+  expect(partial.text).not.toContain(right);
+  expect(partial.plan?.gaps).toMatchObject([{ endFrame: 16 * rate }]);
+  ok(partial.plan && partial.segments);
+  const saved = { text: partial.text, segments: partial.segments, plan: partial.plan };
+  await expect(transcribeDictationWav(file, locale, async () => right, undefined, saved))
+    .rejects.toThrow(/No additional speech/);
+  const unit = locale === "ja" ? "円" : "dollars";
+  const repaired = await transcribeDictationWav(file, locale, async () => unit, undefined, saved);
+  expect(repaired).toMatchObject({
+    text: left + (locale === "ja" ? "" : " ") + unit, incomplete: false, repaired: true,
+  });
+});
+
 it("未認識区間がない音声入力では連続した音声の分割位置で英単語をつなぐ", async () => {
   writeRecording(Buffer.alloc(80 * 5 * 2, 7), 1, 5);
   const recognize = vi.fn(async () => "view").mockResolvedValueOnce("pre");

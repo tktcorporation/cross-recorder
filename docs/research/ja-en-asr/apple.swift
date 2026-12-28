@@ -35,6 +35,10 @@ struct Phrase: Encodable {
     let alternatives: [String]
     var rank: Rank?
 
+    var hasSpeechCandidate: Bool {
+        ([raw] + alternatives).contains { text in text.contains { !$0.isWhitespace } }
+    }
+
     func follows(_ previousEnd: Double) -> Bool {
         start >= previousEnd && start < end && end.isFinite
     }
@@ -51,6 +55,9 @@ func selfTest() async throws {
     let phrase = Phrase(start: 1, end: 2, raw: " この API ", alternatives: [" この AP "])
     let three = Phrase(start: 2, end: 3, raw: "PM", alternatives: ["pnpm", "npm"])
     let single = Phrase(start: 3, end: 4, raw: "only", alternatives: [])
+    let blank = Phrase(start: 4, end: 5, raw: "", alternatives: ["  "])
+    let alternate = Phrase(start: 5, end: 6, raw: "", alternatives: ["pnpm"])
+    let recovered = await Rank.compare(alternate) { $0.firstIndex(of: "pnpm") ?? -1 }
     let primary = await Rank.compare(phrase) { $0.firstIndex(of: " この API ") ?? -1 }
     let middle = await Rank.compare(three) { $0.firstIndex(of: "pnpm") ?? -1 }
     let fixed = await Rank.compare(three) { _ in 1 }
@@ -58,7 +65,9 @@ func selfTest() async throws {
     let invalid = await Rank.compare(three) { $0.first == "PM" ? 1 : 3 }
     let unavailable = await Rank.compare(phrase, select: nil)
     let skipped = await Rank.compare(single) { _ in 0 }
-    guard phrase.follows(1), !phrase.follows(1.1),
+    guard single.hasSpeechCandidate, !blank.hasSpeechCandidate, alternate.hasSpeechCandidate,
+          recovered == Rank(status: .agreed, index: 1),
+          phrase.follows(1), !phrase.follows(1.1),
           !Phrase(start: 1, end: 1, raw: "a", alternatives: []).follows(0),
           !Phrase(start: 1, end: .infinity, raw: "a", alternatives: []).follows(0),
           primary == Rank(status: .agreed, index: 0), middle == Rank(status: .agreed, index: 1),
@@ -123,19 +132,19 @@ func analyze(_ path: String, requested: Locale, terms: [String]?) async throws -
     try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
     var phrases: [Phrase] = []
     for try await result in results where result.isFinal {
-        let raw = String(result.text.characters)
-        // Speech uses empty text for silence and includes its best reading at index zero.
-        guard !raw.isEmpty else { continue }
+        // alternatives[0] is the primary reading. Keep every other choice even if it is empty.
         let phrase = Phrase(
-            start: result.range.start.seconds, end: result.range.end.seconds, raw: raw,
+            start: result.range.start.seconds, end: result.range.end.seconds,
+            raw: String(result.text.characters),
             alternatives: result.alternatives.dropFirst().map { String($0.characters) }
         )
+        guard phrase.hasSpeechCandidate else { continue }
         guard phrase.follows(phrases.last?.end ?? 0) else { throw Failure.invalidTimeRange }
         phrases.append(phrase)
     }
     // Deallocating the analyzer would close the result stream prematurely.
     withExtendedLifetime(analyzer) {}
-    guard phrases.contains(where: { $0.raw.contains { !$0.isWhitespace } }) else { throw Failure.noSpeech }
+    guard !phrases.isEmpty else { throw Failure.noSpeech }
 
     let asrEnd = ProcessInfo.processInfo.systemUptime
     var report = Report(locale: locale.identifier, asrMs: (asrEnd - start) * 1000, phrases: phrases)

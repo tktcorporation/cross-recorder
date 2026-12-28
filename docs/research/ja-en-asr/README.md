@@ -145,7 +145,7 @@ swiftc -parse-as-library docs/research/ja-en-asr/apple.swift -o "$work/apple"
 ```
 
 1. 無音を挟む WAV でも、前後の発言が `phrases` の `raw` に残るかを聴き比べる。`start` と `end` は録音先頭からの秒数。時刻の空白だけで発言の欠落とは判定できない。
-2. 綴りが違うときは `alternatives` に正解があるかを見る。`--rank` の後の語（最大3つ）は認識後に端末内の [Foundation Models](https://developer.apple.com/documentation/foundationmodels) だけに渡す。正解が候補にない場合は認識側の課題として数える。
+2. 綴りが違うときや原文が空のときは `alternatives` に正解があるかを見る。`--rank` の後の語（最大3つ）は認識後に端末内の [Foundation Models](https://developer.apple.com/documentation/foundationmodels) だけに渡す。正解が候補にない場合は認識側の課題として数える。
 3. 各区間の候補順をずらしても同じ文が選ばれた場合だけ `rank.status` が `agreed` になり、`index` が付く。0 が原文、1 が最初の別候補。順序を変えて選択が安定しても、正解とは限らない。`npm` などの対照例も確認する。
 
 `asrMs` はモデルの利用可否の確認から認識終了まで、`rankMs` は2通りの順序での選択を含む追加時間。候補なし、モデル利用不可、不一致、選択失敗も区別して原文を残す。標準出力には認識内容を含むため、公開する結果には合成音声を使う。

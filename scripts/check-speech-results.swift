@@ -190,6 +190,19 @@ _ = restarted.receive("Keep this.", 0, 0.8, final: false, words: [
 let separate = restarted.receive("Another.", 0.3, 1.5, final: true)
 precondition(separate?.text == "Keep this. Another." && separate?.first == nil)
 
+// Advancing into a second utterance does not disambiguate a clock reset.
+for second in [0.3, 2.0] {
+    let restartedOpening = FileTranscript(language: "ja")
+    _ = restartedOpening.receive("はい。", 0, 0.3, final: false, words: [.init(offset: 0, start: 0, end: 0.3)])
+    _ = restartedOpening.receive("次。", second, second + 0.4, final: false, words: [
+        .init(offset: 0, start: second, end: second + 0.4),
+    ])
+    let fresh = restartedOpening.receive("別件。", 0, second + 0.9, final: true, words: [
+        .init(offset: 0, start: 0, end: second + 0.9),
+    ])
+    precondition(fresh?.text == "はい。次。別件。" && fresh?.first == nil && fresh?.words.isEmpty == true)
+}
+
 // A clock that moves back a full frame still invalidates file times.
 let backwards = FileTranscript(language: "en")
 _ = backwards.receive("One.", 1.1, 1.7, final: false)
@@ -211,6 +224,11 @@ let cumulative = FileTranscript(language: "ja")
 _ = cumulative.receive("最初", 0, 1, final: false)
 _ = cumulative.receive("最後", 3, 4, final: false)
 precondition(cumulative.receive("最初と最後。", 0, 4.1, final: true)?.text == "最初と最後。")
+
+let repeatedOpening = FileTranscript(language: "ja")
+_ = repeatedOpening.receive("はい。", 0, 0.4, final: false)
+_ = repeatedOpening.receive("はい。", 0.4, 0.8, final: false)
+precondition(repeatedOpening.receive("はい。", 0, 1, final: true)?.text == "はい。はい。")
 
 let invalid = FileTranscript(language: "en")
 _ = invalid.receive("Test", 0, 0, final: false)

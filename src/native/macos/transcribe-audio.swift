@@ -52,17 +52,17 @@ final class FileTranscript {
         separator = code == "ja" || code == "zh" ? "" : " "
     }
 
+    private func key(_ text: String) -> String {
+        // Keep the separator in spaced languages so "Nobody" never supersedes "No.".
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        return (words.isEmpty ? text : words.joined(separator: separator)) + separator
+    }
+
     // Some recognizers restart timestamps at each utterance, or supply (0, 0).
     // With partial reporting disabled, retain distinct utterances, but replace
     // repeated or extended hypotheses. Never report local times as file times.
     private func mergeWithoutFileTimes(_ result: Result) {
         fileTimes = false
-        func key(_ text: String) -> String {
-            // Keep the separator in spaced languages so "Nobody" never supersedes "No.".
-            let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
-            return (words.isEmpty ? text : words.joined(separator: separator)) + separator
-        }
-
         let next = key(result.text)
         let previous = utterances.map { $0.text }.joined(separator: separator)
         if utterances.count > 1 && next.hasPrefix(key(previous)) {
@@ -127,7 +127,7 @@ final class FileTranscript {
     private func merge(_ result: Result) {
         guard fileTimes, let start = result.first, let stop = result.end,
               start >= 0, stop.isFinite, stop > start else { return mergeWithoutFileTimes(result) }
-        guard let last = utterances.last, let previousStart = last.first, let end = last.end,
+        guard let last = utterances.last, let end = last.end,
               isEarlier(start, than: end) else {
             // Identical words at disjoint times are actual repetitions.
             utterances.append(result)
@@ -142,13 +142,17 @@ final class FileTranscript {
         // A restarted clock can begin near zero. Identify the first word being
         // replaced in the same utterance that supplies its text and timestamp.
         let target = utterances[index]
-        let needsAnchor = start < 1 && !(utterances.count > 1 && previousStart >= 1)
+        let needsAnchor = start < 1
         let revision = replacingSuffix(of: target, with: result, at: start, needsExactStart: needsAnchor)
         if needsAnchor && revision == nil {
-            // The file clock has advanced and the replacement starts at an
-            // utterance boundary. A final correction may extend the last word.
+            // A later utterance can anchor a revision. A return to the
+            // first utterance could also be a clock reset.
+            let next = key(result.text)
+            let opening = key(target.text)
+            let cumulative = utterances.count > 1 && next.hasPrefix(opening) &&
+                next.dropFirst(opening.count).contains(key(last.text))
             guard let first = target.first, abs(start - first) <= timeTolerance,
-                  utterances.count > 1 || sharesOpening(target, result)
+                  index > 0 || cumulative || sharesOpening(target, result)
             else { return mergeWithoutFileTimes(result) }
         }
         utterances.replaceSubrange(index..., with: [revision ?? result])

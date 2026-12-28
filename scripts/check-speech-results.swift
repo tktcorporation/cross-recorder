@@ -169,6 +169,35 @@ for (value, boundary, expected) in [
     precondition(revised?.words.map { $0.offset } == (expected == value ? [0, 5] : []))
 }
 
+// Identical word timings can arrive in one response or in separate ones.
+// The combined final revision should be identical either way.
+for (language, first, second, finalText, offset) in [
+    ("en", "Turn", "right.", "Turn left.", 5),
+    ("ja", "📆明日、", "晴れ。", "📆明日、雨。", 5),
+] {
+    let split = FileTranscript(language: language)
+    let firstWord = FileTranscript.Word(offset: 0, start: 0.1, end: 0.5)
+    _ = split.receive(first, 0.1, 0.5, final: false, words: [firstWord])
+    _ = split.receive(second, 1.2, 1.7, final: false, words: [.init(offset: 0, start: 1.2, end: 1.7)])
+    let revised = split.receive(finalText, 0.1, 1.7, final: true, words: [
+        firstWord, .init(offset: offset, start: 1.2, end: 1.7),
+    ])
+    precondition(revised?.text == finalText && revised?.first == 0.1 && revised?.end == 1.7)
+    precondition(revised?.words.map { $0.offset } == [0, offset])
+}
+
+// An apparent match at the beginning must not erase a later utterance
+// when no word in the new result accounts for it.
+let resetAfterOpening = FileTranscript(language: "en")
+let matchedOpening = FileTranscript.Word(offset: 0, start: 0.1, end: 0.5)
+_ = resetAfterOpening.receive("Turn", 0.1, 0.5, final: false, words: [matchedOpening])
+_ = resetAfterOpening.receive("right.", 1.2, 1.7, final: false, words: [.init(offset: 0, start: 1.2, end: 1.7)])
+_ = resetAfterOpening.receive("Wait.", 2.2, 2.7, final: false, words: [.init(offset: 0, start: 2.2, end: 2.7)])
+let notCumulative = resetAfterOpening.receive("Turn left.", 0.1, 2.7, final: true, words: [
+    matchedOpening, .init(offset: 5, start: 1.2, end: 2.7),
+])
+precondition(notCumulative?.text == "Turn right. Wait. Turn left." && notCumulative?.first == nil)
+
 // Revising punctuation at the same time must not disable the file clock:
 // the same words at the next time really were spoken twice.
 for (firstText, finalText, oldOffset, newOffset) in [("Yes please.", "Yes, please.", 4, 5), ("Yes", "Yes.", 0, 0)] {

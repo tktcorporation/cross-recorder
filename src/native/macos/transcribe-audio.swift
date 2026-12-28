@@ -130,11 +130,23 @@ final class FileTranscript {
 
     // Near zero, a matching start can be a restarted clock. For a revision
     // of the very first phrase, require a shared timed word and next onset.
-    private func sharesOpening(_ old: Result, _ update: Result) -> Bool {
+    private func sharesOpening(with update: Result) -> Bool {
+        let old = combinedResult()
         // Speech can revise just the punctuation, even for a single word.
         if let end = old.end, let stop = update.end, abs(end - stop) <= timeTolerance,
            key(old.text) == key(update.text) { return true }
         guard old.words.count >= 2, update.words.count >= 2 else { return false }
+        // A single final revision can repeat a series of separate callbacks.
+        // Require evidence for every earlier segment, including after a pause.
+        if utterances.count > 1 {
+            guard utterances.allSatisfy({ !$0.words.isEmpty }), old.words.count <= update.words.count
+            else { return false }
+            for (before, after) in zip(old.words, update.words) {
+                guard before.end > before.start, after.end > after.start,
+                      abs(before.start - after.start) <= timeTolerance,
+                      abs(before.end - after.end) <= timeTolerance else { return false }
+            }
+        }
         let first = old.words[0], next = old.words[1]
         let other = update.words[0], following = update.words[1]
         guard first.offset == 0, other.offset == 0, next.offset > 0, following.offset > 0,
@@ -172,7 +184,7 @@ final class FileTranscript {
             // A later utterance can anchor a revision. A return to the
             // first utterance could also be a clock reset.
             guard let first = target.first, abs(start - first) <= timeTolerance,
-                  index > 0 || isCumulative(result.text) || (utterances.count == 1 && sharesOpening(target, result))
+                  index > 0 || isCumulative(result.text) || sharesOpening(with: result)
             else { return mergeWithoutFileTimes(result) }
         }
         utterances.replaceSubrange(index..., with: [revision ?? result])
@@ -192,7 +204,10 @@ final class FileTranscript {
             let result = Result(text: text, first: first, end: end, words: aligned)
             merge(result)
         }
-        guard final else { return nil }
+        return final ? combinedResult() : nil
+    }
+
+    private func combinedResult() -> Result {
         // A final callback after trailing silence can itself be empty.
         // Use only accepted hypotheses. Their offsets must match the joined
         // stdout string, including punctuation and inter-utterance separators.

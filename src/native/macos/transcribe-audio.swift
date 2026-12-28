@@ -18,6 +18,11 @@ final class FileTranscript {
         let offset: Int // UTF-16 position in formattedString
         let start: Double
         let end: Double
+        var length = 1 // UTF-16 length. Older callback fixtures supply only the onset.
+
+        func shifted(by delta: Int) -> Word {
+            Word(offset: offset + delta, start: start, end: end, length: length)
+        }
     }
 
     struct Result {
@@ -102,10 +107,17 @@ final class FileTranscript {
         return time < end - timeTolerance
     }
 
+    private func isAmountSymbol(_ c: Character) -> Bool {
+        switch c.unicodeScalars.first?.properties.generalCategory {
+        case .mathSymbol, .currencySymbol, .dashPunctuation: return true
+        default: return false
+        }
+    }
+
     // The first timed range may start on the opening quote or on the
     // following letter. Find punctuation in the formatted string itself.
     private func leadingPunctuation(_ text: String) -> Substring {
-        text.prefix { $0.isPunctuation || $0.isWhitespace || $0.isMathSymbol || $0.isCurrencySymbol }
+        text.prefix { $0.isPunctuation || $0.isWhitespace || isAmountSymbol($0) }
     }
 
     private func delimiter(_ character: Character) -> Int {
@@ -130,25 +142,38 @@ final class FileTranscript {
     // Match the punctuation at the cut in the two formatted strings.
     // Never consume the preceding timed word, even if it is punctuation.
     private func prefixBeforeCorrection(_ text: String, cut: String.Index,
-                                        previousOffset: Int, update: String) -> Substring {
+                                        protectedEnd: Int, update: String) -> Substring {
+        // A signed amount can be revised with a different sign or currency.
+        // Include its unassigned symbols in the replacement, never a symbol
+        // belonging to an earlier word such as C++.
+        var cut = cut
+        var leading = leadingPunctuation(update)
+        if leading.contains(where: isAmountSymbol), update[leading.endIndex...].first?.isNumber == true,
+           text[cut...].drop(while: { $0.isWhitespace || isAmountSymbol($0) }).first?.isNumber == true {
+            var left = text[..<cut]
+            while let c = left.last, (c.isWhitespace || isAmountSymbol(c)),
+                  left.dropLast().utf16.count >= protectedEnd {
+                left.removeLast()
+                if isAmountSymbol(c) { cut = left.endIndex }
+            }
+        }
         // At 次は「『赤』」 the cut can be before, inside or after 「『.
         // If the update is 『青』」 it still needs the original outer 「.
         let end = text[cut...].prefix { delimiter($0) == 1 }.endIndex
         var prefix = text[..<end]
-        while let last = prefix.last, delimiter(last) == 1, prefix.dropLast().utf16.count > previousOffset {
+        while let last = prefix.last, delimiter(last) == 1, prefix.dropLast().utf16.count >= protectedEnd {
             prefix.removeLast()
         }
         if prefix.endIndex < end {
             let inherited = text[prefix.endIndex..<end].prefix(requiredOpenings(update))
             return text[..<inherited.endIndex]
         }
-        var leading = leadingPunctuation(update)
         var stem = prefix
         while stem.last?.isWhitespace == true { stem.removeLast() }
         while !leading.isEmpty {
             if stem.hasSuffix(leading) {
                 let kept = stem.dropLast(leading.count)
-                if kept.utf16.count > previousOffset { return kept }
+                if kept.utf16.count >= protectedEnd { return kept }
             }
             leading.removeLast()
         }
@@ -162,24 +187,22 @@ final class FileTranscript {
         guard let first = old.first, isEarlier(first, than: start),
               old.words.first?.start == first, old.words.last?.end == old.end else { return nil }
         var previousEnd = first
-        var previousOffset = -1
+        var protectedEnd = 0
         for (index, word) in old.words.enumerated() {
-            guard word.offset > previousOffset, word.end > word.start,
+            guard word.offset >= protectedEnd, word.end > word.start,
                   !isEarlier(word.start, than: previousEnd) else { return nil }
             if isEarlier(start, than: word.end) {
                 guard index > 0, !needsExactStart || abs(start - word.start) <= timeTolerance,
                       let range = Range(NSRange(location: 0, length: word.offset), in: old.text) else { return nil }
                 let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound,
-                                                    previousOffset: previousOffset, update: update.text)
+                                                    protectedEnd: protectedEnd, update: update.text)
                 let offset = prefix.utf16.count
-                let revised = update.words.map {
-                    Word(offset: offset + $0.offset, start: $0.start, end: $0.end)
-                }
+                let revised = update.words.map { $0.shifted(by: offset) }
                 return Result(text: String(prefix) + update.text, first: first, end: update.end,
                               words: old.words.prefix(index) + revised)
             }
             previousEnd = word.end
-            previousOffset = word.offset
+            protectedEnd = word.offset + word.length
         }
         return nil
     }
@@ -248,9 +271,10 @@ final class FileTranscript {
         if !text.isEmpty {
             let leading = (value as NSString).range(of: text).location
             let aligned = words.compactMap { word -> Word? in
-                guard word.offset >= leading, word.offset < leading + text.utf16.count,
+                guard word.offset >= leading, word.offset < leading + text.utf16.count, word.length > 0,
+                      word.length <= value.utf16.count - word.offset,
                       word.start.isFinite, word.end.isFinite else { return nil }
-                return Word(offset: word.offset - leading, start: word.start, end: word.end)
+                return word.shifted(by: -leading)
             }
             let result = Result(text: text, first: first, end: end, words: aligned)
             merge(result)
@@ -267,7 +291,7 @@ final class FileTranscript {
         if fileTimes {
             for part in utterances {
                 for word in part.words {
-                    aligned.append(Word(offset: offset + word.offset, start: word.start, end: word.end))
+                    aligned.append(word.shifted(by: offset))
                 }
                 offset += part.text.utf16.count + separator.utf16.count
             }
@@ -539,7 +563,8 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
         let start = segments.first?.timestamp
         let end = segments.last.map { $0.timestamp + $0.duration }
         let words = segments.map {
-            FileTranscript.Word(offset: $0.substringRange.location, start: $0.timestamp, end: $0.timestamp + $0.duration)
+            FileTranscript.Word(offset: $0.substringRange.location, start: $0.timestamp,
+                                end: $0.timestamp + $0.duration, length: $0.substringRange.length)
         }
         guard let complete = transcript.receive(best.formattedString, start, end, final: result.isFinal, words: words)
         else { return }

@@ -85,7 +85,9 @@ function joinsNotation(characters: Intl.Segments, boundary: number) {
     return (affix.test(left) && (digit(right) || affix.test(right))) ||
       (digit(left) && affix.test(right));
   }
-  if (hanNumeral.test(left) && hanNumeral.test(right)) return true;
+  // Word segmentation can split even adjacent numbers, e.g. 1½ and 2².
+  // Keep the two scripts distinct as a spoken unit can separate digits (1万5).
+  if ((hanNumeral.test(left) && hanNumeral.test(right)) || (/\p{N}/u.test(left) && /\p{N}/u.test(right))) return true;
   const operand = (c: string) => hanNumeral.test(c) || protectedWord.test(c);
   if (affix.test(left)) return operand(right) || affix.test(right);
   if (affix.test(right)) return operand(left);

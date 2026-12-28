@@ -185,6 +185,11 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
 for (original, oldOffset, update, leading, expected, newOffset) in [
     ("残額は−15円", 4, "−20円", 1, "残額は−20円", 4),
     ("残額は− 15円", 5, "−20円", 1, "残額は−20円", 4),
+    ("残額は−15円", 4, "+20円", 1, "残額は+20円", 4),
+    ("残額は− 15円", 5, "＋ 20円", 2, "残額は＋ 20円", 5),
+    ("Total: −$15", 9, "+€20", 2, "Total: +€20", 9),
+    ("価格は￥15", 4, "$20", 0, "価格は$20", 3),
+    ("価格は「−15円」", 5, "「+20円」", 2, "価格は「+20円」", 5),
     ("価格は￥15", 4, "￥20", 0, "価格は￥20", 3),
     ("Say “no”", 5, "“don’t”", 1, "Say “don’t”", 5),
     ("Say “no”", 5, "don’t”", 0, "Say “don’t”", 5),
@@ -198,6 +203,26 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
         .init(offset: leading, start: 1.2, end: 1.8),
     ])
     precondition(fixed?.text == expected && fixed?.words.map { $0.offset } == [0, newOffset])
+}
+
+// Symbols inside a previous word belong to that word, including after
+// trimming the callback and shifting its positions across a second revision.
+for term in ["C++", "C#", "📆 C++"] {
+    let amount = FileTranscript(language: "en")
+    let width = term.utf16.count
+    _ = amount.receive("  " + term + " 15", 0.1, 1.7, final: false, words: [
+        .init(offset: 2, start: 0.1, end: 0.5, length: width),
+        .init(offset: width + 3, start: 1.2, end: 1.7, length: 2),
+    ])
+    _ = amount.receive("−20", 1.2, 1.8, final: false, words: [
+        .init(offset: 1, start: 1.2, end: 1.8, length: 2),
+    ])
+    let fixed = amount.receive("+30", 1.2, 1.9, final: true, words: [
+        .init(offset: 1, start: 1.2, end: 1.9, length: 2),
+    ])
+    precondition(fixed?.text == term + " +30")
+    precondition(fixed?.words.map { $0.offset } == [0, width + 2])
+    precondition(fixed?.words.map { $0.length } == [width, 2])
 }
 
 // A complete revision starting in the first second can share the first

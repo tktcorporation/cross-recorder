@@ -62,13 +62,17 @@ export function joinsWord(words: Intl.Segments, boundary: number) {
 
 // Han numbers are letters in Unicode. A language-specific word break may
 // still turn 二 and 十万円 into a single amount across missing speech.
-const numeral = /[\p{N}零〇一二三四五六七八九十百千万億兆京两兩亿壱弐参壹貳贰參叁肆伍陸陆柒捌玖拾佰仟萬廿卅]/u;
+const numeral = /[\p{N}零〇一二三四五六七八九十百千万億兆两兩亿壱弐参壹貳贰參叁肆伍陸陆柒捌玖拾佰仟萬廿卅]/u;
+const numericLink = /[\p{Pd}.,:：/／・．，点點年月日時时分秒京]/u;
 function joinsNumber(text: string, at: number) {
-  // A decimal mark or unit can itself be spoken. Don't try to interpret
-  // the separator when both fragments have nearby numbers (二 点五, 3 月2日).
-  const left = Array.from(text.slice(Math.max(0, at - 6), at)).slice(-3);
-  const right = Array.from(text.slice(at, at + 6)).slice(0, 3);
-  return left.some(c => numeral.test(c)) && right.some(c => numeral.test(c));
+  // Only bridge a decimal mark or unit immediately beside a numeral.
+  // 京 alone is common in place names. It is a unit after a number.
+  const [left, previous] = Array.from(text.slice(Math.max(0, at - 4), at)).reverse();
+  const [right, next] = Array.from(text.slice(at, at + 4));
+  if (!left || !right) return false;
+  const before = numeral.test(left) || (numericLink.test(left) && numeral.test(previous ?? ""));
+  const after = numeral.test(right) || right === "京" || (numericLink.test(right) && numeral.test(next ?? ""));
+  return before && after;
 }
 
 // Match the surrounding speech too. A stale offset could point at a literal

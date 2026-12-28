@@ -73,19 +73,56 @@ final class FileTranscript {
         return time < end - timeTolerance
     }
 
-    private func useFileTimes(_ start: Double, _ stop: Double) -> Bool {
-        guard let last = utterances.last else { return true }
-        guard fileTimes, let previousStart = last.first, let end = last.end else { return false }
-        if !isEarlier(start, than: end) { return true }
-        if isEarlier(stop, than: end) { return false }
-        // A restarted clock can include a little leading silence. Once the
-        // clock has advanced, an exact repeat of the latest time span is a
-        // revision even in the first second. A lone 0–1s span is ambiguous.
-        let resetWindow = 1.0
-        if start >= resetWindow { return true }
-        guard utterances.count > 1 else { return false }
-        return previousStart >= resetWindow ||
-            (abs(start - previousStart) <= timeTolerance && abs(stop - end) <= timeTolerance)
+    // A correction may cover only the last few words of a phrase. Slice
+    // the formatted string at the first replaced word, preserving separators.
+    private func replacingSuffix(of old: Result, with update: Result, at start: Double) -> Result? {
+        guard let first = old.first, isEarlier(first, than: start),
+              old.words.first?.start == first, old.words.last?.end == old.end else { return nil }
+        var previousEnd = first
+        var previousOffset = -1
+        for (index, word) in old.words.enumerated() {
+            guard word.offset > previousOffset, word.end > word.start,
+                  !isEarlier(word.start, than: previousEnd) else { return nil }
+            if isEarlier(start, than: word.end) {
+                guard index > 0,
+                      let range = Range(NSRange(location: 0, length: word.offset), in: old.text) else { return nil }
+                let revised = update.words.map {
+                    Word(offset: word.offset + $0.offset, start: $0.start, end: $0.end)
+                }
+                return Result(text: String(old.text[range]) + update.text, first: first, end: update.end,
+                              words: old.words.prefix(index) + revised)
+            }
+            previousEnd = word.end
+            previousOffset = word.offset
+        }
+        return nil
+    }
+
+    private func merge(_ result: Result) {
+        guard fileTimes, let start = result.first, let stop = result.end,
+              start >= 0, stop.isFinite, stop > start else { return mergeWithoutFileTimes(result) }
+        guard let last = utterances.last, let previousStart = last.first, let end = last.end,
+              isEarlier(start, than: end) else {
+            // Identical words at disjoint times are actual repetitions.
+            utterances.append(result)
+            return
+        }
+        if isEarlier(stop, than: end) { return mergeWithoutFileTimes(result) }
+
+        var index = utterances.count - 1
+        while index > 0, let priorEnd = utterances[index - 1].end, isEarlier(start, than: priorEnd) {
+            index -= 1
+        }
+        let revision = replacingSuffix(of: utterances[index], with: result, at: start)
+        // Some recognizers restart each utterance near zero. Trust an early
+        // overlap only with a word boundary or an already advancing file clock.
+        if start < 1 {
+            let sameSpan = abs(start - previousStart) <= timeTolerance && abs(stop - end) <= timeTolerance
+            let advanced = utterances.count > 1 && (previousStart >= 1 || sameSpan)
+            let atWord = revision != nil && last.words.contains { abs(start - $0.start) <= timeTolerance }
+            if !advanced && !atWord { return mergeWithoutFileTimes(result) }
+        }
+        utterances.replaceSubrange(index..., with: [revision ?? result])
     }
 
     func receive(_ value: String, _ first: Double?, _ end: Double?, final: Bool, words: [Word] = []) -> Result? {
@@ -100,17 +137,7 @@ final class FileTranscript {
                 return Word(offset: word.offset - leading, start: word.start, end: word.end)
             }
             let result = Result(text: text, first: first, end: end, words: aligned)
-            if let start = first, let stop = end, start >= 0, stop.isFinite, stop > start,
-               useFileTimes(start, stop) {
-                // A revised or cumulative hypothesis replaces overlapping spans.
-                // Identical words at disjoint times are actual repetitions.
-                while let lastEnd = utterances.last?.end, isEarlier(start, than: lastEnd) {
-                    utterances.removeLast()
-                }
-                utterances.append(result)
-            } else {
-                mergeWithoutFileTimes(result)
-            }
+            merge(result)
         }
         guard final else { return nil }
         // A final callback after trailing silence can itself be empty.
@@ -189,7 +216,7 @@ func recognitionFailure(_ error: NSError, onDevice: Bool, redact: Bool = false) 
         status["reason"] = "no-speech"
         status["onDevice"] = onDevice
     } else if onDevice {
-        // Distinguish a failed recognition task from a fatal setup error without exposing diagnostics.
+        // A failed local task may have an earlier usable result. A setup error cannot.
         status["reason"] = "recognition"
         status["onDevice"] = true
     }

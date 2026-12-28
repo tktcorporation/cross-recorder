@@ -272,6 +272,7 @@ export function transcribe(
     let segments: TranscriptSegment[] | undefined;
     let incomplete = false;
     let repaired = false;
+    let repairRequested = false;
     const transcripts = transcriptTexts(recording);
     const meetingRepairs = { ...recording.meetingRepairs };
     delete meetingRepairs[trackKind];
@@ -299,6 +300,9 @@ export function transcribe(
         (sameIdentity(source, saved.source) ||
           (sameIdentity(source, conversion?.compact) && sameIdentity(saved.source, conversion?.source)))
         ? { text: previous, segments: turns, plan: saved.plan } : undefined;
+      // Rejected gap positions can turn a repair into a full transcription.
+      // The user's edited file still needs protection in either case.
+      repairRequested = Boolean(retry && !recoveryLocale);
       const recognition = yield* Effect.tryPromise({
         try: async () => {
           if (recoveryLocale) {
@@ -381,7 +385,7 @@ export function transcribe(
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);
     let textAlreadySaved = false;
-    if (incomplete || repaired) {
+    if (incomplete || repairRequested) {
       // The text file may have survived a failed metadata update.
       const previous = transcripts[trackKind];
       const onDisk = yield* Effect.try({
@@ -389,12 +393,12 @@ export function transcribe(
         catch: (error) => new FileReadError({ path: txtPath, reason: String(error) }),
       });
       textAlreadySaved = onDisk === text;
-      if (repaired && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
+      if (repairRequested && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
         return yield* Effect.fail(new TranscriptionError({
           reason: `保存済みの文字起こしと ${txtFileName} の内容が異なるため、上書きしませんでした。ファイルを確認してください。`,
         }));
       }
-      if (!repaired && (previous?.trim() || (!textAlreadySaved && onDisk?.trim()))) {
+      if (incomplete && !repaired && (previous?.trim() || (!textAlreadySaved && onDisk?.trim()))) {
         return yield* Effect.fail(new TranscriptionError({
           reason: "一部の区間を認識できなかったため、以前の文字起こしを残しました。音声を確認して再試行してください。",
         }));

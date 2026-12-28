@@ -130,6 +130,33 @@ for (start, end) in [(1.1, 1.7), (1.7 - frame, 2.0)] {
     precondition(revised?.first == start && revised?.end == end)
 }
 
+// Only the suffix overlaps. Keep punctuation and spacing from the original,
+// including a UTF-16 surrogate pair before the corrected word.
+for (locale, original, boundary, stop, offset, revised, expected) in [
+    ("en", "Turn right.", 1.1, 1.7, 5, "left.", "Turn left."),
+    ("ja", "📆、  明日。", 0.3, 0.9, 5, "今日。", "📆、  今日。"),
+] {
+    let suffix = FileTranscript(language: locale)
+    _ = suffix.receive(original, 0.1, boundary + 0.6, final: false, words: [
+        .init(offset: 0, start: 0.1, end: boundary),
+        .init(offset: offset, start: boundary, end: boundary + 0.6),
+    ])
+    let final = suffix.receive(revised, boundary, stop, final: true, words: [
+        .init(offset: 0, start: boundary, end: stop),
+    ])
+    precondition(final?.text == expected && final?.first == 0.1)
+    precondition(final?.words.map { $0.offset } == [0, offset])
+    precondition(final?.words.map { $0.start } == [0.1, boundary])
+}
+
+// A restarted utterance can begin during a pause in the first result.
+let restarted = FileTranscript(language: "en")
+_ = restarted.receive("Keep this.", 0, 0.8, final: false, words: [
+    .init(offset: 0, start: 0, end: 0.2), .init(offset: 5, start: 0.5, end: 0.8),
+])
+let separate = restarted.receive("Another.", 0.3, 1.5, final: true)
+precondition(separate?.text == "Keep this. Another." && separate?.first == nil)
+
 // A clock that moves back a full frame still invalidates file times.
 let backwards = FileTranscript(language: "en")
 _ = backwards.receive("One.", 1.1, 1.7, final: false)

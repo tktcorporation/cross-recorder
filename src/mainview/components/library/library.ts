@@ -40,7 +40,7 @@ export function libraryEntry(recording: LibraryRecording, sessionText?: string) 
   const notes = meeting?.notes.map((note) => note.text) ?? [];
   const byTrack = transcriptTexts(recording);
   // A legacy recording may have a transcript without any track metadata.
-  if (byTrack.mic === undefined && byTrack.system === undefined && recording.transcription?.status === "done") {
+  if (!byTrack.mic?.trim() && !byTrack.system?.trim() && recording.transcription?.status === "done") {
     byTrack.mic = recording.transcription.text;
   }
   const repair = !meeting && recording.meetingRepairs?.mic;

@@ -60,6 +60,21 @@ export function joinsWord(words: Intl.Segments, boundary: number) {
   return joined && joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment);
 }
 
+// Han numbers are letters in Unicode. A language-specific word break may
+// still turn 二 and 十万円 into a single amount across missing speech.
+const numeral = /[\p{N}零〇一二三四五六七八九十百千万億兆京两兩亿壱弐参壹貳贰參叁肆伍陸陆柒捌玖拾佰仟萬廿卅]/u;
+const numericSeparator = /[.:：/／・．,，\p{Pd}]/u;
+function joinsNumber(text: string, at: number) {
+  // Include room for supplementary-plane digits on either side.
+  const left = Array.from(text.slice(Math.max(0, at - 4), at));
+  const right = Array.from(text.slice(at, at + 4));
+  const a = left.at(-1) ?? "";
+  const b = right[0] ?? "";
+  return (numeral.test(a) && numeral.test(b)) ||
+    (numeral.test(a) && numericSeparator.test(b) && numeral.test(right[1] ?? "")) ||
+    (numeral.test(b) && numericSeparator.test(a) && numeral.test(left.at(-2) ?? ""));
+}
+
 // Match the surrounding speech too. A stale offset could point at a literal
 // identical to the marker, even when the saved segment index is still correct.
 function matchesSegments(text: string, segments: TranscriptSegment[], plan: MeetingRepairPlan) {
@@ -110,9 +125,7 @@ export function readPartialTranscript(
   let boundary = 0;
   for (const part of parts) {
     if (boundary) {
-      // Intl.Segmenter separates the slash in a fraction and the colon in a time.
-      const nearJoin = candidate.slice(Math.max(0, boundary - 2), boundary + 2);
-      if (joinsWord(words, boundary) || /\p{N}[:：/／\p{Pd}]\p{N}/u.test(nearJoin)) joined += " ";
+      if (joinsWord(words, boundary) || joinsNumber(candidate, boundary)) joined += " ";
       else if (!/[\p{Ps}\p{Pi}]$/u.test(joined) && !/^[\p{Pe}\p{Pf},.!?:;、。，！？]/u.test(part)) joined += separator;
     }
     joined += part;

@@ -84,6 +84,16 @@ it("searches normalized notes and both transcripts locally, including legacy tex
   expect(legacy.copy?.()).toBe("Old");
 });
 
+it("keeps the legacy title and copy when the saved tracks contain only whitespace", () => {
+  const row = libraryEntry({
+    ...recording, tracks: [], transcripts: { mic: "", system: "  " },
+    transcription: { status: "done", text: "Older voice" },
+  });
+  expect(row.title).toBe("Older voice");
+  expect(row.copy?.()).toBe("Older voice");
+  expect(groupEntries([row], "All", "older").size).toBe(1);
+});
+
 it("keeps sources separate when copying after a failed retry", () => {
   const row = libraryEntry({
     ...recording,

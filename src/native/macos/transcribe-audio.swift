@@ -137,9 +137,10 @@ func matchesFileLanguage(requested: String, actual: String) -> Bool {
 private func isWindowTerm(_ term: String) -> Bool {
     let name = #"^(?:[A-Z]{2,6}|[bcdfghjklmnpqrstvwxyz]{3,7}|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z][A-Za-z]*|[A-Z][A-Za-z]+\.js)\z"#
     let structured = #"^(?:C\+\+|[CF]#|[a-z](?:[2-9]|1[0-9])[a-z]|[A-Z]{2}[a-z]{1,5}[1-9])\z"#
-    let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|key|cookie|session"# +
-                    #"|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:id|otp|pwd|pin|jwt)(?![a-z])"# +
-                    #"|(?-i:ID[a-z]|[a-z]I[Dd](?![a-z]))"#
+    let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|cookie|session"# +
+                    #"|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service)[ -]?key"# +
+                    #"|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])"# +
+                    #"|(?-i:ID[a-z]|[a-z]I[Dd](?![a-z])|[a-z](?:Key|KEY)|(?:[Kk]ey|KEY)[A-Z])"#
     guard (2...16).contains(term.utf8.count),
           term.range(of: sensitive, options: .regularExpression) == nil else { return false }
     return term.range(of: name, options: .regularExpression) != nil ||

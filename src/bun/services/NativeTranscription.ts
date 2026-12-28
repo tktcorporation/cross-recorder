@@ -42,8 +42,8 @@ function supportsFlag(helper: string, flag: string, signal?: AbortSignal): Promi
 // Three ASCII terms of at most 16 bytes fit in the helpers' 128-byte JSON limit.
 const windowTermName = /^(?:[A-Z]{2,6}|[bcdfghjklmnpqrstvwxyz]{3,7}|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z][A-Za-z]*|[A-Z][A-Za-z]+\.js)$/;
 const structuredWindowTerm = /^(?:C\+\+|[CF]#|[a-z](?:[2-9]|1[0-9])[a-z]|[A-Z]{2}[a-z]{1,5}[1-9])$/;
-const sensitiveWindowTerm = /pass(?:word|code|phrase)|secret|token|bearer|credential|key|cookie|session|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:id|otp|pwd|pin|jwt)(?![a-z])/i;
-const identifierLabel = /ID[a-z]|[a-z]I[Dd](?![a-z])/;
+const sensitiveWindowTerm = /pass(?:word|code|phrase)|secret|token|bearer|credential|cookie|session|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service)[ -]?key|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])/i;
+const identifierLabel = /ID[a-z]|[a-z]I[Dd](?![a-z])|[a-z](?:Key|KEY)|(?:[Kk]ey|KEY)[A-Z]/;
 
 function validWindowTerms(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.length > 0 && value.length <= 3 &&

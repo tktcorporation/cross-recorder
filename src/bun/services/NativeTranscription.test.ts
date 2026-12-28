@@ -92,6 +92,7 @@ printf '%s' '["pnpm","TypeScript","Node.js"]'`);
     "echo '[\"C+++\",\"OAuth2\"]'", "echo '[\"A#\"]'", "echo '[\"C++17\"]'",
     "echo '[\"IDcode7\"]'", "echo '[\"i018n\"]'", "echo '[\"OAuth20\"]'",
     "echo '[\"ClientID\"]'", "echo '[\"AccountId\"]'", "echo '[\"AccessCode\"]'",
+    "echo '[\"SSHKey\"]'", "echo '[\"keyValue\"]'", "echo '[\"UserKey\"]'", "echo '[\"PrivateKeyValue\"]'",
     "echo '[\"SpeechRecognizers\"]'", "echo '[\"x1z\"]'",
   ])("discards malformed or failed probe output (%s)", async (script) => {
     appStub("dictation-target", `# --window-terms\n${script}`);
@@ -180,6 +181,7 @@ describe("NativeTranscription.transcribe", () => {
   it.each([
     ["C++", "C#", "F#"],
     ["OAuth2", "IPv6", "k8s"],
+    ["KeyboardLayout", "pnpm", "SQL"],
     ["Vue.js", "Next.js", "i18n"],
     ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"],
   ])("preserves %s, %s and %s from the title probe to speech stdin", async (...terms) => {

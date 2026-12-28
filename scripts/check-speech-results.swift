@@ -20,6 +20,8 @@ func contextualTerms(_ json: String) -> [String] {
 precondition(contextualTerms(#"["pnpm","TypeScript","Node.js"]"#) == ["pnpm", "TypeScript", "Node.js"])
 precondition(contextualTerms(#"["C++","C#","F#"]"#) == ["C++", "C#", "F#"])
 precondition(contextualTerms(#"["OAuth2","IPv6","k8s"]"#) == ["OAuth2", "IPv6", "k8s"])
+precondition(contextualTerms(#"["KeyboardShortcuts"]"#).isEmpty)
+precondition(contextualTerms(#"["KeyboardLayout","pnpm"]"#) == ["KeyboardLayout", "pnpm"])
 precondition(contextualTerms(#"["Vue.js","Next.js","i18n"]"#) == ["Vue.js", "Next.js", "i18n"])
 precondition(contextualTerms(#"["SpeechRecognizer","NativeRecognizer","WindowRecognizer"]"#) ==
              ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"])
@@ -30,6 +32,7 @@ for invalid in ["", "malformed", #"["full window title"]"#, #"["SQL","sql"]"#,
                 #"["Bearer","C++"]"#, #"["Credential"]"#, #"["OAuth2","AccessToken"]"#,
                 #"["C+++"]"#, #"["A#"]"#, #"["C++17"]"#, #"["IDcode7"]"#, #"["i018n"]"#,
                 #"["ClientID"]"#, #"["AccountId"]"#, #"["AccessCode"]"#, #"["x1z"]"#,
+                #"["SSHKey"]"#, #"["PrivateKeyValue"]"#, #"["keyValue"]"#, #"["UserKey"]"#,
                 #"["OAuth20"]"#, #"["k8s\n"]"#, #"["Notes"]"#, #"["project"]"#,
                 #"["abc@example.test"]"#, #"["SQL"]"# + String(repeating: " ", count: 128)] {
     precondition(contextualTerms(invalid).isEmpty)

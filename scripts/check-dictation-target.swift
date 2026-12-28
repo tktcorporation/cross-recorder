@@ -39,6 +39,12 @@ expect(windowTerms(from: "「C++」とC#、F#") == ["C++", "C#", "F#"],
        "Keep language symbols intact")
 expect(windowTerms(from: "OAuth2をIPv6とk8sで試す") == ["OAuth2", "IPv6", "k8s"],
        "Keep short version numbers and numeronyms")
+expect(windowTerms(from: "TypeScript — Keyboard Shortcuts") == ["TypeScript"] &&
+       windowTerms(from: "pnpm — Keynote") == ["pnpm"] &&
+       windowTerms(from: "KeyboardLayout（OAuth2）") == ["KeyboardLayout", "OAuth2"],
+       "Ordinary words containing key must not suppress the other hints")
+expect(windowTerms(from: "OAuth2０ C++１７ pnpm-lock.yaml．bak C#７ TypeScriptＸ") == [],
+       "Width variants must not split identifiers into plausible fragments")
 expect(windowTerms(from: "Vue.js、Next.js、i18n、a11y") == ["Vue.js", "Next.js", "i18n"],
        "Limit the combined forms to three in title order")
 expect(windowTerms(from: "pnpm-lock.yaml PNPM C++ C++ C# Node.js") == ["pnpm", "C++", "C#"],
@@ -54,7 +60,8 @@ for title in ["report-lock.json", "ReleasePlan-lock.yaml", "pnpm.yaml", "pnpm-lo
 }
 for sensitive in ["https://example.test", "UserName@example.test", "example＠example.test",
                   "OAuth2 / C#", "a\\b", "foo_bar", "name=value", "a%20b", "app:note", "\n",
-                  "API key", "ＡＰＩ ｋｅｙ", "Access-Key", "SSHKey", "clientSecret", "SessionID", "Token",
+                  "API key", "ＡＰＩ ｋｅｙ", "key", "Access-Key", "SSHKey", "clientSecret", "SessionID", "Token",
+                  "sshkey", "PrivateKeyValue", "keyValue", "UserKey", "client-key", "APIKEYFILE",
                   "UserID", "AccountId", "IDcode7", "AccessCode", "verification-code", "JWT",
                   "credentials.json", ".env.local", "private.pem", "pwd-lock.yaml", "OTP", "ID",
                   "パスワード", "認証", "トークン", "秘密鍵", "機密"] {

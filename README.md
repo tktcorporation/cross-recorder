@@ -145,7 +145,9 @@ Under **Settings → Personal dictionary → Dictation cleanup**, **Standard** (
 Cleanup uses a local model only if you choose one of these options. **Sample text** then previews dictionary rules only.
 
 - **Apple Intelligence** requires a Mac with Apple silicon running macOS 26 or later. Turn on Apple Intelligence and wait for the on-device model to be ready. Japanese fillers require Japanese language support in the model.
-- **Local Qwen3 (Ollama)** uses the Ollama server at `127.0.0.1:11434` on macOS, Windows or Linux. Install and start Ollama, then run `ollama pull qwen3:0.6b` in a terminal. Cross Recorder does not download the model. If you see **Unavailable**, choose **Check again** after setup.
+- **Local Qwen3 (Ollama)** uses the Ollama server at `127.0.0.1:11434` on macOS, Windows or Linux. [Install Ollama](https://ollama.com/download), start it, then run `ollama pull qwen3:0.6b` in a terminal. Cross Recorder does not download the model. If you see **Unavailable**, choose **Check again** after setup.
+
+With Local Qwen3 selected, Cross Recorder asks Ollama to load the model once dictation starts. That request contains no audio or text. Filler selection runs only after transcription and adds at most four seconds of waiting. Short dictations may finish before the model is ready.
 
 The model sees up to eight possible English or Japanese fillers per dictation, with up to 14 characters on each side. These excerpts can contain sensitive information or an entire short dictation. Use an Ollama server you trust. Cleanup leaves your choice of audio transcription service unchanged.
 

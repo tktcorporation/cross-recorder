@@ -53,6 +53,12 @@ describe("planFillerRemoval", () => {
     expect(plan?.apply([1])).toBe("She said " + quote + " on GitHub. go.");
   });
 
+  it("also considers the spoken spelling ええと, without rewriting text after it", () => {
+    const plan = planFillerRemoval("ええと、pnpm は、ええと 日本語でも使えます。", preferences);
+    expect(plan?.candidates.map((choice) => choice.word)).toEqual(["ええと", "ええと"]);
+    expect(plan?.apply([1, 2])).toBe("pnpm は、日本語でも使えます。");
+  });
+
   it("keeps private source ranges independent of the returned candidate objects", () => {
     const plan = planFillerRemoval("Um, hello uh", preferences);
     plan?.candidates.splice(0, 2, { id: 99, before: "", word: "insert this", after: "" });
@@ -96,6 +102,11 @@ describe("planFillerRemoval", () => {
     "Um, is the term.", "We use the word uh in this test.", "The package named um needs testing.",
     "えー、の回数は5回です。", "えー、で始まる回答もあります。", "えっと、が口癖です。",
     "The field must contain um or uh verbatim.", "Compare uh and um in this recording.",
+    "The text includes an um from the introduction.", "Count each uh in the sentence.",
+    "Use um as the column label.", "She said uh and waited.", "That was the only um here.",
+    "えー、とかのフィラー除去", "えー、だけ残す。", "先ほどの一言は、えっと、だった。",
+    "えー、えっと、とかの言葉を数える。", "えー、本当に？", "えー、すごい！",
+    "ええと、答えた。", "ええと、うなずきました。", "ええと、えー、とかの音です。", "ええと、だけ言いました。",
   ])("keeps a word being discussed even without quotes in %s", (raw) => {
     expect(planFillerRemoval(raw, preferences)).toBeNull();
   });

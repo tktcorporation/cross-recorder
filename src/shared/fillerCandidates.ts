@@ -5,20 +5,28 @@ export type FillerCandidate = { id: number; before: string; word: string; after:
 
 // A match only proposes a span. Keep ambiguous あの, その, responses, acronyms
 // and substrings out of the choices, even if the model selects every ID.
-const hesitation = /(?<=^|[ 　、，。！？,!?])([Uu]m|[Uu]h|えーと|えっと|えーっと|えー|あのー)(?:[,、，][ 　]*|[ 　]+|$)/gmu;
+const hesitation = /(?<=^|[ 　、，。！？,!?])([Uu]m|[Uu]h|えーと|ええと|えっと|えーっと|えー|あのー)(?:[,、，][ 　]*|[ 　]+|$)/gmu;
 const maxCandidates = 8;
 const contextLength = 14; // 8 × (14 + up to 4 for the word + 14) = 256
 const contextBoundary = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
 
-// Speech recognizers often omit quotation marks when someone names a word.
-// A model that selects every ID still cannot remove those mentions.
-function mentioned(word: string, before: string, after: string) {
+// A recognizer can omit quotes around a spoken example. Leave likely
+// noun phrases and short reactions out of the model's deletion choices.
+function protectedUse(word: string, before: string, after: string) {
   const next = after.replace(/^[、，, 　]+/u, "");
   if (/^[Uu]/.test(word)) {
-    return /(?:\p{N}|\b(?:word|named|called|spell|say|type|write|u[hm][ 　]+(?:and|or)))[ 　]*$/iu.test(before) ||
-      /^(?:is|was|means?|stands for|sounds like|(?:and|or)[ 　]+u[hm])\b/i.test(next);
+    const named = /(?:\p{N}|\b(?:word|named|called|spell|say|said|type|write|u[hm][ 　]+(?:and|or)))[ 　]*$/iu;
+    const noun = /\b(?:an?|the|only|each|every|another|of|is|was)[ 　]+$/i;
+    return named.test(before) || noun.test(before) ||
+      /^(?:as|means?|stands for|sounds like|followed by|(?:and|or)[ 　]+u[hm])\b/i.test(next) ||
+      (/^(?:is|was)\b/i.test(next) && !/[,，][ 　]*$/u.test(before));
   }
-  return /^(?:という|と言|と呼|と書|と話|と発音|って|を|[はがので](?=[\p{Script=Han}\p{Script=Katakana}]))/u.test(next);
+  if (word === "えー" && /^[^。、，,.!?！？]*[!?！？]/u.test(next)) return true;
+  // A particle may refer to a series of examples, not just the last one.
+  const tail = next.replace(/^(?:(?:えー(?:っ?と)?|ええと|えっと|あのー)[、，, 　]+)+/u, "");
+  // ええ can be a quoted affirmative before the particle と.
+  if (word === "ええと" && /^(?:答|応|頷|うなず|言|い[いうっ]|返|書)/u.test(tail)) return true;
+  return /^(?:という|と言|と呼|と書|と話|と発音|とか|って|だけ|だった|を|[はがので](?=[\p{Script=Han}\p{Script=Katakana}]))/u.test(tail);
 }
 
 /** Keep source offsets private. No text returned by a model is ever applied. */
@@ -39,7 +47,7 @@ export function planFillerRemoval(
     // Stop at line breaks, placeholders for protected text and split surrogates.
     const before = review.slice(Math.max(0, start - contextLength), start).split(contextBoundary).at(-1) ?? "";
     const after = review.slice(end, end + contextLength).split(contextBoundary)[0] ?? "";
-    if (mentioned(word, before, after)) continue;
+    if (protectedUse(word, before, after)) continue;
     candidates.push({ id: candidates.length + 1, before, word, after });
     // At a line end the only separator precedes the word. Never claim a
     // space already belonging to the previous candidate.

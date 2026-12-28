@@ -18,6 +18,7 @@ import type {
   DictationResult,
   ExportFormat,
   GlobeGesture,
+  RecordingMetadata,
   TrackKind,
   TranscriptionConfig,
   TranscriptionResult,
@@ -28,7 +29,7 @@ import * as TranscriptionService from "./services/TranscriptionService.js";
 import * as UpdateService from "./services/UpdateService.js";
 import { NativeSystemAudioCapture } from "./services/NativeSystemAudioCapture.js";
 import { GlobeShortcut } from "./services/GlobeShortcut.js";
-import { APP_DATA_DIR } from "../shared/constants.js";
+import { APP_DATA_DIR, WAV_HEADER_SIZE } from "../shared/constants.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DesktopControlsService } from "./services/DesktopControls.js";
@@ -410,10 +411,13 @@ function scheduleDictationPreview({ sessionId, config, tracks }: StartRequest, d
 
 // A native error can race the stop request, after the renderer stops
 // accepting live track events. Carry the failure into the save reply.
-const incompleteAudio = new Set<string>();
+const incompleteAudio = new Map<string, "mic-gap" | "failure">();
 
-function markIncomplete(sessionId: string) {
-  incompleteAudio.add(sessionId);
+function markIncomplete(sessionId: string, reason: "mic-gap" | "failure" = "failure") {
+  // A later receipt notification must never turn a failed write into a recoverable gap.
+  if (incompleteAudio.get(sessionId) !== "failure") incompleteAudio.set(sessionId, reason);
+  cancelPreviewStart(sessionId);
+  preview.discard(sessionId);
   termsFor(sessionId)?.discard();
 }
 
@@ -474,7 +478,7 @@ function startNativeTrack(
       if (track === "mic") {
         // Recovery cannot restore missing speech. Revoke insertion even if
         // the window never receives this event or is already saving.
-        if (status === "gap") markIncomplete(sessionId);
+        if (status === "gap") markIncomplete(sessionId, "mic-gap");
         rpc.send.nativeMicReceiveState({ sessionId, status });
       } else {
         if (status === "gap") markIncomplete(sessionId);
@@ -565,6 +569,25 @@ function runRequest<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<A>
       ? error
       : new Error("An error has occurred", { cause: error })),
   ));
+}
+
+function transcribeForLibrary(recordingId: string, trackKind: TrackKind, options: TranscriptionService.TranscriptionOptions) {
+  return TranscriptionService.startTranscription(recordingId, trackKind, result => {
+    rpc.send.transcriptionStatus({ recordingId, result });
+    if (result.status === "done" || result.status === "error") void audioStorage?.schedule();
+  }, options);
+}
+
+function recoverInterruptedDictation(recording: RecordingMetadata) {
+  const mic = recording.tracks[0];
+  if (process.platform !== "darwin" || recording.meeting || !recording.config.micEnabled ||
+      recording.config.systemAudioEnabled || recording.tracks.length !== 1 || mic?.trackKind !== "mic" ||
+      mic.channels !== 1 || mic.fileSizeBytes <= WAV_HEADER_SIZE) return recording;
+  const settings = Effect.runSyncExit(TranscriptionService.loadConfig());
+  if (settings._tag !== "Success" || settings.value.useNative !== true) return recording;
+  // Only the live reply carries progress. A restart must leave the WAV retryable.
+  const transcription = transcribeForLibrary(recording.id, "mic", { recoverInterruptedDictation: true });
+  return { ...recording, transcription };
 }
 
 // Save before notifying. A failed durable write leaves the original pending
@@ -755,7 +778,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
             ? startNativeTracks(params, controller.signal)
             : Effect.void),
           Effect.tap(({ filePath }) => Effect.sync(() => {
-            if (!params.meeting && process.platform === "darwin" && !controller.signal.aborted &&
+            if (!params.meeting && process.platform === "darwin" && !controller.signal.aborted && !incompleteAudio.has(sessionId) &&
                 pending?.sessionId === sessionId) scheduleDictationPreview(params, filePath);
           })),
           Effect.tap(({ filePath }) => params.meeting && process.platform === "darwin" && !controller.signal.aborted
@@ -818,12 +841,10 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         };
         // Stop native capture first to flush remaining PCM data
         await stopNativeTracks(params.sessionId, true).catch(failed);
-        const partial = incompleteAudio.delete(params.sessionId) || params.incompleteAudio === true;
+        const interruption = incompleteAudio.get(params.sessionId);
+        incompleteAudio.delete(params.sessionId);
+        const partial = interruption !== undefined || params.incompleteAudio === true;
         if (partial) preview.discard(params.sessionId);
-        if (partial && pending?.sessionId === params.sessionId) {
-          dictation.discard(pending.token);
-          pending = undefined;
-        }
 
         const finished = await runRequest(
           FileService.finalizeRecording(
@@ -843,6 +864,16 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           }
         }
         await runRequest(RecordingManager.addRecording(metadata)).catch(failed);
+        // Keep cancellation effective through the save. A partial recording
+        // never receives a finishDictation token or a formatted-text marker.
+        if (partial && owner && pending === owner) {
+          dictation.discard(owner.token);
+          pending = undefined;
+          if (interruption === "mic-gap" && params.recoverInterruptedDictation === true &&
+              metadata.id === params.sessionId) {
+            return recoverInterruptedDictation(metadata);
+          }
+        }
         // Never wait for speculative work. Seal only results ready by the
         // time the recording is durable, before compression can start.
         if (!partial && (params.meeting || owner)) {
@@ -967,15 +998,9 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         checkForRestart();
         // Acknowledge immediately. Native recognition and uploads can both
         // outlive Electrobun's request timeout.
-        return TranscriptionService.startTranscription(
-          params.recordingId,
-          params.trackKind,
-          (result) => {
-            rpc.send.transcriptionStatus({ recordingId: params.recordingId, result });
-            if (result.status === "done" || result.status === "error") void audioStorage?.schedule();
-          },
-          { allowNativeFallback: false, takePreview: preview.take },
-        );
+        return transcribeForLibrary(params.recordingId, params.trackKind, {
+          allowNativeFallback: false, takePreview: preview.take,
+        });
       },
 
       getTranscriptionConfig: async () => {

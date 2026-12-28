@@ -34,6 +34,8 @@ type StopIntent =
   | { type: "insert-dictation" }
   | { type: "save-dictation-only" };
 
+type Finalization = { meeting?: MeetingNotes; incompleteAudio?: true; recoverInterruptedDictation?: true };
+
 function savedMeetingMatches(snapshot: MeetingNotes, saved: MeetingNotes | undefined) {
   return saved?.startedAtMs === snapshot.startedAtMs &&
     saved.notes?.length === snapshot.notes.length &&
@@ -50,7 +52,7 @@ export function useRecording() {
   const sessionRef = useRef<RecordingSession | null>(null);
   const managerRef = useRef<AudioCaptureManager | null>(null);
   const acquisitionRef = useRef<AbortController | null>(null);
-  const finalization = useRef<{ meeting?: MeetingNotes }>({});
+  const finalization = useRef<Finalization>({});
   const stopIntent = useRef<StopIntent>({ type: "automatic" });
   const captureStopped = useRef(false);
   const earlyFnRelease = useRef(false);
@@ -234,7 +236,7 @@ export function useRecording() {
 
       // This manager owns its snapshot across asynchronous PCM flushing,
       // even if the view unmounts and the next recording starts meanwhile.
-      const metadata: { meeting?: MeetingNotes } = {};
+      const metadata: Finalization = {};
       finalization.current = metadata;
       const manager = new AudioCaptureManager({
         checkSystemAudioPermission: (p) =>
@@ -368,12 +370,17 @@ export function useRecording() {
     try {
       if (managerRef.current) {
         if (meeting) payload.meeting = meeting;
-        const { incompleteAudio, ...metadata } = await managerRef.current.stop();
+        const { nativeMicInterrupted, nativeMicAvailable, platform } = useRecordingStore.getState();
+        if (nativeMicInterrupted) payload.incompleteAudio = true;
+        // The host can detect a gap during the final drain, after live events stop.
+        if (!meeting && intent.type === "insert-dictation" && useDictationStore.getState().phase === "recording" &&
+            platform === "darwin" && nativeMicAvailable) payload.recoverInterruptedDictation = true;
+        const saved = await managerRef.current.stop();
+        const metadata = nativeMicInterrupted ? { ...saved, incompleteAudio: true as const } : saved;
         if (meeting) notesSaved = savedMeetingMatches(meeting, metadata.meeting);
         const dictation = useDictationStore.getState();
         addRecording(metadata);
-        if (sessionRef.current === session &&
-            (incompleteAudio || useRecordingStore.getState().nativeMicInterrupted)) {
+        if (sessionRef.current === session && metadata.incompleteAudio) {
           dictation.cancel();
           if (!useRecordingStore.getState().recordingError) {
             setRecordingError("Only a partial recording was saved. Review the audio in Library.");

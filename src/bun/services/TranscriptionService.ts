@@ -26,9 +26,11 @@ import type { DictationTerms } from "./DictationService.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import * as RecordingManager from "./RecordingManager.js";
 
-import type { MeetingSpeechCache } from "./SpeechChunks.js";
+import { transcribeDictationWav, type MeetingSpeechCache } from "./SpeechChunks.js";
 
 export type TranscriptionOptions = {
+  /** A fresh, interrupted dictation may only use the on-device helper. */
+  recoverInterruptedDictation?: true;
   allowNativeFallback?: boolean;
   /** The job's own settings, not a later selection while recognition is in flight. */
   onLanguage?: (language: string) => void;
@@ -252,6 +254,14 @@ export function transcribe(
       config.useNative && process.platform === "darwin";
     const nativeReady = wantsNative && NativeTranscription.isAvailable();
     const apiReady = !!config.apiKey;
+    // Settings can change while the saved row is loading. A fallback ban
+    // alone does not cover an API that has just become the selected provider.
+    if (options.recoverInterruptedDictation && (!nativeReady || config.useNative !== true ||
+        !recording.incompleteAudio || recording.meeting || trackKind !== "mic" || recording.tracks.length !== 1)) {
+      return yield* Effect.fail(new TranscriptionError({
+        reason: "On-device dictation recovery unavailable. Review the audio in Library.",
+      }));
+    }
 
     let text: string;
     let segments: TranscriptSegment[] | undefined;
@@ -281,6 +291,13 @@ export function transcribe(
         ? { text: previous, segments: turns, plan: saved.plan } : undefined;
       const recognition = yield* Effect.tryPromise({
         try: async () => {
+          if (options.recoverInterruptedDictation) {
+            // Read the finalized WAV from the beginning. Use --local-only
+            // even on Macs where ordinary Speech requests can use a server.
+            const locale = NativeTranscription.toBcp47(config.language);
+            const local = await NativeTranscription.localFileRecognizer(locale);
+            return transcribeDictationWav(track.filePath, locale, local);
+          }
           const getTerms = premarked && !retry && !recording.incompleteAudio && options.terms?.matches(recording.id, config)
             ? options.terms.get : undefined;
           const preview = getTerms

@@ -157,6 +157,8 @@ export type CrossRecorderRPC = {
           config: RecordingConfig;
           totalChunks: Record<TrackKind, number>;
           incompleteAudio?: true;
+          /** Only an explicit dictation stop may request on-device recovery in Library. */
+          recoverInterruptedDictation?: true;
           meeting?: MeetingNotes;
         };
         response: RecordingMetadata;

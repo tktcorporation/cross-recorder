@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DictationResult, GlobeGesture, RecordingTrackLimit } from "@shared/types.js";
+import type { DictationResult, GlobeGesture, RecordingMetadata, RecordingTrackLimit } from "@shared/types.js";
 
 const fixtures = vi.hoisted(() => ({
   effects: [] as Array<() => void | (() => void)>,
@@ -70,7 +70,7 @@ import { useRecording } from "./useRecording.js";
 import * as preferences from "../lib/dictationPreferences.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
 import { useDictationStore } from "../stores/dictationStore.js";
-import { useRecordingStore } from "../stores/recordingStore.js";
+import { hasPartialMic, useRecordingStore } from "../stores/recordingStore.js";
 
 describe("useRecording lifecycle", () => {
   const cleanups: Array<() => void> = [];
@@ -584,7 +584,13 @@ describe("useRecording lifecycle", () => {
       }
     });
 
-    it("ignores stale microphone events and blocks insertion after a recovered gap", async () => {
+    const interrupted: RecordingMetadata = {
+      id: "s1", fileName: "s1", filePath: "/s1", createdAt: "2026-01-01T00:00:00Z",
+      fileSizeBytes: 96044, durationMs: 1000, incompleteAudio: true,
+      tracks: [{ trackKind: "mic", channels: 1, fileName: "mic.wav", filePath: "/s1/mic.wav", fileSizeBytes: 96044 }],
+      config: { sampleRate: 48000, bitDepth: 16, channels: 1, micEnabled: true, systemAudioEnabled: false, micDeviceId: null },
+    };
+    it.each(["before", "after", "in history before"])("keeps one interrupted transcript arriving %s the save reply without insertion", async (timing) => {
       fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
       const actions = dictate();
       const state = useRecordingStore.getState;
@@ -603,14 +609,56 @@ describe("useRecording lifecycle", () => {
       expect(state().nativeMicLevel).toBe(0.6);
       expect(state().nativeMicInterrupted).toBe(true);
       expect(state().sessionState.type).toBe("recording");
+      const done = {
+        status: "done", trackKind: "mic", text: "Before and after.",
+      } as const;
+      const complete = () => state().finishTranscription("s1", done);
+      fixtures.request.finalizeRecording.mockImplementationOnce(async () => {
+        if (timing === "before") complete();
+        if (timing === "in history before") {
+          state().setRecordings([{ ...interrupted, transcription: done, transcripts: { mic: done.text } }]);
+        }
+        return { ...interrupted, transcription: { status: "transcribing", trackKind: "mic" } };
+      });
       actions.stopRecording();
       await vi.waitFor(() => expect(state().sessionState.type).toBe("idle"));
+      expect(fixtures.request.finalizeRecording).toHaveBeenCalledExactlyOnceWith({
+        sessionId: "s1", incompleteAudio: true, recoverInterruptedDictation: true,
+      });
+      if (timing === "after") complete();
+      expect(state().recordings).toHaveLength(1);
+      const [row] = state().recordings;
+      expect(row).toMatchObject({ incompleteAudio: true, transcripts: { mic: "Before and after." } });
+      expect(row && hasPartialMic(row)).toBe(true);
+      expect(useDictationStore.getState()).toMatchObject({ phase: "idle", result: null });
       expect(state().recordingError).toContain("partial recording");
       expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
       expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "target" });
       receive?.({ sessionId: "s1", status: "gap" });
       expect(state().nativeMicReceiveState).toBeNull();
       expect(state().nativeMicInterrupted).toBe(false);
+    });
+
+    it("allows a Library retry after the host detects a gap during stop and reports an early error", async () => {
+      fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
+      const actions = dictate();
+      const state = useRecordingStore.getState;
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("recording"));
+      fixtures.request.finalizeRecording.mockImplementationOnce(async () => {
+        state().finishTranscription("s1", { status: "error", trackKind: "mic", error: "Unavailable" });
+        return { ...interrupted, transcription: { status: "transcribing", trackKind: "mic" } };
+      });
+      actions.stopRecording();
+      await vi.waitFor(() => expect(state().sessionState.type).toBe("idle"));
+      expect(fixtures.request.finalizeRecording).toHaveBeenCalledExactlyOnceWith({
+        sessionId: "s1", recoverInterruptedDictation: true,
+      });
+      expect(state().recordings[0]?.transcriptionErrors?.mic).toBe("Unavailable");
+      await state().transcribe("s1", "mic", async () => ({ status: "done", trackKind: "mic", text: "Saved." }));
+      const [row] = state().recordings;
+      expect(row).toMatchObject({ incompleteAudio: true, transcripts: { mic: "Saved." } });
+      expect(row && hasPartialMic(row)).toBe(true);
+      expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
     });
 
     it.each(["insert", "local"] as const)("keeps partially saved native audio without reporting %s success", async (destination) => {
@@ -624,7 +672,8 @@ describe("useRecording lifecycle", () => {
         if (destination === "insert") actions.stopRecording();
         else actions.saveDictationAudioOnly();
         await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
-        expect(useRecordingStore.getState().recordings[0]).toEqual({ id: "s1" });
+        expect(useRecordingStore.getState().recordings[0]).toEqual({ id: "s1", incompleteAudio: true });
+        expect(fixtures.request.finalizeRecording).toHaveBeenCalledExactlyOnceWith({ sessionId: "s1" });
         expect(useRecordingStore.getState().recordingError).toContain("partial recording");
         expect(fixtures.request.discardDictation).toHaveBeenCalledExactlyOnceWith({ token: "target" });
         expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
@@ -634,6 +683,27 @@ describe("useRecording lifecycle", () => {
         vi.unstubAllGlobals();
       }
     });
+
+    it.each(["manual", "save only", "meeting", "cancel", "track loss", "limit"])(
+      "does not authorize recovery of an interrupted native mic for %s", async (scenario) => {
+        fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
+        const actions = mount();
+        if (scenario === "manual") actions.startRecording();
+        else fixtures.handlers.get("toggle-recording")?.({});
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        fixtures.handlers.get("native-mic-receive-state")?.({ sessionId: "s1", status: "gap" });
+        if (scenario === "meeting") fixtures.handlers.get("promote-meeting")?.({});
+        if (scenario === "cancel") useDictationStore.getState().cancel();
+        if (scenario === "save only") actions.saveDictationAudioOnly();
+        else if (scenario === "track loss") fixtures.handlers.get("native-mic-error")?.({ sessionId: "s1", reason: "Disconnected" });
+        else if (scenario === "limit") notify("s1", "mic");
+        else actions.stopRecording();
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("idle"));
+        expect(fixtures.request.finalizeRecording).toHaveBeenCalledOnce();
+        expect(fixtures.request.finalizeRecording.mock.calls[0]?.[0]).not.toHaveProperty("recoverInterruptedDictation");
+        expect(fixtures.request.finishDictation).not.toHaveBeenCalled();
+      },
+    );
 
     it.each([true, false])("revokes insertion before a local-only save (success=%s)", async (success) => {
       const saved = vi.fn();

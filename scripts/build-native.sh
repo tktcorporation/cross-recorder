@@ -44,6 +44,15 @@ case "$(uname -s)" in
 
     if [[ "${CI:-}" == "true" ]]; then
       cat "$SWIFT_SRC" "$SCRIPT_DIR/check-speech-results.swift" | swift -D SPEECH_TEST -
+      # Compile the comparison tool against the Mac SDK on PRs only. It is never bundled.
+      if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
+        (
+          probe="$(mktemp -d)"
+          trap 'rm -f "$probe/apple"; rmdir "$probe"' EXIT
+          swiftc -parse-as-library "$PROJECT_ROOT/docs/research/ja-en-asr/apple.swift" -o "$probe/apple"
+          "$probe/apple" --self-test
+        )
+      fi
     fi
 
     swiftc \

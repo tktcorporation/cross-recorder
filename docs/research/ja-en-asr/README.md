@@ -133,6 +133,23 @@ done
 
 次に標準出力の全文を比べる。文頭の1件で違いがあっても、残る15件で前後の語や別の略語が変わらないかを確かめる。
 
+### macOS 26 で発話の欠落と候補選択を切り分ける
+
+同じ WAV を [SpeechTranscriber](https://developer.apple.com/documentation/speech/speechtranscriber/preset) に渡し、確定した区間ごとの原文と別候補を調べる。[比較用 CLI](apple.swift) はアプリに同梱しない。Xcode 26 以上と端末にインストール済みの対象言語の音声認識モデルが必要。追加のダウンロードやクリップボード操作は行わない。
+
+```sh
+swiftc -parse-as-library docs/research/ja-en-asr/apple.swift -o "$work/apple"
+"$work/apple" --self-test
+"$work/apple" "$work/initials/start1_normal.wav" ja-JP
+"$work/apple" "$work/initials/start1_normal.wav" ja-JP --rank pnpm npm
+```
+
+1. 無音を挟む WAV でも、前後の発言が `phrases` の `raw` に残るかを聴き比べる。`start` と `end` は録音先頭からの秒数。時刻の空白だけで発言の欠落とは判定できない。
+2. 綴りが違うときは `alternatives` に正解があるかを見る。`--rank` の後の語（最大3つ）は認識後に端末内の [Foundation Models](https://developer.apple.com/documentation/foundationmodels) だけに渡す。正解が候補にない場合は認識側の課題として数える。
+3. 各区間の候補順をずらしても同じ文が選ばれた場合だけ `rank.status` が `agreed` になり、`index` が付く。0 が原文、1 が最初の別候補。順序を変えて選択が安定しても、正解とは限らない。`npm` などの対照例も確認する。
+
+`asrMs` はモデルの利用可否の確認から認識終了まで、`rankMs` は2通りの順序での選択を含む追加時間。候補なし、モデル利用不可、不一致、選択失敗も区別して原文を残す。標準出力には認識内容を含むため、公開する結果には合成音声を使う。
+
 認識には [sherpa-onnx の配布モデル](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) と Python 版 2.0.4 を使った。Cohere のみ C++ nightly `a6201488`。各 WAV は独立に処理し、指定がなければ `greedy_search` で各段階の最有力候補を選んだ。以下は Linux で再推論する場合の設定。Apple Speech の比較とは別に実行する。
 
 | 出力キー | 配布名の `sherpa-onnx-` に続く部分と指定 |

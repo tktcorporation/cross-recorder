@@ -1,6 +1,6 @@
 import { request, type IncomingMessage } from "node:http";
 import * as path from "node:path";
-import type { DictationPreferences } from "../../shared/dictationPreferences.js";
+import type { DictationPreferences, FillerModelStatus } from "../../shared/dictationPreferences.js";
 import type { FillerCandidate } from "../../shared/fillerCandidates.js";
 
 export type FillerModel = NonNullable<DictationPreferences["fillerModel"]>;
@@ -77,18 +77,20 @@ function localModel(value: Record<string, unknown> | null): boolean {
     isObject(part) && Object.keys(part).some((key) => /remote|cloud/i.test(key)));
 }
 
-export async function fillerAvailable(model: FillerModel, signal?: AbortSignal): Promise<boolean> {
+export async function fillerModelStatus(model: FillerModel, signal?: AbortSignal): Promise<FillerModelStatus> {
   try {
-    if (signal?.aborted) return false;
+    if (signal?.aborted) return "unavailable";
     const timeout = AbortSignal.timeout(2000);
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
     if (model === "apple") {
       const result = await apple(deadline);
-      return isObject(result) && Object.keys(result).length === 1 && result.available === true;
+      if (!isObject(result) || Object.keys(result).length !== 2 || result.available !== true ||
+        typeof result.japanese !== "boolean") return "unavailable";
+      return result.japanese ? "ready" : "english-only";
     }
-    return model === "ollama" && localModel(await post("/api/show", { model: modelName }, deadline));
+    return model === "ollama" && localModel(await post("/api/show", { model: modelName }, deadline)) ? "ready" : "unavailable";
   } catch {
-    return false;
+    return "unavailable";
   }
 }
 
@@ -99,7 +101,7 @@ export async function prepareOllamaFillers(): Promise<void> {
   preparingOllama = true;
   try {
     const signal = AbortSignal.timeout(10_000);
-    if (!await fillerAvailable("ollama", signal)) return;
+    if (await fillerModelStatus("ollama", signal) !== "ready") return;
     // Empty messages load the same context size without sending any speech.
     await post("/api/chat", {
       model: modelName, messages: [], stream: false, options: { num_ctx: contextSize },
@@ -113,7 +115,7 @@ export async function prepareOllamaFillers(): Promise<void> {
 
 async function ollama(input: string, count: number, signal: AbortSignal): Promise<unknown> {
   // A local tag can change after the settings probe or preload.
-  if (!await fillerAvailable("ollama", signal) || signal.aborted) return null;
+  if (await fillerModelStatus("ollama", signal) !== "ready" || signal.aborted) return null;
   const response = await post("/api/chat", {
     model: modelName, think: false, stream: false,
     messages: [{ role: "system", content: instructions }, { role: "user", content: input }],

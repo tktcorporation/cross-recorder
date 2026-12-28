@@ -1,6 +1,6 @@
 import type { PlaybackInfo } from "./libraryAudio.js";
 import type { DictationCue } from "./dictationCue.js";
-import type { DictationPreferences } from "./dictationPreferences.js";
+import type { DictationPreferences, FillerModelStatus } from "./dictationPreferences.js";
 import type { FileTranscriptionCommand, FileTranscriptionState } from "./fileTranscription.js";
 import type { FloatingUpdate } from "./floating.js";
 import type { DictationAccessKind, PermissionKind, PermissionReport } from "./permissions.js";
@@ -44,9 +44,9 @@ export type CrossRecorderRPC = {
         params: { nativeMic?: boolean; shortcutToken?: string };
         response: { token: string };
       };
-      isFillerModelAvailable: {
+      getFillerModelStatus: {
         params: NonNullable<DictationPreferences["fillerModel"]>;
-        response: boolean;
+        response: FillerModelStatus;
       };
       finishDictation: {
         params: { token: string; recordingId: string; preferences?: DictationPreferences };

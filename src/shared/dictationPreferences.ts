@@ -6,6 +6,8 @@ export type DictationPreferences = {
 
 export const defaultPreferences: DictationPreferences = { cleanup: true, replacements: [] };
 
+export type FillerModelStatus = "ready" | "english-only" | "unavailable";
+
 // "um" is an article in Portuguese and a preposition in German. Auto
 // detection provides no reliable language tag with the plain-text result.
 export function supportsFillerRemoval(language: unknown): boolean {

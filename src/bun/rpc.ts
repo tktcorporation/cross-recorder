@@ -35,7 +35,7 @@ import { DesktopControlsService } from "./services/DesktopControls.js";
 import { createMacAudioStorage, resolvePlaybackPath } from "./services/AudioStorage.js";
 import { playDictationCue } from "./services/DictationCue.js";
 import { dictation, hostHelperPath, windowTermsLanguage } from "./services/DictationService.js";
-import { fillerAvailable, prepareOllamaFillers } from "./services/LocalFillers.js";
+import { fillerModelStatus, prepareOllamaFillers } from "./services/LocalFillers.js";
 import { LibrarySessions } from "./services/LibrarySessions.js";
 import { openLibraryAudio } from "./services/LibraryAudio.js";
 import { exportLibraryMp3 } from "./services/LibraryMp3.js";
@@ -607,8 +607,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       copyDictationText: async ({ text }: { text: string }) => ({
         success: copyDictationText(text),
       }),
-      isFillerModelAvailable: async (model: unknown) =>
-        model === "apple" || model === "ollama" ? fillerAvailable(model) : false,
+      getFillerModelStatus: async (model: unknown) =>
+        model === "apple" || model === "ollama" ? fillerModelStatus(model) : "unavailable" as const,
       beginDictation: async ({ nativeMic, shortcutToken }: CrossRecorderRPC["bun"]["requests"]["beginDictation"]["params"]) => {
         const { token, startupSettled } = beginFromShortcut(shortcutToken);
         // Only the native mic can defer its permission prompt independently

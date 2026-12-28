@@ -107,8 +107,10 @@ function apostropheKind(text: string, index: number, mark: string) {
   if (latinWord.test(previous) && latinWord.test(next)) return "word";
   // A Japanese name can carry an English possessive (東京's).
   if (/[\p{L}\p{N}\p{M}]/u.test(previous) && /^[sS](?:\s|[.,!?]|$)/u.test(text.slice(index + 1, index + 3))) return "word";
+  // A second quote can open right after Japanese prose, regardless of
+  // whether its first character is a Latin letter, a kana or a symbol.
   if (mark === "'" && (!previous || /[\s\p{Ps}\p{Pi}\p{Pd}]/u.test(previous) ||
-    (!latinWord.test(previous) && latinWord.test(next)))) return "open";
+    (!latinWord.test(previous) && /\S/u.test(next)))) return "open";
   return "close";
 }
 

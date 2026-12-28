@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fillerAvailable, prepareOllamaFillers, selectFillers } from "./LocalFillers.js";
+import { fillerModelStatus, prepareOllamaFillers, selectFillers } from "./LocalFillers.js";
 import { withPlatform } from "./testHelpers/platformMock.js";
 
 const request = vi.hoisted(() => vi.fn());
@@ -31,7 +31,7 @@ afterEach(() => {
 
 it("中止後や不正な入力では候補を送らない", async () => {
   for (const model of ["apple", "ollama"] as const) {
-    expect(await fillerAvailable(model, AbortSignal.abort())).toBe(false);
+    expect(await fillerModelStatus(model, AbortSignal.abort())).toBe("unavailable");
     expect(await selectFillers(model, candidates, AbortSignal.abort())).toEqual([]);
     for (const input of [[], Array.from({ length: 9 }, (_, i) => ({ ...candidates[0], id: i + 1 })),
       [candidates[1]], [{ ...candidates[0], before: "声".repeat(3000) }]]) {
@@ -49,9 +49,9 @@ describe("Apple", () => {
   }
 
   it("同梱ヘルパーの標準入力だけに候補を渡し、利用可否の確認には渡さない", async () => {
-    reply('{"available":true}');
+    reply('{"available":true,"japanese":true}');
     reply('{"remove":[2]}');
-    expect(await withPlatform("darwin", () => fillerAvailable("apple"))).toBe(true);
+    expect(await withPlatform("darwin", () => fillerModelStatus("apple"))).toBe("ready");
     expect(await select()).toEqual([2]);
     const binary = resolve(import.meta.dirname, "../../../build/native/dictation-fillers");
     expect(spawn).toHaveBeenNthCalledWith(1, [binary, "--status"],
@@ -62,8 +62,15 @@ describe("Apple", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("英語のみ使える場合に日本語対応と表示しない", async () => {
+    reply('{"available":true,"japanese":false}');
+    expect(await withPlatform("darwin", () => fillerModelStatus("apple"))).toBe("english-only");
+    reply('{"available":true,"japanese":"true"}');
+    expect(await withPlatform("darwin", () => fillerModelStatus("apple"))).toBe("unavailable");
+  });
+
   it("他の OS やヘルパーの失敗時に Ollama へ切り替えない", async () => {
-    expect(await withPlatform("linux", () => fillerAvailable("apple"))).toBe(false);
+    expect(await withPlatform("linux", () => fillerModelStatus("apple"))).toBe("unavailable");
     expect(await withPlatform("win32", () => selectFillers("apple", candidates, signal))).toEqual([]);
     expect(spawn).not.toHaveBeenCalled();
     spawn.mockImplementationOnce(() => { throw new Error("missing"); });
@@ -153,7 +160,7 @@ describe("Ollama", () => {
     reply(local);
     reply(local);
     reply(chat);
-    expect(await fillerAvailable("ollama")).toBe(true);
+    expect(await fillerModelStatus("ollama")).toBe("ready");
     expect(await select()).toEqual([1, 2]);
     expect(spawn).not.toHaveBeenCalled();
     expect(request.mock.calls.map(([options]) => options.path)).toEqual(["/api/show", "/api/show", "/api/chat"]);
@@ -226,7 +233,7 @@ describe("Ollama", () => {
   it("応答前に接続が閉じた場合、利用不可とする", async () => {
     const closed = Object.assign(new EventEmitter(), { end() { closed.emit("close"); } });
     request.mockReturnValueOnce(closed);
-    expect(await fillerAvailable("ollama")).toBe(false);
+    expect(await fillerModelStatus("ollama")).toBe("unavailable");
   }, 500);
 
   it.each([2000, 4000, 10_000])("確認・選択・先読みを制限時間で打ち切る (%d ms)", async (ms) => {
@@ -238,7 +245,7 @@ describe("Ollama", () => {
       signal.addEventListener("abort", () => stalled.emit("error", signal.reason));
       return stalled;
     });
-    if (ms === 2000) expect(await fillerAvailable("ollama")).toBe(false);
+    if (ms === 2000) expect(await fillerModelStatus("ollama")).toBe("unavailable");
     else if (ms === 10_000) await prepareOllamaFillers();
     else expect(await select()).toEqual([]);
     expect(timeout).toHaveBeenCalledWith(ms);

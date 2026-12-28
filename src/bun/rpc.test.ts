@@ -134,16 +134,16 @@ type RequestHandlers = {
 const requests = (rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
 
 it("checks only a named local filler model and rejects text or unknown models", async ({ onTestFinished }) => {
-  const probe = vi.spyOn(localFillers, "fillerAvailable").mockResolvedValue(false);
+  const probe = vi.spyOn(localFillers, "fillerModelStatus").mockResolvedValue("unavailable");
   onTestFinished(() => probe.mockRestore());
   for (const invalid of [null, "cloud", ["apple"], { model: "ollama", text: "private sample" }]) {
     // @ts-expect-error Simulate untrusted parameters at the RPC boundary.
-    expect(await requests.isFillerModelAvailable(invalid)).toBe(false);
+    expect(await requests.getFillerModelStatus(invalid)).toBe("unavailable");
   }
   expect(probe).not.toHaveBeenCalled();
-  probe.mockResolvedValueOnce(true);
-  expect(await requests.isFillerModelAvailable("apple")).toBe(true);
-  expect(await requests.isFillerModelAvailable("ollama")).toBe(false);
+  probe.mockResolvedValueOnce("ready");
+  expect(await requests.getFillerModelStatus("apple")).toBe("ready");
+  expect(await requests.getFillerModelStatus("ollama")).toBe("unavailable");
   expect(probe.mock.calls).toEqual([["apple"], ["ollama"]]);
 });
 

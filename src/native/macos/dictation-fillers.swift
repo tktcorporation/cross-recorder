@@ -96,12 +96,13 @@ if #available(macOS 26.0, *) {
     // SystemLanguageModel is the on-device model. Instructions use English.
     let model = SystemLanguageModel.default
     if case .available = model.availability, model.supportsLocale(Locale(identifier: "en-US")) {
+        let japanese = model.supportsLocale(Locale(identifier: "ja-JP"))
         if statusOnly {
-            print(#"{"available":true}"#)
+            print(#"{"available":true,"japanese":\#(japanese)}"#)
             exit(0)
         }
         guard let request = try? FillerRequest.read(from: .standardInput),
-              !request.needsJapanese || model.supportsLocale(Locale(identifier: "ja-JP")),
+              !request.needsJapanese || japanese,
               let ids = try? await selectFillers(request, model: model),
               let output = request.response(removing: ids) else { exit(1) }
         FileHandle.standardOutput.write(output)

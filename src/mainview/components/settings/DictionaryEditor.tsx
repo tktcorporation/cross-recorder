@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { normalizePreferences, supportsFillerRemoval, type DictationPreferences } from "@shared/dictationPreferences.js";
+import { normalizePreferences, supportsFillerRemoval, type DictationPreferences, type FillerModelStatus } from "@shared/dictationPreferences.js";
 import { formatDictation } from "@shared/formatDictation.js";
 import { loadPreferences, savePreferences, saveRule } from "../../lib/dictationPreferences.js";
 import { rpc } from "../../rpc.js";
@@ -14,23 +14,24 @@ function FillerStatus({ model, onRetry }: {
   model: NonNullable<DictationPreferences["fillerModel"]>;
   onRetry: () => void;
 }) {
-  const [available, setAvailable] = useState<boolean | null>(null);
+  const [status, setStatus] = useState<FillerModelStatus | null>(null);
   useEffect(() => {
-    if (available !== null) return;
+    if (status !== null) return;
     let active = true;
-    rpc.request.isFillerModelAvailable(model).catch(() => false).then((ready) => {
-      if (active) setAvailable(ready);
+    rpc.request.getFillerModelStatus(model).catch(() => "unavailable" as const).then((value) => {
+      if (active) setStatus(value);
     });
     return () => { active = false; };
-  }, [model, available]);
+  }, [model, status]);
 
   const name = model === "apple" ? "Apple Intelligence" : "Ollama";
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <div role="status" id="dictionary-cleanup-hint" className="min-w-0 flex-[1_1_18rem]">
-        {available === null && `Checking ${name}… `}
-        {available === true && `${name} is ready. `}
-        {available === false && (
+        {status === null && `Checking ${name}… `}
+        {status === "ready" && `${name} is ready. `}
+        {status === "english-only" && <p>Apple Intelligence supports English only on this Mac. For Japanese, try Local Qwen3.</p>}
+        {status === "unavailable" && (
           <p>
             Unavailable. {model === "apple"
               ? "Turn on Apple Intelligence on macOS 26 or later."
@@ -39,10 +40,10 @@ function FillerStatus({ model, onRetry }: {
         )}
         Only short excerpts are checked for fillers on this device.
       </div>
-      {available === false && (
+      {(status === "unavailable" || status === "english-only") && (
         <Button type="button" variant="link" size="sm" onClick={() => {
           onRetry();
-          setAvailable(null);
+          setStatus(null);
         }}>Check again</Button>
       )}
     </div>

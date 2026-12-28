@@ -1,13 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn } from "storybook/test";
-import { defaultPreferences } from "@shared/dictationPreferences.js";
+import { defaultPreferences, type FillerModelStatus } from "@shared/dictationPreferences.js";
 import { DictionaryEditor } from "../../src/mainview/components/settings/DictionaryEditor";
 import { readPreferences, savePreferences } from "../../src/mainview/lib/dictationPreferences";
 import type { rpc } from "../../src/mainview/rpc";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { resetRpc } from "./electrobun-view";
 
-const probe = fn<typeof rpc.request.isFillerModelAvailable>();
+const probe = fn<typeof rpc.request.getFillerModelStatus>();
 const cleanup = { name: "Dictation cleanup" };
 const rule = { from: "notes", to: "minutes" };
 
@@ -21,8 +21,8 @@ const meta = {
   beforeEach() {
     savePreferences(defaultPreferences);
     useRecordingStore.setState({ platform: "darwin" });
-    probe.mockReset().mockResolvedValue(false);
-    resetRpc([], "desktop", "ready", { isFillerModelAvailable: probe });
+    probe.mockReset().mockResolvedValue("unavailable");
+    resetRpc([], "desktop", "ready", { getFillerModelStatus: probe });
     return () => { savePreferences(defaultPreferences); };
   },
 } satisfies Meta<typeof DictionaryEditor>;
@@ -72,7 +72,7 @@ export const BrowserPreview: Story = {
 export const Checking: Story = {
   tags: ["visual"],
   play: async ({ canvas, userEvent }) => {
-    probe.mockReturnValueOnce(new Promise<boolean>(() => {}));
+    probe.mockReturnValueOnce(new Promise<FillerModelStatus>(() => {}));
     await userEvent.click(canvas.getByText("Personal dictionary"));
     const select = canvas.getByRole("combobox", cleanup);
     await userEvent.selectOptions(select, "apple");
@@ -99,6 +99,21 @@ export const OtherLanguage: Story = {
     await userEvent.clear(sample);
     await userEvent.type(sample, "Quero um café.");
     await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("Quero um café.");
+  },
+};
+
+export const AppleEnglishOnly: Story = {
+  tags: ["visual"],
+  args: { language: "ja-JP" },
+  play: async ({ canvas, userEvent }) => {
+    probe.mockResolvedValueOnce("english-only");
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await userEvent.selectOptions(select, "apple");
+    await expect(await canvas.findByText(/supports English only/)).toBeVisible();
+    await expect(select).toHaveAccessibleDescription(/For Japanese, try Local Qwen3/);
+    await expect(canvas.queryByText(/is ready/)).not.toBeInTheDocument();
+    await expect(probe).toHaveBeenCalledExactlyOnceWith("apple");
   },
 };
 
@@ -139,7 +154,7 @@ export const OllamaUnavailable: Story = {
 export const OllamaReady: Story = {
   tags: ["visual"],
   play: async ({ canvas, userEvent }) => {
-    probe.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce(true);
+    probe.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce("ready");
     await userEvent.click(canvas.getByText("Personal dictionary"));
     const select = canvas.getByRole("combobox", cleanup);
     await userEvent.selectOptions(select, "ollama");
@@ -163,16 +178,16 @@ export const OllamaReady: Story = {
 export const ChangeMode: Story = {
   beforeEach() { savePreferences({ cleanup: true, replacements: [rule] }); },
   play: async ({ canvas, userEvent }) => {
-    let resolveApple!: (available: boolean) => void;
-    const pending = new Promise<boolean>((resolve) => { resolveApple = resolve; });
-    probe.mockReturnValueOnce(pending).mockResolvedValueOnce(true);
+    let resolveApple!: (status: FillerModelStatus) => void;
+    const pending = new Promise<FillerModelStatus>((resolve) => { resolveApple = resolve; });
+    probe.mockReturnValueOnce(pending).mockResolvedValueOnce("ready");
     await userEvent.click(canvas.getByText("Personal dictionary"));
     const select = canvas.getByRole("combobox", cleanup);
     await userEvent.selectOptions(select, "apple");
     await expect(await canvas.findByText(/Checking Apple Intelligence…/)).toBeVisible();
     await userEvent.selectOptions(select, "ollama");
     await expect(await canvas.findByText(/Ollama is ready\./)).toBeVisible();
-    resolveApple(false);
+    resolveApple("unavailable");
     await userEvent.click(canvas.getByRole("button", { name: "Edit notes" }));
     await userEvent.type(canvas.getByLabelText("Written"), " today");
     await userEvent.click(canvas.getByRole("button", { name: "Save rule" }));

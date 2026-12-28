@@ -322,6 +322,11 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
         const updated = { ...r, transcription, transcripts, transcriptSegments, transcriptionErrors };
         if (transcription.status === "done" && transcription.trackKind === "mic") {
           updated.micIncomplete = transcription.incomplete === true;
+          if (!r.meeting && (r.meetingRepairs?.mic || transcription.micRepair)) {
+            // Replace both positions together. A new result must never reuse stale offsets.
+            updated.transcriptSegments = { ...r.transcriptSegments, mic: transcription.segments };
+            updated.meetingRepairs = { ...r.meetingRepairs, mic: transcription.incomplete ? transcription.micRepair : undefined };
+          }
           if (!transcription.incomplete && transcription.text?.trim() && r.transcripts?.mic !== undefined) {
             updated.micRetranscribed = true;
           }

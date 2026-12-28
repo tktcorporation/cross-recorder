@@ -140,7 +140,7 @@ it.each(["removed", "replaced"])("retains gap times and refuses to reveal a %s r
   const { job, host, choose, waitFor } = setup();
   const stem = change === "removed" ? ".." : "日".repeat(80);
   host.choose.mockResolvedValue([join(home, stem + ".m4a")]);
-  const text = "First [00:00:03–00:00:12 Unrecognized] last";
+  const text = "First last\n\nUnrecognized · 00:03–00:12";
   recognize.mockResolvedValue({ text, incomplete: true });
   job.open();
   await choose();

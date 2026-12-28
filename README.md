@@ -126,7 +126,7 @@ For dictation, the app also checks for gaps of at least eight seconds between wo
 
 If the app suspects missed speech, it splits the affected section in two and retries each part once. When Apple Speech reports no speech, only on-device recognition retries sections of at least 16 seconds.
 
-If a gap remains, Cross Recorder keeps reading to the end. Open the recording in **Library** to see the words it recognized on either side of a time range such as `[00:40–01:20 Unrecognized]`. The original audio stays available. The app never pastes, copies or queues an incomplete transcript for **Paste Last** automatically. If no section returned text, Library shows an error.
+If a gap remains, Cross Recorder keeps reading to the end. In **Library**, you can read, search and copy the recognized words as one passage. Expand the recording to see gap times, such as `00:40–01:20`, separately. The original audio stays available. The app never pastes, copies or queues an incomplete transcript for **Paste Last** automatically. If no section returned text, Library shows an error.
 
 Choose **Transcribe again** to retry just the marked audio with the same language and Apple Speech. If no new speech is found, the previous transcript remains available. The [Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
 
@@ -159,7 +159,7 @@ On macOS, the app saves formatted dictations with the recording. Session-only re
 
 On macOS 13 or later, choose **File → Transcribe Audio File…**. Confirm the language, then click **Choose audio…** and select an MP3, M4A or 16-bit PCM WAV file. You need Speech Recognition permission and an on-device Apple Speech model for the selected language. This command uses local recognition even when your dictation settings use an API.
 
-The app saves a UTF-8 text file in **Downloads**. Choose **Show in Finder** to locate it. If a section could not be recognized, the text includes a timestamped gap. Your audio, existing files, Library, clipboard and dictation settings stay unchanged. For an existing Library recording, retry from its row to update that recording instead.
+The app saves a UTF-8 text file in **Downloads**. Choose **Show in Finder** to locate it. If a section could not be recognized, the file lists gap times after the transcript. Your audio, existing files, Library, clipboard and dictation settings stay unchanged. For an existing Library recording, retry from its row to update that recording instead.
 
 ## Switch from dictation to meeting notes
 

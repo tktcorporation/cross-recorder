@@ -1,4 +1,5 @@
 import { formatMeetingMinutes } from "@shared/meetingMinutes.js";
+import { readPartialTranscript } from "@shared/transcriptGaps.js";
 import { transcriptTexts } from "@shared/transcripts.js";
 import type { LibraryRecording } from "../../stores/recordingStore.js";
 
@@ -37,12 +38,18 @@ export function libraryEntry(recording: LibraryRecording, sessionText?: string) 
   const formatted = !meeting && delivered?.trim() ? delivered : undefined;
   const kind: Category = meeting ? "Meetings" : formatted ? "Dictations" : "Recordings";
   const notes = meeting?.notes.map((note) => note.text) ?? [];
-  const { mic, system } = transcriptTexts(recording);
+  const byTrack = transcriptTexts(recording);
   // A legacy recording may have a transcript without any track metadata.
-  const legacy =
-    recording.transcription?.status === "done" ? recording.transcription.text : undefined;
+  if (byTrack.mic === undefined && byTrack.system === undefined && recording.transcription?.status === "done") {
+    byTrack.mic = recording.transcription.text;
+  }
+  const repair = !meeting && recording.meetingRepairs?.mic;
+  const reading = repair && byTrack.mic
+    ? readPartialTranscript(byTrack.mic, recording.transcriptSegments?.mic, repair.plan, repair.language)
+    : undefined;
+  if (reading) byTrack.mic = reading.text;
+  const { mic, system } = byTrack;
   const transcripts = [mic, system].filter((text): text is string => Boolean(text?.trim()));
-  if (!transcripts.length && legacy?.trim()) transcripts.push(legacy);
   const content = [...notes, ...transcripts];
   const retry = formatted && recording.micRetranscribed && mic?.trim() ? mic : undefined;
   const line = (retry ?? formatted)?.trim().split(/\r?\n/, 1)[0]?.trim() || content.map(firstLine).find(Boolean);
@@ -69,6 +76,8 @@ export function libraryEntry(recording: LibraryRecording, sessionText?: string) 
     kind,
     formatted,
     retry,
+    byTrack,
+    unrecognized: reading?.ranges,
     transcripts,
     title,
     time,

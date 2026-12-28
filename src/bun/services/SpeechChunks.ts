@@ -3,6 +3,7 @@ import { mkdtemp, open, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MeetingRepairPlan, TranscriptSegment as Segment } from "../../shared/types.js";
+import { joinsWord, marker, speechSeparator, validGapPositions, wordSegmenter } from "../../shared/transcriptGaps.js";
 import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 
 // Keep each Speech.framework request below a minute, including some room
@@ -235,7 +236,6 @@ type Chunk = {
   untimedStart?: boolean;
   untimedEnd?: boolean;
 };
-const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
 const wordCharacter = /[\p{L}\p{N}]/u;
 
 // A missing interval can straddle a cut. Validate and store the same
@@ -246,13 +246,6 @@ function appendParts(parts: TranscriptPart[], next: TranscriptPart[]) {
     if ("start" in part && previous && "end" in previous && previous.end === part.start) previous.end = part.end;
     else parts.push(part);
   }
-}
-
-// Separately recognized fragments can change a number or Latin word when
-// joined without a space, even when one fragment is just a decimal point.
-function joinsWord(words: Intl.Segments, boundary: number) {
-  const joined = words.containing(boundary);
-  return joined && joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment);
 }
 
 // Japanese utterances join without spaces. Segment each side of a confirmed
@@ -371,11 +364,6 @@ function preservesDictation(original: Chunk, retry: Chunk, offset: number, lengt
   return confirmed.every(gap => covered.some(range => overlaps(gap, range)));
 }
 
-function timestamp(seconds: number) {
-  const rounded = Math.round(seconds);
-  return [Math.floor(rounded / 60), rounded % 60].map(n => String(n).padStart(2, "0")).join(":");
-}
-
 export async function transcribeWav(
   file: string, language: string, recognize: Recognize, cached?: MeetingSpeechCache,
 ): Promise<string> {
@@ -394,38 +382,6 @@ export async function transcribeMeetingWav(
   return transcribe(file, language, recognize, "meeting", cached, retry);
 }
 
-function marker(startFrame: number, endFrame: number, rate: number, language: string) {
-  const label = /^ja(?:[-_]|$)/i.test(language) ? "未認識" : "Unrecognized";
-  return `[${timestamp(startFrame / rate)}–${timestamp(endFrame / rate)} ${label}]`;
-}
-
-// Only a generated marker at both saved positions may be replaced. The
-// recognized text itself can contain an identical literal, even more than once.
-function validRetry(
-  { text, segments, plan }: MeetingRetry, rate: number, channels: number, frames: number, language: string,
-) {
-  if (!plan || plan.rate !== rate || plan.channels !== channels || plan.frames !== frames ||
-      !Array.isArray(plan.gaps) || !plan.gaps.length || !Array.isArray(segments) || typeof text !== "string") return false;
-  let frame = 0;
-  let position = 0;
-  let index = 0;
-  for (const gap of plan.gaps) {
-    if (!gap) return false;
-    const { startFrame, endFrame, textOffset, segmentIndex } = gap;
-    if (![startFrame, endFrame, textOffset, segmentIndex].every(Number.isSafeInteger) ||
-        startFrame < frame || endFrame <= startFrame || endFrame > frames ||
-        textOffset < position || segmentIndex < index) return false;
-    const expected = marker(startFrame, endFrame, rate, language);
-    const segment = segments[segmentIndex];
-    if (segment?.atMs !== Math.round(1000 * startFrame / rate) || segment.text !== expected ||
-        !text.startsWith(expected, textOffset)) return false;
-    frame = endFrame;
-    position = textOffset + expected.length;
-    index = segmentIndex + 1;
-  }
-  return true;
-}
-
 async function transcribe(
   file: string,
   language: string,
@@ -441,8 +397,9 @@ async function transcribe(
     const limit = MAX_SECONDS * rate * frame;
     const second = rate * frame;
     const frames = bytes / frame;
-    const repair = retry && validRetry(retry, rate, channels, frames, language) ? retry : undefined;
-    const separator = /^(ja|zh)(?:[-_]|$)/i.test(language) ? "" : " ";
+    const repair = retry && retry.plan?.rate === rate && retry.plan.channels === channels && retry.plan.frames === frames &&
+      validGapPositions(retry.text, retry.segments, retry.plan, language) ? retry : undefined;
+    const separator = speechSeparator(language);
     let firstGap: NoSpeechError | SpeechSectionError | undefined;
 
     async function recognizePart(pcm: Buffer, offset: number) {

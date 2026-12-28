@@ -404,6 +404,9 @@ export function transcribe(
       } : {}),
     }, protectedAudio);
 
+    if (!recording.meeting && trackKind === "mic" && segments && meetingRepairs.mic) {
+      return { ...result, segments, micRepair: meetingRepairs.mic };
+    }
     return segments ? { ...result, segments } : result;
   });
 }

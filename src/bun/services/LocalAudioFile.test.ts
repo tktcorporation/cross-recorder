@@ -104,7 +104,7 @@ case "$(wc -l < calls | tr -d ' ')" in
 esac
 ${complete}`);
   await expect(transcribeLocalFile(input, "ja")).resolves.toEqual({
-    text: "冒頭[00:40–01:20 未認識]結論", incomplete: true,
+    text: "冒頭結論\n\n未認識 · 00:40–01:20", incomplete: true,
   });
   expect(convert).toHaveBeenCalledWith("/usr/bin/afconvert",
     ["-f", "WAVE", "-d", "LEI16", input, decoded], expect.anything(), expect.anything());
@@ -126,8 +126,26 @@ case "$(wc -l < calls | tr -d ' ')" in
 esac
 ${complete}`);
   await expect(transcribeLocalFile(file, "ja")).resolves.toEqual({
-    text: "冒頭[00:40–01:20 未認識]結論", incomplete: true,
+    text: "冒頭結論\n\n未認識 · 00:40–01:20", incomplete: true,
   });
+});
+
+it("appends all unrecognized intervals to the TXT and preserves a matching literal in the speech", async () => {
+  const original = wave(200);
+  fs.writeFileSync(file, original);
+  helper(`echo call >> calls
+case "$(wc -l < calls | tr -d ' ')" in
+  1|3|5) ${recognitionFailure} ;;
+  2) echo 'Say [01:20–02:00 Unrecognized]' ;;
+  4) echo 'again.' ;;
+  *) exit 5 ;;
+esac
+${complete}`);
+  await expect(transcribeLocalFile(file, "en")).resolves.toEqual({
+    text: "Say [01:20–02:00 Unrecognized] again.\n\nUnrecognized · 00:00–00:40, 01:20–02:00, 02:40–03:20",
+    incomplete: true,
+  });
+  expect(fs.readFileSync(file).equals(original)).toBe(true);
 });
 
 it("reports failure rather than silence when no section completed", async () => {

@@ -18,7 +18,7 @@ type Props = {
 };
 
 export function RecordingCard({ entry, query, isExpanded, onToggleExpand, partialNoticeShown }: Props) {
-  const { recording, title, time, copy, formatted, retry } = entry;
+  const { recording, title, time, copy, formatted, retry, unrecognized } = entry;
   const search = useMemo(() => searchDetails(entry, query), [entry, query]);
   const [jumpQuery, setJumpQuery] = useState<string | null>(null);
   const moment = search.note && formatDurationMs(search.note.atMs);
@@ -83,6 +83,9 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand, partia
             <span>·</span>
             <span>{formatDurationMs(recording.durationMs)}</span>
             {partial && !partialNoticeShown && <span className="text-amber-300">Partial transcript</span>}
+            {isExpanded && unrecognized && (
+              <span className="wrap-anywhere">{unrecognized.length === 1 ? "Gap" : "Gaps"} {unrecognized.join(", ")}</span>
+            )}
             {!isExpanded && transcription?.status === "transcribing" && <span>Transcribing…</span>}
             {!isExpanded && transcription?.status === "error" && (
               <span className="text-destructive">{partial ? "Retry failed" : "Transcription failed"}</span>
@@ -128,9 +131,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand, partia
       {isExpanded && (
         <div className="col-span-2 min-w-0 px-1 pb-3 sm:px-2">
           <ExpandedPlayer
-            formatted={formatted}
-            retry={retry}
-            recording={recording}
+            entry={entry}
             search={search}
             initialJump={jumpQuery === query}
             onJumpHandled={() => setJumpQuery(null)}

@@ -431,6 +431,19 @@ export const LibraryLateDictation: Story = {
 
 const joinedSpeech = "The next rehearsal starts at ten.\nPlease bring the revised script.";
 
+export const LibraryInterruptedAudio: Story = {
+  beforeEach() {
+    resetRpc([{ ...recording, incompleteAudio: true, transcripts: undefined }, expiredRecording], "desktop");
+  },
+  play: async ({ canvas, userEvent }) => {
+    const row = await canvas.findByRole("button", { name: /Incomplete audio/ });
+    await userEvent.click(row);
+    await expect(row).toHaveTextContent("Incomplete audio");
+    await expect(canvas.queryByText("Partial transcript")).not.toBeInTheDocument();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
+  },
+};
+
 export const LibraryPartialTranscript: Story = {
   beforeEach() {
     resetRpc([partialRecording, expiredRecording, meeting], "desktop");

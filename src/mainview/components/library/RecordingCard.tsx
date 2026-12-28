@@ -24,6 +24,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand, partia
   const moment = search.note && formatDurationMs(search.note.atMs);
   const { meeting, transcription, tracks } = recording;
   const partial = hasPartialMic(recording);
+  const interrupted = recording.incompleteAudio && !meeting && tracks?.length === 1 && tracks[0]?.trackKind === "mic";
   const systemOnly = tracks?.length === 1 && tracks[0]?.trackKind === "system";
 
   const showFullText = isExpanded && Boolean(formatted || meeting?.notes.length || entry.transcripts.length);
@@ -82,7 +83,9 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand, partia
             <span>{time}</span>
             <span>·</span>
             <span>{formatDurationMs(recording.durationMs)}</span>
-            {partial && !partialNoticeShown && <span className="text-amber-300">Partial transcript</span>}
+            {(partial || interrupted) && !partialNoticeShown && (
+              <span className="text-amber-300">{interrupted ? "Incomplete audio" : "Partial transcript"}</span>
+            )}
             {isExpanded && unrecognized && (
               <span className="wrap-anywhere">{unrecognized.length === 1 ? "Gap" : "Gaps"} {unrecognized.join(", ")}</span>
             )}

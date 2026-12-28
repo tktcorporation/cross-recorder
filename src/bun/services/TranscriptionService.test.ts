@@ -104,7 +104,12 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   expect(capture).toHaveBeenCalledOnce();
 });
 
-it("uses the same locale to mark, read and retry speech gaps after a microphone interruption", async (context) => {
+it.for([
+  [" ja-JP", "ja-JP", true],
+  ["ja", "ja", true],
+  ["ja", "ja_JP", true],
+  ["ja", "en", false],
+] as const)("reads and retries interrupted gaps with setting %s and saved locale %s", async ([language, savedLanguage, canRetry], context) => {
   const platform = pinPlatform("darwin");
   const native = await import("./NativeTranscription.js");
   const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
@@ -122,7 +127,7 @@ it("uses the same locale to mark, read and retry speech gaps after a microphone 
   });
   const id = "interrupted-partial";
   const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
-  await run(saveConfig({ apiKey: "", apiBaseUrl: "", model: "whisper-1", language: " ja-JP", useNative: true }));
+  await run(saveConfig({ apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true }));
   await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
   await run(writeChunk(id, "mic", Buffer.alloc(20 * 48000 * 2, 7)));
   const recording = { ...await run(finalizeRecording(id, config, { mic: 1, system: 0 })), incompleteAudio: true as const };
@@ -134,10 +139,13 @@ it("uses the same locale to mark, read and retry speech gaps after a microphone 
   if (!row?.transcripts?.mic || !saved) throw new Error("Missing partial transcript");
   expect(readPartialTranscript(row.transcripts.mic, row.transcriptSegments?.mic, saved.plan, saved.language))
     .toEqual({ text: "前。", ranges: ["00:10–00:20"], label: "未認識" });
-  await run(transcribe(row, "mic"));
-  expect(retry).toHaveBeenCalledWith(row.tracks[0]?.filePath, "ja-JP", undefined, {
+  // Older Library entries kept the selected language rather than the locale
+  // passed to Apple Speech. Never retry a gap under an unrelated locale.
+  const legacy = { ...row, meetingRepairs: { mic: { ...saved, language: savedLanguage } } };
+  await run(transcribe(legacy, "mic"));
+  expect(retry).toHaveBeenCalledWith(row.tracks[0]?.filePath, "ja-JP", undefined, canRetry ? {
     text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan,
-  });
+  } : undefined);
   await run(deleteRecording(id));
 });
 

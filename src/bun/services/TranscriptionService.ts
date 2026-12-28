@@ -21,7 +21,7 @@ import type {
   TranscriptSegment,
 } from "../../shared/types.js";
 import { transcriptTexts } from "../../shared/transcripts.js";
-import { localSpeechLocale } from "../../shared/fileTranscription.js";
+import { fileSpeechLanguage, localSpeechLocale } from "../../shared/fileTranscription.js";
 import { fileIdentity, sameIdentity } from "./AudioStorage.js";
 import type { DictationTerms } from "./DictationService.js";
 import * as NativeTranscription from "./NativeTranscription.js";
@@ -290,8 +290,12 @@ export function transcribe(
       const conversion = recording.audioCompaction?.[trackKind];
       const previous = transcripts[trackKind];
       const turns = recording.transcriptSegments?.[trackKind];
+      // Pre-upgrade interruptions saved the setting (e.g. "ja") even though
+      // ordinary recognition expanded it to "ja-JP". Compare the actual model.
+      const sameLanguage = saved?.language === language || (interruptedLocale &&
+        typeof saved?.language === "string" && fileSpeechLanguage(NativeTranscription.toBcp47(saved.language)) === language);
       // A validated WAV → M4A conversion may have run since the first attempt.
-      const retry = saved && saved.language === language && previous && turns &&
+      const retry = saved && sameLanguage && previous && turns &&
         (sameIdentity(source, saved.source) ||
           (sameIdentity(source, conversion?.compact) && sameIdentity(saved.source, conversion?.source)))
         ? { text: previous, segments: turns, plan: saved.plan } : undefined;

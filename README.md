@@ -128,7 +128,7 @@ If the app suspects missed speech, it splits the affected section in two and ret
 
 If a gap remains, Cross Recorder keeps reading to the end. In **Library**, you can read, search and copy the recognized words as a single transcript. Only unrecognized intervals start a new line. Ordinary pauses stay within the text. Expand the recording to see gap times, such as `00:40–01:20`, separately. The original audio stays available. The app never pastes, copies or queues an incomplete transcript for **Paste Last** automatically. If no section returned text, Library shows an error.
 
-If your Mac stops receiving microphone audio during dictation, finish with your usual shortcut. With Apple Speech selected, Cross Recorder tries to transcribe the saved audio on your Mac and puts the result in **Library**. It cannot recover sound the microphone never delivered. Check the partial recording before copying the text. This recovery never sends audio to a cloud service or changes your clipboard.
+If your Mac stops receiving microphone audio during dictation, finish with your usual shortcut or the stop button in Recorder. With Apple Speech selected, Cross Recorder tries to transcribe the saved audio on your Mac and puts the result in **Library**. It cannot recover sound the microphone never delivered. Check the partial recording before copying the text. This recovery never sends audio to a cloud service or changes your clipboard. Choose **Save audio only** to skip transcription.
 
 Choose **Transcribe again** to retry just the marked audio with the same language and Apple Speech. If no new speech is found, the previous transcript remains available. The [Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
 

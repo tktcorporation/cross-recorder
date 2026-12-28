@@ -102,7 +102,9 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   expect(capture).toHaveBeenCalledOnce();
 });
 
-it("recognizes both retained sides of an interrupted microphone in one on-device Library job", async (context) => {
+it.for([
+  ["en", "en-US"], ["hi", "hi-IN"], ["es_MX", "es-MX"],
+] as const)("recognizes both sides of a microphone interruption with the local %s model", async ([language, locale], context) => {
   const platform = pinPlatform("darwin");
   const native = await import("./NativeTranscription.js");
   const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
@@ -123,7 +125,7 @@ it("recognizes both retained sides of an interrupted microphone in one on-device
   });
 
   const id = "interrupted";
-  const settings = { apiKey: "unused", apiBaseUrl: "https://example.invalid", model: "whisper-1", language: "en", useNative: true };
+  const settings = { apiKey: "unused", apiBaseUrl: "https://example.invalid", model: "whisper-1", language, useNative: true };
   const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
   await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
   const before = Buffer.alloc(96000, 11);
@@ -151,7 +153,7 @@ it("recognizes both retained sides of an interrupted microphone in one on-device
   await attempt("error");
   expect(local).not.toHaveBeenCalled();
   await attempt("done");
-  expect(local).toHaveBeenCalledExactlyOnceWith("en-US");
+  expect(local).toHaveBeenCalledExactlyOnceWith(locale);
   expect(recognize).toHaveBeenCalledExactlyOnceWith(recording.tracks[0]?.filePath);
   expect(events[1]?.text).toBe("Before after.");
   const history = (await run(getRecordings())).filter(item => item.id === id);

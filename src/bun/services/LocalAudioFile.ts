@@ -1,6 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { extname, isAbsolute } from "node:path";
-import { fileSpeechLanguage } from "../../shared/fileTranscription.js";
+import { localSpeechLocale } from "../../shared/fileTranscription.js";
 import { readPartialTranscript } from "../../shared/transcriptGaps.js";
 import { decodeCompactAudio } from "./MacAudioCodec.js";
 import { FileSpeechError, localFileRecognizer } from "./NativeTranscription.js";
@@ -20,11 +20,8 @@ export async function transcribeLocalFile(
   absolutePath: string, language: string,
 ): Promise<{ text: string; incomplete: boolean }> {
   if (process.platform !== "darwin" || !supportedAudioExtension(absolutePath)) throw new LocalFileError("unsupported");
-  const choice = fileSpeechLanguage(language);
-  if (!choice) throw new LocalFileError("language");
-  // Give bare codes a normal regional model (ja-JP, en-US, hi-IN), preserving explicit script/region choices.
-  const region = !choice.includes("-") && new Intl.Locale(choice).maximize().region;
-  const locale = region ? `${choice}-${region}` : choice;
+  const locale = localSpeechLocale(language);
+  if (!locale) throw new LocalFileError("language");
   if (!isAbsolute(absolutePath) || !(await lstat(absolutePath).catch(() => undefined))?.isFile()) {
     throw new LocalFileError("access");
   }

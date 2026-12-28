@@ -590,7 +590,9 @@ describe("useRecording lifecycle", () => {
       tracks: [{ trackKind: "mic", channels: 1, fileName: "mic.wav", filePath: "/s1/mic.wav", fileSizeBytes: 96044 }],
       config: { sampleRate: 48000, bitDepth: 16, channels: 1, micEnabled: true, systemAudioEnabled: false, micDeviceId: null },
     };
-    it.each(["before", "after", "in history before"])("keeps one interrupted transcript arriving %s the save reply without insertion", async (timing) => {
+    it.each([
+      ["before", "shortcut"], ["after", "shortcut"], ["in history before", "button"], ["after", "button"],
+    ])("keeps one interrupted transcript arriving %s the save reply without insertion via %s", async (timing, stop) => {
       fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
       const actions = dictate();
       const state = useRecordingStore.getState;
@@ -620,7 +622,17 @@ describe("useRecording lifecycle", () => {
         }
         return { ...interrupted, transcription: { status: "transcribing", trackKind: "mic" } };
       });
-      actions.stopRecording();
+      if (stop === "button") actions.stopRecording();
+      else {
+        // The second press follows the normal shortcut repeat guard.
+        const afterSpeech = performance.now() + 2_000;
+        const clock = vi.spyOn(performance, "now").mockReturnValueOnce(afterSpeech);
+        try {
+          fixtures.handlers.get("toggle-recording")?.({});
+        } finally {
+          clock.mockRestore();
+        }
+      }
       await vi.waitFor(() => expect(state().sessionState.type).toBe("idle"));
       expect(fixtures.request.finalizeRecording).toHaveBeenCalledExactlyOnceWith({
         sessionId: "s1", incompleteAudio: true, recoverInterruptedDictation: true,

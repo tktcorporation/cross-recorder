@@ -21,6 +21,7 @@ import type {
   TranscriptSegment,
 } from "../../shared/types.js";
 import { transcriptTexts } from "../../shared/transcripts.js";
+import { localSpeechLocale } from "../../shared/fileTranscription.js";
 import { fileIdentity, sameIdentity } from "./AudioStorage.js";
 import type { DictationTerms } from "./DictationService.js";
 import * as NativeTranscription from "./NativeTranscription.js";
@@ -294,7 +295,8 @@ export function transcribe(
           if (options.recoverInterruptedDictation) {
             // Read the finalized WAV from the beginning. Use --local-only
             // even on Macs where ordinary Speech requests can use a server.
-            const locale = NativeTranscription.toBcp47(config.language);
+            const locale = localSpeechLocale(config.language);
+            if (!locale) throw new NativeTranscription.FileSpeechError("language");
             const local = await NativeTranscription.localFileRecognizer(locale);
             return transcribeDictationWav(track.filePath, locale, local);
           }

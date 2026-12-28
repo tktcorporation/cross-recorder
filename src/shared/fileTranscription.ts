@@ -22,3 +22,11 @@ export function fileSpeechLanguage(value: unknown): string | undefined {
     if (!(error instanceof RangeError)) throw error;
   }
 }
+
+/** Both local-only paths use the same regional model for a bare code. */
+export function localSpeechLocale(language: unknown): string | undefined {
+  const choice = fileSpeechLanguage(language);
+  if (!choice) return;
+  const region = !choice.includes("-") && new Intl.Locale(choice).maximize().region;
+  return region ? `${choice}-${region}` : choice;
+}

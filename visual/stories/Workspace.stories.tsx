@@ -411,7 +411,7 @@ export const LibraryLateDictation: Story = {
   },
 };
 
-const joinedSpeech = "The next rehearsal starts at ten. Please bring the revised script.";
+const joinedSpeech = "The next rehearsal starts at ten.\nPlease bring the revised script.";
 
 export const LibraryPartialTranscript: Story = {
   beforeEach() {
@@ -444,7 +444,7 @@ export const LibraryPartialRetryFailed: Story = {
   beforeEach() { resetRpc([partialRecording], "desktop"); },
   play: async ({ canvas, userEvent }) => {
     const row = await canvas.findByRole("button", { expanded: false, name: /Partial transcript/ });
-    await expect(row).toHaveTextContent(joinedSpeech);
+    await expect(row).toHaveTextContent("The next rehearsal starts at ten.");
     await expect(row).not.toHaveTextContent("Unrecognized");
     // The preview provides a synthetic clipboard. Exercise both copy actions.
     const write = spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);

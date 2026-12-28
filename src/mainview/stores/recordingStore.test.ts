@@ -136,15 +136,15 @@ describe("library transcription", () => {
       if (!item) throw new Error("Missing microphone recording");
       return libraryEntry(item);
     };
-    expect(entry().copy?.()).toBe("Before after.");
+    expect(entry().copy?.()).toBe("Before\nafter.");
     expect(entry().unrecognized).toEqual(["00:02–00:14"]);
     await state().transcribe("clip", "mic", async () => pending);
-    expect(entry().copy?.()).toBe("Before after.");
+    expect(entry().copy?.()).toBe("Before\nafter.");
     state().finishTranscription("clip", { status: "error", error: "offline" });
     expect(entry().unrecognized).toEqual(["00:02–00:14"]);
     expect(entry().recording.transcripts?.mic).toBe(initial.text);
     await state().transcribe("clip", "mic", async () => result(10, "and after."));
-    expect(entry().copy?.()).toBe("Before and after.");
+    expect(entry().copy?.()).toBe("Before\nand after.");
     expect(entry().unrecognized).toEqual(["00:02–00:10"]);
     expect(hasPartialMic(entry().recording)).toBe(true);
     await state().transcribe("clip", "mic", async () => done);

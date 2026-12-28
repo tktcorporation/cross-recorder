@@ -126,7 +126,7 @@ For dictation, the app also checks for gaps of at least eight seconds between wo
 
 If the app suspects missed speech, it splits the affected section in two and retries each part once. When Apple Speech reports no speech, only on-device recognition retries sections of at least 16 seconds.
 
-If a gap remains, Cross Recorder keeps reading to the end. In **Library**, you can read, search and copy the recognized words as one passage. Expand the recording to see gap times, such as `00:40–01:20`, separately. The original audio stays available. The app never pastes, copies or queues an incomplete transcript for **Paste Last** automatically. If no section returned text, Library shows an error.
+If a gap remains, Cross Recorder keeps reading to the end. In **Library**, you can read, search and copy the recognized words as a single transcript. Only unrecognized intervals start a new line. Ordinary pauses stay within the text. Expand the recording to see gap times, such as `00:40–01:20`, separately. The original audio stays available. The app never pastes, copies or queues an incomplete transcript for **Paste Last** automatically. If no section returned text, Library shows an error.
 
 Choose **Transcribe again** to retry just the marked audio with the same language and Apple Speech. If no new speech is found, the previous transcript remains available. The [Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
 

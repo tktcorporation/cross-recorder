@@ -60,21 +60,6 @@ export function joinsWord(words: Intl.Segments, boundary: number) {
   return joined && joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment);
 }
 
-// Han numbers are letters in Unicode. A language-specific word break may
-// still turn 二 and 十万円 into a single amount across missing speech.
-const numeral = /[\p{N}零〇一二三四五六七八九十百千万億兆两兩亿壱弐参壹貳贰參叁肆伍陸陆柒捌玖拾佰仟萬廿卅]/u;
-const numericLink = /[\p{Pd}.,:：/／・．，点點年月日時时分秒京]/u;
-function joinsNumber(text: string, at: number) {
-  // Only bridge a decimal mark or unit immediately beside a numeral.
-  // 京 alone is common in place names. It is a unit after a number.
-  const [left, previous] = Array.from(text.slice(Math.max(0, at - 4), at)).reverse();
-  const [right, next] = Array.from(text.slice(at, at + 4));
-  if (!left || !right) return false;
-  const before = numeral.test(left) || (numericLink.test(left) && numeral.test(previous ?? ""));
-  const after = numeral.test(right) || right === "京" || (numericLink.test(right) && numeral.test(next ?? ""));
-  return before && after;
-}
-
 // Match the surrounding speech too. A stale offset could point at a literal
 // identical to the marker, even when the saved segment index is still correct.
 function matchesSegments(text: string, segments: TranscriptSegment[], plan: MeetingRepairPlan) {
@@ -91,6 +76,7 @@ function matchesSegments(text: string, segments: TranscriptSegment[], plan: Meet
     const next = plan.gaps[gap];
     if (next?.segmentIndex === index) {
       if (position !== next.textOffset) return false;
+      previous = Math.round(1000 * next.endFrame / plan.rate);
       gap++;
     }
     position += segment.text.length;
@@ -117,19 +103,7 @@ export function readPartialTranscript(
   if (tail) parts.push(tail);
   if (!parts.length) return;
 
-  // Inspect all joins together: two gaps can isolate the dot in a decimal.
-  const candidate = parts.join("");
-  const words = wordSegmenter.segment(candidate);
-  const separator = speechSeparator(language);
-  let joined = "";
-  let boundary = 0;
-  for (const part of parts) {
-    if (boundary) {
-      if (joinsWord(words, boundary) || joinsNumber(candidate, boundary)) joined += " ";
-      else if (!/[\p{Ps}\p{Pi}]$/u.test(joined) && !/^[\p{Pe}\p{Pf},.!?:;、。，！？]/u.test(part)) joined += separator;
-    }
-    joined += part;
-    boundary += part.length;
-  }
-  return { text: joined, ranges, label: gapLabel(language) };
+  // A failed interval can separate unrelated amounts or words. Keep a
+  // single transcript without guessing which fragments form a word.
+  return { text: parts.join("\n"), ranges, label: gapLabel(language) };
 }

@@ -391,7 +391,7 @@ it("reads, searches and copies one partial mic transcript while leaving raw spee
   const before = "東京駅から";
   const after = "図書館へ。";
   const raw = before + mark + after;
-  const joined = before + after;
+  const joined = before + "\n" + after;
   const item: RecordingMetadata = {
     ...recording, durationMs: 15_000,
     transcripts: { mic: raw }, transcription: { status: "done", trackKind: "mic", text: raw, incomplete: true },
@@ -407,16 +407,17 @@ it("reads, searches and copies one partial mic transcript while leaving raw spee
   };
   const entry = libraryEntry(item);
   expect(entry.copy?.()).toBe(joined);
-  expect(entry.title).toBe(joined);
-  expect(groupEntries([entry], "All", "駅から図書").size).toBe(1);
+  expect(entry.title).toBe(before);
+  expect(groupEntries([entry], "All", "駅から 図書").size).toBe(1);
+  expect(groupEntries([entry], "All", "駅から図書").size).toBe(0);
   expect(groupEntries([entry], "All", "未認識").size).toBe(0);
-  expect(searchDetails(entry, "駅から図書").transcript).toBe(joined);
+  expect(searchDetails(entry, "駅から 図書").transcript).toBe(joined);
   for (const isExpanded of [false, true]) {
     const render = (partialNoticeShown: boolean) => renderToStaticMarkup(createElement(RecordingCard, {
       entry, query: "", isExpanded, onToggleExpand: vi.fn(), partialNoticeShown,
     }));
     const html = render(false);
-    expect(html).toContain(joined);
+    expect(html).toContain(isExpanded ? joined : before);
     expect(html).not.toContain(mark);
     expect(html.match(/Partial transcript/g)).toHaveLength(1);
     expect(html.includes("Gap 00:02–00:11")).toBe(isExpanded);

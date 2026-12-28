@@ -65,7 +65,7 @@ export function useResidentInputs(active: boolean) {
   useLayoutEffect(() => {
     if (!active) return;
     let mounted = true;
-    let refreshing = false;
+    let refreshing: number | undefined;
     let menu: Menu | undefined;
 
     async function publish() {
@@ -73,6 +73,9 @@ export function useResidentInputs(active: boolean) {
       const { audioMode, selectedMicId, nativeMicAvailable, devices } = state;
       const editable = mounted && state.platform === "darwin" && !recordingBusy(state) &&
         useDictationStore.getState().phase === "idle";
+      // Menu rows may change while a newer probe is in flight. Only revoke
+      // the probe if its profile or permission to edit went away.
+      if (!editable || !nativeMicAvailable || menu?.profile !== audioMode) refreshing = undefined;
       const inputs = editable && nativeMicAvailable ? nativeInputs(devices, selectedMicId) : [];
       if (menu?.profile === audioMode && menu.editable === editable &&
           menu.selectedMicId === selectedMicId && sameInputs(menu.devices, inputs)) return;
@@ -93,20 +96,19 @@ export function useResidentInputs(active: boolean) {
     async function refresh() {
       const { nativeMicAvailable, pendingMicChoice } = useRecordingStore.getState();
       if (refreshing || !menu?.editable || !nativeMicAvailable || pendingMicChoice) return;
-      const offered = menu;
       const scan = beginDeviceScan();
-      refreshing = true;
+      refreshing = scan;
       try {
         // Hidden WebViews can miss devicechange. Keep the last list if this
         // probe fails and try again on the next menu open.
         const fresh = await rpc.request.listMicrophones({});
-        if (mounted && menu === offered && !useRecordingStore.getState().pendingMicChoice) {
+        if (mounted && refreshing === scan && !useRecordingStore.getState().pendingMicChoice) {
           useRecordingStore.getState().setDevices(fresh, scan);
         }
       } catch {
         // A failed probe is not evidence that a microphone was disconnected.
       } finally {
-        refreshing = false;
+        if (refreshing === scan) refreshing = undefined;
       }
     }
 

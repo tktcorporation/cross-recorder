@@ -305,6 +305,21 @@ describe("resident inputs", () => {
     expect(latest()).toMatchObject({ selected: 1, microphones: ["System Default", "Desk"] });
   });
 
+  it("keeps a newer menu refresh valid when a focus scan updates the displayed rows first", async () => {
+    recorder().setDevices([first]);
+    useResidentInputs(true);
+    const focus = beginDeviceScan();
+    const menu = Promise.withResolvers<AudioDevice[]>();
+    fixture.list.mockReturnValue(menu.promise);
+    refresh();
+    recorder().setDevices(devices, focus);
+    expect(latest().microphones).toHaveLength(3);
+    menu.resolve([first]);
+    await menu.promise;
+    expect(recorder().devices).toEqual([first]);
+    expect(latest().microphones).toEqual(["System Default", "Desk"]);
+  });
+
   it("keeps duplicate labels attached to device identities across a reorder", async () => {
     useResidentInputs(true);
     const previous = latest().revision;

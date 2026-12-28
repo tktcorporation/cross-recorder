@@ -526,6 +526,7 @@ it.each([
 
 it.each([
   ["dictation", "15", "0", undefined],
+  ["dictation", "二", "万", undefined],
   ["dictation", "15", ".5", undefined],
   ["dictation", "can", "'t", undefined],
   ["dictation", "東京", "駅", { text: "前東京駅後" }],
@@ -533,6 +534,7 @@ it.each([
   ["meeting", "15", "0", { text: "前15 0後", segments: [
     { atMs: 0, text: "前" }, { atMs: 40_000, text: "15" }, { atMs: 80_000, text: "0" }, { atMs: 120_000, text: "後" },
   ] }],
+  ["meeting", "二", "万", { text: "前二 万後" }],
 ] as const)("長い未認識区間を分割して再認識したときは音声入力の区間内でも連結を検査する（%s、%s｜%s）",
   async (mode, left, right, expected) => {
     writeRecording(Buffer.alloc(160 * 5 * 2, 7), 1, 5);

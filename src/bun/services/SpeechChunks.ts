@@ -3,7 +3,7 @@ import { mkdtemp, open, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MeetingRepairPlan, TranscriptSegment as Segment } from "../../shared/types.js";
-import { joinsHanNumerals, joinsWord, marker, speechSeparator, validGapPositions, wordSegmenter } from "../../shared/transcriptGaps.js";
+import { joinsWord, marker, speechSeparator, validGapPositions, wordSegmenter } from "../../shared/transcriptGaps.js";
 import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 
 // Keep each Speech.framework request below a minute, including some room
@@ -239,7 +239,7 @@ export class SpeechSectionError extends Error {}
 
 type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
-type Token = { text: string; range: AudioRange; joinsPreviousNumber: boolean };
+type Token = { text: string; range: AudioRange; joinsPrevious: boolean };
 type Chunk = {
   parts: TranscriptPart[];
   ranges: AudioRange[];
@@ -268,7 +268,8 @@ function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
   let word = 0;
   let start = 0;
   for (const { index: end } of [...internal, { index: text.length }]) {
-    for (const { segment, index } of wordSegmenter.segment(text.slice(start, end))) {
+    const words = wordSegmenter.segment(text.slice(start, end));
+    for (const { segment, index } of words) {
       if (!segment.trim()) continue;
       const pieces = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(segment) ? [...segment] : [segment];
       let position = start + index;
@@ -276,7 +277,7 @@ function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
         while ((ranges[word + 1]?.index ?? Infinity) <= position) word++;
         const range = ranges[word];
         if (!range) return [];
-        tokens.push({ text: piece, range, joinsPreviousNumber: position > start && joinsHanNumerals(text, position) });
+        tokens.push({ text: piece, range, joinsPrevious: joinsWord(words, position - start) });
         position += piece.length;
       }
     }
@@ -333,8 +334,8 @@ function preservesSpeech(original: Chunk, retry: Chunk, offset: number, length: 
   // inside that particular gap. An unchanged marker can stay in a partial retry.
   let recovered = false;
   function accountsForGap(gap: AudioRange, start: number, end = retry.tokens.length) {
-    // New speech must not extend a saved number at either edge of the gap.
-    if (start < end && (retry.tokens[start]?.joinsPreviousNumber || retry.tokens[end]?.joinsPreviousNumber)) return false;
+    // Apply the same boundary check as a manual repair to both ends of the addition.
+    if (start < end && (retry.tokens[start]?.joinsPrevious || retry.tokens[end]?.joinsPrevious)) return false;
     const additions = retry.tokens.slice(start, end);
     if (additions.some(({ text, range }) => wordCharacter.test(text) && overlaps(gap, range))) {
       recovered = true;

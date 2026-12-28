@@ -56,7 +56,7 @@ export const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
 // Han numerals are usually Unicode letters, and even a number like 二万
 // can span two Intl segments. Check both sides so 一緒 still joins normally.
 const hanNumeral = /[〇零一二三四五六七八九十百千万億兆壱弐参拾壹貳參萬亿两兩贰叁肆伍陆陸柒捌玖佰仟]/u;
-export function joinsHanNumerals(text: string, boundary: number) {
+function joinsHanNumerals(text: string, boundary: number) {
   return hanNumeral.test(text.charAt(boundary - 1)) && hanNumeral.test(text.charAt(boundary));
 }
 
@@ -64,8 +64,9 @@ export function joinsHanNumerals(text: string, boundary: number) {
 // joined without a space, even when one fragment is just a decimal point.
 export function joinsWord(words: Intl.Segments, boundary: number) {
   const joined = words.containing(boundary);
-  return joined && (joinsHanNumerals(joined.input, boundary) ||
-    (joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment)));
+  if (!joined) return false;
+  return joinsHanNumerals(joined.input, boundary) ||
+    (joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment));
 }
 
 // Match the surrounding speech too. A stale offset could point at a literal

@@ -196,6 +196,15 @@ export function prepareFillerText(raw: string, rules: DictationPreferences["repl
   };
 }
 
+// Preview which hesitations disappear in the default formatter. Reuse its
+// prose boundaries and keep original UTF-16 offsets for speech repair.
+export function maskDictationHesitations(text: string, language: string) {
+  if (!supportsFillerRemoval(language) || !text.match(hesitation)) return text;
+  const quotes = placeholders("\0");
+  const masked = text.replace(quoted, quotes.protect);
+  return quotes.restore(transformLines(masked, false, part => part.replace(hesitation, span => " ".repeat(span.length))));
+}
+
 /** Local, conservative cleanup for dictated prose. Never invent sentence endings. */
 export function formatDictation(text: string, preferences?: DictationPreferences, language?: string): string {
   const { cleanup, fillerModel, replacements } = normalizePreferences(preferences);

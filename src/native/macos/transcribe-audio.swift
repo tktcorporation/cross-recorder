@@ -139,9 +139,9 @@ final class FileTranscript {
         }
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         guard left.last?.isNumber == true else { return false }
-        // Hiragana may include a particle (3月は−15円). Require
-        // the same counter on the other side in that case (3つ−1つ).
-        if unit.unicodeScalars.contains(where: { (0x3040...0x309F).contains($0.value) }) {
+        // A trailing particle can separate a date from a signed amount
+        // (3月は−15円). A kana inside a counter (3か月−15日) does not.
+        if let last = unit.unicodeScalars.last, (0x3040...0x309F).contains(last.value) {
             return right.drop(while: { $0.isNumber || ($0.isWhitespace && !$0.isNewline) }).hasPrefix(unit)
         }
         return true
@@ -224,9 +224,20 @@ final class FileTranscript {
 
     // Match the punctuation at the cut in the two formatted strings.
     // Never consume the preceding timed word, even if it is punctuation.
-    private func prefixBeforeCorrection(_ text: String, cut: String.Index,
+    private func prefixBeforeCorrection(_ text: String, cut wordStart: String.Index,
                                         previous: Word, update: String) -> Substring {
-        let cut = amountStart(in: text, at: cut, previous: previous)
+        let cut = amountStart(in: text, at: wordStart, previous: previous)
+        // If Speech repeats the operator with the right operand (10−15
+        // then −20), the replacement starts at that operator. A separate
+        // unary sign in 10−−15 and a symbol in C++ remain independent.
+        if let op = update.first, let kind = op.unicodeScalars.first?.properties.generalCategory,
+           isSign(op) || kind == .mathSymbol || kind == .dashPunctuation || "/／".contains(op),
+           let i = text[..<cut].lastIndex(where: { !$0.isWhitespace }), text[i] == op, text[..<i].last != op {
+            func hasSign(_ operand: Substring) -> Bool {
+                operand.prefix(while: { $0.isWhitespace || isAmountSymbol($0) }).contains(where: isSign)
+            }
+            if !hasSign(text[cut...]) || hasSign(update.dropFirst()) { return text[..<i] }
+        }
         // At 次は「『赤』」 the cut can be before, inside or after 「『.
         // If the update is 『青』」 it still needs the original outer 「.
         var end = cut

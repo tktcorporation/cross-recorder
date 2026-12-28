@@ -245,6 +245,9 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
     ("10 + −$15", 6, "€20", 1, "10 + €20", 6),
     ("10 − −$15", 7, "−$20", 2, "10 − −$20", 7),
     ("10 − −$15", 5, "−$20", 0, "10 − −$20", 5),
+    ("10 − −$15", 5, "− −$20", 0, "10 − −$20", 3),
+    ("10 − 15", 5, "−20", 1, "10 −20", 4),
+    ("10−15", 3, "−20", 1, "10−20", 3),
     ("X + +15", 5, "+20", 1, "X + +20", 5),
     ("C++ 15", 4, "+20", 1, "C++ +20", 5),
     ("X + −15", 5, "20", 0, "X + 20", 4),
@@ -292,6 +295,28 @@ for left in ["10", "10円", "𝟙𝟘", "100米ドル", "X"] {
                 precondition(revised?.text == prefix + "20")
                 precondition(revised?.words.map { $0.offset } == [0, prefix.utf16.count])
             }
+        }
+    }
+}
+
+// A suffix can repeat the operator together with the number, even when
+// the two have a single timestamp. A quantity can have a different unit.
+for (lhs, unit) in [("10", ""), ("3か月", "日"), ("3ヶ月", "日"), ("4 か月", "週間"), ("10kg", "g")] {
+    for op in ["−", "+", "×", "/", "＝"] {
+        for suffix in [op + "15", op + "20", "20"] {
+            let file = FileTranscript(language: "ja")
+            let start = lhs.utf16.count
+            let old = op + "15" + unit
+            _ = file.receive(lhs + old, 0.1, 1.7, final: false, words: [
+                .init(offset: 0, start: 0.1, end: 0.5, length: start),
+                .init(offset: start, start: 1.2, end: 1.7, length: old.utf16.count),
+            ])
+            let revised = file.receive(suffix + unit, 1.2, 1.7, final: true, words: [
+                .init(offset: 0, start: 1.2, end: 1.7, length: (suffix + unit).utf16.count),
+            ])
+            let prefix = suffix.hasPrefix(op) ? lhs : lhs + op
+            precondition(revised?.text == prefix + suffix + unit)
+            precondition(revised?.words.map { $0.offset } == [0, prefix.utf16.count])
         }
     }
 }

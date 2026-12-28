@@ -807,6 +807,44 @@ it.each([
   });
 });
 
+it.each([true, false])("標準整形でフィラーが消えても別の応答の桁を連結しない（初回に発話あり %s）", async initial => {
+  writeRecording(Buffer.alloc(16 * rate * 2, 7));
+  const original = { text: "Budget 15", firstWord: 0.5, lastWordEnd: 2, words: [[0, 0.5, 1], [7, 1, 2]] };
+  const left = { ...original, text: "Budget 15 um", lastWordEnd: 4, words: [...original.words, [10, 3, 4]] };
+  const right = { text: ",000 dollars", firstWord: 0.8, lastWordEnd: 3, words: [[1, 0.8, 2], [5, 2, 3]] };
+  expect(formatDictation(left.text + " " + right.text, undefined, "en")).toBe("Budget 15,000 dollars");
+  const recognize = vi.fn<() => Promise<SpeechResult>>();
+  if (initial) recognize.mockResolvedValueOnce(original);
+  else recognize.mockRejectedValueOnce(new NoSpeechError("not detected", true));
+  recognize.mockResolvedValueOnce(left).mockResolvedValueOnce(right);
+  const partial = await transcribeDictationWav(file, "en", recognize);
+  expect(partial.incomplete).toBe(true);
+  expect(partial.text.startsWith((initial ? original : left).text + " [")).toBe(true);
+  expect(partial.text).not.toContain("000");
+  ok(partial.plan && partial.segments);
+  const saved = { text: partial.text, segments: partial.segments, plan: partial.plan };
+  await expect(transcribeDictationWav(file, "en", async () => right, undefined, saved))
+    .rejects.toThrow(/No additional speech/);
+  const fixed = await transcribeDictationWav(file, "en", async () => "dollars", undefined, saved);
+  expect(formatDictation(fixed.text, undefined, "en")).toBe("Budget 15 dollars");
+});
+
+it.each([
+  ["en", "Budget 15 um uh", true], ["ja", "予算は15 えー えっと、", true], ["de", "Budget 15 um", false],
+  ["en", "Budget 15 “um”", false], ["en", "const budget = 15 um", false],
+] as const)(
+  "標準整形で桁がつながる %s の発話だけを保護する（%s）", async (language, before, risk) => {
+    writeRecording(Buffer.alloc(16 * rate * 2, 7));
+    const left = before + (language === "ja" ? "" : " ");
+    const addition = ",000 dollars";
+    expect(formatDictation(left + addition, undefined, language).includes("15,000")).toBe(risk);
+    const recognize = vi.fn<() => Promise<SpeechResult>>()
+      .mockRejectedValueOnce(new NoSpeechError("not detected", true))
+      .mockResolvedValueOnce(before).mockResolvedValueOnce(addition);
+    const result = await transcribeDictationWav(file, language, recognize);
+    expect(result.incomplete).toBe(risk);
+  });
+
 it("未認識区間がない音声入力では連続した音声の分割位置で英単語をつなぐ", async () => {
   writeRecording(Buffer.alloc(80 * 5 * 2, 7), 1, 5);
   const recognize = vi.fn(async () => "view").mockResolvedValueOnce("pre");

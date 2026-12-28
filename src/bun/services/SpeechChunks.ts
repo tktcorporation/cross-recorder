@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, open, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { maskDictationHesitations } from "../../shared/formatDictation.js";
 import type { MeetingRepairPlan, TranscriptSegment as Segment } from "../../shared/types.js";
 import { marker, speechBoundaries, speechSeparator, validGapPositions } from "../../shared/transcriptGaps.js";
 import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
@@ -299,7 +300,7 @@ type SavedContext = { before: string; after: string };
 // turn the previous section's "15" into "150", even across a silent clip.
 // Revert both the text and its timing before examining adjacent sections.
 function checkJoins<T extends Section>(
-  choices: Choice<T>[], separator: string, separateNewTurns: boolean, saved?: SavedContext,
+  choices: Choice<T>[], separator: string, separateNewTurns: boolean, dictationLanguage?: string, saved?: SavedContext,
 ) {
   if (!choices.some(choice => choice.original)) return;
   const candidate = transcriptText(separator, saved?.before);
@@ -312,7 +313,14 @@ function checkJoins<T extends Section>(
     positions.push(candidate.text.length);
     return { choice, positions, continuesGap };
   });
-  const { joinsWord, joinsAcrossSpace } = speechBoundaries(candidate.text + (saved?.after ?? ""));
+  // "15 um" and ",000" can form a different number after cleanup. Inspect
+  // both readings without formatting the saved transcript or moving a cut.
+  const text = candidate.text + (saved?.after ?? "");
+  const masked = dictationLanguage ? maskDictationHesitations(text, dictationLanguage) : text;
+  const readings = [speechBoundaries(text)];
+  if (masked !== text) readings.push(speechBoundaries(masked));
+  const joinsWord = (at: number) => readings.some(view => view.joinsWord(at));
+  const joinsAcrossSpace = (at: number) => readings.some(view => view.joinsAcrossSpace(at));
   for (const [i, { choice, positions, continuesGap }] of checks.entries()) {
     const { current: { parts }, original } = choice;
     if (!original) continue;
@@ -553,6 +561,7 @@ async function transcribe(
     const repair = retry && retry.plan?.rate === rate && retry.plan.channels === channels && retry.plan.frames === frames &&
       validGapPositions(retry.text, retry.segments, retry.plan, language) ? retry : undefined;
     const separator = speechSeparator(language);
+    const dictationLanguage = mode === "dictation" ? language : undefined;
     let firstGap: NoSpeechError | SpeechSectionError | undefined;
 
     async function recognizePart(pcm: Buffer, offset: number) {
@@ -798,7 +807,7 @@ async function transcribe(
       // A Library retry can recover part of a gap before splitting again.
       // Fall back to that first response before testing the remaining
       // repair against the saved marker. Never discard a safe partial gain.
-      checkJoins(requests, separator, !saved || mode === "meeting", saved);
+      checkJoins(requests, separator, !saved || mode === "meeting", dictationLanguage, saved);
       if (mode === "dictation") {
         let previous: Request | undefined;
         for (const request of requests) {
@@ -827,7 +836,7 @@ async function transcribe(
       }
       const tail: TranscriptPart = { verbatim: true, text: repair.text.slice(position), segments: repair.segments.slice(index) };
       sections.push({ current: { parts: [tail] } });
-      checkJoins(sections, separator, mode === "meeting");
+      checkJoins(sections, separator, mode === "meeting", dictationLanguage);
       results = joinSections(sections);
       if (!results.some(part => "text" in part && !part.verbatim)) {
         throw new Error("No additional speech recognized in the missing sections.");

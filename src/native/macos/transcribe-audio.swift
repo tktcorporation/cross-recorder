@@ -188,7 +188,6 @@ final class FileTranscript {
     // Never consume the preceding timed word, even if it is punctuation.
     private func prefixBeforeCorrection(_ text: String, cut: String.Index,
                                         protectedEnd: Int, update: String) -> Substring {
-        var leading = leadingPunctuation(update)
         let cut = amountStart(in: text, at: cut, protectedEnd: protectedEnd)
         // At 次は「『赤』」 the cut can be before, inside or after 「『.
         // If the update is 『青』」 it still needs the original outer 「.
@@ -203,6 +202,9 @@ final class FileTranscript {
             let inherited = text[prefix.endIndex..<end].prefix(requiredOpenings(update))
             return text[..<inherited.endIndex]
         }
+        // amountStart already accounted for the sign and currency exactly
+        // once. Matching them again could remove an operator in 10 − −$15.
+        var leading = update.prefix { $0.isPunctuation && !isAmountSymbol($0) }
         var stem = prefix
         while stem.last?.isWhitespace == true { stem.removeLast() }
         while !leading.isEmpty {

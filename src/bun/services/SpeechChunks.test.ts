@@ -625,6 +625,38 @@ it.each(["dictation", "meeting"])("新しい語が認識結果の途中から始
   });
 });
 
+it.each(["dictation", "meeting"])("初回の小数の途中で再認識が分かれても元の表記を保つ（%s）", async mode => {
+  writeRecording(Buffer.alloc(46 * 48000 * 2, 7), 1, 48000);
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  const start = { text: "金額は二", firstWord: 0, lastWordEnd: 22.8, words: [[0, 0, 5], [2, 7, 14], [3, 21.8, 22.8]] };
+  const auto = vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce(start)
+    .mockResolvedValueOnce({ text: "点五", firstWord: 4.7, lastWordEnd: 12.4, words: [[0, 4.7, 5.3], [1, 11.7, 12.4]] })
+    .mockResolvedValueOnce({ text: "点", firstWord: 4.7, lastWordEnd: 5.3 })
+    .mockResolvedValueOnce({ text: "五円", firstWord: 0.3, lastWordEnd: 5, words: [[0, 0.3, 1], [1, 4.3, 5]] });
+  expect(await transcribe(file, "ja", auto)).toMatchObject({ text: "金額は二点五円", incomplete: false });
+  expect(auto).toHaveBeenCalledTimes(4);
+});
+
+it.each(["dictation", "meeting"])("履歴からの再試行で見つかった語の中で再分割しても表記を変えない（%s）", async mode => {
+  writeRecording(Buffer.alloc(25 * rate * 2, 7));
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  const failed = await transcribe(file, "ja", vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "前。", firstWord: 0, lastWordEnd: 2 }).mockRejectedValue(new SpeechSectionError()));
+  ok(failed.plan && failed.segments);
+  const saved = { text: failed.text, plan: failed.plan, segments: failed.segments };
+  for (const [a, b, rest] of [["二点", "五", "円"], ["pn", "pm", "を使う"]] as const) {
+    const retry = vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce({ text: a + b, firstWord: 4.7, lastWordEnd: 12.4, words: [[0, 4.7, 5.3], [a.length, 11.7, 12.4]] })
+      .mockResolvedValueOnce({ text: a, firstWord: 4.7, lastWordEnd: 5.3 })
+      .mockResolvedValueOnce({ text: b + rest, firstWord: 0.3, lastWordEnd: 5, words: [[0, 0.3, 1], [b.length, 4.3, 5]] });
+    expect(await transcribe(file, "ja", retry, undefined, saved)).toMatchObject({
+      text: "前。" + a + b + rest, incomplete: false, repaired: true,
+    });
+    expect(retry).toHaveBeenCalledTimes(3);
+  }
+});
+
 it("自動再認識で金額が変わるため初回の文に戻しても次の分割境界の未認識区間を失わない", async () => {
   writeRecording(Buffer.alloc(120 * 5 * 2, 7), 1, 5);
   const recognize = vi.fn<() => Promise<SpeechResult>>()

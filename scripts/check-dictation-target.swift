@@ -40,11 +40,15 @@ expect(windowTerms(from: "「C++」とC#、F#") == ["C++", "C#", "F#"],
 expect(windowTerms(from: "OAuth2をIPv6とk8sで試す") == ["OAuth2", "IPv6", "k8s"],
        "Keep short version numbers and numeronyms")
 expect(windowTerms(from: "TypeScript — Keyboard Shortcuts") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — useKeyboard.ts") == ["TypeScript"] &&
+       windowTerms(from: "VirtualKeyboard") == ["VirtualKeyboard"] &&
        windowTerms(from: "pnpm — Keynote") == ["pnpm"] &&
        windowTerms(from: "KeyboardLayout（OAuth2）") == ["KeyboardLayout", "OAuth2"],
        "Ordinary words containing key must not suppress the other hints")
 expect(windowTerms(from: "OAuth2０ C++１７ pnpm-lock.yaml．bak C#７ TypeScriptＸ") == [],
        "Width variants must not split identifiers into plausible fragments")
+expect(windowTerms(from: "C++١٧ OAuth2٠ C#७ ๑pnpm-lock.yaml") == [],
+       "Keep non-ASCII number extensions attached until validation")
 expect(windowTerms(from: "Vue.js、Next.js、i18n、a11y") == ["Vue.js", "Next.js", "i18n"],
        "Limit the combined forms to three in title order")
 expect(windowTerms(from: "pnpm-lock.yaml PNPM C++ C++ C# Node.js") == ["pnpm", "C++", "C#"],

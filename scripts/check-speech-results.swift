@@ -22,6 +22,7 @@ precondition(contextualTerms(#"["C++","C#","F#"]"#) == ["C++", "C#", "F#"])
 precondition(contextualTerms(#"["OAuth2","IPv6","k8s"]"#) == ["OAuth2", "IPv6", "k8s"])
 precondition(contextualTerms(#"["KeyboardShortcuts"]"#).isEmpty)
 precondition(contextualTerms(#"["KeyboardLayout","pnpm"]"#) == ["KeyboardLayout", "pnpm"])
+precondition(contextualTerms(#"["VirtualKeyboard","pnpm"]"#) == ["VirtualKeyboard", "pnpm"])
 precondition(contextualTerms(#"["Vue.js","Next.js","i18n"]"#) == ["Vue.js", "Next.js", "i18n"])
 precondition(contextualTerms(#"["SpeechRecognizer","NativeRecognizer","WindowRecognizer"]"#) ==
              ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"])

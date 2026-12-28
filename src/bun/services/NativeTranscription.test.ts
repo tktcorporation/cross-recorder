@@ -182,6 +182,7 @@ describe("NativeTranscription.transcribe", () => {
     ["C++", "C#", "F#"],
     ["OAuth2", "IPv6", "k8s"],
     ["KeyboardLayout", "pnpm", "SQL"],
+    ["VirtualKeyboard", "C#", "OAuth2"],
     ["Vue.js", "Next.js", "i18n"],
     ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"],
   ])("preserves %s, %s and %s from the title probe to speech stdin", async (...terms) => {

@@ -43,7 +43,7 @@ function supportsFlag(helper: string, flag: string, signal?: AbortSignal): Promi
 const windowTermName = /^(?:[A-Z]{2,6}|[bcdfghjklmnpqrstvwxyz]{3,7}|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z][A-Za-z]*|[A-Z][A-Za-z]+\.js)$/;
 const structuredWindowTerm = /^(?:C\+\+|[CF]#|[a-z](?:[2-9]|1[0-9])[a-z]|[A-Z]{2}[a-z]{1,5}[1-9])$/;
 const sensitiveWindowTerm = /pass(?:word|code|phrase)|secret|token|bearer|credential|cookie|session|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service)[ -]?key|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])/i;
-const identifierLabel = /ID(?:name|value|number|code|[a-z]+[0-9])|[a-z](?:I[Dd]|Key|KEY)(?![a-z])|(?:(?:^|[^A-Za-z])key|Key|KEY)[A-Z]/;
+const identifierLabel = /ID(?:name|value|number|code|[a-z]+[0-9])|[a-z](?:I[Dd]|Key|KEY)(?![a-z])|(?:(?:^|[^A-Za-z])key|Key)[A-Z]/;
 
 function validWindowTerms(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.length > 0 && value.length <= 3 &&

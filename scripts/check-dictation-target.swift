@@ -40,6 +40,9 @@ expect(windowTerms(from: "「C++」とC#、F#") == ["C++", "C#", "F#"],
 expect(windowTerms(from: "OAuth2をIPv6とk8sで試す") == ["OAuth2", "IPv6", "k8s"],
        "Keep short version numbers and numeronyms")
 expect(windowTerms(from: "TypeScript — Keyboard Shortcuts") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — KEYBOARD SHORTCUTS") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — HOTKEYS") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — MONKEYTYPE") == ["TypeScript"] &&
        windowTerms(from: "TypeScript — useKeyboard.ts") == ["TypeScript"] &&
        windowTerms(from: "VirtualKeyboard") == ["VirtualKeyboard"] &&
        windowTerms(from: "TypeScript — useHotkeyHandler.ts") == ["TypeScript"] &&

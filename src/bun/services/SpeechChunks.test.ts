@@ -855,6 +855,9 @@ it.each(["dictation", "meeting"])("冒頭だけを回復するときに元の末
 it.each([
   ["1", "/2"], ["１", "／２"], ["二/", "三"], ["9", ":30"], ["９：", "３０"],
   ["Node", ".js"], ["A/", "B"], ["user", "@example.org"],
+  ["José", "@example.org"], ["Jose\u0301", "@example.org"], ["A/", "e\u0301"],
+  ["𝟙", "/2"], ["1/", "𝟚"], ["𝟙", "点𝟚"], ["𝟙点", "𝟚"], ["−", "𝟙円"],
+  ["か", "\u3099後"], ["一\u{E0100}", "万"],
 ] as const)("再認識した記号の前後で別々の数や英字をつなげない（%s｜%s）", async (original, addition) => {
   writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
   for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {

@@ -3,7 +3,7 @@ import { mkdtemp, open, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MeetingRepairPlan, TranscriptSegment as Segment } from "../../shared/types.js";
-import { joinsWord, marker, speechSeparator, validGapPositions, wordSegmenter } from "../../shared/transcriptGaps.js";
+import { marker, speechBoundaries, speechSeparator, validGapPositions } from "../../shared/transcriptGaps.js";
 import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 
 // Keep each Speech.framework request below a minute, including some room
@@ -290,13 +290,13 @@ function checkJoins<T extends Section>(choices: Choice<T>[], separator: string, 
     }
     return { choice, positions, continuesGap, start };
   });
-  const words = wordSegmenter.segment(candidate);
+  const { joinsWord } = speechBoundaries(candidate);
   for (const [i, { choice, positions, continuesGap, start }] of checks.entries()) {
     const { current: { parts }, original } = choice;
     if (!original) continue;
     // The restored words can also start inside a response. In "二 | 点五"
     // the join between the original 点 and the new 五 needs the earlier 二.
-    if (choice.current.editOffsets?.some(offset => joinsWord(words, start + offset))) {
+    if (choice.current.editOffsets?.some(offset => joinsWord(start + offset))) {
       choice.current = original;
       continue;
     }
@@ -305,7 +305,7 @@ function checkJoins<T extends Section>(choices: Choice<T>[], separator: string, 
       const outside = (index === 0 && !continuesGap) || index === parts.length;
       const edge = index === 0 ? original.parts[0] : original.parts.at(-1);
       if (outside && (!edge || !("start" in edge))) continue;
-      if (!joinsWord(words, position)) continue;
+      if (!joinsWord(position)) continue;
       const next = parts[index];
       if (outside || !separateNewTurns || !next || !("text" in next)) {
         choice.current = original;
@@ -332,7 +332,7 @@ function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
   let start = 0;
   for (const { index: end } of [...internal, { index: text.length }]) {
     const first = tokens.length;
-    const words = wordSegmenter.segment(text.slice(start, end));
+    const { words, joinsWord } = speechBoundaries(text.slice(start, end));
     for (const { segment, index } of words) {
       if (!segment.trim()) continue;
       // Speech may give several timestamps to one number or identifier.
@@ -345,7 +345,7 @@ function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
         // Spaces within recognized speech distinguish words in every script.
         // The start of a fragment has no preceding word to compare.
         const spaceBefore = tokens.length === first ? undefined : /\s/u.test(text.charAt(position - 1));
-        tokens.push({ text: piece, range, spaceBefore, joinsPrevious: joinsWord(words, position - start) });
+        tokens.push({ text: piece, range, spaceBefore, joinsPrevious: joinsWord(position - start) });
         position += piece.length;
       }
     }
@@ -585,7 +585,7 @@ async function transcribe(
       const tail = left.parts.at(-1);
       const head = right.parts[0];
       if (original && !separator && tail && head && "text" in tail && "text" in head &&
-          joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) {
+          speechBoundaries(tail.text + head.text).joinsWord(tail.text.length)) {
         // Both sides must be new and inside the same meeting gap.
         const before = left.ranges.at(-1);
         const after = right.ranges[0];

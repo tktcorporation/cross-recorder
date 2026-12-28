@@ -51,7 +51,8 @@ export function validGapPositions(
   return matchesSegments(text, segments, plan);
 }
 
-export const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
+const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
+const graphemeSegmenter = new Intl.Segmenter("ja", { granularity: "grapheme" });
 
 // Han numerals are usually Unicode letters, and even a number like 二万
 // can span two Intl segments. Check both sides so 一緒 still joins normally.
@@ -65,30 +66,41 @@ const affix = /[\p{Sm}\p{Sc}\p{Pd}\p{Pc}#＃%％‰‱]/u;
 // Unicode word boundaries can fall on either side of the punctuation in
 // 1/2, ９：３０ or Node.js. Require operands on both sides of an infix.
 const infix = /(?![、。！？!?;；])\p{Po}/u;
-function joinsNotation(text: string, boundary: number) {
-  const left = text.charAt(boundary - 1);
-  const right = text.charAt(boundary);
+function joinsNotation(characters: Intl.Segments, boundary: number) {
+  const before = characters.containing(boundary - 1);
+  const after = characters.containing(boundary);
+  if (!before || !after) return false;
+  // A combining mark, for example, can change the previous letter by itself.
+  if (after.index !== boundary) return true;
+  const left = before.segment;
+  const right = after.segment;
   if (hanNumeral.test(left) && hanNumeral.test(right)) return true;
   const operand = (c: string) => hanNumeral.test(c) || protectedWord.test(c);
   if (affix.test(left)) return operand(right) || affix.test(right);
   if (affix.test(right)) return operand(left);
-  if (infix.test(right)) return operand(left) && operand(text.charAt(boundary + 1));
-  if (infix.test(left)) return operand(text.charAt(boundary - 2)) && operand(right);
+  const previous = () => characters.containing(before.index - 1)?.segment ?? "";
+  const next = () => characters.containing(boundary + right.length)?.segment ?? "";
+  if (infix.test(right)) return operand(left) && operand(next());
+  if (infix.test(left)) return operand(previous()) && operand(right);
   // A decimal point can arrive alone in a repair, e.g. 二 | 点 | 五.
   const point = /[点點]/u;
-  const at = point.test(right) ? boundary : point.test(left) ? boundary - 1 : -1;
-  if (at < 1) return false;
   const digit = (c: string) => hanNumeral.test(c) || /\p{N}/u.test(c);
-  return digit(text.charAt(at - 1)) && digit(text.charAt(at + 1));
+  return (point.test(right) && digit(left) && digit(next())) ||
+    (point.test(left) && digit(previous()) && digit(right));
 }
 
-// Separately recognized fragments can change a number or word when
-// joined without a space, even when one fragment is just a decimal point.
-export function joinsWord(words: Intl.Segments, boundary: number) {
-  const joined = words.containing(boundary);
-  if (!joined) return false;
-  return joinsNotation(joined.input, boundary) ||
-    (joined.index < boundary && protectedWord.test(joined.segment));
+// Inspect the same UTF-16 offsets at both granularities. Never normalize the
+// text: timed words and saved repair positions refer to its original spelling.
+export function speechBoundaries(text: string) {
+  const words = wordSegmenter.segment(text);
+  const characters = graphemeSegmenter.segment(text);
+  function joinsWord(boundary: number) {
+    if (boundary <= 0 || boundary >= text.length) return false;
+    const joined = words.containing(boundary);
+    return Boolean(joined && joined.index < boundary && protectedWord.test(joined.segment)) ||
+      joinsNotation(characters, boundary);
+  }
+  return { words, joinsWord };
 }
 
 // Match the surrounding speech too. A stale offset could point at a literal

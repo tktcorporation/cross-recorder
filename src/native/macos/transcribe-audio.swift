@@ -102,12 +102,45 @@ final class FileTranscript {
         return time < end - timeTolerance
     }
 
-    // Quotes in formattedString need not be included in the first segment.
-    private func leadingPunctuation(_ result: Result) -> Substring? {
-        guard let first = result.words.first,
-              let range = Range(NSRange(location: 0, length: first.offset), in: result.text) else { return nil }
-        let prefix = result.text[range]
-        return prefix.allSatisfy({ $0.isPunctuation || $0.isWhitespace }) ? prefix : nil
+    // The first timed range may start on the opening quote or on the
+    // following letter. Find punctuation in the formatted string itself.
+    private func leadingPunctuation(_ text: String) -> Substring {
+        text.prefix { $0.isPunctuation || $0.isWhitespace }
+    }
+
+    private func delimiter(_ character: Character) -> Int {
+        switch character.unicodeScalars.first?.properties.generalCategory {
+        case .openPunctuation, .initialPunctuation: return 1
+        case .closePunctuation, .finalPunctuation: return -1
+        default: return 0
+        }
+    }
+
+    // Match the punctuation at the cut in the two formatted strings.
+    // Never consume the preceding timed word, even if it is punctuation.
+    private func prefixBeforeCorrection(_ text: String, cut: String.Index,
+                                        previousOffset: Int, update: String) -> Substring {
+        // At 次は「『赤』」 the cut can be before, inside or after 「『.
+        // If the update is 『青』」 it still needs the original outer 「.
+        let end = text[cut...].prefix { delimiter($0) == 1 }.endIndex
+        var prefix = text[..<end]
+        while let last = prefix.last, delimiter(last) == 1, prefix.dropLast().utf16.count > previousOffset {
+            prefix.removeLast()
+        }
+        if prefix.endIndex < end {
+            let unmatched = update.reversed().reduce(0) { max(0, $0 - delimiter($1)) }
+            let inherited = text[prefix.endIndex..<end].prefix(unmatched)
+            return text[..<inherited.endIndex]
+        }
+        var leading = leadingPunctuation(update)
+        while !leading.isEmpty {
+            if prefix.hasSuffix(leading) {
+                let kept = prefix.dropLast(leading.count)
+                if kept.utf16.count > previousOffset { return kept }
+            }
+            leading.removeLast()
+        }
+        return prefix
     }
 
     // A correction may cover only the last few words of a phrase. Slice
@@ -124,11 +157,8 @@ final class FileTranscript {
             if isEarlier(start, than: word.end) {
                 guard index > 0, !needsExactStart || abs(start - word.start) <= timeTolerance,
                       let range = Range(NSRange(location: 0, length: word.offset), in: old.text) else { return nil }
-                var prefix = old.text[range]
-                if let overlap = leadingPunctuation(update), !overlap.isEmpty, prefix.hasSuffix(overlap),
-                   word.offset - overlap.utf16.count > previousOffset {
-                    prefix = prefix.dropLast(overlap.count)
-                }
+                let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound,
+                                                    previousOffset: previousOffset, update: update.text)
                 let offset = prefix.utf16.count
                 let revised = update.words.map {
                     Word(offset: offset + $0.offset, start: $0.start, end: $0.end)
@@ -163,7 +193,8 @@ final class FileTranscript {
               abs(first.end - other.end) <= timeTolerance,
               let a = Range(NSRange(location: first.offset, length: next.offset - first.offset), in: old.text),
               let b = Range(NSRange(location: other.offset, length: following.offset - other.offset), in: update.text),
-              leadingPunctuation(old) != nil, leadingPunctuation(update) != nil
+              first.offset <= leadingPunctuation(old.text).utf16.count,
+              other.offset <= leadingPunctuation(update.text).utf16.count
         else { return false }
         return key(String(old.text[a])) == key(String(update.text[b]))
     }

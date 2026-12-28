@@ -276,6 +276,8 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
     ("価格は「−15円」", 5, "20円」", 0, "価格は「20円」", 4),
     ("価格は「−15円」", 5, "20円", 0, "価格は20円", 3),
     ("残額は−15円", 4, "20円", 0, "残額は20円", 3),
+    ("残額は−15円から＋20円まで", 4, "20円から＋30円まで", 0, "残額は20円から＋30円まで", 3),
+    ("残額は−15円。甲＋乙＝2", 4, "20円。甲＋乙＝2", 0, "残額は20円。甲＋乙＝2", 3),
     ("10–15", 3, "20", 0, "10–20", 3),
     ("10 + 15", 5, "20", 0, "10 + 20", 5),
     ("X=15", 2, "20", 0, "X=20", 2),
@@ -344,6 +346,28 @@ for op in ["＋", "−"] {
     ])
     precondition(revised?.text == "総額＝残高" + op + "20円")
     precondition(revised?.words.map { $0.offset } == [0, 3, 6])
+}
+
+// An expression may start with a variable. Use the original formatted
+// expression even when the operator is inside the corrected word's range.
+for variable in ["甲", "残高", "رصيد", "X"] {
+    for op in ["＋", "−", "-", "+"] {
+        let prefix = variable + op
+        for cut in [variable.utf16.count, prefix.utf16.count] {
+            let file = FileTranscript(language: "ja")
+            _ = file.receive(prefix + "15円＝合計額", 0.1, 1.7, final: false, words: [
+                .init(offset: 0, start: 0.1, end: 0.5, length: variable.utf16.count),
+                .init(offset: cut, start: 1.2, end: 1.5, length: prefix.utf16.count + 3 - cut),
+                .init(offset: prefix.utf16.count + 4, start: 1.5, end: 1.7, length: 3),
+            ])
+            let result = file.receive("20円＝合計額", 1.2, 1.7, final: true, words: [
+                .init(offset: 0, start: 1.2, end: 1.5, length: 3),
+                .init(offset: 4, start: 1.5, end: 1.7, length: 3),
+            ])
+            precondition(result?.text == prefix + "20円＝合計額")
+            precondition(result?.words.map { $0.offset } == [0, prefix.utf16.count, prefix.utf16.count + 4])
+        }
+    }
 }
 
 // The start of the timed word does not determine who owns the operator.

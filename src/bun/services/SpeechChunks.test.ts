@@ -992,6 +992,37 @@ it.each(["dictation", "meeting"])("訂正前後の語が同時に終わっても
   expect(retry).toMatchObject({ text: "Do not do it. Wait. Again.", incomplete: false, repaired: true });
 });
 
+it.each(["dictation", "meeting"])("最後の語が前の語に収まっても、認識済みの末尾から空白を測る（%s）", async mode => {
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  for (const [duration, coveredEnd, lastStart, lastWordEnd] of [
+    [10, 9 + 0.3, 9.1, 9.1 + 0.2],
+    [12.1, 12.1, 11.9, 12],
+    [20, 12.1, 9, 12],
+    [20.1, 12.1, 11.9, 12],
+  ] as const) {
+    writeRecording(Buffer.alloc(duration * rate * 2, 7));
+    const recognize = vi.fn(async () => ({
+      text: "甲乙丙", firstWord: 0, lastWordEnd,
+      words: [[0, 0, 1], [1, 9, coveredEnd], [2, lastStart, lastWordEnd]],
+    }));
+    const result = await transcribe(file, "ja", recognize);
+    expect(recognize).toHaveBeenCalledOnce();
+    const gaps = [{ startFrame: rate, endFrame: 9 * rate }];
+    if (duration === 20.1) gaps.push({ startFrame: coveredEnd * rate, endFrame: duration * rate });
+    expect(result).toMatchObject({
+      incomplete: true, plan: { gaps },
+      segments: expect.arrayContaining([{ atMs: 0, text: "甲" }, { atMs: 9000, text: "乙丙" }]),
+    });
+    ok(result.plan && result.segments);
+    const retry = vi.fn(async () => "補");
+    const repaired = await transcribe(file, "ja", retry, undefined, {
+      text: result.text, segments: result.segments, plan: result.plan,
+    });
+    expect(repaired).toMatchObject({ text: duration === 20.1 ? "甲補乙丙補" : "甲補乙丙", incomplete: false });
+    expect(retry).toHaveBeenCalledTimes(gaps.length);
+  }
+});
+
 it.each(["dictation", "meeting"])("内側の語から数えて8秒でも認識済みの区間を空白に含めない（%s）", async mode => {
   writeRecording(Buffer.alloc(14 * rate * 2, 7));
   const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;

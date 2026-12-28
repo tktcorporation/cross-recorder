@@ -96,7 +96,7 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
   // A phrase-only helper can supply a usable range. If it supplied a word
   // list that failed validation, keep the phrase bounds for edge detection
   // but never use them to prove that a retry filled a known gap.
-  const fallback = { ranges: [range(firstWord, lastWordEnd)], gaps: [], usableForRepair: words === undefined };
+  const fallback = { result, ranges: [range(firstWord, lastWordEnd)], gaps: [], usableForRepair: words === undefined };
   if (!Array.isArray(words) || !words.length) return fallback;
   const gaps: WordGap[] = [];
   const ranges: WordRange[] = [];
@@ -110,12 +110,12 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
     if (!Number.isInteger(index) || index <= previousOffset || index >= text.length ||
         (text.charCodeAt(index) & 0xfc00) === 0xdc00 ||
         !Number.isFinite(time) || !Number.isFinite(end) ||
-        (previousOffset !== -1 && time <= previousStart) ||
-        time >= duration || end <= time || end > lastWordEnd ||
+        time < previousStart || time >= duration || end <= time || end > duration + 0.5 ||
         (previousOffset === -1 && time !== firstWord)) return fallback;
     // Overlapping durations cannot prove a replacement, but ordered words
     // still expose later gaps. Keep those gaps available for a Library retry.
-    if (time < previousEnd - TIMING_TOLERANCE || end <= previousEnd) usableForRepair = false;
+    if ((previousOffset !== -1 && time === previousStart) ||
+        time < previousEnd - TIMING_TOLERANCE || end <= previousEnd) usableForRepair = false;
     if (time - previousEnd >= MIN_GAP_SECONDS - TIMING_TOLERANCE) {
       // Inward rounding must not consume the entire neighboring word.
       const from = previousEnd - previousStart > 2 * TIMING_TOLERANCE ? previousEnd - TIMING_TOLERANCE : previousEnd;
@@ -131,7 +131,13 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
     previousStart = time;
     previousOffset = index;
   }
-  return words.at(-1)?.[2] === lastWordEnd ? { ranges, gaps, usableForRepair } : fallback;
+  // Swift reports the end of the last word in text order. That word
+  // can finish inside the preceding word, even by just a rounding error.
+  // Validate that report before using the full coverage for both pauses
+  // and turn boundaries. Do not mutate a cached recognition result.
+  if (words.at(-1)?.[2] !== lastWordEnd) return fallback;
+  const covered = previousEnd === lastWordEnd ? result : { ...result, lastWordEnd: previousEnd };
+  return { result: covered, ranges, gaps, usableForRepair };
 }
 
 // Apple can return a final result for only some phrases. A long gap alone
@@ -718,7 +724,7 @@ async function transcribe(
       // Strict mode cannot retain a gap for later, so only split on reliable
       // word times. Meetings slice the trimmed text at the supplied offsets.
       const ignoreInternal = (mode === "strict" && rejectedTiming) || (mode === "meeting" && raw !== text);
-      const omission = timing && missingSpeech(pcm, result, rate, frame, ignoreInternal ? [] : timing.gaps);
+      const omission = timing && missingSpeech(pcm, timing.result, rate, frame, ignoreInternal ? [] : timing.gaps);
       if (omission && mode === "strict") {
         if (!retry) return splitPart(pcm, offset);
         throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
@@ -727,7 +733,7 @@ async function transcribe(
       const parts: TranscriptPart[] = [];
       // Word offsets refer to the original UTF-16 string before trimming.
       const source = internal.length ? raw : text;
-      const segments = mode === "strict" ? [] : turns(result, source, offset / second, pcm.length / second);
+      const segments = mode === "strict" ? [] : turns(timing?.result ?? result, source, offset / second, pcm.length / second);
       if (prefixEnd !== undefined) parts.push({ start: offset, end: offset + prefixEnd });
       // An internal gap can isolate punctuation from the words in the same
       // response. Keep that audio available for the next retry.

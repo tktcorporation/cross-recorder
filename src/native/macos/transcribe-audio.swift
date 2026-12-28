@@ -128,24 +128,47 @@ final class FileTranscript {
         c.unicodeScalars.first?.properties.generalCategory == .currencySymbol || isSign(c)
     }
 
+    private func containsParticle(_ text: Substring) -> Bool {
+        ["は", "が", "も", "に", "で", "の", "を", "へ", "と", "から", "まで"].contains(where: text.contains)
+    }
+
+    // A variable may start an expression (残高＋15円＝合計額) or be
+    // inside one (合計額＝（残高＋15円）). Look for the neighboring
+    // operation on either side without depending on letter case.
+    private func inExpression(_ left: Substring, _ amount: Substring) -> Bool {
+        func operation(_ c: Character) -> Bool {
+            isSign(c) || c.unicodeScalars.first?.properties.generalCategory == .mathSymbol || "/／*＊".contains(c)
+        }
+        guard left.last?.isLetter == true else { return false }
+        if let boundary = left.lastIndex(where: { !$0.unicodeScalars.allSatisfy { $0.properties.isXIDContinue } }),
+           let op = left[...boundary].last(where: {
+               !$0.isWhitespace && $0.unicodeScalars.first?.properties.generalCategory != .openPunctuation
+           }), operation(op) { return true }
+        for index in amount.indices {
+            let c = amount[index]
+            if c.isNewline { return false }
+            if operation(c) { return !containsParticle(amount[..<index]) }
+            if c.isLetter || c.isNumber || c.isWhitespace ||
+                c.unicodeScalars.first?.properties.generalCategory == .closePunctuation ||
+                c.unicodeScalars.first?.properties.generalCategory == .currencySymbol || "%％‰‱٪".contains(c) { continue }
+            // Decimal and grouping marks between digits belong to the number.
+            if ".,．，٫٬".contains(c), amount[..<index].last?.isNumber == true,
+               amount[amount.index(after: index)...].first?.isNumber == true { continue }
+            return false
+        }
+        return false
+    }
+
     // In 100 米ドル+15米ドル even the unit can have several timestamps.
     // Read the contiguous unit in the formatted string, regardless of
     // how Speech divides it. Only the space before the unit is optional.
-    private func endsInOperand(_ prefix: Substring) -> Bool {
+    private func endsInOperand(_ prefix: Substring, before amount: Substring, attachedSign: Bool) -> Bool {
         var left = prefix
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         guard let last = left.last else { return false }
+        if inExpression(left, amount) { return true }
+        if attachedSign { return false }
         if last.isNumber || last.unicodeScalars.first?.properties.generalCategory == .closePunctuation { return true }
-        // Look through grouping and whitespace before the identifier.
-        // 総額＝残高＋15 and 総額＝（残高＋15） use the same operator.
-        if last.isLetter,
-           let boundary = left.lastIndex(where: { !$0.unicodeScalars.allSatisfy { $0.properties.isXIDContinue } }),
-           let op = left[...boundary].last(where: {
-               !$0.isWhitespace && $0.unicodeScalars.first?.properties.generalCategory != .openPunctuation
-           }),
-           isSign(op) || op.unicodeScalars.first?.properties.generalCategory == .mathSymbol || "/／*＊".contains(op) {
-            return true
-        }
         let end = left.endIndex
         while let c = left.last, !c.isNumber && !c.isWhitespace {
             let category = c.unicodeScalars.first?.properties.generalCategory
@@ -164,7 +187,7 @@ final class FileTranscript {
         guard left.last?.isNumber == true else { return false }
         // A particle ends the unit even when prose follows (3月は約−15円).
         // Do not require two counters to have the same spelling (3つ−1個).
-        return !["は", "が", "も", "に", "で", "の", "を", "へ", "と", "から", "まで"].contains(where: unit.contains)
+        return !containsParticle(unit)
     }
 
     // A separator can be timed with either word or neither. Read through
@@ -191,7 +214,7 @@ final class FileTranscript {
                 let before = left.last(where: { !$0.isWhitespace })
                 let spaceBefore = left.last?.isWhitespace == true
                 let spaceAfter = text[text.index(after: left.endIndex)].isWhitespace
-                if (!spaceBefore || spaceAfter) && endsInOperand(left) { break }
+                if endsInOperand(left, before: content, attachedSign: spaceBefore && !spaceAfter) { break }
                 if spaceBefore && spaceAfter {
                     if before?.isLetter == true { break }
                 } else if !spaceBefore, let before {

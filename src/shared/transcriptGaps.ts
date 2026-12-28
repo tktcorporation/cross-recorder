@@ -76,7 +76,9 @@ function matchesSegments(text: string, segments: TranscriptSegment[], plan: Meet
     const next = plan.gaps[gap];
     if (next?.segmentIndex === index) {
       if (position !== next.textOffset) return false;
-      previous = Math.round(1000 * next.endFrame / plan.rate);
+      // Word times use floating-point seconds. A half-millisecond tie can
+      // round down there and up in frames. Compare only whole elapsed ms.
+      previous = Math.max(previous, Math.floor(1000 * next.endFrame / plan.rate));
       gap++;
     }
     position += segment.text.length;

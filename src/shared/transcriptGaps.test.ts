@@ -48,6 +48,21 @@ it.each([".", "点", "點"])("keeps gaps out of the body, including an isolated 
   });
 });
 
+it("accepts speech on a half millisecond boundary measured in seconds or in frames", () => {
+  const rate = 48_000;
+  const mark = "[00:01–00:32 Unrecognized]";
+  const endFrame = 1_536_120;
+  const saved = { rate, frames: 40 * rate, channels: 1,
+    gaps: [{ startFrame: rate, endFrame, textOffset: 4, segmentIndex: 1 }] };
+  const text = "One " + mark + " two";
+  const read = (atMs: number) => readPartialTranscript(text, [
+    { atMs: 0, text: "One" }, { atMs: 1000, text: mark }, { atMs, text: "two" },
+  ], saved, "en");
+  expect(read(Math.round(32.0025 * 1000))?.text).toBe("One\ntwo");
+  expect(read(Math.round(endFrame * 1000 / rate))?.text).toBe("One\ntwo");
+  expect(read(32001)).toBeUndefined();
+});
+
 it("retains even identical spoken markers and rejects stale positions that would remove one", () => {
   const before = `🎙  ${en} first`;
   const after = `last ${en}`;

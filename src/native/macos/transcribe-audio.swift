@@ -135,26 +135,21 @@ final class FileTranscript {
         // Speech can revise just the punctuation, even for a single word.
         if let end = old.end, let stop = update.end, abs(end - stop) <= timeTolerance,
            key(old.text) == key(update.text) { return true }
-        guard old.words.count >= 2, update.words.count >= 2 else { return false }
-        // A single final revision can repeat a series of separate callbacks.
-        // Require evidence for every earlier segment, including after a pause.
-        if utterances.count > 1 {
-            guard utterances.allSatisfy({ !$0.words.isEmpty }), old.words.count <= update.words.count
-            else { return false }
-            for (before, after) in zip(old.words, update.words) {
-                guard before.end > before.start, after.end > after.start,
-                      abs(before.start - after.start) <= timeTolerance,
-                      abs(before.end - after.end) <= timeTolerance else { return false }
-            }
+        // The callback count is arbitrary. A revision must account for each
+        // previous onset and cover the spoken interval, but it can extend it.
+        guard old.words.count >= 2, old.words.count <= update.words.count,
+              utterances.allSatisfy({ !$0.words.isEmpty }) else { return false }
+        for (before, after) in zip(old.words, update.words) {
+            guard before.end > before.start, after.end > after.start,
+                  abs(before.start - after.start) <= timeTolerance,
+                  !isEarlier(after.end, than: before.end) else { return false }
         }
         let first = old.words[0], next = old.words[1]
         let other = update.words[0], following = update.words[1]
         guard first.offset == 0, other.offset == 0, next.offset > 0, following.offset > 0,
               first.start == old.first, other.start == update.first,
-              first.end > first.start, other.end > other.start,
               !isEarlier(next.start, than: first.end), !isEarlier(following.start, than: other.end),
               abs(first.end - other.end) <= timeTolerance,
-              abs(next.start - following.start) <= timeTolerance,
               let a = Range(NSRange(location: 0, length: next.offset), in: old.text),
               let b = Range(NSRange(location: 0, length: following.offset), in: update.text) else { return false }
         return key(String(old.text[a])) == key(String(update.text[b]))

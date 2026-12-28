@@ -499,6 +499,11 @@ it.each([
   ["ja", "二", "", "点", "です。", "二点です。", false],
   ["ja", "15", "", ".5", "後", "15[00:01–00:09 未認識]後", true],
   ["ja", "15", "", ".", "0", "15[00:01–00:09 未認識]0", true],
+  ["ja", "前", "気温は－", "", "五度", "前[00:01–00:09 未認識]五度", true],
+  ["ja", "15", "", "％増", "後", "15[00:01–00:09 未認識]後", true],
+  ["ja", "前", "", "残額は−15円", "後", "前残額は−15円後", false],
+  ["ja", "C", "++です", "", "後", "C[00:01–00:09 未認識]後", true],
+  ["ja", "C+", "+です", "", "後", "C+[00:01–00:09 未認識]後", true],
   ["ja-JP", "can", "", "'t", "後", "can[00:01–00:09 未認識]後", true],
   ["ja", "前", "pre", "", "view", "前[00:01–00:09 未認識]view", true],
   ["ja", "15", "", "、0", "後", "15、0後", false],
@@ -845,6 +850,24 @@ it.each(["dictation", "meeting"])("冒頭だけを回復するときに元の末
       words: [[0, 3, 3.4], [2, 3.4, 3.6], [3, 3.6, 4], [4, 4, 4.5]] });
   const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
   expect(await transcribe(file, "ja", recognize)).toMatchObject({ text: "[00:00–00:08 未認識]予算は二", incomplete: true });
+});
+
+it.each(["−", "-", "+", "￥", "− "])("再認識で元の金額に %j を付けない", async sign => {
+  writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
+  for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {
+    const recognize = vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce({ text: "15円", firstWord: 8, lastWordEnd: 10 })
+      .mockResolvedValueOnce({ text: "残額は", firstWord: 0, lastWordEnd: 4 })
+      .mockResolvedValueOnce({ text: sign + "15円", firstWord: 3, lastWordEnd: 5 });
+    const partial = await transcribe(file, "ja", recognize);
+    expect(partial).toMatchObject({ text: "[00:00–00:08 未認識]15円", incomplete: true });
+    ok(partial.plan && partial.segments);
+    const saved = { text: partial.text, segments: partial.segments, plan: partial.plan };
+    await expect(transcribe(file, "ja", async () => "残額は" + sign, undefined, saved))
+      .rejects.toThrow(/No additional speech/);
+    expect(await transcribe(file, "ja", async () => "残額は", undefined, saved))
+      .toMatchObject({ text: "残額は15円", incomplete: false, repaired: true });
+  }
 });
 
 it.each(["150", "pnpm"])("単語としては一つの %s に複数の認識時刻があれば末尾の位置も照合する", async text => {

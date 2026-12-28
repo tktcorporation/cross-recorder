@@ -169,21 +169,32 @@ for (value, boundary, expected) in [
     precondition(revised?.words.map { $0.offset } == (expected == value ? [0, 5] : []))
 }
 
-// Identical word timings can arrive in one response or in separate ones.
-// The combined final revision should be identical either way.
+// The same words can arrive in one response or in separate ones.
+// An updated ending can extend the last word in either case.
 for (language, first, second, finalText, offset) in [
     ("en", "Turn", "right.", "Turn left.", 5),
     ("ja", "📆明日、", "晴れ。", "📆明日、雨。", 5),
 ] {
-    let split = FileTranscript(language: language)
     let firstWord = FileTranscript.Word(offset: 0, start: 0.1, end: 0.5)
-    _ = split.receive(first, 0.1, 0.5, final: false, words: [firstWord])
-    _ = split.receive(second, 1.2, 1.7, final: false, words: [.init(offset: 0, start: 1.2, end: 1.7)])
-    let revised = split.receive(finalText, 0.1, 1.7, final: true, words: [
-        firstWord, .init(offset: offset, start: 1.2, end: 1.7),
-    ])
-    precondition(revised?.text == finalText && revised?.first == 0.1 && revised?.end == 1.7)
-    precondition(revised?.words.map { $0.offset } == [0, offset])
+    for split in [false, true] {
+        for stop in [1.7, 1.8] {
+            let file = FileTranscript(language: language)
+            if split {
+                _ = file.receive(first, 0.1, 0.5, final: false, words: [firstWord])
+                _ = file.receive(second, 1.2, 1.7, final: false, words: [.init(offset: 0, start: 1.2, end: 1.7)])
+            } else {
+                let sentence = first + (language == "en" ? " " : "") + second
+                _ = file.receive(sentence, 0.1, 1.7, final: false, words: [
+                    firstWord, .init(offset: offset, start: 1.2, end: 1.7),
+                ])
+            }
+            let revised = file.receive(finalText, 0.1, stop, final: true, words: [
+                firstWord, .init(offset: offset, start: 1.2, end: stop),
+            ])
+            precondition(revised?.text == finalText && revised?.first == 0.1 && revised?.end == stop)
+            precondition(revised?.words.map { $0.offset } == [0, offset])
+        }
+    }
 }
 
 // An apparent match at the beginning must not erase a later utterance

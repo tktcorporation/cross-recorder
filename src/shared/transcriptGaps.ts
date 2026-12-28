@@ -56,10 +56,16 @@ export const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
 // Han numerals are usually Unicode letters, and even a number like 二万
 // can span two Intl segments. Check both sides so 一緒 still joins normally.
 const hanNumeral = /[〇零一二三四五六七八九十百千万億兆壱弐参拾壹貳參萬亿两兩贰叁肆伍陆陸柒捌玖佰仟]/u;
-function joinsHanNumerals(text: string, boundary: number) {
+// Intl separates signs, currency and operators from their operands. A repair
+// ending in "−" can otherwise silently change an existing "15円" to "−15円".
+const affix = /[\p{Sm}\p{Sc}\p{Pd}\p{Pc}#＃%％‰‱]/u;
+function joinsNotation(text: string, boundary: number) {
   const left = text.charAt(boundary - 1);
   const right = text.charAt(boundary);
   if (hanNumeral.test(left) && hanNumeral.test(right)) return true;
+  const operand = (c: string) => hanNumeral.test(c) || /[\p{N}\p{Script=Latin}]/u.test(c);
+  if (affix.test(left)) return operand(right) || affix.test(right);
+  if (affix.test(right)) return operand(left);
   // A decimal point can arrive alone in a repair, e.g. 二 | 点 | 五.
   const point = /[点點.．]/u;
   const at = point.test(right) ? boundary : point.test(left) ? boundary - 1 : -1;
@@ -73,7 +79,7 @@ function joinsHanNumerals(text: string, boundary: number) {
 export function joinsWord(words: Intl.Segments, boundary: number) {
   const joined = words.containing(boundary);
   if (!joined) return false;
-  return joinsHanNumerals(joined.input, boundary) ||
+  return joinsNotation(joined.input, boundary) ||
     (joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment));
 }
 

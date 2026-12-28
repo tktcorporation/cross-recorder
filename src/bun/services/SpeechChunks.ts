@@ -404,9 +404,11 @@ function verifiedEdits(original: Chunk, retry: Chunk, offset: number, length: nu
   function accountsForGap(gap: AudioRange, start: number, end = retry.tokens.length) {
     // Apply the same boundary check as a manual repair to both ends of the addition.
     if (start < end && (retry.tokens[start]?.joinsPrevious || retry.tokens[end]?.joinsPrevious)) return false;
-    const additions = retry.tokens.slice(start, end).filter(({ text }) => wordCharacter.test(text));
-    if (additions.length) {
-      if (!additions.every(({ range }) => overlaps(gap, range))) return false;
+    const additions = retry.tokens.slice(start, end);
+    if (additions.some(({ text }) => wordCharacter.test(text))) {
+      // A comma can belong to the previous phrase. Signs and other symbols
+      // must come from the missing audio too, even if a space separates them.
+      if (!additions.every(({ text, range }) => /\p{Terminal_Punctuation}/u.test(text) || overlaps(gap, range))) return false;
       edits.add(start);
       edits.add(end);
       return true;

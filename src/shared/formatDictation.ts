@@ -99,6 +99,19 @@ const pairs = new Map([["「", "」"], ["『", "』"], ["“", "”"], ["‘", "
 const quoteMarks = /`+[^`\0\u0001]*`+|~~~[^\0\u0001]*?~~~|\\[\\'"]|[\0\u0001「」『』“”‘’"']/gu;
 const latinWord = /[\p{Script=Latin}\d]/u;
 
+// Use the same boundaries in the scan and its lookahead. In particular,
+// the quote after a bracket in 'yes' ('go') starts a new quotation.
+function apostropheKind(text: string, index: number, mark: string) {
+  const previous = text.charAt(index - 1);
+  const next = text.charAt(index + 1);
+  if (latinWord.test(previous) && latinWord.test(next)) return "word";
+  // A Japanese name can carry an English possessive (東京's).
+  if (/[\p{L}\p{N}\p{M}]/u.test(previous) && /^[sS](?:\s|[.,!?]|$)/u.test(text.slice(index + 1, index + 3))) return "word";
+  if (mark === "'" && (!previous || /[\s\p{Ps}\p{Pi}\p{Pd}]/u.test(previous) ||
+    (!latinWord.test(previous) && latinWord.test(next)))) return "open";
+  return "close";
+}
+
 // A word-final apostrophe can be a possessive inside single quotes. If
 // another close precedes the next opening, keep the ambiguous span private.
 function hasLaterClose(raw: string, index: number, mark: string) {
@@ -106,8 +119,8 @@ function hasLaterClose(raw: string, index: number, mark: string) {
   for (const { 0: next, index: offset } of rest.matchAll(quoteMarks)) {
     if (next === "‘") return false;
     if (next !== mark) continue;
-    if (!offset || /\s/u.test(rest.charAt(offset - 1))) return false;
-    if (!latinWord.test(rest.charAt(offset + 1))) return true;
+    const kind = apostropheKind(rest, offset, next);
+    if (kind !== "word") return kind === "close";
   }
   return false;
 }
@@ -122,14 +135,12 @@ function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
     // A possessive apostrophe within a different quotation cannot open
     // another quote. A matching closing quote still ends single quotes.
     if (mark === "'" || mark === "’") {
+      const kind = apostropheKind(raw, index, mark);
+      if (kind === "word") continue;
       const previous = raw.charAt(index - 1);
-      const inside = closing.length && /[\p{L}\p{N}\p{M}]/u.test(previous);
-      const next = raw.charAt(index + 1);
-      // A Japanese name can carry an English possessive (東京's).
-      if (/[\p{L}\p{N}\p{M}]/u.test(previous) && /^[sS](?:\s|[.,!?]|$)/u.test(raw.slice(index + 1, index + 3))) continue;
-      if ((inside || latinWord.test(previous)) &&
-          (closing.at(-1) !== mark || latinWord.test(next) ||
-            (/\s/u.test(next) && hasLaterClose(raw, index, mark)))) continue;
+      if (kind === "close" && (latinWord.test(previous) || (closing.length && /[\p{L}\p{N}\p{M}]/u.test(previous))) &&
+          (closing.at(-1) !== mark || (/[sS]/.test(previous) && /\s/u.test(raw.charAt(index + 1)) &&
+            hasLaterClose(raw, index, mark)))) continue;
     }
     const end = pairs.get(mark);
     if (mark === closing.at(-1)) {

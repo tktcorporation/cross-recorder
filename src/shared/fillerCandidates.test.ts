@@ -85,6 +85,8 @@ describe("planFillerRemoval", () => {
     "‘The teachers’ notes, um, are on git hub’", "'The teachers' notes, um, are on git hub'",
     "‘both teams’ um git hub page’", "'The teachers' notes weren't on git hub, um, either'",
     "‘both teams’ ‘other teams’", "'two teams' and 'other teams'",
+    "'yes' ('please um, git hub')", "'yes' — 'please um, git hub'", "'yes' ['please um, git hub']",
+    "'yes'—'please um, git hub'", "'yes' 彼は'uh git hub'と書いた。",
     "『外側「えー、秘密」git hub』", "“Outer “um” git hub”", "「えー、‘I’m ready’ git hub」",
   ])("resumes the dictionary after balanced quotes in %s", (quote) => {
     const rules = { ...preferences, replacements: [{ from: "git hub", to: "GitHub" }] };

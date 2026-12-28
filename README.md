@@ -85,8 +85,8 @@ Use a different shortcut for each action. If the operating system rejects a repl
 1. Follow the suggested action in **Library**, **Recorder** or at the top of **Settings**. Setup opens at the first missing step. You can revisit a completed step to change macOS Speech Recognition or your Whisper-compatible service settings. API mode sends microphone audio to that service. With macOS Speech selected, neither dictation nor Library retries fall back to the configured API.
 2. During setup, enable a shortcut and choose **Enable dictation**. Changes take effect immediately. On Mac, the **Test** step shows one missing permission at a time. Grant microphone access to record, Speech Recognition if you use Apple Speech, and Accessibility to paste into another app. Return from System Settings to check again. You can practice without granting Accessibility.
 3. Try the shortcut in the practice field. On macOS, if the system cannot confirm the field before writing, Cross Recorder tries to copy the text first. It can then insert the same result locally if the practice field and caret stayed active and unchanged. This can replace your clipboard even when the practice text appears. Test in another app to confirm external insertion. Clearing the field leaves the test recording in Library. Dictation uses just the microphone. The recorder button and Space still use the selected recording sources.
-4. Use your selected shortcut to dictate. **On macOS, text goes to the field focused when transcription finishes.** You can start speaking before choosing a field, or move to another app while speaking. Place the caret where you want the text before recognition completes, with no text selected. On Windows and Linux, focus the destination before starting and keep the caret there. Cross Recorder cleans up filler words, spacing and punctuation locally, then inserts text without pressing Enter.
-5. On macOS, keep the destination active until dictation finishes. Cross Recorder sends **⌘V** once to the external app in front when recognition finishes. **Paste sent** means the shortcut was sent. Check the destination before pasting again.
+4. Use your selected shortcut to dictate. **On macOS, Cross Recorder checks the focused field after recognition and any local cleanup.** You can move to another app while speaking. Place the caret where you want the text, with no text selected. On Windows and Linux, focus the destination before starting and keep the caret there.
+5. Keep the destination active until insertion finishes. On macOS, Cross Recorder sends **⌘V** once to the external app in front. It never presses Enter. **Paste sent** means the shortcut was sent. Check the destination before pasting again.
 
 On macOS, **⌘V** is reserved for Paste. If you previously assigned it to recording or meeting mode, choose another shortcut in **Settings** and enable it again.
 
@@ -134,9 +134,24 @@ For **meetings**, Apple Speech handles the microphone and system audio separatel
 
 ## Personal dictionary
 
-In **Settings → Personal dictionary**, pair a phrase as recognized with your preferred spelling. For example, set **Spoken** to ぎっとはぶ and **Written** to GitHub. Enter a phrase in **Sample text** to preview saved rules without recording or sending audio. To save a correction as you go, select a phrase in the dictation result or its original transcript, choose **Add to dictionary**, enter the spelling, check the preview and save. You can also select text in the latest transcript in **Library**. Saving a rule leaves that transcript unchanged. Changes apply to future dictations. You can turn off automatic filler removal and spacing cleanup while retaining your rules.
+In **Settings → Personal dictionary**, pair a phrase as recognized with your preferred spelling. For example, set **Spoken** to ぎっとはぶ and **Written** to GitHub. Enter a phrase in **Sample text** to preview saved rules without recording or sending audio. To save a correction as you go, select a phrase in the dictation result or its original transcript, choose **Add to dictionary**, enter the spelling, check the preview and save. You can also select text in the latest transcript in **Library**. Saving a rule leaves that transcript unchanged. Changes apply to future dictations.
 
 Rules apply locally after recognition, before insertion or copying from the dictation result. Matching is case-sensitive. The longest matching phrase wins, and replacements are never applied recursively. Store up to 50 pairs of 80 characters per field. Rules are stored on this device in the app’s local storage. Avoid adding secrets.
+
+### Dictation cleanup
+
+Under **Settings → Personal dictionary → Dictation cleanup**, **Standard** (the default) uses rules to remove common fillers and fix spacing. **Off** keeps fillers and spacing. Dictionary rules apply in every mode.
+
+Cleanup uses a local model only if you choose one of these options. **Sample text** then previews dictionary rules only.
+
+- **Apple Intelligence** requires a Mac with Apple silicon running macOS 26 or later. Turn on Apple Intelligence and wait for the on-device model to be ready. Japanese fillers require Japanese language support in the model.
+- **Local Qwen3 (Ollama)** uses the Ollama server at `127.0.0.1:11434` on macOS, Windows or Linux. Install and start Ollama, then run `ollama pull qwen3:0.6b` in a terminal. Cross Recorder does not download the model. If you see **Unavailable**, choose **Check again** after setup.
+
+The model sees up to eight possible English or Japanese fillers per dictation, with up to 14 characters on each side. These excerpts can contain sensitive information or an entire short dictation. Use an Ollama server you trust. Cleanup leaves your choice of audio transcription service unchanged.
+
+Cross Recorder removes only the fillers the model selects and adjacent spaces or commas. The model cannot rewrite or summarize your text. If the model is unavailable, returns an invalid answer or times out, only dictionary rules apply.
+
+Keep the destination focused until insertion finishes. Cross Recorder checks the field after cleanup, which can take up to four seconds. If a word disappears by mistake, check the original transcript in **Library**.
 
 ## Finding a recording
 

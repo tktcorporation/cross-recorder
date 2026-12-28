@@ -122,6 +122,7 @@ import {
   canQuitNatively, quitWhenIdle, residentStatus, chooseResidentInput, pasteFromMenu, onPasteLastShortcut,
 } from "./rpc.js";
 import { dictation, DictationService } from "./services/DictationService.js";
+import * as localFillers from "./services/LocalFillers.js";
 import { startTranscription } from "./services/TranscriptionService.js";
 import { pinPlatform, restorePlatform, withPlatform } from "./services/testHelpers/platformMock.js";
 
@@ -131,6 +132,20 @@ type RequestHandlers = {
   [K in keyof BunRequests]: (params: BunRequests[K]["params"]) => Promise<BunRequests[K]["response"]>;
 };
 const requests = (rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
+
+it("checks only a named local filler model and rejects text or unknown models", async ({ onTestFinished }) => {
+  const probe = vi.spyOn(localFillers, "fillerAvailable").mockResolvedValue(false);
+  onTestFinished(() => probe.mockRestore());
+  for (const invalid of [null, "cloud", ["apple"], { model: "ollama", text: "private sample" }]) {
+    // @ts-expect-error Simulate untrusted parameters at the RPC boundary.
+    expect(await requests.isFillerModelAvailable(invalid)).toBe(false);
+  }
+  expect(probe).not.toHaveBeenCalled();
+  probe.mockResolvedValueOnce(true);
+  expect(await requests.isFillerModelAvailable("apple")).toBe(true);
+  expect(await requests.isFillerModelAvailable("ollama")).toBe(false);
+  expect(probe.mock.calls).toEqual([["apple"], ["ollama"]]);
+});
 
 it("protects an MP3 export without blocking an unrelated Paste Last shortcut", async ({ onTestFinished }) => {
   const controls = vi.spyOn(desktopControls, "getState").mockReturnValue({

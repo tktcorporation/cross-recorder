@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build native helpers for the current platform.
-# - macOS: ScreenCaptureKit, Speech, Accessibility and menu bar helpers (Swift)
+# - macOS: ScreenCaptureKit, Speech, Foundation Models, Accessibility and menu bar helpers (Swift)
 # - Windows: UI Automation dictation helper (.NET Framework)
 # - Linux: PipeWire/PulseAudio capture and AT-SPI dictation helpers
 
@@ -73,6 +73,26 @@ case "$(uname -s)" in
       "$SWIFT_SRC"
     chmod +x "$OUTPUT"
     echo "Built: $OUTPUT"
+
+    SWIFT_SRC="$PROJECT_ROOT/src/native/macos/dictation-fillers.swift"
+    OUTPUT="$OUTPUT_DIR/dictation-fillers"
+
+    if [[ "${CI:-}" == "true" ]]; then
+      cat "$SWIFT_SRC" "$SCRIPT_DIR/check-dictation-fillers.swift" | swift -D DICTATION_FILLERS_TEST -
+    fi
+
+    # Swift auto-links FoundationModels only when the SDK includes it.
+    swiftc -O -o "$OUTPUT" -framework Foundation \
+      -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
+      -Xlinker "$PROJECT_ROOT/src/native/macos/dictation-fillers-info.plist" \
+      "$SWIFT_SRC"
+    chmod +x "$OUTPUT"
+    echo "Built: $OUTPUT"
+    if ! LC_ALL=C grep -aFq -- '--select-stdin' "$OUTPUT" ||
+       ! LC_ALL=C grep -aFq -- '--status' "$OUTPUT"; then
+      echo "Missing selector in dictation-fillers" >&2
+      exit 1
+    fi
 
     SWIFT_SRC="$PROJECT_ROOT/src/native/macos/status-item.swift"
     OUTPUT="$OUTPUT_DIR/status-item"

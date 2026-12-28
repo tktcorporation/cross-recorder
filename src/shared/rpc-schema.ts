@@ -44,6 +44,10 @@ export type CrossRecorderRPC = {
         params: { nativeMic?: boolean; shortcutToken?: string };
         response: { token: string };
       };
+      isFillerModelAvailable: {
+        params: NonNullable<DictationPreferences["fillerModel"]>;
+        response: boolean;
+      };
       finishDictation: {
         params: { token: string; recordingId: string; preferences?: DictationPreferences };
         response: { success: boolean };

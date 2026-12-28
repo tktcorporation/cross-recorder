@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import { defaultPreferences, type DictationPreferences } from "./dictationPreferences.js";
+import { planFillerRemoval } from "./fillerCandidates.js";
+import { formatDictation } from "./formatDictation.js";
+
+const preferences: DictationPreferences = { ...defaultPreferences, fillerModel: "apple" };
+
+describe("planFillerRemoval", () => {
+  it("skips review without opt-in and when there is nothing to choose", () => {
+    expect(planFillerRemoval("Um, keep this", defaultPreferences)).toBeNull();
+    expect(planFillerRemoval("Um, keep this", { ...preferences, cleanup: false })).toBeNull();
+    expect(planFillerRemoval("", preferences)).toBeNull();
+    expect(planFillerRemoval("Thanks for coming.", preferences)).toBeNull();
+  });
+
+  it("removes only selected tokens, each with one adjacent separator, in source order", () => {
+    const raw = "  Um,  hello  uh world !\r\nえー、今日は、えっと、晴れ。あのー、明日は？\r\n";
+    const plan = planFillerRemoval(raw, { ...preferences, fillerModel: "ollama" });
+    expect(plan?.candidates.map(({ id, word }) => [id, word])).toEqual([
+      [1, "Um"], [2, "uh"], [3, "えー"], [4, "えっと"], [5, "あのー"],
+    ]);
+    expect(plan?.apply([5, 2, 4])).toBe("  Um,  hello  world !\r\nえー、今日は、晴れ。明日は？\r\n");
+    expect(plan?.apply([1, 2, 3, 4, 5])).toBe("  hello  world !\r\n今日は、晴れ。明日は？\r\n");
+    expect(plan?.apply([])).toBe(raw);
+  });
+
+  it("does not expose dictionary phrases or remove fillers in their replacements", () => {
+    const rules = { ...preferences, replacements: [
+      { from: "um tools", to: "UM Tools" }, { from: "声", to: "uh voice" },
+    ] };
+    const plan = planFillerRemoval("um tools uh 声", rules);
+    expect(plan?.candidates).toEqual([{ id: 1, before: " ", word: "uh", after: " " }]);
+    expect(plan?.apply([1])).toBe("UM Tools uh voice");
+    expect(plan?.apply([2])).toBe("UM Tools uh uh voice");
+  });
+
+  it("protects a preferred spelling already present in the transcript", () => {
+    const rules = { ...preferences, replacements: [{ from: "the product", to: "um tools" }] };
+    const plan = planFillerRemoval("um tools uh the product", rules);
+    expect(plan?.candidates).toEqual([{ id: 1, before: " ", word: "uh", after: " " }]);
+    expect(plan?.apply([1])).toBe("um tools um tools");
+  });
+
+  it("keeps private source ranges independent of the returned candidate objects", () => {
+    const plan = planFillerRemoval("Um, hello uh", preferences);
+    plan?.candidates.splice(0, 2, { id: 99, before: "", word: "insert this", after: "" });
+    expect(plan?.apply([99])).toBe("Um, hello uh");
+    expect(plan?.apply([2, 1])).toBe("hello");
+  });
+
+  it("preserves the entire source with the dictionary when any selected ID is invalid", () => {
+    const raw = "Um,  hello uh voice !";
+    const rules = { ...preferences, replacements: [{ from: "voice", to: "speech" }] };
+    const plan = planFillerRemoval(raw, rules);
+    for (const invalid of [null, "hello", { ids: [1] }, [1, "2"], [1, 1], [1, 3], [1, 1.5], [1, 0],
+      [1, -1], [1, NaN], [1, true], [1, {}], [1, undefined], [1].concat(Array(1))]) {
+      expect(plan?.apply(invalid)).toBe(formatDictation(raw, rules));
+    }
+  });
+
+  it("does not erase an utterance containing only fillers", () => {
+    const raw = "Um, uh, えっと、";
+    const plan = planFillerRemoval(raw, preferences);
+    expect(plan?.apply(plan.candidates.map(({ id }) => id)) ?? raw).toBe(raw);
+  });
+
+  it.each([
+    "あの、その、はい、ええ、うん、そう、まあ、あの本、その場所",
+    "UM UH UHF Umbra E.U. uh-oh uh_1 5 um wide um.txt えーとても あのーさん",
+    "「えー、秘密」『あのー、秘密』 “Um, private” ‘uh confidential’",
+    "「合図は「開始」、えー、秘密」", "「合図は「開始」、えー、秘密", "‘I’m uh ready’",
+    "\"Um, n\" 'uh m' \"Um, unfinished\nえっと、まだ",
+    "「えー、秘密\nえっと、まだ", "'uh unfinished\nUm, unfinished", "`um  =  3`",
+    "`unfinished\nUm, private", "``unfinished\nえー、秘密",
+    "const note = \"um okay\";\n    uh code\n```sh\nUm, code\n```\n~~~\nえっと、非公開\n~~~",
+    "um.example.com/a,uh,secret um@example.org https://example.org/えっと、秘密",
+  ])("keeps ambiguous and protected content out of review in %s", (raw) => {
+    expect(planFillerRemoval(raw, preferences)).toBeNull();
+  });
+
+  it.each([
+    "えー、という声が聞こえました。", "えっと、を何度も言う。", "あのー、は口癖です。",
+    "えー って言った。", "えー、と書きます。", "Um is a filler word.",
+    "Um, is the term.", "We use the word uh in this test.", "The package named um needs testing.",
+    "えー、の回数は5回です。", "えー、で始まる回答もあります。", "えっと、が口癖です。",
+    "The field must contain um or uh verbatim.", "Compare uh and um in this recording.",
+  ])("keeps a word being discussed even without quotes in %s", (raw) => {
+    expect(planFillerRemoval(raw, preferences)).toBeNull();
+  });
+
+  it("omits sensitive surrounding text and restores the exact original protected spans", () => {
+    const raw = "「秘密」 um, user@example.com uh `key` えー、example.org/x\nconst secret = 'um';\nUm, yes\0\u0001";
+    const plan = planFillerRemoval(raw, preferences);
+    expect(plan?.candidates.map(({ word }) => word)).toEqual(["um", "uh", "えー", "Um"]);
+    expect(JSON.stringify(plan?.candidates)).not.toMatch(/秘密|example|key|secret|user|\\u000[01]/);
+    expect(plan?.apply([1, 2, 3, 4])).toBe("「秘密」 user@example.com `key` example.org/x\nconst secret = 'um';\nyes\0\u0001");
+  });
+
+  it("keeps ordinary prose eligible before an open inline code fragment", () => {
+    const rules = { ...preferences, replacements: [{ from: "voice", to: "speech" }] };
+    const plan = planFillerRemoval("Um, voice `voice uh secret", rules);
+    expect(plan?.apply([1])).toBe("speech `voice uh secret");
+  });
+
+  it("limits the model to eight short local contexts, without cutting emoji in half", () => {
+    const raw = "outside " + "x".repeat(30) + "🎙️ えーと、keep this sentence. ".repeat(12);
+    const candidates = planFillerRemoval(raw, preferences)?.candidates ?? [];
+    expect(candidates).toHaveLength(8);
+    const context = candidates.map(({ before, word, after }) => before + word + after).join("");
+    expect(context.length).toBeLessThanOrEqual(256);
+    expect(context).not.toMatch(/outside|\p{Cs}/u);
+  });
+});

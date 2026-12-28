@@ -1,5 +1,6 @@
 export type DictationPreferences = {
   cleanup: boolean;
+  fillerModel?: "apple" | "ollama";
   replacements: { from: string; to: string }[];
 };
 
@@ -16,7 +17,13 @@ function validField(value: unknown): value is string {
 export function normalizePreferences(input: unknown): DictationPreferences {
   const result: DictationPreferences = { cleanup: defaultPreferences.cleanup, replacements: [] };
   if (!input || typeof input !== "object" || Array.isArray(input)) return result;
-  if ("cleanup" in input && typeof input.cleanup === "boolean") result.cleanup = input.cleanup;
+  if ("cleanup" in input && typeof input.cleanup === "boolean") {
+    result.cleanup = input.cleanup;
+    const model = "fillerModel" in input && Object.hasOwn(input, "fillerModel") ? input.fillerModel : undefined;
+    if (input.cleanup && Object.hasOwn(input, "cleanup") && (model === "apple" || model === "ollama")) {
+      result.fillerModel = model;
+    }
+  }
   if (!("replacements" in input) || !Array.isArray(input.replacements)) return result;
 
   const seen = new Set<string>();

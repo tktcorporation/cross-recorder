@@ -2,6 +2,23 @@ import { describe, expect, it } from "vitest";
 import { defaultPreferences, normalizePreferences } from "./dictationPreferences.js";
 
 describe("normalizePreferences", () => {
+  it("requires an explicit cleanup opt-in and a known local filler model", () => {
+    expect(defaultPreferences).toStrictEqual({ cleanup: true, replacements: [] });
+    for (const fillerModel of ["apple", "ollama"]) {
+      expect(normalizePreferences({ cleanup: true, fillerModel }))
+        .toStrictEqual({ ...defaultPreferences, fillerModel });
+      expect(normalizePreferences({ cleanup: false, fillerModel }))
+        .toStrictEqual({ cleanup: false, replacements: [] });
+      expect(normalizePreferences({ fillerModel })).toStrictEqual(defaultPreferences);
+      expect(normalizePreferences({ cleanup: "true", fillerModel })).toStrictEqual(defaultPreferences);
+    }
+    for (const fillerModel of [true, "Apple", "ollama ", "cloud", ["apple"], null]) {
+      expect(normalizePreferences({ cleanup: true, fillerModel })).toStrictEqual(defaultPreferences);
+    }
+    const inherited = Object.create({ fillerModel: "apple" });
+    expect(normalizePreferences(Object.assign(inherited, { cleanup: true }))).toStrictEqual(defaultPreferences);
+  });
+
   it.each([null, true, 1, "keys", { cleanup: "false", replacements: {} }])("defaults malformed values", (value) => {
     expect(normalizePreferences(value)).toEqual(defaultPreferences);
   });

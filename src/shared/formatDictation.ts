@@ -8,8 +8,10 @@ const hesitation = /(^|[ \t　])(?:[Uu]m+|[Uu]h+|えー+と|えっと|えー+|�
 const quoted = /\0|「[^」]*」?|『[^』]*』?|“[^”]*”?|‘[^’]*’?|"(?:\\.|[^"\\])*"|(?<!\w)'(?:\\.|[^'\\])*'(?!\w)/gu;
 const literal = /(`+[^`]*`+|(?:\b[a-z]{2,16}:\/\/|www\.)\S+|\S{1,64}@\S+|(?<![\w.-])(?:[a-z0-9-]{1,63}\.){1,20}[a-z]{2,63}\b(?::\d{1,5})?(?:[/?#]\S*)?)/giu;
 
-function dictionary(rules: DictationPreferences["replacements"]) {
-  if (!rules.length) return (text: string) => text;
+const unchanged = (text: string) => text;
+
+function dictionary(rules: DictationPreferences["replacements"], protect = unchanged) {
+  if (!rules.length) return unchanged;
   const entries = new Map(rules.map(({ from, to }) => [from, to]));
   // Match original phrases in one pass. Limit word boundaries to ASCII so
   // e.g. "API" matches "新APIを" but not "APIs" or "my_API".
@@ -18,7 +20,7 @@ function dictionary(rules: DictationPreferences["replacements"]) {
     return (/^\w/.test(phrase) ? "(?<!\\w)" : "") + escaped + (/\w$/.test(phrase) ? "(?!\\w)" : "");
   });
   const pattern = new RegExp(alternatives.join("|"), "gu");
-  return (text: string) => text.replace(pattern, (match) => entries.get(match) ?? match);
+  return (text: string) => text.replace(pattern, (match) => protect(entries.get(match) ?? match));
 }
 
 function cleanProse(text: string): string {
@@ -30,35 +32,90 @@ function cleanProse(text: string): string {
     .replace(/(?<=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]) (は|が|を|に|へ|で|と|も|の|から|まで) (?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/gu, "$1");
 }
 
-/** Local, conservative cleanup for dictated prose. Never invent sentence endings. */
-export function formatDictation(text: string, preferences?: DictationPreferences): string {
-  const { cleanup, replacements } = normalizePreferences(preferences);
-  if (!cleanup && !replacements.length) return text;
-  const substitute = dictionary(replacements);
-  // The dictionary forbids control characters. Mask even pre-existing NULs
-  // so one placeholder always corresponds to one untouched span.
-  const spans: string[] = [];
-  const masked = text.replace(quoted, (quote) => {
-    spans.push(quote);
-    return "\0";
-  });
-  const input = cleanup ? masked.replace(/\r\n?/g, "\n") : masked;
+function transformLines(
+  input: string, cleanup: boolean, substitute: (text: string) => string, protect = unchanged,
+) {
   let fence: string | undefined;
   const formatted = input.replace(/[^\r\n]+/g, (line) => {
     const marker = line.match(/^\s*(```|~~~)/)?.[1];
     if (fence || marker) {
       if (marker && (!fence || fence === marker)) fence = fence ? undefined : marker;
-      return line;
+      return protect(line);
     }
     if (!line.trim()) return cleanup ? "" : line;
     // Preserve indentation and spacing in likely code or shell input.
-    if (/^(?: {4}|\t)|^\s*(?:[$#]|\/\/|(?:const|let|def|class|function|import|return)\s)|=>|[{};]|^\s*[\w.]+\s*=/.test(line)) return line;
+    if (/^(?: {4}|\t)|^\s*(?:[$#]|\/\/|(?:const|let|def|class|function|import|return)\s)|=>|[{};]|^\s*[\w.]+\s*=/.test(line)) return protect(line);
     const result = line.split(literal)
-      .map((part, index) => index % 2 ? part : substitute(cleanup ? cleanProse(part) : part))
+      .map((part, index) => index % 2 ? protect(part) : substitute(cleanup ? cleanProse(part) : part))
       .join("");
     return cleanup ? result.trim() : result;
   });
-  const result = cleanup ? formatted.replace(/^\n+|\n+$/g, "") : formatted;
-  let index = 0;
-  return result.replace(/\0/g, () => spans[index++] ?? "\0");
+  return cleanup ? formatted.replace(/^\n+|\n+$/g, "") : formatted;
+}
+
+// The dictionary forbids controls. Mask pre-existing markers before classifying
+// code lines so each surviving placeholder maps to one untouched span.
+function placeholders(marker: string) {
+  const spans: string[] = [];
+  return {
+    protect(value: string) {
+      spans.push(value);
+      return marker;
+    },
+    restore(text: string) {
+      let index = 0;
+      return text.replaceAll(marker, () => spans[index++] ?? marker);
+    },
+  };
+}
+
+// Stop at ambiguous nested delimiters, contractions in curly quotes or
+// unmatched straight quotes. A first closer may still be inside the quote.
+const ambiguousQuote = /(?:「[^」]*「|『[^』]*『|“[^”]*“|‘[^’]*(?:‘|’(?=\p{L})))[\s\S]*/u;
+const reviewQuoted = new RegExp([
+  ambiguousQuote.source, quoted.source, String.raw`\u0001|(?:"|(?<!\w)')[\s\S]*`,
+].join("|"), "gu");
+
+/** Only unprotected prose can be considered for removal or used as model context. */
+export function prepareFillerText(raw: string, rules: DictationPreferences["replacements"]) {
+  const quotes = placeholders("\0");
+  const literals = placeholders("\u0001");
+  const substitute = dictionary(rules, literals.protect);
+  const masked = raw.replace(reviewQuoted, quotes.protect);
+  let openCode = false;
+  const text = transformLines(masked, false, (part) => {
+    // Balanced inline code has already been separated from prose.
+    if (openCode) return literals.protect(part);
+    const opener = part.indexOf("`");
+    if (opener < 0) return substitute(part);
+    openCode = true;
+    return substitute(part.slice(0, opener)) + literals.protect(part.slice(opener));
+  }, (value) => {
+    // Two bare backticks may be the start of an unfinished inline fragment.
+    if (value === "``") openCode = true;
+    return literals.protect(value);
+  });
+  // Hide preferred spellings that were already correct. Keep offsets aligned
+  // with the source after applying the explicit dictionary exactly once.
+  const hideSpellings = dictionary(rules.map(({ to }) => ({ from: to, to })), (term) => "\0".repeat(term.length));
+  return {
+    text,
+    review: hideSpellings(text),
+    restore: (value: string) => quotes.restore(literals.restore(value)),
+  };
+}
+
+/** Local, conservative cleanup for dictated prose. Never invent sentence endings. */
+export function formatDictation(text: string, preferences?: DictationPreferences): string {
+  const { cleanup, fillerModel, replacements } = normalizePreferences(preferences);
+  if (fillerModel) {
+    if (!replacements.length) return text;
+    const prepared = prepareFillerText(text, replacements);
+    return prepared.restore(prepared.text);
+  }
+  if (!cleanup && !replacements.length) return text;
+  const quotes = placeholders("\0");
+  const masked = text.replace(quoted, quotes.protect);
+  const input = cleanup ? masked.replace(/\r\n?/g, "\n") : masked;
+  return quotes.restore(transformLines(input, cleanup, dictionary(replacements)));
 }

@@ -38,6 +38,20 @@ it("stores only normalized settings and uses them for the next dictation", () =>
   expect(readPreferences()).toEqual(defaultPreferences);
 });
 
+it.each(["apple", "ollama"] as const)("preserves %s through corrections without saving sample text", (fillerModel) => {
+  const data = localStorageFixture();
+  const preferences = { ...defaultPreferences, fillerModel };
+  expect(savePreferences(preferences)).toBe(true);
+  const rule = { from: "git hub", to: "GitHub" };
+  expect(previewCorrection(readPreferences(), rule, "Um, open git hub.")).toBe("Um, open GitHub.");
+  expect(saveCorrection(rule.from, rule.to, undefined)).toBeNull();
+  const saved = { ...preferences, replacements: [rule] };
+  expect(readPreferences()).toStrictEqual(saved);
+  expect([...data.values()].map((value) => JSON.parse(value))).toEqual([saved]);
+  expect(savePreferences({ ...saved, cleanup: false })).toBe(true);
+  expect(readPreferences()).toStrictEqual({ cleanup: false, replacements: [rule] });
+});
+
 it("reports corrupted JSON and falls back to the default formatter", () => {
   vi.stubGlobal("window", { localStorage: { getItem: () => "{" } });
   expect(loadPreferences().error).toBeTruthy();

@@ -1,17 +1,54 @@
-import { useRef, useState } from "react";
-import type { DictationPreferences } from "@shared/dictationPreferences.js";
+import { useEffect, useRef, useState } from "react";
+import { normalizePreferences, type DictationPreferences } from "@shared/dictationPreferences.js";
 import { formatDictation } from "@shared/formatDictation.js";
 import { loadPreferences, savePreferences, saveRule } from "../../lib/dictationPreferences.js";
+import { rpc } from "../../rpc.js";
+import { useRecordingStore } from "../../stores/recordingStore.js";
 import { Button } from "../ui/button.js";
 import { ChevronDownIcon } from "../ui/icons.js";
-import { Switch } from "../ui/switch.js";
 
 const field = "mt-1 block h-9 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring";
 const empty = { from: "", to: "" };
 
+function FillerStatus({ model }: { model: NonNullable<DictationPreferences["fillerModel"]> }) {
+  const [available, setAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (available !== null) return;
+    let active = true;
+    rpc.request.isFillerModelAvailable(model).catch(() => false).then((ready) => {
+      if (active) setAvailable(ready);
+    });
+    return () => { active = false; };
+  }, [model, available]);
+
+  return (
+    <div role="status" id="dictionary-cleanup-hint">
+      <p>
+        {available === true && "Ready. "}
+        {model === "apple" ? "Apple Intelligence" : "Ollama"} checks short dictation excerpts locally
+        for hesitations. If the check fails, your wording stays intact.
+      </p>
+      {available === null && <p>Checking availability…</p>}
+      {available === false && (
+        <div className="mt-1 flex flex-wrap items-center gap-x-2">
+          <p className="min-w-0 flex-[1_1_18rem]">
+            Unavailable. {model === "apple"
+              ? "Turn on Apple Intelligence on macOS 26 or later."
+              : <>Start Ollama and run <code className="select-all text-foreground">ollama pull qwen3:0.6b</code> in a terminal.</>}
+          </p>
+          <Button type="button" variant="link" size="sm" onClick={() => setAvailable(null)}>Check again</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function DictionaryEditor() {
+  const platform = useRecordingStore((s) => s.platform);
+  const desktop = Boolean(platform) && platform !== "browser-preview";
+  const [open, setOpen] = useState(false);
   const [{ preferences, error }, setState] = useState(loadPreferences);
-  const { cleanup, replacements } = preferences;
+  const { cleanup, fillerModel, replacements } = preferences;
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState(empty);
   const [sample, setSample] = useState("Um, send the notes.");
@@ -43,19 +80,38 @@ export function DictionaryEditor() {
   }
 
   return (
-    <details className="group border-t border-border wrap-anywhere">
+    <details className="group border-t border-border wrap-anywhere"
+      onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         Personal dictionary
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" />
       </summary>
       <div className="space-y-4 pb-5 text-[13px] leading-5 text-muted-foreground">
         <p>Rules stay on this device and apply only to dictation. Library transcripts stay unchanged.</p>
-        <div className="flex items-center justify-between gap-3">
-          <label htmlFor="dictionary-cleanup" className="text-sm font-medium text-foreground">
-            Remove filler words and fix spacing
-          </label>
-          <Switch id="dictionary-cleanup" checked={cleanup}
-            onCheckedChange={(checked) => save({ ...preferences, cleanup: checked })} />
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <label htmlFor="dictionary-cleanup" className="text-sm font-medium text-foreground">
+              Dictation cleanup
+            </label>
+            <select id="dictionary-cleanup" aria-describedby="dictionary-cleanup-hint"
+              className="min-h-9 max-w-full min-w-0 rounded-md border border-muted-foreground/60 bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              value={fillerModel ?? (cleanup ? "standard" : "off")}
+              onChange={({ target: { value } }) => save(normalizePreferences({
+                ...preferences, cleanup: value !== "off", fillerModel: value,
+              }))}>
+              <option value="off">Off</option>
+              <option value="standard">Standard</option>
+              {(platform === "darwin" || fillerModel === "apple") && (
+                <option value="apple" disabled={platform !== "darwin"}>Apple Intelligence</option>
+              )}
+              <option value="ollama" disabled={!desktop}>Local Qwen3 (Ollama)</option>
+            </select>
+          </div>
+          {fillerModel
+            ? open && desktop && <FillerStatus key={fillerModel} model={fillerModel} />
+            : <p id="dictionary-cleanup-hint">{cleanup
+              ? "Removes common filler words and fixes spacing."
+              : "Keeps filler words and spacing. Dictionary rules still apply."}</p>}
         </div>
         <form autoComplete="off" className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => { event.preventDefault(); submit(); }}>
@@ -77,14 +133,14 @@ export function DictionaryEditor() {
         {error && <p role="alert" className="text-destructive">{error}</p>}
         <div onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })}>
           <label className="block">
-            Sample text
+            Sample text{fillerModel && " (dictionary only)"}
             <input autoComplete="off" className={field} maxLength={500} value={sample}
               onChange={(event) => {
                 customSample.current = true;
                 setSample(event.target.value);
               }} />
           </label>
-          <output aria-label="Dictation preview" className="mt-2 block min-h-5 wrap-anywhere whitespace-pre-wrap text-playback not-empty:before:content-['→_']">
+          <output aria-label={fillerModel ? "Dictionary preview" : "Dictation preview"} className="mt-2 block min-h-5 wrap-anywhere whitespace-pre-wrap text-playback not-empty:before:content-['→_']">
             {formatDictation(sample, preferences)}
           </output>
         </div>
@@ -101,7 +157,7 @@ export function DictionaryEditor() {
                   <Button size="sm" variant="ghost" type="button" aria-label={"Remove " + rule.from}
                     onClick={() => {
                       const remaining = replacements.filter((item) => item.from !== rule.from);
-                      if (save({ cleanup, replacements: remaining }) && editing === rule.from) edit();
+                      if (save({ ...preferences, replacements: remaining }) && editing === rule.from) edit();
                     }}>Remove</Button>
                 </div>
               </li>

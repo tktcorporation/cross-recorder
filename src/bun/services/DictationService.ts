@@ -1,10 +1,12 @@
 import { Effect } from "effect";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
-import type { DictationPreferences } from "../../shared/dictationPreferences.js";
+import { normalizePreferences, type DictationPreferences } from "../../shared/dictationPreferences.js";
+import { planFillerRemoval } from "../../shared/fillerCandidates.js";
 import { formatDictation } from "../../shared/formatDictation.js";
 import type { DictationResult, TranscriptionConfig, TranscriptionResult } from "../../shared/types.js";
 import { playDictationCue } from "./DictationCue.js";
+import { selectFillers } from "./LocalFillers.js";
 import { captureWindowTerms, type WindowTerms } from "./NativeTranscription.js";
 import { startTranscription, type TranscriptionOptions } from "./TranscriptionService.js";
 
@@ -141,6 +143,7 @@ type Deadline = { wall: number; monotonic: number };
 type Session = {
   token: string;
   terms?: DictationTerms;
+  fillerRequest?: AbortController;
   target: Target | null;
   deliveryWaiters?: Set<() => void>;
   recordingId?: string;
@@ -160,6 +163,7 @@ const MAC_BIND_TIMEOUT_MS = 3_000;
 // check prevents stale writes after suspend, independent of helper timeouts.
 const WRITE_START_WINDOW_MS = 300_000;
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;
+const FILLER_TIMEOUT_MS = 4_000;
 const INSERT_TIMEOUT_MS = 5_000;
 const unsafeForAutomaticInsertion = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
@@ -345,6 +349,7 @@ export class DictationService {
     }
     this.current = null;
     session.terms?.discard();
+    session.fillerRequest?.abort();
     clearTimeout(session.timer);
     this.closeTarget(session);
     for (const resolve of session.deliveryWaiters ?? []) resolve();
@@ -354,10 +359,12 @@ export class DictationService {
   revokePasteLast(): void {
     // An ordinary dictation can still deliver its result and update the Library.
     if (this.current) this.current.retainForPasteLast = false;
-    this.clearLast();
+    if (this.last) this.clearLast();
   }
 
   clearLast(): void {
+    // Starting a meeting can supersede a dictation before the model replies.
+    if (this.current?.fillerRequest) this.discardCurrentSession();
     if (!this.last) return;
     clearTimeout(this.last.expiry);
     this.last = undefined;
@@ -412,6 +419,7 @@ export class DictationService {
     if (!session || session.token !== token || session.phase !== "recording") return false;
     session.phase = "transcribing";
     session.recordingId = recordingId;
+    const settings = normalizePreferences(preferences);
 
     let settled = false;
     const transcriptionDeadline = operationDeadline(TRANSCRIPTION_TIMEOUT_MS);
@@ -450,7 +458,7 @@ export class DictationService {
         feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
       }
       const delivery = Effect.runSyncExit(Effect.sync(() => notify(feedback)));
-      if (delivery._tag === "Failure") console.error("[Dictation] Result delivery failed", delivery.cause);
+      if (delivery._tag === "Failure") console.error("[Dictation] Result delivery failed");
     };
     // Expiring the target never cancels the user's saved transcription.
     const expire = () => complete({ status: "error", text: "", reason: "timeout" });
@@ -467,7 +475,7 @@ export class DictationService {
       // even when an earlier cancellation or timeout revoked automatic input.
       if (notifyLibrary) {
         const delivery = Effect.runSyncExit(Effect.sync(() => notifyLibrary(update)));
-        if (delivery._tag === "Failure") console.error("[Dictation] Library delivery failed", delivery.cause);
+        if (delivery._tag === "Failure") console.error("[Dictation] Library delivery failed");
       }
       // A timeout may have reserved a Paste Last token before the gaps were known.
       if (update.incomplete) {
@@ -477,7 +485,7 @@ export class DictationService {
       }
       if (this.last?.token === token) {
         if (update.status === "done" && update.text?.trim() && timeLeft(this.last.deadline) > 0) {
-          const text = formatDictation(update.text, preferences);
+          const text = formatDictation(update.text, settings);
           if (safeForInsertion(update.text, text)) this.last.text = text;
         }
         if (!this.last.text) this.clearLast();
@@ -488,7 +496,7 @@ export class DictationService {
         complete({ status: "error", text: "", reason: update.error ?? "empty" });
         return;
       }
-      this.prepareInsertion(session, update.text, preferences, complete);
+      this.prepareInsertion(session, update.text, settings, complete);
     };
     // If the selected native recognizer is unavailable, block automatic
     // fallback to the configured Whisper API. Explicit API use is unaffected.
@@ -509,10 +517,37 @@ export class DictationService {
   private prepareInsertion(
     session: Session,
     raw: string,
-    preferences: DictationPreferences | undefined,
+    preferences: DictationPreferences,
     complete: Complete,
   ): void {
-    const text = formatDictation(raw, preferences);
+    clearTimeout(session.timer);
+    const model = preferences.fillerModel;
+    const plan = model && (model !== "apple" || this.platform === "darwin") &&
+      !unsafeForAutomaticInsertion.test(raw) && canStartWrite(session)
+      ? planFillerRemoval(raw, preferences) : null;
+    if (!model || !plan) return this.insertPrepared(session, raw, formatDictation(raw, preferences), complete);
+
+    const budget = Math.min(FILLER_TIMEOUT_MS, timeLeft(session.writeStartDeadline));
+    if (budget <= 0) return this.insertPrepared(session, raw, plan.apply([]), complete);
+    session.phase = "preparing";
+    const controller = new AbortController();
+    session.fillerRequest = controller;
+    const deadline = operationDeadline(budget);
+    // A cold model may ignore cancellation or reply before an overdue timer
+    // on wake. Only one path can release the text for a fresh focus lookup.
+    const finish = (ids?: number[]) => {
+      if (this.current !== session || session.fillerRequest !== controller) return;
+      session.fillerRequest = undefined;
+      clearTimeout(session.timer);
+      if (!ids || timeLeft(deadline) <= 0) controller.abort();
+      this.insertPrepared(session, raw, plan.apply(controller.signal.aborted ? [] : ids), complete);
+    };
+    session.timer = setTimeout(finish, Math.ceil(budget));
+    void selectFillers(model, plan.candidates, controller.signal).then(finish, () => finish());
+  }
+
+  private insertPrepared(session: Session, raw: string, text: string, complete: Complete): void {
+    if (this.current !== session) return;
     // Only an empty string falls back to raw. Whitespace remains available
     // for manual review but is never automatically copied or inserted.
     const requireManualInsertion = (reason: string) =>
@@ -521,8 +556,6 @@ export class DictationService {
       return requireManualInsertion("unsafe-text");
     }
     if (!canStartWrite(session)) return requireManualInsertion("expired");
-    clearTimeout(session.timer);
-
     session.phase = "preparing";
     this.startInsertion(session, text, raw, complete);
   }

@@ -69,19 +69,46 @@ function placeholders(marker: string) {
   };
 }
 
-// Stop at ambiguous nested delimiters, contractions in curly quotes or
-// unmatched straight quotes. A first closer may still be inside the quote.
-const ambiguousQuote = /(?:「[^」]*「|『[^』]*『|“[^”]*“|‘[^’]*(?:‘|’(?=\p{L})))[\s\S]*/u;
-const reviewQuoted = new RegExp([
-  ambiguousQuote.source, quoted.source, String.raw`\u0001|(?:"|(?<!\w)')[\s\S]*`,
-].join("|"), "gu");
+const pairs = new Map([["「", "」"], ["『", "』"], ["“", "”"], ["‘", "’"], ['"', '"'], ["'", "'"]]);
+
+// Scan once so a nested quote or contraction can't expose the rest of a
+// quotation. Only an unclosed quote shields the remaining prose.
+function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
+  const closing: string[] = [];
+  const parts: string[] = [];
+  let from = 0;
+  for (const { 0: mark, index } of raw.matchAll(/\\[\\'"]|[\0\u0001「」『』“”‘’"']/gu)) {
+    if (mark.length > 1) continue;
+    if ((mark === "'" || mark === "’") && /[\p{Script=Latin}\d]/u.test(raw.charAt(index - 1)) &&
+        (!closing.length || /[\p{Script=Latin}\d]/u.test(raw.charAt(index + 1)))) continue;
+    const end = pairs.get(mark);
+    if (mark === closing.at(-1)) {
+      closing.pop();
+    } else if (end) {
+      if (!closing.length) {
+        parts.push(raw.slice(from, index));
+        from = index;
+      }
+      closing.push(end);
+    } else if (!closing.length && (mark === "\0" || mark === "\u0001")) {
+      parts.push(raw.slice(from, index));
+      from = index;
+    } else continue;
+    if (!closing.length) {
+      parts.push(protect(raw.slice(from, index + 1)));
+      from = index + 1;
+    }
+  }
+  parts.push(closing.length ? protect(raw.slice(from)) : raw.slice(from));
+  return parts.join("");
+}
 
 /** Only unprotected prose can be considered for removal or used as model context. */
 export function prepareFillerText(raw: string, rules: DictationPreferences["replacements"]) {
   const quotes = placeholders("\0");
   const literals = placeholders("\u0001");
   const substitute = dictionary(rules, literals.protect);
-  const masked = raw.replace(reviewQuoted, quotes.protect);
+  const masked = protectQuotedSpeech(raw, quotes.protect);
   let openCode = false;
   const text = transformLines(masked, false, (part) => {
     // Balanced inline code has already been separated from prose.

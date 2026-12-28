@@ -41,6 +41,18 @@ describe("planFillerRemoval", () => {
     expect(plan?.apply([1])).toBe("um tools um tools");
   });
 
+  it.each([
+    "‘I’m ready um git hub’", "'I'm ready um git hub'", "「合図は「開始」、えー、git hub」",
+    "『外側「えー、秘密」git hub』", "“Outer “um” git hub”", "「えー、‘I’m ready’ git hub」",
+  ])("resumes the dictionary after balanced quotes in %s", (quote) => {
+    const rules = { ...preferences, replacements: [{ from: "git hub", to: "GitHub" }] };
+    const raw = "She said " + quote + " on git hub.";
+    expect(formatDictation(raw, rules)).toBe("She said " + quote + " on GitHub.");
+    const plan = planFillerRemoval(raw + " Um, go.", rules);
+    expect(plan?.candidates).toHaveLength(1);
+    expect(plan?.apply([1])).toBe("She said " + quote + " on GitHub. go.");
+  });
+
   it("keeps private source ranges independent of the returned candidate objects", () => {
     const plan = planFillerRemoval("Um, hello uh", preferences);
     plan?.candidates.splice(0, 2, { id: 99, before: "", word: "insert this", after: "" });

@@ -56,7 +56,7 @@ func windowTerms(from title: String) -> [String] {
     for word in title.split(whereSeparator: { character in
         // Width changes cannot turn a suffix into a word boundary. Keep
         // the original token for validation, including non-ASCII digits.
-        if character.isNumber { return false }
+        if character.unicodeScalars.first?.properties.numericType == .decimal { return false }
         let folded = character.isASCII ? character : (String(character).folding(options: .widthInsensitive, locale: nil).first ?? character)
         return !folded.isASCII || folded.isWhitespace || "()[]|,".contains(folded)
     }) {

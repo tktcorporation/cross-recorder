@@ -49,6 +49,8 @@ expect(windowTerms(from: "OAuth2０ C++１７ pnpm-lock.yaml．bak C#７ TypeScr
        "Width variants must not split identifiers into plausible fragments")
 expect(windowTerms(from: "C++١٧ OAuth2٠ C#७ ๑pnpm-lock.yaml") == [],
        "Keep non-ASCII number extensions attached until validation")
+expect(windowTerms(from: "TypeScript一覧 GitHub一覧 pnpm-lock.yaml一覧") == ["TypeScript", "GitHub", "pnpm"],
+       "Japanese words that begin with a Han numeral still delimit a term")
 expect(windowTerms(from: "Vue.js、Next.js、i18n、a11y") == ["Vue.js", "Next.js", "i18n"],
        "Limit the combined forms to three in title order")
 expect(windowTerms(from: "pnpm-lock.yaml PNPM C++ C++ C# Node.js") == ["pnpm", "C++", "C#"],

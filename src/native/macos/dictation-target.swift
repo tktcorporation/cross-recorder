@@ -41,7 +41,7 @@ func windowTerms(from title: String) -> [String] {
     let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|cookie|session"# +
                     #"|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service)[ -]?key"# +
                     #"|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])"# +
-                    #"|(?-i:ID[a-z]|[a-z](?:I[Dd]|Key|KEY)(?![a-z])|(?:[Kk]ey|KEY)[A-Z])"# +
+                    #"|(?-i:ID(?:name|value|number|code|[a-z]+[0-9])|[a-z](?:I[Dd]|Key|KEY)(?![a-z])|(?:[Kk]ey|KEY)[A-Z])"# +
                     #"|\.(?:env|pem|p12|pfx)|パスワード|認証|トークン|暗証|秘密|機密|鍵"#
     guard title.utf8.count <= 256,
           title.rangeOfCharacter(from: .controlCharacters) == nil else { return [] }
@@ -58,7 +58,7 @@ func windowTerms(from title: String) -> [String] {
         // the original token for validation, including non-ASCII digits.
         if character.unicodeScalars.first?.properties.numericType == .decimal { return false }
         let folded = character.isASCII ? character : (String(character).folding(options: .widthInsensitive, locale: nil).first ?? character)
-        return !folded.isASCII || folded.isWhitespace || "()[]|,".contains(folded)
+        return !folded.isASCII || folded.isWhitespace || "()[]|,!?".contains(folded)
     }) {
         var term = String(word)
         // A package manager's lockfile exposes its abbreviation. Don't

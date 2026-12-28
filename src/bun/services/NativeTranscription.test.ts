@@ -90,6 +90,7 @@ printf '%s' '["pnpm","TypeScript","Node.js"]'`);
     "echo '[\"C++\",\"C++\"]'", "echo '[\"C#\",\"AccessToken\"]'", "echo '[\"APIKey\"]'",
     "echo '[\"k8s\",\"SessionID\"]'", "echo '[\"pnpm-lock.yaml\"]'", "echo '[\"project\"]'",
     "echo '[\"C+++\",\"OAuth2\"]'", "echo '[\"A#\"]'", "echo '[\"C++17\"]'",
+    "echo '[\"IDname\"]'", "echo '[\"IDvalue\"]'", "echo '[\"IDnumber\"]'", "echo '[\"IDabc3\"]'",
     "echo '[\"IDcode7\"]'", "echo '[\"i018n\"]'", "echo '[\"OAuth20\"]'",
     "echo '[\"ClientID\"]'", "echo '[\"AccountId\"]'", "echo '[\"AccessCode\"]'",
     "echo '[\"SSHKey\"]'", "echo '[\"keyValue\"]'", "echo '[\"UserKey\"]'", "echo '[\"PrivateKeyValue\"]'",
@@ -183,6 +184,7 @@ describe("NativeTranscription.transcribe", () => {
     ["OAuth2", "IPv6", "k8s"],
     ["KeyboardLayout", "pnpm", "SQL"],
     ["VirtualKeyboard", "C#", "OAuth2"],
+    ["IDisposable", "UIDevice", "C#"],
     ["Vue.js", "Next.js", "i18n"],
     ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"],
   ])("preserves %s, %s and %s from the title probe to speech stdin", async (...terms) => {

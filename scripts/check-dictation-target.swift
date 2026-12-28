@@ -57,6 +57,11 @@ expect(windowTerms(from: "pnpm-lock.yaml PNPM C++ C++ C# Node.js") == ["pnpm", "
        "Deduplicate before applying the limit")
 expect(windowTerms(from: "SpeechRecognizer SpeechRecognizers") == ["SpeechRecognizer"],
        "Keep 16-byte terms without truncating longer names")
+expect(windowTerms(from: "C# IDisposable — TypeScript") == ["C#", "IDisposable", "TypeScript"] &&
+       windowTerms(from: "UIDevice") == ["UIDevice"],
+       "ID within a type name is not an identifier label")
+expect(windowTerms(from: "TypeScript！pnpm？C++！") == ["TypeScript", "pnpm", "C++"],
+       "Question and exclamation marks separate names in Japanese text")
 for title in ["report-lock.json", "ReleasePlan-lock.yaml", "pnpm.yaml", "pnpm-lock.yaml.bak",
               "pnpm-private-lock.yaml", "pnpm-lock.jsonl", ".pnpm-lock.yaml", "pnpm-lock.YAML",
               "C+ C+++ C#7 A# C++17", "OAuth20 OAuth0 Ab123 2359 a012b x0y x1z x95y",
@@ -68,7 +73,7 @@ for sensitive in ["https://example.test", "UserName@example.test", "example＠ex
                   "OAuth2 / C#", "a\\b", "foo_bar", "name=value", "a%20b", "app:note", "\n",
                   "API key", "ＡＰＩ ｋｅｙ", "key", "Access-Key", "SSHKey", "clientSecret", "SessionID", "Token",
                   "sshkey", "PrivateKeyValue", "keyValue", "UserKey", "client-key", "APIKEYFILE",
-                  "UserID", "AccountId", "IDcode7", "AccessCode", "verification-code", "JWT",
+                  "UserID", "AccountId", "IDcode7", "IDname", "IDvalue", "IDnumber", "IDabc3", "AccessCode", "verification-code", "JWT",
                   "credentials.json", ".env.local", "private.pem", "pwd-lock.yaml", "OTP", "ID",
                   "パスワード", "認証", "トークン", "秘密鍵", "機密"] {
     expect(windowTerms(from: "pnpm-lock.yaml C++ k8s " + sensitive).isEmpty,

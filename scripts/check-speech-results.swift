@@ -26,7 +26,9 @@ precondition(contextualTerms(#"["VirtualKeyboard","pnpm"]"#) == ["VirtualKeyboar
 precondition(contextualTerms(#"["Vue.js","Next.js","i18n"]"#) == ["Vue.js", "Next.js", "i18n"])
 precondition(contextualTerms(#"["SpeechRecognizer","NativeRecognizer","WindowRecognizer"]"#) ==
              ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"])
-for invalid in ["", "malformed", #"["full window title"]"#, #"["SQL","sql"]"#,
+precondition(contextualTerms(#"["IDisposable","UIDevice","C#"]"#) == ["IDisposable", "UIDevice", "C#"])
+for invalid in [#"["IDname"]"#, #"["IDvalue"]"#, #"["IDnumber"]"#, #"["IDabc3"]"#,
+                "", "malformed", #"["full window title"]"#, #"["SQL","sql"]"#,
                 #"["One","Two","Three","Four"]"#, #"["SpeechRecognizers"]"#,
                 #"["SQL","pnpm","C++","C#"]"#, #"["TooLongForAnIdentifier"]"#,
                 #"["k8s","pnpm-lock.yaml"]"#, #"["C++","C++"]"#, #"["C#","APIKey"]"#,

@@ -1033,6 +1033,26 @@ it.each([[",000 dollars", 5], ["，０００円", 4]] as const)("標準整形で
   }
 });
 
+it.each(["15 ,", "１５　，", "15 えー ,", "15 \t えっと、　，", "𝟙𝟝　,"])(
+  "語の末尾 %s の空白を整えても元の金額に再認識した桁を加えない", async ending => {
+    const before = "予算は" + ending;
+    const addition = "000円";
+    expect(formatDictation(before + addition, undefined, "ja")).toMatch(/(15|１５|𝟙𝟝)[,，]000円$/);
+    writeRecording(Buffer.alloc(10 * rate * 2, 7));
+    const original = { text: before, firstWord: 0, lastWordEnd: 2 };
+    const recognize = vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce(original).mockResolvedValueOnce(original)
+      .mockResolvedValueOnce({ text: addition, firstWord: 0, lastWordEnd: 4 });
+    const partial = await transcribeDictationWav(file, "ja", recognize);
+    expect(partial).toMatchObject({ text: before + "[00:02–00:10 未認識]", incomplete: true });
+    ok(partial.plan && partial.segments);
+    const saved = { text: partial.text, segments: partial.segments, plan: partial.plan };
+    await expect(transcribeDictationWav(file, "ja", async () => addition, undefined, saved))
+      .rejects.toThrow(/No additional speech/);
+    const repaired = await transcribeDictationWav(file, "ja", async () => "続き", undefined, saved);
+    expect(repaired).toMatchObject({ text: before + "続き", repaired: true, incomplete: false });
+  });
+
 it.each(["−", "-", "+", "￥", "− "])("再認識で元の金額に %j を付けない", async sign => {
   writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
   for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, open, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { maskDictationHesitations } from "../../shared/formatDictation.js";
+import { dictationProjection } from "../../shared/formatDictation.js";
 import type { MeetingRepairPlan, TranscriptSegment as Segment } from "../../shared/types.js";
 import { marker, speechBoundaries, speechSeparator, validGapPositions } from "../../shared/transcriptGaps.js";
 import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
@@ -316,11 +316,19 @@ function checkJoins<T extends Section>(
   // "15 um" and ",000" can form a different number after cleanup. Inspect
   // both readings without formatting the saved transcript or moving a cut.
   const text = candidate.text + (saved?.after ?? "");
-  const masked = dictationLanguage ? maskDictationHesitations(text, dictationLanguage) : text;
-  const readings = [speechBoundaries(text)];
-  if (masked !== text) readings.push(speechBoundaries(masked));
-  const joinsWord = (at: number) => readings.some(view => view.joinsWord(at));
-  const joinsAcrossSpace = (at: number) => readings.some(view => view.joinsAcrossSpace(at));
+  const projection = dictationLanguage ? dictationProjection(text, dictationLanguage) : undefined;
+  if (projection === null) {
+    for (const choice of choices) if (choice.original) choice.current = choice.original;
+    return;
+  }
+  const raw = speechBoundaries(text);
+  const formatted = projection && speechBoundaries(projection.text);
+  function joinsWord(at: number, check: "joinsWord" | "joinsAcrossSpace" = "joinsWord") {
+    if (raw[check](at)) return true;
+    if (!formatted) return false;
+    const position = projection?.offsets[at];
+    return position === undefined || formatted[check](position);
+  }
   for (const [i, { choice, positions, continuesGap }] of checks.entries()) {
     const { current: { parts }, original } = choice;
     if (!original) continue;
@@ -341,7 +349,7 @@ function checkJoins<T extends Section>(
       if (!joinsWord(position)) continue;
       const next = parts[index];
       if (!outside && next && "text" in next && next.continuesOriginal) continue;
-      if (outside || !separateNewTurns || !next || !("text" in next) || joinsAcrossSpace(position)) {
+      if (outside || !separateNewTurns || !next || !("text" in next) || joinsWord(position, "joinsAcrossSpace")) {
         choice.current = original;
         break;
       }

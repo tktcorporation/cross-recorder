@@ -321,6 +321,36 @@ for (lhs, unit) in [("10", ""), ("3か月", "日"), ("3ヶ月", "日"), ("4 か�
     }
 }
 
+// The same separator may be timed with either word or left between
+// them. Replaying a suffix must give the same spelling in every case.
+for (left, separator, old, revised) in [
+    ("15", ".", "5", "6"), ("予算は15", ",", "000", "300"), ("１０", "：", "１５", "２０"),
+    ("10", ":", "15", "20"), ("1", "/", "5", "2"), ("3つ", "−", "1個", "2個"),
+    ("3か月", "−", "1週", "2週"), ("5こ", "+", "3箱", "4箱"),
+    ("Node", ".", "js", "ts"), ("https", "://", "old", "new"), ("user", "@", "old", "new"),
+    ("語", "、", "後", "続"), ("First", ", ", "now", "next"), ("📅", " / ", "A", "B"),
+] {
+    let from = left.utf16.count
+    let to = from + separator.utf16.count
+    for (leftEnd, rightStart) in [(from, from), (from, to), (to, to)] {
+        for suffix in [revised, separator + revised] where suffix.first?.isWhitespace != true {
+            let file = FileTranscript(language: "ja")
+            let source = left + separator + old
+            _ = file.receive(source, 0.1, 1.7, final: false, words: [
+                .init(offset: 0, start: 0.1, end: 0.5, length: leftEnd),
+                .init(offset: rightStart, start: 1.2, end: 1.7, length: source.utf16.count - rightStart),
+            ])
+            let leading = suffix.utf16.count - revised.utf16.count
+            let result = file.receive(suffix, 1.2, 1.7, final: true, words: [
+                .init(offset: leading, start: 1.2, end: 1.7, length: revised.utf16.count),
+            ])
+            precondition(result?.text == left + separator + revised, "Unexpected separator in \(source) → \(suffix)")
+            precondition(result?.words.map { $0.offset } == [0, to])
+            precondition(result?.words.map { $0.start } == [0.1, 1.2])
+        }
+    }
+}
+
 // Even compound units can be split into several timed segments.
 for (gap, unit) in [("", "円"), (" ", "円"), ("\u{202F}", "分"), ("\u{3000}", "キロ"),
                     ("\u{00A0}", "㎏"), ("\t", "%"), ("", "元"), (" ", "つ"),

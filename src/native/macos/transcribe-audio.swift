@@ -119,7 +119,7 @@ final class FileTranscript {
     // In 100 米ドル+15米ドル even the unit can have several timestamps.
     // Read the contiguous unit in the formatted string, regardless of
     // how Speech divides it. Only the space before the unit is optional.
-    private func endsInQuantity(_ prefix: Substring, right: Substring) -> Bool {
+    private func endsInQuantity(_ prefix: Substring) -> Bool {
         var left = prefix
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         if left.last?.isNumber == true { return true }
@@ -139,26 +139,23 @@ final class FileTranscript {
         }
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         guard left.last?.isNumber == true else { return false }
-        // A trailing particle can separate a date from a signed amount
-        // (3月は−15円). A kana inside a counter (3か月−15日) does not.
-        if let last = unit.unicodeScalars.last, (0x3040...0x309F).contains(last.value) {
-            return right.drop(while: { $0.isNumber || ($0.isWhitespace && !$0.isNewline) }).hasPrefix(unit)
-        }
-        return true
+        // A particle separates a topic from a signed amount (3月は−15円).
+        // Do not require two counters to have the same spelling (3つ−1個).
+        return !["は", "が", "も", "に", "で", "の", "を", "へ", "と", "から", "まで"].contains(where: unit.hasSuffix)
     }
 
-    // Speech can attach the operator in 10+15 to either word or neither.
-    // Anchor the cut on the digits, then include only the unary sign and
-    // currency of this operand. Never consume a previous timed word.
-    private func amountStart(in text: String, at cut: String.Index, previous: Word) -> String.Index {
-        let digits = text[cut...].drop { c in
-            let category = c.unicodeScalars.first?.properties.generalCategory
-            return c.isWhitespace || isAmountSymbol(c) || category == .mathSymbol ||
-                   category == .dashPunctuation || "/／".contains(c)
+    // A separator can be timed with either word or neither. Read through
+    // it in the original string (15.5, 10:15, Node.js). Only a sign and
+    // currency belonging to the new operand move with a number.
+    private func replacementStart(in text: String, at cut: String.Index, previous: Word) -> String.Index {
+        let content = text[cut...].drop { c in
+            c.isWhitespace || c.isPunctuation || isAmountSymbol(c) ||
+                c.unicodeScalars.first?.properties.generalCategory == .mathSymbol
         }
-        guard digits.first?.isNumber == true else { return cut }
-        var left = text[..<digits.startIndex]
-        var start = digits.startIndex
+        guard let first = content.first else { return cut }
+        guard first.isNumber else { return first.isLetter ? content.startIndex : cut }
+        var left = text[..<content.startIndex]
+        var start = content.startIndex
         var sign = false, currency = false
         while let c = left.last, left.dropLast().utf16.count >= previous.endOffset {
             left.removeLast()
@@ -171,7 +168,7 @@ final class FileTranscript {
                 let before = left.last(where: { !$0.isWhitespace })
                 let spaceBefore = left.last?.isWhitespace == true
                 let spaceAfter = text[text.index(after: left.endIndex)].isWhitespace
-                if (!spaceBefore || spaceAfter) && endsInQuantity(left, right: digits) { break }
+                if (!spaceBefore || spaceAfter) && endsInQuantity(left) { break }
                 if spaceBefore && spaceAfter {
                     if before?.isLetter == true { break }
                 } else if !spaceBefore, let before {
@@ -226,7 +223,7 @@ final class FileTranscript {
     // Never consume the preceding timed word, even if it is punctuation.
     private func prefixBeforeCorrection(_ text: String, cut wordStart: String.Index,
                                         previous: Word, update: String) -> Substring {
-        let cut = amountStart(in: text, at: wordStart, previous: previous)
+        let cut = replacementStart(in: text, at: wordStart, previous: previous)
         // If Speech repeats the operator with the right operand (10−15
         // then −20), the replacement starts at that operator. A separate
         // unary sign in 10−−15 and a symbol in C++ remain independent.
@@ -251,7 +248,7 @@ final class FileTranscript {
             let inherited = text[prefix.endIndex..<end].prefix(requiredOpenings(update))
             return text[..<inherited.endIndex]
         }
-        // amountStart already accounted for the sign and currency exactly
+        // replacementStart already accounted for the sign and currency exactly
         // once. Matching them again could remove an operator in 10 − −$15.
         var leading = update.prefix { $0.isPunctuation && !isAmountSymbol($0) }
         var stem = prefix

@@ -26,29 +26,31 @@ enum InsertionRequest: Equatable {
 
 // Both helpers build independently. Keep these forms aligned with NativeTranscription.
 // Allow acronyms, consonant abbreviations, mixed-case identifiers and .js names.
-// Limit digits to short numeronyms (k8s, i18n) or versioned acronyms (IPv6, OAuth2).
+// Only known spellings can contain digits or symbols. A shape alone can also match a private code.
 private func isWindowTerm(_ term: String) -> Bool {
     let name = #"^(?:[A-Z]{2,6}|[bcdfghjklmnpqrstvwxyz]{3,7}|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z][A-Za-z]*|[A-Z][A-Za-z]+\.js)\z"#
-    let structured = #"^(?:C\+\+|[CF]#|[a-z](?:[2-9]|1[0-9])[a-z]|[A-Z]{2}[a-z]{1,5}[1-9])\z"#
+    let structured: Set<String> = ["C++", "C#", "F#", "OAuth2", "IPv4", "IPv6", "k8s", "i18n", "a11y", "l10n"]
     guard (2...16).contains(term.utf8.count) else { return false }
     return term.range(of: name, options: .regularExpression) != nil ||
-           term.range(of: structured, options: .regularExpression) != nil
+           structured.contains(term)
 }
 
 // Reject the entire title before considering individual words, including
 // when a credential, path or address comes after the first three terms.
 func windowTerms(from title: String) -> [String] {
-    // Only lower-to-upper transitions imply a camel-case boundary. A run
-    // of uppercase letters in a heading does not imply a separate key.
+    // Match credential labels, not arbitrary capital transitions within names.
     let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|cookie|session"# +
-                    #"|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service)[ -]?key"# +
+                    #"|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service|user|account|customer)[ -]?key"# +
                     #"|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])"# +
-                    #"|(?-i:ID(?:name|value|number|code|[a-z]+[0-9])|[a-z](?:I[Dd]|Key|KEY)(?![a-z])|(?:(?:^|[^A-Za-z])key|Key)[A-Z])"# +
-                    #"|\.(?:env|pem|p12|pfx)|パスワード|認証|トークン|暗証|秘密|機密|鍵"#
+                    #"|(?:^|[^a-z])(?:key|id)(?:name|value|number|code)(?![a-z])|(?:user|account|client|customer|login)[ -]?id(?![a-z])|(?:^|[^a-z])id[a-z]+[0-9]"# +
+                    #"|\.(?:env|pem|p12|pfx)|パス(?:ワード|コード|フレーズ)|ワンタイム|認証|トークン|暗証|秘密|機密|鍵"# +
+                    #"|(?:api|アクセス|秘密|暗号|認証|確認|サインイン|ログイン|復旧)[ -]?(?:キー|コード)"#
     guard title.utf8.count <= 256,
           title.rangeOfCharacter(from: .controlCharacters) == nil else { return [] }
-    // Check full-width variants too. Only original title text can become a hint.
-    let checked = title.folding(options: .widthInsensitive, locale: nil)
+    // Normalize only the safety check. Only original title text can become a hint.
+    // Some Foundation versions still leave decomposed Japanese voicing
+    // marks after compatibility mapping. Regex matching needs composed kana.
+    let checked = title.precomposedStringWithCompatibilityMapping.precomposedStringWithCanonicalMapping
     guard checked.rangeOfCharacter(from: CharacterSet(charactersIn: "@/\\=:_%")) == nil,
           checked.range(of: sensitive, options: .regularExpression) == nil else { return [] }
 

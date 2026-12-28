@@ -46,6 +46,8 @@ expect(windowTerms(from: "TypeScript — Keyboard Shortcuts") == ["TypeScript"] 
        windowTerms(from: "TypeScript — useKeyboard.ts") == ["TypeScript"] &&
        windowTerms(from: "VirtualKeyboard") == ["VirtualKeyboard"] &&
        windowTerms(from: "TypeScript — useHotkeyHandler.ts") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — useHotKeyHandler.ts") == ["TypeScript"] &&
+       windowTerms(from: "TypeScript — KeyDown") == ["TypeScript", "KeyDown"] &&
        windowTerms(from: "MonkeyType") == ["MonkeyType"] &&
        windowTerms(from: "pnpm — Keynote") == ["pnpm"] &&
        windowTerms(from: "KeyboardLayout（OAuth2）") == ["KeyboardLayout", "OAuth2"],
@@ -67,7 +69,10 @@ expect(windowTerms(from: "C# IDisposable — TypeScript") == ["C#", "IDisposable
        "ID within a type name is not an identifier label")
 expect(windowTerms(from: "TypeScript！pnpm？C++！") == ["TypeScript", "pnpm", "C++"],
        "Question and exclamation marks separate names in Japanese text")
+expect(windowTerms(from: "a11y、l10n、IPv4") == ["a11y", "l10n", "IPv4"],
+       "Allow known technical spellings with digits")
 for title in ["report-lock.json", "ReleasePlan-lock.yaml", "pnpm.yaml", "pnpm-lock.yaml.bak",
+              "ABcde7 q9z f17q", "パスコード ABcde7", "APIキー ABcde7",
               "pnpm-private-lock.yaml", "pnpm-lock.jsonl", ".pnpm-lock.yaml", "pnpm-lock.YAML",
               "C+ C+++ C#7 A# C++17", "OAuth20 OAuth0 Ab123 2359 a012b x0y x1z x95y",
               "Ｃ＋＋ ｐｎｐｍ ｋ８ｓ",
@@ -80,7 +85,9 @@ for sensitive in ["https://example.test", "UserName@example.test", "example＠ex
                   "sshkey", "PrivateKeyValue", "keyValue", "UserKey", "client-key", "APIKEYFILE",
                   "UserID", "AccountId", "IDcode7", "IDname", "IDvalue", "IDnumber", "IDabc3", "AccessCode", "verification-code", "JWT",
                   "credentials.json", ".env.local", "private.pem", "pwd-lock.yaml", "OTP", "ID",
-                  "パスワード", "認証", "トークン", "秘密鍵", "機密"] {
+                  "パスワード", "パスコード", "ﾊﾟｽｺｰﾄﾞ", "ワンタイム", "暗証番号", "認証",
+                  "APIキー", "ＡＰＩ キー", "API キー", "アクセスキー", "アクセスコード", "サインインコード",
+                  "確認コード", "トークン", "秘密鍵", "機密"] {
     expect(windowTerms(from: "pnpm-lock.yaml C++ k8s " + sensitive).isEmpty,
            "An unsafe suffix must veto even a complete set of candidates")
 }

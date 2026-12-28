@@ -41,15 +41,15 @@ function supportsFlag(helper: string, flag: string, signal?: AbortSignal): Promi
 // Mirror the native helpers at both the probe and the recognition boundary.
 // Three ASCII terms of at most 16 bytes fit in the helpers' 128-byte JSON limit.
 const windowTermName = /^(?:[A-Z]{2,6}|[bcdfghjklmnpqrstvwxyz]{3,7}|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z][A-Za-z]*|[A-Z][A-Za-z]+\.js)$/;
-const structuredWindowTerm = /^(?:C\+\+|[CF]#|[a-z](?:[2-9]|1[0-9])[a-z]|[A-Z]{2}[a-z]{1,5}[1-9])$/;
-const sensitiveWindowTerm = /pass(?:word|code|phrase)|secret|token|bearer|credential|cookie|session|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service)[ -]?key|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])/i;
-const identifierLabel = /ID(?:name|value|number|code|[a-z]+[0-9])|[a-z](?:I[Dd]|Key|KEY)(?![a-z])|(?:(?:^|[^A-Za-z])key|Key)[A-Z]/;
+const structuredWindowTerms = new Set(["C++", "C#", "F#", "OAuth2", "IPv4", "IPv6", "k8s", "i18n", "a11y", "l10n"]);
+const sensitiveWindowTerm = /pass(?:word|code|phrase)|secret|token|bearer|credential|cookie|session|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service|user|account|customer)[ -]?key|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])/i;
+const identifierLabel = /(?:^|[^a-z])(?:key|id)(?:name|value|number|code)(?![a-z])|(?:user|account|client|customer|login)[ -]?id(?![a-z])|(?:^|[^a-z])id[a-z]+[0-9]/i;
 
 function validWindowTerms(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.length > 0 && value.length <= 3 &&
     value.every((term) => typeof term === "string" && term.length <= 16 &&
       !sensitiveWindowTerm.test(term) && !identifierLabel.test(term) &&
-      (windowTermName.test(term) || structuredWindowTerm.test(term))) &&
+      (windowTermName.test(term) || structuredWindowTerms.has(term))) &&
     new Set(value.map((term) => term.toLowerCase())).size === value.length;
 }
 

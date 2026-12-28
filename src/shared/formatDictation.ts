@@ -77,6 +77,8 @@ function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
   const closing: string[] = [];
   const parts: string[] = [];
   let from = 0;
+  // Match the three internal markers in raw input so they round-trip literally.
+  // eslint-disable-next-line no-control-regex
   for (const { 0: mark, index } of raw.matchAll(/\\[\\'"]|[\0\u0001\u0002「」『』“”‘’"']/gu)) {
     if (mark.length > 1) continue;
     // A possessive apostrophe within a different quotation cannot open

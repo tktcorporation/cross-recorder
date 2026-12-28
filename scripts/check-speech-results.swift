@@ -168,6 +168,23 @@ for overlap in [0.0, frame, 0.03] {
     }
 }
 
+// A full revision can correct the same overlapping word durations. Keep
+// the accepted clock so the gap before the next phrase remains visible.
+for (oldOverlap, newOverlap) in [(frame, 0.0), (0.0, frame), (0.03, frame)] {
+    func words(_ overlap: Double) -> [FileTranscript.Word] {
+        [.init(offset: 0, start: 0.1, end: 0.4 + overlap, length: 2),
+         .init(offset: 3, start: 0.4, end: 1.2 + overlap, length: 3),
+         .init(offset: 7, start: 1.2, end: 1.7, length: 4)]
+    }
+    let file = FileTranscript(language: "en")
+    _ = file.receive("Do not wait.", 0.1, 1.7, final: false, words: words(oldOverlap))
+    _ = file.receive("Do not send.", 0.1, 1.7, final: false, words: words(newOverlap))
+    let final = file.receive("Again.", 9.7, 10.2, final: true, words: [.init(offset: 0, start: 9.7, end: 10.2)])
+    precondition(final?.text == "Do not send. Again.")
+    precondition(final?.words.map { $0.offset } == [0, 3, 7, 13])
+    precondition(final?.words.map { $0.end } == [0.4 + newOverlap, 1.2 + newOverlap, 1.7, 10.2])
+}
+
 // Punctuation may already be covered by the previous timed range.
 for firstLength in [2, 3] {
     for newOffset in [0, 1] {

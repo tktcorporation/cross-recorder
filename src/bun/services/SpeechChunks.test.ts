@@ -807,6 +807,28 @@ it.each([
   });
 });
 
+it.each(["um ,000円", "Uh ,000円", "um uh ,000円", "Ummm ，０００円"])(
+  "再認識した「%s」の前に足す空白で金額が変わるときは元の数字と再試行位置を保つ", async right => {
+    writeRecording(Buffer.alloc(16 * rate * 2, 7));
+    const left = "予算は15";
+    expect(formatDictation(left + " " + right, undefined, "ja-JP")).toMatch(/^予算は15[,，][0０]{3}円$/);
+    const recognize = vi.fn<() => Promise<SpeechResult>>()
+      .mockRejectedValueOnce(new NoSpeechError("not detected", true))
+      .mockResolvedValueOnce({ text: left, firstWord: 0.5, lastWordEnd: 3 })
+      .mockResolvedValueOnce({ text: right, firstWord: 0.5, lastWordEnd: 3 });
+    const partial = await transcribeDictationWav(file, "ja-JP", recognize);
+    expect(recognize).toHaveBeenCalledTimes(3);
+    expect(partial.incomplete).toBe(true);
+    expect(partial.text.startsWith(left)).toBe(true);
+    expect(partial.text).not.toContain(right);
+    expect(partial.plan?.gaps).toMatchObject([{ endFrame: 16 * rate }]);
+    ok(partial.plan && partial.segments);
+    const saved = { text: partial.text, segments: partial.segments, plan: partial.plan };
+    const fixed = await transcribeDictationWav(file, "ja-JP", async () => "円", undefined, saved);
+    expect(fixed).toMatchObject({ text: "予算は15円", incomplete: false, repaired: true });
+  },
+);
+
 it.each([true, false])("標準整形でフィラーが消えても別の応答の桁を連結しない（初回に発話あり %s）", async initial => {
   writeRecording(Buffer.alloc(16 * rate * 2, 7));
   const original = { text: "Budget 15", firstWord: 0.5, lastWordEnd: 2, words: [[0, 0.5, 1], [7, 1, 2]] };
@@ -929,6 +951,25 @@ it.each([
   expect(await transcribeDictationWav(file, "en", recognize)).toMatchObject(recovered
     ? { text: "Before now later.", incomplete: false }
     : { text: "Before [00:02–00:12 Unrecognized]", incomplete: true });
+});
+
+it.each(["dictation", "meeting"])("前の語の長さが重なっても後続の8秒の空白を見落とさない（%s）", async mode => {
+  writeRecording(Buffer.alloc(10.2 * rate * 2, 7));
+  const recognize = vi.fn(async () => ({
+    text: "Do not send. Again.", firstWord: 0.1, lastWordEnd: 10.2,
+    words: [[0, 0.1, 0.4 + 1 / 48000], [3, 0.4, 1.2], [7, 1.2, 1.7], [13, 9.7, 10.2]],
+  }));
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  const partial = await transcribe(file, "en", recognize);
+  expect(partial).toMatchObject({
+    text: "Do not send. [00:02–00:10 Unrecognized] Again.", incomplete: true,
+    plan: { gaps: [{ startFrame: 1.7 * rate, endFrame: 9.7 * rate }] },
+  });
+  expect(recognize).toHaveBeenCalledOnce();
+  ok(partial.plan && partial.segments);
+  const saved = { text: partial.text, segments: partial.segments, plan: partial.plan };
+  const retry = await transcribe(file, "en", async () => "Wait.", undefined, saved);
+  expect(retry).toMatchObject({ text: "Do not send. Wait. Again.", incomplete: false, repaired: true });
 });
 
 it.each(["dictation", "meeting"])("最初の単語時刻が不正なら発言全体の時刻で語の一致を推測しない（%s）", async mode => {

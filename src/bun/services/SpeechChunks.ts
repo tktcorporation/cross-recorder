@@ -103,15 +103,19 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
   let previousStart = firstWord;
   let previousEnd = firstWord;
   let previousOffset = -1;
+  let usableForRepair = true;
   for (const word of words) {
     if (!Array.isArray(word) || word.length !== 3) return fallback;
     const [index, time, end] = word;
     if (!Number.isInteger(index) || index <= previousOffset || index >= text.length ||
         (text.charCodeAt(index) & 0xfc00) === 0xdc00 ||
         !Number.isFinite(time) || !Number.isFinite(end) ||
-        time < previousStart || end <= previousEnd || time < previousEnd - TIMING_TOLERANCE ||
+        (previousOffset !== -1 && time <= previousStart) || end <= previousEnd ||
         time >= duration || end <= time || end > lastWordEnd ||
         (previousOffset === -1 && time !== firstWord)) return fallback;
+    // Overlapping durations cannot prove a replacement, but ordered words
+    // still expose later gaps. Keep those gaps available for a Library retry.
+    if (time < previousEnd - TIMING_TOLERANCE) usableForRepair = false;
     if (time - previousEnd >= MIN_GAP_SECONDS - TIMING_TOLERANCE) {
       // Inward rounding must not consume the entire neighboring word.
       const from = previousEnd - previousStart > 2 * TIMING_TOLERANCE ? previousEnd - TIMING_TOLERANCE : previousEnd;
@@ -123,7 +127,7 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
     previousEnd = end;
     previousOffset = index;
   }
-  return previousEnd === lastWordEnd ? { ranges, gaps, usableForRepair: true } : fallback;
+  return previousEnd === lastWordEnd ? { ranges, gaps, usableForRepair } : fallback;
 }
 
 // Apple can return a final result for only some phrases. A long gap alone
@@ -302,7 +306,18 @@ type SavedContext = { before: string; after: string };
 function checkJoins<T extends Section>(
   choices: Choice<T>[], separator: string, separateNewTurns: boolean, dictationLanguage?: string, saved?: SavedContext,
 ) {
-  if (!choices.some(choice => choice.original)) return;
+  // A new space can turn part of a word into a removable filler. Recheck
+  // the actual result. Each change either retires a candidate permanently
+  // or adds the only possible separator before a part. No audio is reread.
+  while (choices.some(choice => choice.original && choice.current !== choice.original)) {
+    if (!reconcileJoins(choices, separator, separateNewTurns, dictationLanguage, saved)) break;
+  }
+}
+
+function reconcileJoins(
+  choices: Choice[], separator: string, separateNewTurns: boolean, dictationLanguage?: string, saved?: SavedContext,
+) {
+  let changed = false;
   const candidate = transcriptText(separator, saved?.before);
   const checks = choices.map((choice, index) => {
     // Adjacent failed requests would form a single marker in Library.
@@ -319,7 +334,7 @@ function checkJoins<T extends Section>(
   const projection = dictationLanguage ? dictationProjection(text, dictationLanguage) : undefined;
   if (projection === null) {
     for (const choice of choices) if (choice.original) choice.current = choice.original;
-    return;
+    return false;
   }
   const raw = speechBoundaries(text);
   const formatted = projection && speechBoundaries(projection.text);
@@ -331,7 +346,7 @@ function checkJoins<T extends Section>(
   }
   for (const [i, { choice, positions, continuesGap }] of checks.entries()) {
     const { current: { parts }, original } = choice;
-    if (!original) continue;
+    if (!original || choice.current === original) continue;
     // The restored words can also start inside a response. In "二 | 点五"
     // the join between the original 点 and the new 五 needs the earlier 二.
     if (positions.some((position, index) => {
@@ -339,6 +354,7 @@ function checkJoins<T extends Section>(
       return part && "text" in part && part.editOffsets?.some(offset => joinsWord(position + offset));
     })) {
       choice.current = original;
+      changed = true;
       continue;
     }
     for (const [index, position] of positions.entries()) {
@@ -351,13 +367,19 @@ function checkJoins<T extends Section>(
       if (!outside && next && "text" in next && next.continuesOriginal) continue;
       if (outside || !separateNewTurns || !next || !("text" in next) || joinsWord(position, "joinsAcrossSpace")) {
         choice.current = original;
+        changed = true;
         break;
       }
       // Separate new turns only in the final pass, after Library has
       // checked the entire saved gap. Keep edit offsets stable until then.
-      if (!separator && !saved) next.text = " " + next.text;
+      if (!separator && !saved && !/^\s/u.test(next.text)) {
+        next.text = " " + next.text;
+        if (next.editOffsets) next.editOffsets = next.editOffsets.map(offset => offset + 1);
+        changed = true;
+      }
     }
   }
+  return changed;
 }
 
 function joinSections(choices: Choice[]) {
@@ -686,8 +708,10 @@ async function transcribe(
       // Invalid word times cannot retire a known gap, even when only one
       // half of a Library retry failed. Legacy text-only responses have no clock.
       if (recovering && rejectedTiming) return { parts: [gap], ranges: [], tokens: [], cannotReplaceOriginal: true };
-      // Meetings slice the trimmed transcript at the supplied UTF-16 offsets.
-      const omission = timing && missingSpeech(pcm, result, rate, frame, mode === "meeting" && raw !== text ? [] : timing.gaps);
+      // Strict mode cannot retain a gap for later, so only split on reliable
+      // word times. Meetings slice the trimmed text at the supplied offsets.
+      const ignoreInternal = (mode === "strict" && rejectedTiming) || (mode === "meeting" && raw !== text);
+      const omission = timing && missingSpeech(pcm, result, rate, frame, ignoreInternal ? [] : timing.gaps);
       if (omission && mode === "strict") {
         if (!retry) return splitPart(pcm, offset);
         throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);

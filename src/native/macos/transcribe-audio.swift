@@ -300,13 +300,15 @@ final class FileTranscript {
         // interval is checked by merge. Individual durations can change.
         guard old.words.count >= 2, old.words.count <= update.words.count,
               utterances.allSatisfy({ !$0.words.isEmpty }) else { return false }
-        var oldEnd = 0.0, newEnd = 0.0
+        // A duration can extend beyond the next onset in either response.
+        // Only distinct, ordered starts can identify the same spoken words.
+        var oldStart = -Double.infinity, newStart = -Double.infinity
         for (before, after) in zip(old.words, update.words) {
             guard before.end > before.start, after.end > after.start,
-                  !isEarlier(before.start, than: oldEnd), !isEarlier(after.start, than: newEnd),
+                  isEarlier(oldStart, than: before.start), isEarlier(newStart, than: after.start),
                   abs(before.start - after.start) <= timeTolerance else { return false }
-            oldEnd = before.end
-            newEnd = after.end
+            oldStart = before.start
+            newStart = after.start
         }
         let first = old.words[0], next = old.words[1]
         let other = update.words[0], following = update.words[1]

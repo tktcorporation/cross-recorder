@@ -11,6 +11,8 @@ import { fileIdentity } from "./AudioStorage.js";
 import { addRecording, deleteRecording, getRecordings, updateRecording } from "./RecordingManager.js";
 import { isTranscribing, loadConfig, saveConfig, startTranscription, transcribe } from "./TranscriptionService.js";
 import { pinPlatform, restorePlatform } from "./testHelpers/platformMock.js";
+import { NoSpeechError } from "./SpeechChunks.js";
+import { readPartialTranscript } from "../../shared/transcriptGaps.js";
 
 const home = await vi.hoisted(async () => {
   const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -18,7 +20,7 @@ const home = await vi.hoisted(async () => {
   const path = await vi.importActual<typeof import("node:path")>("node:path");
   return fs.mkdtempSync(path.join(os.tmpdir(), "transcription-test-"));
 });
-vi.mock("node:os", () => ({ homedir: () => home }));
+vi.mock("node:os", () => ({ homedir: () => home, tmpdir: () => home }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return { ...actual, writeFileSync: vi.fn(actual.writeFileSync) };
@@ -102,6 +104,43 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   expect(capture).toHaveBeenCalledOnce();
 });
 
+it("uses the same locale to mark, read and retry speech gaps after a microphone interruption", async (context) => {
+  const platform = pinPlatform("darwin");
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const local = vi.spyOn(native, "localFileRecognizer").mockResolvedValue(vi.fn(async () => "。")
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true))
+    .mockResolvedValueOnce("前。"));
+  const retry = vi.spyOn(native, "transcribeDictation").mockResolvedValue({
+    text: "前。後。", incomplete: false, repaired: true,
+  });
+  context.onTestFinished(() => {
+    retry.mockRestore();
+    local.mockRestore();
+    available.mockRestore();
+    restorePlatform(platform);
+  });
+  const id = "interrupted-partial";
+  const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
+  await run(saveConfig({ apiKey: "", apiBaseUrl: "", model: "whisper-1", language: " ja-JP", useNative: true }));
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(20 * 48000 * 2, 7)));
+  const recording = { ...await run(finalizeRecording(id, config, { mic: 1, system: 0 })), incompleteAudio: true as const };
+  await run(addRecording(recording));
+  await run(transcribe(recording, "mic", { recoverInterruptedDictation: true }));
+  expect(local).toHaveBeenCalledExactlyOnceWith("ja-JP");
+  const row = (await run(getRecordings())).find(item => item.id === id);
+  const saved = row?.meetingRepairs?.mic;
+  if (!row?.transcripts?.mic || !saved) throw new Error("Missing partial transcript");
+  expect(readPartialTranscript(row.transcripts.mic, row.transcriptSegments?.mic, saved.plan, saved.language))
+    .toEqual({ text: "前。", ranges: ["00:10–00:20"], label: "未認識" });
+  await run(transcribe(row, "mic"));
+  expect(retry).toHaveBeenCalledWith(row.tracks[0]?.filePath, "ja-JP", undefined, {
+    text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan,
+  });
+  await run(deleteRecording(id));
+});
+
 it.for([
   ["en", "en-US"], ["hi", "hi-IN"], ["es_MX", "es-MX"],
 ] as const)("recognizes both sides of a microphone interruption with the local %s model", async ([language, locale], context) => {
@@ -147,6 +186,8 @@ it.for([
   };
   // The settings may have changed since the stop request admitted this job.
   await run(saveConfig({ ...settings, useNative: false }));
+  await attempt("error");
+  await run(saveConfig({ ...settings, language: "" }));
   await attempt("error");
   await run(saveConfig(settings));
   available.mockReturnValueOnce(false);

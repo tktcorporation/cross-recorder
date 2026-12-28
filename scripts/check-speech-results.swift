@@ -113,12 +113,14 @@ _ = repetitions.receive("はい。", 1.1, 1.1 + 0.6, final: false)
 precondition(repetitions.receive("はい。", 1.7, 2.3, final: true)?.text == "はい。はい。")
 
 // Once file times have advanced, a correction can still arrive in the first second.
-let early = FileTranscript(language: "en")
-_ = early.receive("Go.", 0.1, 0.1 + 0.2, final: false)
-_ = early.receive("To", 0.1 + 0.2, 0.3 + 0.4, final: false)
-let earlyRevision = early.receive("Two.", 0.3, 0.7, final: true)
-precondition(earlyRevision?.text == "Go. Two.")
-precondition(earlyRevision?.first == 0.1 && earlyRevision?.end == 0.7)
+for finish in [0.7, 0.8] {
+    let early = FileTranscript(language: "en")
+    _ = early.receive("Go.", 0.1, 0.1 + 0.2, final: false)
+    _ = early.receive("To", 0.1 + 0.2, 0.3 + 0.4, final: false)
+    let earlyRevision = early.receive("Two.", 0.3, finish, final: true)
+    precondition(earlyRevision?.text == "Go. Two.")
+    precondition(earlyRevision?.first == 0.1 && earlyRevision?.end == finish)
+}
 
 // Both a correction with the same end and a one-frame overlap replace the old result.
 let frame = 1.0 / 48_000

@@ -489,6 +489,10 @@ it.each(["15", "150"])("数字の途中で認識時刻を分けても同じ区�
 
 it.each([
   ["ja", "15", "", "0", "後", "15[00:01–00:09 未認識]後", true],
+  ["ja", "予算は二", "", "十", "万円", "予算は二[00:01–00:09 未認識]万円", true],
+  ["ja", "予算は二", "十", "", "万円", "予算は二[00:01–00:09 未認識]万円", true],
+  ["ja", "予算は二", "十", "", "円", "予算は二[00:01–00:09 未認識]円", true],
+  ["ja", "一", "", "緒", "に", "一緒に", false],
   ["zh-CN", "前", "1", "", "50", "前[00:01–00:09 Unrecognized]50", true],
   ["ja", "15", "", ".5", "後", "15[00:01–00:09 未認識]後", true],
   ["ja", "15", "", ".", "0", "15[00:01–00:09 未認識]0", true],
@@ -1521,6 +1525,20 @@ it.each([
     .rejects.toThrow(/No additional speech/);
   expect(await transcribeMeetingWav(file, "ja", async () => "分", undefined, saved))
     .toMatchObject({ text: "15分", incomplete: false, repaired: true });
+});
+
+it("議事録で同じ認識結果の単語時刻から数字の書式を推測しない", async () => {
+  writeRecording(Buffer.alloc(10 * rate * 2, 7));
+  const first = await transcribeMeetingWav(file, "ja", vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "後", firstWord: 8, lastWordEnd: 10 })
+    .mockRejectedValue(new NoSpeechError("音声なし", true)));
+  ok(first.plan && first.segments);
+  const saved = { text: first.text, segments: first.segments, plan: first.plan };
+  const repaired = await transcribeMeetingWav(file, "ja", async () => ({
+    text: "150", firstWord: 0, lastWordEnd: 4, words: [[0, 0, 1], [2, 3, 4]],
+  }), undefined, saved);
+  expect(repaired).toMatchObject({ text: "150後", incomplete: false, repaired: true });
+  expect(repaired.segments?.map(turn => turn.atMs)).toEqual([0, 3_000, 8_000]);
 });
 
 it("keeps internal gaps alongside a missing edge on a split meeting retry", async () => {

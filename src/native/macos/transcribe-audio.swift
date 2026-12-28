@@ -128,8 +128,10 @@ final class FileTranscript {
         let needsAnchor = start < 1 && !(utterances.count > 1 && previousStart >= 1)
         let revision = replacingSuffix(of: target, with: result, at: start, needsExactStart: needsAnchor)
         if needsAnchor && revision == nil {
+            // The file clock has advanced and the replacement starts at an
+            // utterance boundary. A final correction may extend the last word.
             guard utterances.count > 1, let first = target.first,
-                  abs(start - first) <= timeTolerance, abs(stop - end) <= timeTolerance
+                  abs(start - first) <= timeTolerance
             else { return mergeWithoutFileTimes(result) }
         }
         utterances.replaceSubrange(index..., with: [revision ?? result])

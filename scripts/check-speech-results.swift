@@ -197,6 +197,22 @@ for (language, first, second, finalText, offset) in [
     }
 }
 
+// Speech's first range may start after a quote in the formatted string.
+for (original, replacement, firstOffset, revisedOffset) in [
+    ("「明日晴れ」", "「明日雨」", 1, 1),
+    ("明日晴れ", "「明日雨」", 0, 1),
+    ("「明日晴れ」", "明日雨", 1, 0),
+] {
+    let quoted = FileTranscript(language: "ja")
+    _ = quoted.receive(original, 0.1, 1.7, final: false, words: [
+        .init(offset: firstOffset, start: 0.1, end: 0.5), .init(offset: firstOffset + 2, start: 1.2, end: 1.7),
+    ])
+    let revised = quoted.receive(replacement, 0.1, 1.7, final: true, words: [
+        .init(offset: revisedOffset, start: 0.1, end: 0.5), .init(offset: revisedOffset + 2, start: 1.2, end: 1.7),
+    ])
+    precondition(revised?.text == replacement && revised?.words.map { $0.offset } == [revisedOffset, revisedOffset + 2])
+}
+
 // An apparent match at the beginning must not erase a later utterance
 // when no word in the new result accounts for it.
 let resetAfterOpening = FileTranscript(language: "en")

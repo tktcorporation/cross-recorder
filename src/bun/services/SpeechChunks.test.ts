@@ -870,6 +870,27 @@ it.each(["−", "-", "+", "￥", "− "])("再認識で元の金額に %j を付
   }
 });
 
+it.each([
+  ["ko", "아버지가 방에", "아버지 가방에", "있다"],
+  ["ru", "за то", "зато", "потом"],
+  ["ru", "зато", "за то", "потом"],
+  ["ja", "利用者 ID", "利用者ID", "です"],
+] as const)("再認識で既存の語の間の空白を動かさない（%s、%s → %s）", async (language, original, changed, next) => {
+  writeRecording(Buffer.alloc(10 * 5 * 2, 7), 1, 5);
+  for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {
+    for (const reply of [original, changed]) {
+      const recognize = vi.fn<() => Promise<SpeechResult>>()
+        .mockResolvedValueOnce({ text: original, firstWord: 0, lastWordEnd: 2 })
+        .mockResolvedValueOnce({ text: reply, firstWord: 0, lastWordEnd: 2 })
+        .mockResolvedValueOnce({ text: next, firstWord: 1, lastWordEnd: 2 });
+      const result = await transcribe(file, language, recognize);
+      expect(result.incomplete).toBe(reply !== original);
+      expect(result.text.startsWith(original)).toBe(true);
+      if (reply === original) expect(result.text.endsWith(next)).toBe(true);
+    }
+  }
+});
+
 it.each(["150", "pnpm"])("単語としては一つの %s に複数の認識時刻があれば末尾の位置も照合する", async text => {
   writeRecording(Buffer.alloc(12 * rate * 2, 7));
   for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {

@@ -146,12 +146,16 @@ final class FileTranscript {
         }
         let first = old.words[0], next = old.words[1]
         let other = update.words[0], following = update.words[1]
-        guard first.offset == 0, other.offset == 0, next.offset > 0, following.offset > 0,
+        guard next.offset > first.offset, following.offset > other.offset,
               first.start == old.first, other.start == update.first,
               !isEarlier(next.start, than: first.end), !isEarlier(following.start, than: other.end),
               abs(first.end - other.end) <= timeTolerance,
-              let a = Range(NSRange(location: 0, length: next.offset), in: old.text),
-              let b = Range(NSRange(location: 0, length: following.offset), in: update.text) else { return false }
+              let a = Range(NSRange(location: first.offset, length: next.offset - first.offset), in: old.text),
+              let b = Range(NSRange(location: other.offset, length: following.offset - other.offset), in: update.text),
+              // Quotes in formattedString need not be included in the first segment.
+              old.text[..<a.lowerBound].allSatisfy({ $0.isPunctuation || $0.isWhitespace }),
+              update.text[..<b.lowerBound].allSatisfy({ $0.isPunctuation || $0.isWhitespace })
+        else { return false }
         return key(String(old.text[a])) == key(String(update.text[b]))
     }
 

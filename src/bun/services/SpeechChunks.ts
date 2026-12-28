@@ -239,7 +239,7 @@ export class SpeechSectionError extends Error {}
 
 type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
-type Token = { text: string; range: AudioRange; joinsPrevious: boolean };
+type Token = { text: string; range: AudioRange; joinsPrevious: boolean; spaceBefore?: boolean };
 type Section = { parts: TranscriptPart[]; editOffsets?: number[] };
 type Choice<T extends Section = Section> = { current: T; original?: T };
 type TimedSection = Section & {
@@ -331,6 +331,7 @@ function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
   let word = 0;
   let start = 0;
   for (const { index: end } of [...internal, { index: text.length }]) {
+    const first = tokens.length;
     const words = wordSegmenter.segment(text.slice(start, end));
     for (const { segment, index } of words) {
       if (!segment.trim()) continue;
@@ -341,7 +342,10 @@ function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
         while ((ranges[word + 1]?.index ?? Infinity) <= position) word++;
         const range = ranges[word];
         if (!range) return [];
-        tokens.push({ text: piece, range, joinsPrevious: joinsWord(words, position - start) });
+        // Spaces within recognized speech distinguish words in every script.
+        // The start of a fragment has no preceding word to compare.
+        const spaceBefore = tokens.length === first ? undefined : /\s/u.test(text.charAt(position - 1));
+        tokens.push({ text: piece, range, spaceBefore, joinsPrevious: joinsWord(words, position - start) });
         position += piece.length;
       }
     }
@@ -385,7 +389,9 @@ function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: numb
 }
 
 // Return UTF-16 boundaries between old and new words, or reject the retry.
-function verifiedEdits(original: Chunk, retry: Chunk, offset: number, length: number, rate: number, frame: number) {
+function verifiedEdits(
+  original: Chunk, retry: Chunk, offset: number, length: number, rate: number, frame: number, separator: string,
+) {
   // Untimed text has no tokens to compare. It cannot accompany a verified
   // replacement, even if the other half accounts for every original word.
   if (retry.untimedStart || retry.untimedEnd) return false;
@@ -419,6 +425,7 @@ function verifiedEdits(original: Chunk, retry: Chunk, offset: number, length: nu
   let nextGap = 0;
   for (const token of original.tokens) {
     const matches = (candidate?: Token) => candidate?.text === token.text &&
+      (token.spaceBefore === undefined || token.spaceBefore === (candidate.spaceBefore ?? Boolean(separator))) &&
       candidate.joinsPrevious === token.joinsPrevious && overlaps(token.range, candidate.range);
     const gap = confirmed[nextGap];
     if (gap && gap.end <= token.range.start + tolerance) {
@@ -585,7 +592,7 @@ async function transcribe(
         if (mode !== "meeting" || !before || !after ||
             !original.parts.some(g => "start" in g && g.start <= before.start && after.end <= g.end)) return original;
       }
-      const editOffsets = original && verifiedEdits(original, combined, offset, pcm.length, rate, frame);
+      const editOffsets = original && verifiedEdits(original, combined, offset, pcm.length, rate, frame, separator);
       if (editOffsets === false && original) return original;
       if (mode === "strict" || repair) return combined;
       // A no-speech retry starts with the whole request missing.

@@ -40,8 +40,9 @@ export function libraryEntry(recording: LibraryRecording, sessionText?: string) 
   const notes = meeting?.notes.map((note) => note.text) ?? [];
   const byTrack = transcriptTexts(recording);
   // A legacy recording may have a transcript without any track metadata.
-  if (!byTrack.mic?.trim() && !byTrack.system?.trim() && recording.transcription?.status === "done") {
-    byTrack.mic = recording.transcription.text;
+  const legacy = recording.transcription?.status === "done" ? recording.transcription.text : undefined;
+  if (byTrack.mic === undefined && byTrack.system === undefined && legacy !== undefined) {
+    byTrack.mic = legacy;
   }
   const repair = !meeting && recording.meetingRepairs?.mic;
   const reading = repair && byTrack.mic
@@ -50,6 +51,7 @@ export function libraryEntry(recording: LibraryRecording, sessionText?: string) 
   if (reading) byTrack.mic = reading.text;
   const { mic, system } = byTrack;
   const transcripts = [mic, system].filter((text): text is string => Boolean(text?.trim()));
+  if (!transcripts.length && legacy?.trim()) transcripts.push(legacy);
   const content = [...notes, ...transcripts];
   const retry = formatted && recording.micRetranscribed && mic?.trim() ? mic : undefined;
   const line = (retry ?? formatted)?.trim().split(/\r?\n/, 1)[0]?.trim() || content.map(firstLine).find(Boolean);

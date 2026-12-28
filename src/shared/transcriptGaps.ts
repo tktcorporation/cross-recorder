@@ -63,16 +63,12 @@ export function joinsWord(words: Intl.Segments, boundary: number) {
 // Han numbers are letters in Unicode. A language-specific word break may
 // still turn 二 and 十万円 into a single amount across missing speech.
 const numeral = /[\p{N}零〇一二三四五六七八九十百千万億兆京两兩亿壱弐参壹貳贰參叁肆伍陸陆柒捌玖拾佰仟萬廿卅]/u;
-const numericSeparator = /[.:：/／・．,，\p{Pd}]/u;
 function joinsNumber(text: string, at: number) {
-  // Include room for supplementary-plane digits on either side.
-  const left = Array.from(text.slice(Math.max(0, at - 4), at));
-  const right = Array.from(text.slice(at, at + 4));
-  const a = left.at(-1) ?? "";
-  const b = right[0] ?? "";
-  return (numeral.test(a) && numeral.test(b)) ||
-    (numeral.test(a) && numericSeparator.test(b) && numeral.test(right[1] ?? "")) ||
-    (numeral.test(b) && numericSeparator.test(a) && numeral.test(left.at(-2) ?? ""));
+  // A decimal mark or unit can itself be spoken. Don't try to interpret
+  // the separator when both fragments have nearby numbers (二 点五, 3 月2日).
+  const left = Array.from(text.slice(Math.max(0, at - 6), at)).slice(-3);
+  const right = Array.from(text.slice(at, at + 6)).slice(0, 3);
+  return left.some(c => numeral.test(c)) && right.some(c => numeral.test(c));
 }
 
 // Match the surrounding speech too. A stale offset could point at a literal

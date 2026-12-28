@@ -103,6 +103,14 @@ it("keeps sources separate when copying after a failed retry", () => {
   expect(row.copy?.()).toBe("Microphone\nQuestion\n\nSystem audio\nReply");
 });
 
+it("does not turn a silent system track into an empty microphone transcript", () => {
+  const row = libraryEntry({
+    ...recording, transcription: { status: "done", trackKind: "system", text: "" },
+  });
+  expect(row.byTrack).toEqual({ system: "" });
+  expect(row.copy).toBeUndefined();
+});
+
 it("groups by calendar day across month boundaries and handles invalid dates", () => {
   const rows = [recording.createdAt, "2026-02-28T23:59:00", "2026-02-25T22:00:00", "bad"].map(
     (createdAt) => libraryEntry({ ...recording, createdAt }),

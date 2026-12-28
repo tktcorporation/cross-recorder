@@ -16,6 +16,9 @@ it.each([
   ["ja", "3", ja, "千円", "3 千円"],
   ["zh-Hant", "共壹", en, "佰萬", "共壹 佰萬"],
   ["zh", "定价两", en, "万元", "定价两 万元"],
+  ["zh", "共二", en, "点五万元", "共二 点五万元"],
+  ["zh-Hant", "二點", en, "五", "二點 五"],
+  ["ja", "3月", ja, "2日", "3月 2日"],
   ["ja", "一", ja, "緒に", "一緒に"],
   ["ja", "15", ja, ".5", "15 .5"],
   ["ja", "15", ja, ":30", "15 :30"],
@@ -39,13 +42,13 @@ it.each([
   expect(reading?.ranges).toEqual(["00:02–00:10"]);
 });
 
-it("keeps leading, adjacent and trailing gaps out of the body, including a dot between gaps", () => {
+it.each([".", "点", "點"])("keeps gaps out of the body, including an isolated %s between gaps", (dot) => {
   const segments = [
     { atMs: 0, text: "[00:00–00:01 未認識]", end: 1000 },
     { atMs: 1000, text: "15" },
     { atMs: 2000, text: "[00:02–00:04 未認識]", end: 4000 },
     { atMs: 5000, text: "[00:05–00:08 未認識]", end: 8000 },
-    { atMs: 8000, text: "." },
+    { atMs: 8000, text: dot },
     { atMs: 9000, text: "[00:09–00:12 未認識]", end: 12000 },
     { atMs: 12000, text: "5" },
     { atMs: 13000, text: "[00:13–00:20 未認識]", end: 20000 },
@@ -55,7 +58,7 @@ it("keeps leading, adjacent and trailing gaps out of the body, including a dot b
     segmentIndex, textOffset: text.indexOf(s.text), startFrame: s.atMs, endFrame: s.end,
   }] : []);
   expect(readPartialTranscript(text, segments, { ...plan, gaps }, "ja")).toEqual({
-    text: "15 . 5", label: "未認識", ranges: ["00:00–00:01", "00:02–00:04", "00:05–00:08", "00:09–00:12", "00:13–00:20"],
+    text: `15 ${dot} 5`, label: "未認識", ranges: ["00:00–00:01", "00:02–00:04", "00:05–00:08", "00:09–00:12", "00:13–00:20"],
   });
 });
 

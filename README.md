@@ -52,6 +52,8 @@ Closing the desktop window keeps Cross Recorder running. Enabled shortcuts keep 
 
 On macOS, **⌘Q** now keeps Cross Recorder running in the background, just like closing the window. Click the menu bar icon to see the version and current status. Right-click or Control-click the icon to open the app, show your history or paste your last dictation. **Paste Last Dictation** requires the optional shortcut and a result from the last five minutes. Keep the intended app in front while choosing it.
 
+From the same menu, choose **Voice Microphone** or **Meeting Microphone** for the current mode. **System Default** follows your Mac. **Language** changes the speech language for both modes. These choices are available while the recorder is idle in Library or Recorder, even with the window hidden.
+
 To exit on Mac, finish recording, saving or transcribing and choose **Quit Cross Recorder Completely** from the menu bar or **Quit Cross Recorder** in Settings. **Restart** reopens the installed copy. If the menu bar icon is unavailable, reopen from the Dock.
 
 On Windows and Linux, reopen from the tray menu. If no tray is available, closing minimizes to the taskbar. Use **Quit Cross Recorder** to exit. Closing a window does not enable launch at login.

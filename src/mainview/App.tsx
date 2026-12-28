@@ -3,6 +3,7 @@ import { useRecorderSetup } from "./components/settings/useSetupStatus.js";
 import { useDictationStore } from "./stores/dictationStore.js";
 import { MotionConfig } from "framer-motion";
 import { useDesktopControls } from "./hooks/useDesktopControls.js";
+import { useResidentInputs } from "./hooks/useResidentInputs.js";
 import { SettingsIcon } from "./components/ui/icons.js";
 import { FileTranscription } from "./components/FileTranscription.js";
 import { UpdateNotification } from "./components/UpdateNotification.js";
@@ -22,6 +23,7 @@ export default function App() {
   const platform = useRecordingStore((s) => s.platform);
   const dictationEnabled = useDictationStore((s) => s.enabled);
   const workspace = page === "library" || page === "record";
+  useResidentInputs(workspace && platform === "darwin");
   const setup = useRecorderSetup(
     workspace && Boolean(platform) && platform !== "browser-preview",
     desktop,

@@ -15,10 +15,17 @@ import {
 
 export const DICTATION_MIC_ERROR = "Turn on the Voice microphone to dictate.";
 export const SHORTCUT_MIC_ERROR = "For shortcut recording, choose Default or a uniquely named microphone.";
+export const MENU_MIC_ERROR = "Couldn’t confirm the menu microphone. Choose it again or retry with the saved input.";
 export const NO_SOURCES_ERROR = "Turn on Microphone or System audio to start recording.";
 export const PICKER_REQUIRED_ERROR = "Start from the recorder to choose which system audio to share.";
 
-const sourceErrors = [NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, MIC_UNAVAILABLE_ERROR, DICTATION_MIC_ERROR, SHORTCUT_MIC_ERROR];
+const sourceErrors = [NO_SOURCES_ERROR, PICKER_REQUIRED_ERROR, MIC_UNAVAILABLE_ERROR, DICTATION_MIC_ERROR, SHORTCUT_MIC_ERROR, MENU_MIC_ERROR];
+
+// Focus, devicechange and the status menu all publish to the same list.
+// Only a successful, newer scan can supersede a device snapshot.
+let deviceScan = 0;
+let publishedScan = 0;
+export const beginDeviceScan = () => ++deviceScan;
 
 type AudioMode = "voice" | "meeting";
 
@@ -53,6 +60,8 @@ type RecordingStore = AudioPreferences & {
   // The active profile is exposed as flat fields to capture and UI consumers.
   audioMode: AudioMode;
   inactiveAudio: AudioPreferences;
+  pendingMicChoice: Promise<boolean> | null;
+  failedMicChoices: Partial<Record<AudioMode, boolean>>;
   sessionState: SessionState;
   devices: AudioDevice[];
   recordings: LibraryRecording[];
@@ -83,7 +92,7 @@ type RecordingStore = AudioPreferences & {
   setSelectedMicId: (id: string | null) => void;
   setMicEnabled: (enabled: boolean) => void;
   setSystemAudioEnabled: (enabled: boolean) => void;
-  setDevices: (devices: AudioDevice[]) => void;
+  setDevices: (devices: AudioDevice[], scan?: number) => void;
   setRecordings: (recordings: RecordingMetadata[]) => void;
   setFileTranscription: (next: FileTranscriptionState) => void;
   addRecording: (recording: RecordingMetadata) => void;
@@ -122,6 +131,8 @@ const initialState = {
   ...profiles.voice,
   audioMode: "voice" as const,
   inactiveAudio: profiles.meeting,
+  pendingMicChoice: null,
+  failedMicChoices: {},
   nativeMicAvailable: false,
   nativeMicLevel: 0,
   nativeMicReceiveState: null,
@@ -204,13 +215,15 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
 
   setAudioMode: (audioMode, reason) => set((state) => state.audioMode === audioMode ? state : {
     audioMode,
+    pendingMicChoice: null,
     ...state.inactiveAudio,
     inactiveAudio: activeAudio(state),
     // A failed meeting must still explain why it stopped after returning to Voice.
     recordingError: reason === "select" && state.recordingError && sourceErrors.includes(state.recordingError)
       ? null : state.recordingError,
   }),
-  setNativeMicAvailable: (nativeMicAvailable) => set({ nativeMicAvailable }),
+  setNativeMicAvailable: (nativeMicAvailable) => set(nativeMicAvailable
+    ? { nativeMicAvailable } : { nativeMicAvailable, pendingMicChoice: null }),
   setNativeMicLevel: (nativeMicLevel) => set({ nativeMicLevel }),
   setNativeMicReceiveState: (status) => set((state) => ({
     nativeMicReceiveState: status,
@@ -220,8 +233,11 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   })),
   setSessionState: (state) => set({ sessionState: state }),
   setSelectedMicId: (id) => set((state) => ({
+    pendingMicChoice: null,
+    failedMicChoices: { ...state.failedMicChoices, [state.audioMode]: false },
     ...reconcileSelectedMic(state.devices, id, state.devices.find((d) => d.deviceId === id)?.label ?? null),
-    recordingError: state.recordingError === MIC_UNAVAILABLE_ERROR || state.recordingError === SHORTCUT_MIC_ERROR
+    recordingError: state.recordingError === MIC_UNAVAILABLE_ERROR || state.recordingError === SHORTCUT_MIC_ERROR ||
+      state.recordingError === MENU_MIC_ERROR
       ? null : state.recordingError,
   })),
   setMicEnabled: (enabled) => set((s) => ({
@@ -234,7 +250,9 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
     recordingError: s.recordingError === NO_SOURCES_ERROR || s.recordingError === PICKER_REQUIRED_ERROR
       ? null : s.recordingError,
   })),
-  setDevices: (list) => set((state) => {
+  setDevices: (list, scan = beginDeviceScan()) => set((state) => {
+    if (scan <= publishedScan) return state;
+    publishedScan = scan;
     const devices = list.filter((d) => d.kind === "audioinput" && d.deviceId);
     const mic = reconcileSelectedMic(devices, state.selectedMicId, state.selectedMicLabel);
     // A duplicate name can appear and disappear while the other mode is inactive.
@@ -343,6 +361,7 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   setNativeSystemReceiveState: (status) => set({ nativeSystemReceiveState: status }),
   setPlatform: (platform) => set({ platform }),
   reset: () => {
+    publishedScan = beginDeviceScan();
     pendingStorage.clear();
     queued.clear();
     set(initialState);

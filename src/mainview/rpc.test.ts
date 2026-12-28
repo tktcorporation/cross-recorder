@@ -10,10 +10,14 @@ vi.mock("electrobun/view", () => {
 });
 
 import { rpc } from "./rpc.js";
+import { useRecordingStore } from "./stores/recordingStore.js";
 
 type Messages = CrossRecorderRPC["webview"]["messages"];
 type Handlers = { [K in keyof Messages]: (detail: Messages[K]) => void };
-const options = rpc as unknown as { maxRequestTime: number; handlers: { messages: Handlers } };
+const options = rpc as unknown as { maxRequestTime: number; handlers: {
+  messages: Handlers;
+  requests: { chooseResidentMicrophone: (params: CrossRecorderRPC["webview"]["requests"]["chooseResidentMicrophone"]["params"]) => Promise<null> };
+} };
 const messages = options.handlers.messages;
 
 describe("native RPC window events", () => {
@@ -23,13 +27,33 @@ describe("native RPC window events", () => {
     expect(options.maxRequestTime).toBeGreaterThan(10_000 + 3_000);
   });
 
-  it("native セッション識別子と受信状態を window 境界まで保持する", () => {
+  it("acknowledges a menu request only after the profile choice settles", async () => {
+    const pending = Promise.withResolvers<boolean>();
+    const acknowledged = vi.fn();
+    vi.stubGlobal("window", transport);
+    transport.dispatchEvent.mockImplementationOnce(() => {
+      useRecordingStore.setState({ pendingMicChoice: pending.promise });
+    });
+    const result = options.handlers.requests.chooseResidentMicrophone({ revision: "test", profile: "voice", index: 1 })
+      .then(acknowledged);
+    await Promise.resolve();
+    expect(acknowledged).not.toHaveBeenCalled();
+    useRecordingStore.setState({ pendingMicChoice: null });
+    pending.resolve(true);
+    await result;
+    expect(acknowledged).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it("native セッション識別子と受信状態を window 境界まで保持する", async () => {
     vi.stubGlobal("window", transport);
     vi.stubGlobal("CustomEvent", class {
       constructor(public type: string, public options: { detail: object }) {}
       get detail() { return this.options.detail; }
     });
     messages.showRecorder({});
+    messages.refreshResidentMicrophones({});
+    await options.handlers.requests.chooseResidentMicrophone({ revision: "menu", profile: "meeting", index: 2 });
+    messages.residentLanguageChanged({});
     messages.showHistory({});
     messages.fileTranscriptionStatus({ phase: "working", revision: 3 });
     messages.promoteMeeting({});
@@ -43,6 +67,9 @@ describe("native RPC window events", () => {
     messages.nativeSystemAudioLevel({ sessionId: "old-session", level: 0.8 });
     expect(transport.dispatchEvent.mock.calls.map(([event]) => ({ type: event.type, detail: event.detail }))).toEqual([
       { type: "show-recorder", detail: {} },
+      { type: "refresh-resident-microphones", detail: {} },
+      { type: "choose-resident-microphone", detail: { revision: "menu", profile: "meeting", index: 2 } },
+      { type: "resident-language-changed", detail: {} },
       { type: "show-history", detail: {} },
       { type: "file-transcription-status", detail: { phase: "working", revision: 3 } },
       { type: "promote-meeting", detail: {} },

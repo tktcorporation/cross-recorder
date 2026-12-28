@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import {
   useRecordingStore,
   DICTATION_MIC_ERROR,
+  MENU_MIC_ERROR,
   SHORTCUT_MIC_ERROR,
   NO_SOURCES_ERROR,
   PICKER_REQUIRED_ERROR,
@@ -193,18 +194,29 @@ export function useRecording() {
       const dictation = useDictationStore.getState();
       // The saved AVFoundation input also needs native capture on a cold
       // foreground start, before the platform RPC has populated the store.
+      // A menu selection may still be checking the device. A shortcut
+      // must never open the previous microphone during that check.
+      const { selectedMicId: savedMic, pendingMicChoice, audioMode, failedMicChoices } = useRecordingStore.getState();
+      const choice = requestedTracks.includes("mic")
+        ? pendingMicChoice ?? (failedMicChoices[audioMode] ? false : null) : null;
       const needsPlatform = backgroundStart.current || requestedTracks.includes("system") ||
-        useRecordingStore.getState().selectedMicId?.startsWith("avf:");
+        savedMic?.startsWith("avf:") || choice !== null;
       // Device acquisition has not started. A cancelled hold can release
       // this wait immediately. The dictation store discards late tokens.
-      const [dictationToken] = await waitForStartup(Promise.all([
+      const [dictationToken, , confirmed] = await waitForStartup(Promise.all([
         dictation.phase === "recording" ? dictation.waitForTarget() : undefined,
         needsPlatform ? ensurePlatform.current?.(controller.signal) : undefined,
+        choice,
       ]), controller.signal);
       if (sessionRef.current !== session) return;
       if (session.getState().type === "cancelling") {
         session.dispatch({ type: "CANCELLED" });
         return;
+      }
+
+      if (confirmed === false) {
+        useRecordingStore.setState(s => ({ failedMicChoices: { ...s.failedMicChoices, [audioMode]: false } }));
+        throw new Error(MENU_MIC_ERROR);
       }
 
       // The shortcut can arrive before the initial platform query resolves.

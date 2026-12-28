@@ -36,7 +36,7 @@ describe("macOS status menu", () => {
     expect(child.stdin.read()?.toString()).toBe(JSON.stringify(inspect.mock.results[0]?.value) + "\n");
     send({ action: "inspect", id: 2 });
     send({ action: "inspect", id: 1 });
-    expect(inspect).toHaveBeenCalledExactlyOnceWith(2);
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(2, true);
     expect(command).not.toHaveBeenCalled();
     send({ action: "paste-last", pid: 123 });
     send({ action: "quit-recorder" });
@@ -64,6 +64,47 @@ describe("macOS status menu", () => {
     send({ action: "inspect", id: 1 });
     send({ action: "paste-last", pid: 123 });
     expect(command).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("distinguishes the status click from the input menu", () => {
+    const { send, inspect, dispose } = setup();
+    send({ action: "ready" });
+    send({ action: "info", id: 1 });
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(1, false);
+    dispose();
+  });
+
+  it("accepts one choice only for the latest inspection and its offered list", () => {
+    const { child, send, inspect, command, dispose } = setup();
+    const inputs = {
+      profile: "meeting", microphones: { labels: ["System Default", "USB: Mic"], selected: -1 },
+      languages: { labels: ["Japanese 日本語"], selected: 0 },
+    } as const;
+    send({ action: "ready" });
+    send({ action: "inspect", id: 1 });
+    send({ action: "select-microphone", id: 1, index: 0 });
+    const ready = { ...inspect.mock.results[0]?.value, inputs };
+    inspect.mockImplementation(id => ({ ...ready, id }));
+    send({ action: "inspect", id: 2 });
+    send({ action: "inspect", id: 3 });
+    const choice = { action: "select-microphone", id: 3, index: 1 };
+    for (const id of [undefined, 0, 2, "3", 3.1, 2 ** 31]) send({ ...choice, id });
+    for (const index of [undefined, -1, 0.5, "0", 2, 32]) send({ ...choice, index });
+    send({ ...choice, action: "select-language" });
+    send({ ...choice, deviceId: "private" });
+    child.stdout.write('{"action":"select-microphone","id":3,"index":0,"index":1}\n');
+    expect(command).not.toHaveBeenCalled();
+    send(choice);
+    send({ ...choice, action: "select-language", index: 0 });
+    expect(command).toHaveBeenCalledExactlyOnceWith(choice);
+    inspect.mockReturnValueOnce({ ...ready, id: 4, status: "busy" });
+    send({ action: "inspect", id: 4 });
+    send({ ...choice, id: 4 });
+    expect(command).toHaveBeenCalledOnce();
+    send({ action: "inspect", id: 5 });
+    send({ action: "select-language", id: 5, index: 0 });
+    expect(command).toHaveBeenLastCalledWith({ action: "select-language", id: 5, index: 0 });
     dispose();
   });
 

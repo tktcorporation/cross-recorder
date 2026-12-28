@@ -2,7 +2,8 @@ import type { FloatingUpdate } from "../shared/floating.js";
 import type { FileTranscriptionCommand } from "../shared/fileTranscription.js";
 import { FileTranscription } from "./services/FileTranscription.js";
 import type { FloatingWindow } from "./services/FloatingWindow.js";
-import type { StatusSnapshot } from "./services/MacStatusItem.js";
+import type { StatusSelection, StatusSnapshot } from "./services/MacStatusItem.js";
+import { ResidentInputMenu } from "./services/ResidentInputMenu.js";
 import { pcmLevel } from "./services/pcmLevel.js";
 import { formatMeetingMinutes } from "../shared/meetingMinutes.js";
 import type { DictationAccessKind, PermissionKind } from "../shared/permissions.js";
@@ -204,7 +205,7 @@ function activity(): Pick<StatusSnapshot, "status" | "mode"> {
   if (TranscriptionService.isTranscribing() || fileTranscription.state.phase === "working") {
     return { status: "transcribing", mode: "recorder" };
   }
-  if (fileTranscription.isBusy() || permissionRequest) return { status: "busy", mode: "recorder" };
+  if (fileTranscription.isBusy() || permissionRequest || choosingMic) return { status: "busy", mode: "recorder" };
   if (shortcut && now - shortcut.at <= shortcutLifetimeMs) return { status: "starting", mode: "dictation" };
   // An independent export blocks exit, but must never mask a recording
   // or prevent the user from explicitly pasting a completed dictation.
@@ -212,12 +213,49 @@ function activity(): Pick<StatusSnapshot, "status" | "mode"> {
   return { status: "ready", mode: "recorder" };
 }
 
-export function residentStatus(): Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit"> {
+const inputMenu = new ResidentInputMenu();
+let choosingMic = false;
+
+export function residentStatus(inspectId?: number): Pick<StatusSnapshot, "status" | "mode" | "canPaste" | "canQuit" | "inputs"> {
   const { status, mode } = activity();
   const canQuit = status === "ready" && !applyingUpdate;
   const canPaste = !applyingUpdate && (status === "ready" || status === "exporting") && process.platform === "darwin" &&
     desktopControls.getState().pasteLastShortcutEnabled === true && dictation.canPasteLast();
-  return { status: applyingUpdate ? "busy" : status, mode, canPaste, canQuit };
+  const inputs = canQuit && process.platform === "darwin" && inspectId !== undefined
+    ? inputMenu.inspect(inspectId) : undefined;
+  if (inputs?.microphones.labels.length) {
+    // Respond with the current list immediately. Only the actions menu
+    // asks the hidden window to refresh it for the next opening.
+    floating?.watchShortcut?.();
+    void Promise.resolve().then(() => rpc.send.refreshResidentMicrophones({})).catch(() => {});
+  }
+  return { status: applyingUpdate ? "busy" : status, mode, canPaste, canQuit, ...(inputs && { inputs }) };
+}
+
+async function setTranscriptionConfig(params: TranscriptionConfig) {
+  await runRequest(TranscriptionService.saveConfig(params));
+  dictation.terms?.discard();
+  termsLanguage = windowTermsLanguage(params);
+  return { success: true };
+}
+
+export async function chooseResidentInput(selection: StatusSelection): Promise<void> {
+  if (process.platform !== "darwin" || applyingUpdate || activity().status !== "ready") return;
+  const choice = inputMenu.choose(selection);
+  if (!choice) return;
+  // The Mac owner can be suspended again while a menu is open. Wake
+  // its WebView without showing it or sending a recording shortcut.
+  floating?.watchShortcut?.();
+  if ("microphone" in choice) {
+    choosingMic = true;
+    // Issue the request before a shortcut can be sent on the same channel.
+    // Bound the wait for a five-second scan if the owner disconnects.
+    const choose = async () => rpc.request.chooseResidentMicrophone(choice.microphone, { maxRequestTime: 8_000 });
+    await choose().finally(() => { choosingMic = false; });
+    return;
+  }
+  await setTranscriptionConfig(choice.settings);
+  return rpc.send.residentLanguageChanged({});
 }
 
 // Electrobun also asks for native approval *during* an accepted update. Only
@@ -562,8 +600,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       copyDictationText: async ({ text }: { text: string }) => ({
         success: copyDictationText(text),
       }),
-      beginDictation: async ({ nativeMic }: { nativeMic?: boolean }) => {
-        const { token, startupSettled } = beginFromShortcut();
+      beginDictation: async ({ nativeMic, shortcutToken }: CrossRecorderRPC["bun"]["requests"]["beginDictation"]["params"]) => {
+        const { token, startupSettled } = beginFromShortcut(shortcutToken);
         // Only the native mic can defer its permission prompt independently
         // of hardware startup. WebView prompts must still wait here.
         if (nativeMic && process.platform === "darwin") return { token };
@@ -943,12 +981,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         };
       },
 
-      setTranscriptionConfig: async (params: TranscriptionConfig) => {
-        await runRequest(TranscriptionService.saveConfig(params));
-        dictation.terms?.discard();
-        termsLanguage = windowTermsLanguage(params);
-        return { success: true };
-      },
+      setTranscriptionConfig,
     },
 
     messages: {
@@ -962,6 +995,9 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         }
         if (playbackLeases.size >= 100 && !playbackLeases.has(recordingId)) return;
         playbackLeases.set(recordingId, now + LIBRARY_LEASE_MS);
+      },
+      residentInputs: (message) => {
+        if (process.platform === "darwin") inputMenu.update(message);
       },
       floatingState: (state: FloatingUpdate) => {
         if (process.platform === "darwin" && !applyingUpdate) {

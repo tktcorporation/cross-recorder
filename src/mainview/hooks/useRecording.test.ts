@@ -709,6 +709,60 @@ describe("useRecording lifecycle", () => {
       await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
     });
 
+    it.each([true, false])("never opens the old mic after a menu choice (confirmed=%s)", async confirmed => {
+      const choice = Promise.withResolvers<boolean>();
+      fixtures.request.getPlatform.mockResolvedValue({ platform: "darwin", nativeMicAvailable: true });
+      useRecordingStore.setState({ selectedMicId: "avf:1111", pendingMicChoice: choice.promise });
+      dictate();
+      await vi.dynamicImportSettled();
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      if (confirmed) useRecordingStore.getState().setSelectedMicId("avf:2222");
+      choice.resolve(confirmed);
+      if (confirmed) {
+        await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          nativeMic: { label: null, deviceId: "avf:2222" }, micDeviceId: "avf:2222",
+        })));
+      } else {
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("error"));
+        expect(fixtures.manager.start).not.toHaveBeenCalled();
+      }
+    });
+
+    it("claims a native shortcut before a slow microphone check finishes", async () => {
+      const choice = Promise.withResolvers<boolean>();
+      fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
+      const actions = mount();
+      await vi.waitFor(() => expect(useRecordingStore.getState().platform).toBe("darwin"));
+      useRecordingStore.setState({ pendingMicChoice: choice.promise });
+      fixtures.handlers.get("toggle-recording")?.({ shortcutToken: "press" });
+      const claimed = fixtures.request.beginDictation.mock.calls.slice();
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      useRecordingStore.getState().setSelectedMicId("avf:2222");
+      choice.resolve(true);
+      await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        nativeMic: { label: null, deviceId: "avf:2222" },
+      })));
+      actions.stopRecording();
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+      expect(claimed).toEqual([[{ nativeMic: true, shortcutToken: "press" }]]);
+      expect(fixtures.request.finishDictation).toHaveBeenCalledWith(expect.objectContaining({ token: "target" }));
+    });
+
+    it("reports a menu failure even when the scan ended before a shortcut", async () => {
+      fixtures.request.getPlatform.mockResolvedValue({ platform: "darwin", nativeMicAvailable: true });
+      useRecordingStore.setState({ selectedMicId: "avf:1111", failedMicChoices: { voice: true } });
+      dictate();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("error"));
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      expect(useRecordingStore.getState().failedMicChoices.voice).toBeFalsy();
+      const state = useRecordingStore.getState();
+      expect(state.recordingError).toMatch(/microphone/i);
+      state.setDevices([{ deviceId: "avf:1111", label: "Previous", kind: "audioinput", isDefault: true }]);
+      expect(useRecordingStore.getState().recordingError).toBe(state.recordingError);
+      state.setSelectedMicId(null);
+      expect(useRecordingStore.getState().recordingError).toBeNull();
+    });
+
     it("recovers the saved native mic when the startup query fails during a hidden shortcut", async () => {
       vi.stubGlobal("document", { hidden: true });
       try {

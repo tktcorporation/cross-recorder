@@ -1,9 +1,38 @@
 import Foundation
 
 struct StatusSnapshot: Decodable {
-    static let lineLimit = 512
+    static let lineLimit = 16 * 1024
     enum Status: String, Decodable { case ready, starting, recording, saving, transcribing, exporting, busy }
     enum Mode: String, Decodable { case dictation, meeting, recorder }
+
+    struct Choices: Decodable {
+        let labels: [String]
+        let selected: Int
+
+        var valid: Bool {
+            guard labels.count <= 32, selected >= -1, selected < labels.count,
+                  Set(labels).count == labels.count else { return false }
+            return labels.allSatisfy { label in
+                guard (1...96).contains(label.utf8.count),
+                      label == label.trimmingCharacters(in: .whitespacesAndNewlines),
+                      label.utf8.elementsEqual(label.precomposedStringWithCanonicalMapping.utf8)
+                else { return false }
+                return label.unicodeScalars.allSatisfy {
+                    switch $0.properties.generalCategory {
+                    case .control, .format, .surrogate, .lineSeparator, .paragraphSeparator: return false
+                    default: return true
+                    }
+                }
+            }
+        }
+    }
+
+    struct Inputs: Decodable {
+        enum Profile: String, Decodable { case voice, meeting }
+        let profile: Profile
+        let microphones: Choices
+        let languages: Choices
+    }
 
     let id: Int32
     let status: Status
@@ -12,16 +41,37 @@ struct StatusSnapshot: Decodable {
     let canQuit: Bool
     let canRestart: Bool
     let version: String
+    let inputs: Inputs?
+
+    // JSONDecoder ignores duplicate and unknown keys. All fields within each
+    // object are required, so count only the colons outside quoted strings.
+    private static func fieldCount(_ line: Data) -> Int {
+        var bytes = line.makeIterator()
+        var quoted = false
+        var count = 0
+        while let byte = bytes.next() {
+            switch byte {
+            case UInt8(ascii: "\\") where quoted: _ = bytes.next()
+            case UInt8(ascii: "\""): quoted.toggle()
+            case UInt8(ascii: ":") where !quoted: count += 1
+            default: break
+            }
+        }
+        return count
+    }
 
     static func decode(_ line: Data) -> StatusSnapshot? {
-        // All seven fields are required scalars with no colons in their values.
-        // JSONDecoder alone accepts extra and duplicate keys.
         guard line.count <= lineLimit, !line.contains(0),
-              line.lazy.filter({ $0 == UInt8(ascii: ":") }).count == 7,
               let reply = try? JSONDecoder().decode(Self.self, from: line), reply.id > 0,
+              fieldCount(line) == (reply.inputs == nil ? 7 : 15),
               (1...64).contains(reply.version.utf8.count),
               reply.version.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-+".contains($0)) })
         else { return nil }
+        if let inputs = reply.inputs {
+            guard inputs.microphones.valid, inputs.languages.valid,
+                  inputs.microphones.labels.isEmpty || inputs.microphones.labels.first == "System Default"
+            else { return nil }
+        }
         return reply
     }
 }
@@ -42,20 +92,32 @@ struct SnapshotLines {
     }
 }
 
-enum MenuCommand: String {
-    case open = "open-recorder", history = "open-history", paste = "paste-last"
-    case restart = "restart-recorder", quit = "quit-recorder"
+enum MenuCommand: Equatable {
+    case open, history, paste, restart, quit
+    case microphone(Int)
+    case language(Int)
 }
 
 struct MenuRow {
     let title: String?
     let command: MenuCommand?
     let enabled: Bool
+    let checked: Bool
+    let children: [MenuRow]
 
-    init(_ title: String? = nil, _ command: MenuCommand? = nil, enabled: Bool = true) {
+    init(_ title: String? = nil, _ command: MenuCommand? = nil, enabled: Bool = true,
+         checked: Bool = false, children: [MenuRow] = []) {
         self.title = title
         self.command = command
-        self.enabled = command != nil && enabled
+        self.enabled = enabled && (command != nil || !children.isEmpty)
+        self.checked = checked
+        self.children = children
+    }
+
+    init(_ title: String, choices: StatusSnapshot.Choices?, command: (Int) -> MenuCommand) {
+        self.init(title, children: choices?.labels.enumerated().map { index, label in
+            MenuRow(label, command(index), checked: choices?.selected == index)
+        } ?? [])
     }
 }
 
@@ -88,14 +150,34 @@ struct Inspection {
         let idle = snapshot?.status == .ready
         let canPaste = (idle || snapshot?.status == .exporting) && snapshot?.canPaste == true && (pastePID ?? 0) > 0
         let canQuit = idle && snapshot?.canQuit == true
+        let inputs = idle ? snapshot?.inputs : nil
+        let microphone = inputs.map { "\($0.profile.rawValue.capitalized) Microphone" } ?? "Microphone"
         return [
             open,
             MenuRow("Show History", .history),
             MenuRow("Paste Last Dictation", .paste, enabled: canPaste),
             MenuRow(),
+            MenuRow(microphone, choices: inputs?.microphones, command: MenuCommand.microphone),
+            MenuRow("Language", choices: inputs?.languages, command: MenuCommand.language),
+            MenuRow(),
             MenuRow("Restart", .restart, enabled: canQuit && snapshot?.canRestart == true),
             MenuRow("Quit Cross Recorder Completely", .quit, enabled: canQuit)
         ]
+    }
+
+    func message(_ command: MenuCommand, reply: StatusSnapshot?) -> String? {
+        guard rows(reply).contains(where: { row in
+            row.enabled && (row.command == command || row.children.contains { $0.enabled && $0.command == command })
+        }) else { return nil }
+        switch command {
+        case .open: return #"{"action":"open-recorder"}"#
+        case .history: return #"{"action":"open-history"}"#
+        case .restart: return #"{"action":"restart-recorder"}"#
+        case .quit: return #"{"action":"quit-recorder"}"#
+        case .paste: return pastePID.map { #"{"action":"paste-last","pid":\#($0)}"# }
+        case .microphone(let index): return #"{"action":"select-microphone","id":\#(id),"index":\#(index)}"#
+        case .language(let index): return #"{"action":"select-language","id":\#(id),"index":\#(index)}"#
+        }
     }
 }
 
@@ -192,7 +274,8 @@ private final class StatusMenu: NSObject {
         let actions = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
         let request = Inspection(id: lastID, actions: actions, pastePID: actions ? foreground : nil)
         pending = request
-        send(#"{"action":"inspect","id":\#(request.id)}"#)
+        let action = actions ? "inspect" : "info"
+        send(#"{"action":"\#(action)","id":\#(request.id)}"#)
         DispatchQueue.main.asyncAfter(deadline: request.deadline) {
             if self.pending?.id == request.id { self.show(nil) }
         }
@@ -203,20 +286,30 @@ private final class StatusMenu: NSObject {
         selection = (command, command == .paste ? foreground : nil)
     }
 
-    private func show(_ reply: StatusSnapshot?) {
-        guard var request = pending, let button = item.button else { return }
-        pending = nil
-        if request.actions { request.checkDestination(foreground) }
+    private func makeMenu(_ rows: [MenuRow]) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for row in request.rows(reply) {
-            guard let title = row.title else { menu.addItem(.separator()); continue }
+        for row in rows {
+            guard let title = row.title else {
+                menu.addItem(.separator())
+                continue
+            }
             let entry = menu.addItem(withTitle: title, action: row.command == nil ? nil : #selector(choose(_:)),
                                      keyEquivalent: "")
             entry.target = self
             entry.representedObject = row.command
+            entry.state = row.checked ? .on : .off
+            if !row.children.isEmpty { entry.submenu = makeMenu(row.children) }
             entry.isEnabled = row.enabled
         }
+        return menu
+    }
+
+    private func show(_ reply: StatusSnapshot?) {
+        guard var request = pending, let button = item.button else { return }
+        pending = nil
+        if request.actions { request.checkDestination(foreground) }
+        let menu = makeMenu(request.rows(reply))
 
         // popUp tracks synchronously. Keep the destination app active and
         // dispatch only after the menu has closed.
@@ -227,11 +320,8 @@ private final class StatusMenu: NSObject {
         if selection.command == .paste {
             request.checkDestination(selection.foreground)
             request.checkDestination(foreground)
-            guard let destination = request.pastePID, reply?.canPaste == true else { return }
-            send(#"{"action":"paste-last","pid":\#(destination)}"#)
-        } else {
-            send(#"{"action":"\#(selection.command.rawValue)"}"#)
         }
+        if let line = request.message(selection.command, reply: reply) { send(line) }
     }
 }
 

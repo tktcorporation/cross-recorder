@@ -7,6 +7,7 @@ import { useRecordingStore } from "../stores/recordingStore.js";
 import { useResidentInputs } from "./useResidentInputs.js";
 
 const fixture = vi.hoisted(() => ({
+  release: undefined as (() => void) | undefined,
   dispose: undefined as (() => void) | undefined,
   send: vi.fn<(menu: ResidentInputs) => void>(),
   list: vi.fn<() => Promise<AudioDevice[]>>(),
@@ -17,8 +18,17 @@ vi.mock("../rpc.js", () => ({ rpc: {
 } }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
-  useLayoutEffect: (effect: () => (() => void) | undefined) => { fixture.dispose = effect(); },
+  useLayoutEffect: (effect: () => (() => void) | undefined, deps: unknown[]) => {
+    if (deps.length === 0) fixture.release ??= effect();
+    else fixture.dispose = effect();
+  },
 }));
+
+function unmount() {
+  fixture.dispose?.();
+  fixture.release?.();
+  fixture.dispose = fixture.release = undefined;
+}
 
 const recorder = useRecordingStore.getState;
 const selectMode = useMeetingStore.getState().selectNextRecordingMode;
@@ -48,7 +58,7 @@ describe("resident inputs", () => {
     fixture.list.mockResolvedValue(devices);
   });
   afterEach(() => {
-    fixture.dispose?.();
+    unmount();
     useMeetingStore.getState().clearMeetingAndRestoreVoice();
     recorder().reset();
     useDictationStore.setState(useDictationStore.getInitialState(), true);
@@ -143,7 +153,7 @@ describe("resident inputs", () => {
       () => useDictationStore.setState({ phase: "idle" })],
     ["file picker", () => recorder().setFileTranscription({ revision: 1, phase: "choosing" }),
       () => recorder().setFileTranscription({ revision: 2, phase: "idle" })],
-    ["unmount", () => fixture.dispose?.(), undefined],
+    ["unmount", unmount, undefined],
   ] as const)("revokes an open menu and pending discovery on %s", async (change, invalidate, resume) => {
     const pending = Promise.withResolvers<AudioDevice[]>();
     fixture.list.mockReturnValue(pending.promise);
@@ -185,6 +195,30 @@ describe("resident inputs", () => {
     expect(recorder().devices).toEqual(present ? devices : [first]);
   });
 
+  it.each(["before", "after"])("keeps a confirmed input for a shortcut pressed %s opening Settings", async when => {
+    const scan = Promise.withResolvers<AudioDevice[]>();
+    fixture.list.mockReturnValue(scan.promise);
+    recorder().setSelectedMicId(first.deviceId);
+    useResidentInputs(true);
+    const { revision } = latest();
+    choose(2);
+    const choice = recorder().pendingMicChoice;
+    const press = () => {
+      recorder().setSessionState({ type: "acquiring", requestedTracks: ["mic"] });
+      return recorder().pendingMicChoice;
+    };
+    const early = when === "before" ? press() : null;
+    fixture.dispose?.();
+    useResidentInputs(false);
+    expect(latest().editable).toBe(false);
+    choose(0, revision);
+    const claimed = when === "after" ? press() : early;
+    scan.resolve(devices);
+    expect(claimed).toBe(choice);
+    expect(await claimed).toBe(true);
+    expect(recorder().selectedMicId).toBe(second.deviceId);
+  });
+
   it.each(["default", "profile", "disconnect", "unmount", "failure"])("discards a pending menu microphone on %s", async reason => {
     const pending = Promise.withResolvers<AudioDevice[]>();
     fixture.list.mockReturnValue(pending.promise);
@@ -194,7 +228,7 @@ describe("resident inputs", () => {
     if (reason === "default") choose(0);
     if (reason === "profile") { selectMode("meeting"); selectMode("voice"); }
     if (reason === "disconnect") recorder().setDevices([first]);
-    if (reason === "unmount") fixture.dispose?.();
+    if (reason === "unmount") unmount();
     if (reason === "failure") pending.reject(new Error("unavailable"));
     else pending.resolve(devices);
     expect(await confirmation).toBe(false);

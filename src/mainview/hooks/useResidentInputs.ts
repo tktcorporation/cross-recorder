@@ -52,6 +52,12 @@ function microphoneLabels(devices: AudioDevice[]) {
 }
 
 export function useResidentInputs(active: boolean) {
+  // An accepted choice belongs to the recorder. Hiding the menu for
+  // Settings revokes new commands, but only unmounting releases the owner.
+  useLayoutEffect(() => () => {
+    useRecordingStore.setState({ pendingMicChoice: null });
+  }, []);
+
   useLayoutEffect(() => {
     if (!active) return;
     let mounted = true;
@@ -115,7 +121,7 @@ export function useResidentInputs(active: boolean) {
         .then(() => rpc.request.listMicrophones({}))
         .then(fresh => {
           const state = useRecordingStore.getState();
-          if (!mounted || state.pendingMicChoice !== pending ||
+          if (state.pendingMicChoice !== pending ||
               !state.devices.some(d => d.deviceId === device.deviceId)) return false;
           state.setDevices(fresh);
           if (!fresh.some(d => d.kind === "audioinput" && d.deviceId === device.deviceId)) return false;
@@ -153,7 +159,6 @@ export function useResidentInputs(active: boolean) {
       mounted = false;
       unsubscribe();
       unsubscribeDictation();
-      useRecordingStore.setState({ pendingMicChoice: null });
       window.removeEventListener("refresh-resident-microphones", refresh);
       window.removeEventListener("choose-resident-microphone", choose);
       void publish();

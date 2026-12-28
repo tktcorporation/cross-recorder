@@ -7,7 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
 import { createMeetingPreview } from "./MeetingPreview.js";
 import * as PcmWave from "./PcmWave.js";
-import { NoSpeechError, type SpeechResult, transcribeDictationWav, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
+import {
+  NoSpeechError, SpeechSectionError, type SpeechResult, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
+} from "./SpeechChunks.js";
 
 let dir: string;
 let file: string;
@@ -246,6 +248,22 @@ it("keeps a recovered half in order and never splits the failed half again", asy
     text: "first [00:40–01:00 Unrecognized] again again", incomplete: true,
   });
   expect(recognize).toHaveBeenCalledTimes(5);
+});
+
+it.each(["dictation", "meeting"])("発話なしの再認識中に時間切れでも、前後と認識済みの片側を残す（%s）", async mode => {
+  writeRecording(Buffer.alloc(120 * 5 * 2, 5), 1, 5);
+  const recognize = vi.fn(async () => "後")
+    .mockResolvedValueOnce("前")
+    .mockRejectedValueOnce(new NoSpeechError("音声なし", true))
+    .mockResolvedValueOnce("中")
+    .mockRejectedValueOnce(new SpeechSectionError("時間切れ"));
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  const result = await transcribe(file, "ja", recognize);
+  expect(recognize).toHaveBeenCalledTimes(5);
+  expect(result).toMatchObject({
+    text: "前中[01:00–01:20 未認識]後", incomplete: true,
+    plan: { gaps: [{ startFrame: 300, endFrame: 400 }] },
+  });
 });
 
 it("rejects dictation if the second half still has no speech", async () => {
@@ -508,7 +526,7 @@ it.each([
   ["dictation", "can", "'t", undefined],
   ["dictation", "東京", "駅", { text: "前東京駅後" }],
   ["dictation", "15.5", "秒", { text: "前15.5秒後" }],
-  ["meeting", "15", "0", { segments: [
+  ["meeting", "15", "0", { text: "前15 0後", segments: [
     { atMs: 0, text: "前" }, { atMs: 40_000, text: "15" }, { atMs: 80_000, text: "0" }, { atMs: 120_000, text: "後" },
   ] }],
 ] as const)("長い未認識区間を分割して再認識したときは音声入力の区間内でも連結を検査する（%s、%s｜%s）",
@@ -627,6 +645,19 @@ it.each([
   expect(await transcribeDictationWav(file, "en", recognize)).toMatchObject(recovered
     ? { text: "Before now later.", incomplete: false }
     : { text: "Before [00:02–00:12 Unrecognized]", incomplete: true });
+});
+
+it.each(["dictation", "meeting"])("最初の単語時刻が不正なら発言全体の時刻で語の一致を推測しない（%s）", async mode => {
+  writeRecording(Buffer.alloc(16 * rate * 2, 7));
+  const recognize = vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "甲乙丙", firstWord: 0, lastWordEnd: 8, words: [[0, 0, 1.1], [1, 1, 2], [2, 7, 8]] })
+    .mockResolvedValueOnce({ text: "甲乙丙", firstWord: 0, lastWordEnd: 3, words: [[0, 0, 1], [1, 1, 2], [2, 2, 3]] })
+    .mockResolvedValueOnce({ text: "丁", firstWord: 1, lastWordEnd: 2 });
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  expect(await transcribe(file, "ja", recognize)).toMatchObject({
+    text: "甲乙丙[00:08–00:16 未認識]", incomplete: true,
+  });
+  expect(recognize).toHaveBeenCalledOnce();
 });
 
 it.each([true, false])("分割で複数の未認識区間を埋めるには各区間に新しい語が必要（後半の追加 %s）", async recovered => {
@@ -1471,6 +1502,25 @@ it("repairs only the audible gaps inside a meeting turn at 520s", async () => {
   expect(done.text).toBe("0 1 2 3 4 5 6 7 8 9 10 11 12 🎙Hi!  yes One. no End");
   expect(done.incomplete).toBe(false);
   expect(done.segments?.map(s => s.atMs)).toEqual(first.segments.map(s => s.atMs));
+});
+
+it.each([
+  { text: "0", firstWord: 0, lastWordEnd: 4 },
+  { text: "。", firstWord: 0, lastWordEnd: 4 },
+  { text: "分", firstWord: 0, lastWordEnd: 4, words: [] },
+])("会議の履歴からの再試行でも数字の連結・記号だけ・不正な時刻で未認識区間を消さない（$text）", async reply => {
+  writeRecording(Buffer.alloc(10 * rate * 2, 7));
+  const first = await transcribeMeetingWav(file, "ja", vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "15", firstWord: 0, lastWordEnd: 2 })
+    .mockResolvedValueOnce({ text: "15", firstWord: 0, lastWordEnd: 2 })
+    .mockResolvedValueOnce(reply));
+  ok(first.plan && first.segments);
+  expect(first.text).toBe("15[00:02–00:10 未認識]");
+  const saved = { text: first.text, segments: first.segments, plan: first.plan };
+  await expect(transcribeMeetingWav(file, "ja", async () => reply, undefined, saved))
+    .rejects.toThrow(/No additional speech/);
+  expect(await transcribeMeetingWav(file, "ja", async () => "分", undefined, saved))
+    .toMatchObject({ text: "15分", incomplete: false, repaired: true });
 });
 
 it("keeps internal gaps alongside a missing edge on a split meeting retry", async () => {

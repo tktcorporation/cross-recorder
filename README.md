@@ -126,7 +126,7 @@ For dictation, the app also checks for gaps of at least eight seconds between wo
 
 If the app suspects missed speech within a dictation section, it splits that section in two and retries each part once. A gap that only becomes apparent across two sections is marked for retry in Library. When Apple Speech reports no speech, only on-device recognition retries sections of at least 16 seconds.
 
-For both dictation and meetings, an automatic retry must recover speech in the gap and keep the earlier words at matching times. If the app can't verify this or the extra on-device recognition times out, Library keeps the earlier words and marks the gap for retry.
+For both dictation and meetings, an automatic retry must recover speech in the gap and keep the earlier words at matching times. If the app can't verify this, it keeps the first result. If on-device recognition fails for one section, the app marks the gap for retry and continues with the rest of the recording.
 
 If a gap remains, Cross Recorder keeps reading to the end. In **Library**, you can read, search and copy the recognized words as a single transcript. Only unrecognized intervals start a new line. Ordinary pauses stay within the text. Expand the recording to see gap times, such as `00:40–01:20`, separately. The original audio stays available. The app never pastes, copies or queues an incomplete transcript for **Paste Last** automatically. If no section returned text, Library shows an error.
 

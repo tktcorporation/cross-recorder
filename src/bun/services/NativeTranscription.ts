@@ -13,7 +13,7 @@ import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
 import {
-  LocalSpeechTaskError, NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
+  NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
   type SpeechResult, type MeetingSpeechCache, type MeetingRetry,
 } from "./SpeechChunks.js";
 
@@ -368,7 +368,7 @@ async function recognizeFile(
   // stderr に書きうるため、パース失敗行は無条件でスキップする。
   let result: SpeechResult = stdout.trim();
   let noSpeech: NoSpeechError | undefined;
-  let taskFailure: LocalSpeechTaskError | undefined;
+  let taskFailure: SpeechSectionError | undefined;
   let completed = false;
   for (const rawLine of stderr.trim().split("\n")) {
     const line = rawLine.trim();
@@ -390,7 +390,7 @@ async function recognizeFile(
       // hypothesis. Setup, permission and protocol errors must still surface.
       if (mode === "default" && status.reason === "recognition" && status.onDevice === true &&
           proc.exitCode === 1 && !completed && !noSpeech && stdout === "" && status.status === undefined) {
-        taskFailure = new LocalSpeechTaskError(stdin ? "Native transcription failed" : status.error);
+        taskFailure = new SpeechSectionError(stdin ? "Native transcription failed" : status.error);
         continue;
       }
       if (mode === "file") {

@@ -427,6 +427,23 @@ ${failure}
   });
 
   const localFailure = '{"error":"task failed","reason":"recognition","onDevice":true}';
+  it.each(["dictation", "meeting"])("録音の途中で端末内の認識が失敗しても次の区間まで読み進める（%s）", async mode => {
+    const dataSize = 120 * 16_000 * 2;
+    const header = createWavHeader({ sampleRate: 16_000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+    writeStub(`#!/usr/bin/env bash
+if [ ! -f first ]; then touch first; echo 前; exit 0; fi
+if [ ! -f second ]; then touch second; echo '${localFailure}' >&2; exit 1; fi
+echo 後
+`);
+    const transcribe = mode === "dictation" ? NativeTranscription.transcribeDictation : NativeTranscription.transcribeMeeting;
+    await expect(transcribe("audio.wav", "ja")).resolves.toMatchObject({
+      text: "前[00:40–01:20 未認識]後", incomplete: true,
+      // Equal volume makes the pause search choose the 39.9 s midpoint at each cut.
+      plan: { gaps: [{ startFrame: 638_400, endFrame: 1_276_800 }] },
+    });
+  });
+
   function failAfterPartialRecognition(failure: string) {
     const dataSize = 1_862_400 * 2;
     const header = createWavHeader({ sampleRate: 48000, channels: 1, bitDepth: 16, dataSize });

@@ -153,20 +153,32 @@ for (locale, original, boundary, stop, offset, revised, expected) in [
 
 // The anchors of a suffix do not depend on earlier word durations.
 for overlap in [0.0, frame, 0.03] {
-    for onset in [0.7, 1.2] {
+    for (onset, start) in [(0.7, 0.7), (1.2, 1.2), (1.2, 1.19), (1.2, 1.21), (1.2, 1.24)] {
         let phrase = FileTranscript(language: "en")
         _ = phrase.receive("Do not wait.", 0.1, 1.7, final: false, words: [
             .init(offset: 0, start: 0.1, end: 0.4 + overlap, length: 2),
             .init(offset: 3, start: 0.4, end: onset + overlap, length: 3),
             .init(offset: 7, start: onset, end: 1.7, length: 4),
         ])
-        let revised = phrase.receive("send.", onset, 1.8, final: true, words: [
-            .init(offset: 0, start: onset, end: 1.8, length: 4),
+        let revised = phrase.receive("send.", start, 1.8, final: true, words: [
+            .init(offset: 0, start: start, end: 1.8, length: 4),
         ])
         precondition(revised?.text == "Do not send.")
         precondition(revised?.words.map { $0.offset } == [0, 3, 7])
+        precondition(revised?.words.map { $0.start } == [0.1, 0.4, start])
     }
 }
+
+// No earlier word has finished, but neither onset uniquely identifies the cut.
+let tied = FileTranscript(language: "en")
+_ = tied.receive("Never wait.", 1.0, 1.7, final: false, words: [
+    .init(offset: 0, start: 1.0, end: 1.41, length: 5),
+    .init(offset: 6, start: 1.4, end: 1.7, length: 4),
+])
+let uncertain = tied.receive("Send.", 1.2, 1.8, final: true, words: [
+    .init(offset: 0, start: 1.2, end: 1.8, length: 4),
+])
+precondition(uncertain?.text == "Never wait. Send." && uncertain?.words.isEmpty == true)
 
 // A full revision can correct the same overlapping word durations. Keep
 // the accepted clock so the gap before the next phrase remains visible.
@@ -267,6 +279,13 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
     ("10 − −$15", 5, "− −$20", 0, "10 − −$20", 3),
     ("10 − 15", 5, "−20", 1, "10 −20", 4),
     ("10−15", 3, "−20", 1, "10−20", 3),
+    ("10－15", 2, "−20", 0, "10−20", 2),
+    ("10＋15", 3, "+20", 1, "10+20", 3),
+    ("10-15", 2, "－20", 0, "10－20", 2),
+    ("10／15", 2, "/20", 0, "10/20", 2),
+    ("10－−15", 3, "−20", 0, "10－−20", 3),
+    ("10－−15", 2, "-−20", 0, "10-−20", 2),
+    ("C＋＋ 15", 4, "+20", 1, "C＋＋ +20", 5),
     ("X + +15", 5, "+20", 1, "X + +20", 5),
     ("C++ 15", 4, "+20", 1, "C++ +20", 5),
     ("X + −15", 5, "20", 0, "X + 20", 4),

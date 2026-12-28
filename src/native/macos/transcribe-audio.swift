@@ -108,8 +108,20 @@ final class FileTranscript {
         return time < end - timeTolerance
     }
 
+    // Compare only the operator at the join. Normalizing the transcript
+    // itself would change both spelling and UTF-16 offsets.
+    private func operatorKey(_ c: Character) -> Character {
+        switch c {
+        case "－", "−", "﹣", "➖": return "-"
+        case "＋", "﹢", "➕": return "+"
+        case "／": return "/"
+        case "＝": return "="
+        default: return c
+        }
+    }
+
     private func isSign(_ c: Character) -> Bool {
-        "+-−±∓＋－﹢﹣➕➖".contains(c)
+        "+-±∓".contains(operatorKey(c))
     }
 
     private func isAmountSymbol(_ c: Character) -> Bool {
@@ -174,7 +186,8 @@ final class FileTranscript {
                     if before?.isLetter == true { break }
                 } else if !spaceBefore, let before {
                     if before.isCased { break }
-                    if before == c, left.dropLast().last?.isCased == true, spaceAfter, !currency { break }
+                    if operatorKey(before) == operatorKey(c), left.dropLast().last?.isCased == true,
+                       spaceAfter, !currency { break }
                 }
                 sign = true
             } else {
@@ -230,7 +243,8 @@ final class FileTranscript {
         // unary sign in 10−−15 and a symbol in C++ remain independent.
         if let op = update.first, let kind = op.unicodeScalars.first?.properties.generalCategory,
            isSign(op) || kind == .mathSymbol || kind == .dashPunctuation || "/／".contains(op),
-           let i = text[..<cut].lastIndex(where: { !$0.isWhitespace }), text[i] == op, text[..<i].last != op {
+           let i = text[..<cut].lastIndex(where: { !$0.isWhitespace }),
+           operatorKey(text[i]) == operatorKey(op), text[..<i].last.map(operatorKey) != operatorKey(op) {
             func hasSign(_ operand: Substring) -> Bool {
                 operand.prefix(while: { $0.isWhitespace || isAmountSymbol($0) }).contains(where: isSign)
             }
@@ -267,16 +281,28 @@ final class FileTranscript {
                                  needsExactStart: Bool) -> Result? {
         guard let first = old.first, isEarlier(first, than: start),
               old.words.first?.start == first, old.words.last?.end == old.end else { return nil }
-        // Durations can overlap even when the starts identify the revised
-        // word exactly. Do not let an earlier word absorb that boundary.
-        let exact = old.words.firstIndex { abs(start - $0.start) <= timeTolerance }
-        guard let index = exact ?? old.words.firstIndex(where: { isEarlier(start, than: $0.end) }),
-              index > 0, !needsExactStart || exact != nil else { return nil }
-        for i in 1...index {
-            let prior = old.words[i - 1], next = old.words[i]
-            guard prior.endOffset <= next.offset, isEarlier(prior.start, than: next.start),
-                  exact != nil || !isEarlier(next.start, than: prior.end) else { return nil }
+        // Durations can overlap and a revised onset can move in either
+        // direction. Among words not yet finished, use the unique closest
+        // onset. Cutting at the first overlapping duration can erase "not"
+        // from "Do not wait." when only "wait" is revised.
+        var closest: Int?
+        var distance = Double.infinity
+        for (i, word) in old.words.enumerated() {
+            if i > 0 {
+                let prior = old.words[i - 1]
+                guard prior.endOffset <= word.offset, isEarlier(prior.start, than: word.start) else { return nil }
+            }
+            guard isEarlier(start, than: word.end) else { continue }
+            let delta = abs(start - word.start)
+            if isEarlier(delta, than: distance) {
+                closest = i
+                distance = delta
+            } else if !isEarlier(distance, than: delta) {
+                closest = nil
+            }
         }
+        guard let index = closest, !needsExactStart || distance <= timeTolerance else { return nil }
+        if index == 0 { return update }
         guard let range = Range(NSRange(location: 0, length: old.words[index].offset), in: old.text) else { return nil }
         let previous = old.words[index - 1]
         let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound, previous: previous, update: update.text)
@@ -343,8 +369,9 @@ final class FileTranscript {
         let target = utterances[index]
         let needsAnchor = start < 1
         let revision = replacingSuffix(of: target, with: result, at: start, needsExactStart: needsAnchor)
-        // An inconsistent range cannot authorize erasing earlier speech.
-        if revision == nil && target.words.contains(where: { !isEarlier(start, than: $0.end) }) {
+        // If an update starts inside a timed phrase, a missing or ambiguous
+        // cut cannot authorize erasing the entire phrase.
+        if revision == nil, !target.words.isEmpty, let first = target.first, isEarlier(first, than: start) {
             return mergeWithoutFileTimes(result)
         }
         if needsAnchor && revision == nil {

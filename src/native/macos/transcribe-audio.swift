@@ -136,6 +136,14 @@ final class FileTranscript {
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         guard let last = left.last else { return false }
         if last.isNumber || last.unicodeScalars.first?.properties.generalCategory == .closePunctuation { return true }
+        // A variable in an expression can use a script without letter
+        // case. In 総額＝残高＋15 the operator follows an identifier.
+        if last.isLetter,
+           let boundary = left.lastIndex(where: { !$0.unicodeScalars.allSatisfy { $0.properties.isXIDContinue } }),
+           let op = left[...boundary].last(where: { !$0.isWhitespace }),
+           isSign(op) || op.unicodeScalars.first?.properties.generalCategory == .mathSymbol || "/／".contains(op) {
+            return true
+        }
         let end = left.endIndex
         while let c = left.last, !c.isNumber && !c.isWhitespace {
             let category = c.unicodeScalars.first?.properties.generalCategory
@@ -364,9 +372,9 @@ final class FileTranscript {
         while index > 0, let priorEnd = utterances[index - 1].end, isEarlier(start, than: priorEnd) {
             index -= 1
         }
-        // A restarted clock can begin near zero. Identify the first word being
-        // replaced in the same utterance that supplies its text and timestamp.
-        let target = utterances[index]
+        // The revised onset can cross a callback boundary. Compare words
+        // throughout the affected tail, independent of how Speech split it.
+        let target = combinedResult(from: index)
         let needsAnchor = start < 1
         let revision = replacingSuffix(of: target, with: result, at: start, needsExactStart: needsAnchor)
         // If an update starts inside a timed phrase, a missing or ambiguous
@@ -402,23 +410,25 @@ final class FileTranscript {
         return final ? combinedResult() : nil
     }
 
-    private func combinedResult() -> Result {
+    private func combinedResult(from index: Int = 0) -> Result {
         // A final callback after trailing silence can itself be empty.
         // Use only accepted hypotheses. Their offsets must match the joined
         // stdout string, including punctuation and inter-utterance separators.
+        let parts = utterances[index...]
+        if fileTimes, parts.count == 1, let only = parts.first { return only }
         var offset = 0
         var aligned: [Word] = []
         if fileTimes {
-            for part in utterances {
+            for part in parts {
                 for word in part.words {
                     aligned.append(word.shifted(by: offset))
                 }
                 offset += part.text.utf16.count + separator.utf16.count
             }
         }
-        return Result(text: utterances.map { $0.text }.joined(separator: separator),
-                      first: fileTimes ? utterances.first?.first : nil,
-                      end: fileTimes ? utterances.last?.end : nil, words: aligned)
+        return Result(text: parts.map { $0.text }.joined(separator: separator),
+                      first: fileTimes ? parts.first?.first : nil,
+                      end: fileTimes ? parts.last?.end : nil, words: aligned)
     }
 }
 

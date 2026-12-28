@@ -169,6 +169,22 @@ for overlap in [0.0, frame, 0.03] {
     }
 }
 
+// Grouping the same words into multiple callbacks must not change which
+// word is corrected, even if the new onset crosses a callback boundary.
+for start in [1.19, 1.2 - frame, 1.2, 1.2 + frame, 1.24] {
+    let file = FileTranscript(language: "en")
+    _ = file.receive("Do not", 0.1, 1.2, final: false, words: [
+        .init(offset: 0, start: 0.1, end: 0.4, length: 2),
+        .init(offset: 3, start: 0.4, end: 1.2, length: 3),
+    ])
+    _ = file.receive("wait.", 1.2, 1.7, final: false, words: [.init(offset: 0, start: 1.2, end: 1.7, length: 4)])
+    let revised = file.receive("send.", start, 1.8, final: true, words: [
+        .init(offset: 0, start: start, end: 1.8, length: 4),
+    ])
+    precondition(revised?.text == "Do not send." && revised?.words.map { $0.offset } == [0, 3, 7])
+    precondition(revised?.words.map { $0.start } == [0.1, 0.4, start])
+}
+
 // No earlier word has finished, but neither onset uniquely identifies the cut.
 let tied = FileTranscript(language: "en")
 _ = tied.receive("Never wait.", 1.0, 1.7, final: false, words: [
@@ -315,8 +331,23 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
     precondition(fixed?.text == expected && fixed?.words.map { $0.offset } == [0, newOffset])
 }
 
+// A variable and the corrected amount can have distinct timestamps.
+for op in ["＋", "−"] {
+    let file = FileTranscript(language: "ja")
+    _ = file.receive("総額＝残高" + op + "15円", 0.1, 1.7, final: false, words: [
+        .init(offset: 0, start: 0.1, end: 0.3, length: 2),
+        .init(offset: 3, start: 0.3, end: 0.5, length: 2),
+        .init(offset: 6, start: 1.2, end: 1.7, length: 3),
+    ])
+    let revised = file.receive("20円", 1.2, 1.7, final: true, words: [
+        .init(offset: 0, start: 1.2, end: 1.7, length: 3),
+    ])
+    precondition(revised?.text == "総額＝残高" + op + "20円")
+    precondition(revised?.words.map { $0.offset } == [0, 3, 6])
+}
+
 // The start of the timed word does not determine who owns the operator.
-for left in ["10", "10円", "𝟙𝟘", "100米ドル", "X"] {
+for left in ["10", "10円", "𝟙𝟘", "100米ドル", "X", "総額＝残高", "x = 仕入額", "ق=رصيد"] {
     for op in ["+", "−", "＝", "×", " / ", " + "] {
         for sign in ["", "￥", "−$"] {
             let prefix = left + op

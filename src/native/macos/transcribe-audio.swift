@@ -140,7 +140,7 @@ private func isWindowTerm(_ term: String) -> Bool {
     let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|cookie|session"# +
                     #"|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service)[ -]?key"# +
                     #"|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])"# +
-                    #"|(?-i:ID(?:name|value|number|code|[a-z]+[0-9])|[a-z](?:I[Dd]|Key|KEY)(?![a-z])|(?:[Kk]ey|KEY)[A-Z])"#
+                    #"|(?-i:ID(?:name|value|number|code|[a-z]+[0-9])|[a-z](?:I[Dd]|Key|KEY)(?![a-z])|(?:(?:^|[^A-Za-z])key|Key|KEY)[A-Z])"#
     guard (2...16).contains(term.utf8.count),
           term.range(of: sensitive, options: .regularExpression) == nil else { return false }
     return term.range(of: name, options: .regularExpression) != nil ||

@@ -23,6 +23,7 @@ precondition(contextualTerms(#"["OAuth2","IPv6","k8s"]"#) == ["OAuth2", "IPv6", 
 precondition(contextualTerms(#"["KeyboardShortcuts"]"#).isEmpty)
 precondition(contextualTerms(#"["KeyboardLayout","pnpm"]"#) == ["KeyboardLayout", "pnpm"])
 precondition(contextualTerms(#"["VirtualKeyboard","pnpm"]"#) == ["VirtualKeyboard", "pnpm"])
+precondition(contextualTerms(#"["MonkeyType","HotkeyHandler"]"#) == ["MonkeyType", "HotkeyHandler"])
 precondition(contextualTerms(#"["Vue.js","Next.js","i18n"]"#) == ["Vue.js", "Next.js", "i18n"])
 precondition(contextualTerms(#"["SpeechRecognizer","NativeRecognizer","WindowRecognizer"]"#) ==
              ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"])

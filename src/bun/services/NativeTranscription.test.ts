@@ -184,6 +184,7 @@ describe("NativeTranscription.transcribe", () => {
     ["OAuth2", "IPv6", "k8s"],
     ["KeyboardLayout", "pnpm", "SQL"],
     ["VirtualKeyboard", "C#", "OAuth2"],
+    ["TypeScript", "MonkeyType", "HotkeyHandler"],
     ["IDisposable", "UIDevice", "C#"],
     ["Vue.js", "Next.js", "i18n"],
     ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"],

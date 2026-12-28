@@ -42,6 +42,8 @@ expect(windowTerms(from: "OAuth2をIPv6とk8sで試す") == ["OAuth2", "IPv6", "
 expect(windowTerms(from: "TypeScript — Keyboard Shortcuts") == ["TypeScript"] &&
        windowTerms(from: "TypeScript — useKeyboard.ts") == ["TypeScript"] &&
        windowTerms(from: "VirtualKeyboard") == ["VirtualKeyboard"] &&
+       windowTerms(from: "TypeScript — useHotkeyHandler.ts") == ["TypeScript"] &&
+       windowTerms(from: "MonkeyType") == ["MonkeyType"] &&
        windowTerms(from: "pnpm — Keynote") == ["pnpm"] &&
        windowTerms(from: "KeyboardLayout（OAuth2）") == ["KeyboardLayout", "OAuth2"],
        "Ordinary words containing key must not suppress the other hints")

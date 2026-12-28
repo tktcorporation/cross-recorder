@@ -1548,6 +1548,51 @@ it("does not let loud unrecognized audio between words mask a missing meeting en
   expect(recognize).toHaveBeenCalledTimes(3);
 });
 
+it("末尾の八秒を再認識できなくても元の語と未認識区間をフレーム単位で残す", async () => {
+  // 38.8 - 30.8 rounds just below eight seconds.
+  writeRecording(Buffer.alloc(1_862_400 * 2, 7), 1, 48_000);
+  const recognize = vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "前。", firstWord: 0, lastWordEnd: 30.8 })
+    .mockRejectedValue(new NoSpeechError("音声なし", true));
+  const partial = await transcribeDictationWav(file, "ja", recognize);
+  expect(recognize).toHaveBeenCalledTimes(3);
+  expect(partial).toMatchObject({
+    text: "前。[00:31–00:39 未認識]", incomplete: true,
+    segments: [{ atMs: 0, text: "前。" }, { atMs: 30_800, text: "[00:31–00:39 未認識]" }],
+    plan: { gaps: [{ startFrame: 1_478_400, endFrame: 1_862_400, textOffset: 2, segmentIndex: 1 }] },
+  });
+});
+
+it.each(["八秒より一フレーム短い", "無音"])("末尾を再認識しない（%s）", async reason => {
+  const pcm = Buffer.alloc(1_862_400 * 2, 7);
+  writeRecording(reason === "無音" ? pcm.fill(0, 1_478_400 * 2) : pcm.subarray(0, -2), 1, 48_000);
+  const recognize = vi.fn(async () => ({ text: "前。", firstWord: 0, lastWordEnd: 30.8 }));
+  expect(await transcribeDictationWav(file, "ja", recognize)).toEqual({ text: "前。", incomplete: false });
+  expect(recognize).toHaveBeenCalledOnce();
+});
+
+it("丸め誤差より短い語でも基準音声を一フレーム残す", async () => {
+  writeRecording(Buffer.alloc(10 * rate * 2, 7));
+  const recognize = vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: Number.EPSILON })
+    .mockRejectedValue(new NoSpeechError("音声なし", true));
+  expect((await transcribeDictationWav(file, "ja", recognize)).plan?.gaps)
+    .toMatchObject([{ startFrame: 1, endFrame: 10 * rate }]);
+});
+
+it("冒頭・単語間・末尾の八秒の未認識区間を丸め誤差で一フレーム縮めない", async () => {
+  writeRecording(Buffer.alloc(385_920 * 2, 7));
+  const firstWord = 16.06 - 8.06;
+  const recognize = vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "前後", firstWord, lastWordEnd: 16.12, words: [[0, firstWord, 8.06], [1, 16.06, 16.12]] })
+    .mockRejectedValue(new NoSpeechError("音声なし", true));
+  const partial = await transcribeDictationWav(file, "ja", recognize);
+  expect(partial.plan?.gaps).toMatchObject([
+    { startFrame: 0, endFrame: 128_000 }, { startFrame: 128_960, endFrame: 256_960 },
+    { startFrame: 257_920, endFrame: 385_920 },
+  ]);
+});
+
 it("tolerates rounding at adjacent word boundaries and an eight-second gap only", async () => {
   writeRecording(Buffer.alloc(16 * rate * 2, 7));
   const run = (end: number, resume: number) => transcribeWav(file, "ja", async part => part === file

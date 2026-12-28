@@ -47,10 +47,10 @@ final class FileTranscript {
     // Some recognizers restart timestamps at each utterance, or supply (0, 0).
     // With partial reporting disabled, retain distinct utterances, but replace
     // repeated or extended hypotheses. Never report local times as file times.
-    private func appendUntimed(_ result: Result) {
+    private func mergeWithoutFileTimes(_ result: Result) {
         fileTimes = false
         func key(_ text: String) -> String {
-            // Preserve word boundaries so "Nobody" never supersedes "No.".
+            // Keep the separator in spaced languages so "Nobody" never supersedes "No.".
             let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
             return (words.isEmpty ? text : words.joined(separator: separator)) + separator
         }
@@ -65,15 +65,23 @@ final class FileTranscript {
         utterances.append(result)
     }
 
+    // Match SpeechChunks.ts for rounding of timestamp + duration in a
+    // 45-second clip. The tolerance is far smaller than one PCM frame.
+    private func isEarlier(_ time: Double, than end: Double) -> Bool {
+        let tolerance = 2 * 45 * Double.ulpOfOne
+        return time < end - tolerance
+    }
+
     private func useFileTimes(_ start: Double, _ stop: Double) -> Bool {
         guard let last = utterances.last else { return true }
-        guard fileTimes, let previous = last.first, let end = last.end else { return false }
-        if start >= end { return true }
-        // Utterance-relative times can include a little leading silence.
-        // Trust an overlapping start in the first second only when it spans
-        // earlier utterances whose timestamps had advanced through the file.
-        if start < 1 { return utterances.count > 1 && previous >= 1 && stop >= end }
-        return stop >= end
+        guard fileTimes, let previousStart = last.first, let end = last.end else { return false }
+        if !isEarlier(start, than: end) { return true }
+        if isEarlier(stop, than: end) { return false }
+        // A restarted clock can include a little leading silence. Trust an
+        // overlap in the first second only if it spans later file times,
+        // e.g. a cumulative 0–4s result after 0–1s and 3–4s.
+        let resetWindow = 1.0
+        return start >= resetWindow || (utterances.count > 1 && previousStart >= resetWindow)
     }
 
     func receive(_ value: String, _ first: Double?, _ end: Double?, final: Bool, words: [Word] = []) -> Result? {
@@ -92,12 +100,12 @@ final class FileTranscript {
                useFileTimes(start, stop) {
                 // A revised or cumulative hypothesis replaces overlapping spans.
                 // Identical words at disjoint times are actual repetitions.
-                while let last = utterances.last?.end, last > start {
+                while let lastEnd = utterances.last?.end, isEarlier(start, than: lastEnd) {
                     utterances.removeLast()
                 }
                 utterances.append(result)
             } else {
-                appendUntimed(result)
+                mergeWithoutFileTimes(result)
             }
         }
         guard final else { return nil }

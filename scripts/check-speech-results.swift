@@ -90,6 +90,45 @@ precondition(replacement?.text == "📆. New.")
 precondition(replacement?.words.map { $0.offset } == [0, 4])
 precondition(replacement?.words.map { $0.start } == [1, 3])
 
+// A computed end can round past the next start, even in the first second
+// where an overlap would make the entire file's timestamps suspect.
+for (start, duration, boundary) in [(1.1, 0.6, 1.7), (0.1, 0.2, 0.3)] {
+    let end = start + duration
+    let adjacent = FileTranscript(language: "en")
+    _ = adjacent.receive("📆.", start, end, final: false, words: [
+        .init(offset: 0, start: start, end: end),
+    ])
+    let joined = adjacent.receive("Next.", boundary, 2, final: true, words: [
+        .init(offset: 0, start: boundary, end: 2),
+    ])
+    precondition(joined?.text == "📆. Next.")
+    precondition(joined?.first == start && joined?.end == 2)
+    precondition(joined?.words.map { $0.offset } == [0, 4])
+    precondition(joined?.words.map { $0.start } == [start, boundary])
+    precondition(joined?.words.map { $0.end } == [end, 2])
+}
+
+let repetitions = FileTranscript(language: "ja-JP")
+_ = repetitions.receive("はい。", 1.1, 1.1 + 0.6, final: false)
+precondition(repetitions.receive("はい。", 1.7, 2.3, final: true)?.text == "はい。はい。")
+
+// Both a correction with the same end and a one-frame overlap replace the old result.
+let frame = 1.0 / 48_000
+for (start, end) in [(1.1, 1.7), (1.7 - frame, 2.0)] {
+    let revision = FileTranscript(language: "en")
+    _ = revision.receive("To", 1.1, 1.1 + 0.6, final: false)
+    let revised = revision.receive("Two.", start, end, final: true)
+    precondition(revised?.text == "Two.")
+    precondition(revised?.first == start && revised?.end == end)
+}
+
+// A clock that moves back a full frame still invalidates file times.
+let backwards = FileTranscript(language: "en")
+_ = backwards.receive("One.", 1.1, 1.7, final: false)
+let earlierEnd = backwards.receive("Two.", 1.1, 1.7 - frame, final: true)
+precondition(earlierEnd?.text == "One. Two.")
+precondition(earlierEnd?.first == nil && earlierEnd?.end == nil)
+
 let repeated = FileTranscript(language: "en-US")
 _ = repeated.receive("Yes.", 0, 1, final: false)
 _ = repeated.receive("Yes.", 3, 4, final: false)

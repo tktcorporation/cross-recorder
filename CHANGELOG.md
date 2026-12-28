@@ -1,5 +1,35 @@
 # cross-recorder
 
+## 0.23.0
+
+### Minor Changes
+
+- [#220](https://github.com/tktcorporation/cross-recorder/pull/220) [`01a0f4c`](https://github.com/tktcorporation/cross-recorder/commit/01a0f4c1b3ebb1acbda96aabc14734473b64e6de) Thanks [@tktcorporation](https://github.com/tktcorporation)! - In Settings → Personal dictionary, you can choose Apple Intelligence on a compatible Mac or local Qwen3 via Ollama to remove English and Japanese fillers from dictation. Standard cleanup remains the default. The original transcript stays in Library.
+
+- [#212](https://github.com/tktcorporation/cross-recorder/pull/212) [`cc5d0a6`](https://github.com/tktcorporation/cross-recorder/commit/cc5d0a67e99b9597e6c6176e5ef672f363449c65) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On Mac, dictation setup now shows one missing permission at a time. You can request access from the practice step and check it again when you return from System Settings.
+
+- [#214](https://github.com/tktcorporation/cross-recorder/pull/214) [`ba2959b`](https://github.com/tktcorporation/cross-recorder/commit/ba2959b8556a11347c9cc2a770474acae7286d8f) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On Mac, ⌘Q now keeps Cross Recorder running in the background. Click its menu bar icon to check the recording status, or right-click to open history, paste your last dictation, restart or quit completely.
+
+- [#213](https://github.com/tktcorporation/cross-recorder/pull/213) [`a67fadf`](https://github.com/tktcorporation/cross-recorder/commit/a67fadfb027252306c0633cbf114b15e49db6d2d) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On Mac, choose File → Transcribe Audio File… to turn a saved MP3, M4A or WAV into a text file in Downloads. On-device Apple Speech keeps your audio local. If recognition misses a section, the text shows its time range.
+
+- [#216](https://github.com/tktcorporation/cross-recorder/pull/216) [`4251f6f`](https://github.com/tktcorporation/cross-recorder/commit/4251f6f6d373f65e59ee2f4be94f1f46b3f717db) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On Mac, right-click the menu bar icon to change the microphone for Voice or Meeting and the speech language for both.
+
+- [#211](https://github.com/tktcorporation/cross-recorder/pull/211) [`7e1eb6f`](https://github.com/tktcorporation/cross-recorder/commit/7e1eb6f12ece7b12c970f65118c0ed8060241617) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On macOS, you can let Apple Speech use up to three terms from the active window title to help recognize technical names during on-device dictation. This option is off by default.
+
+### Patch Changes
+
+- [#219](https://github.com/tktcorporation/cross-recorder/pull/219) [`2eb2285`](https://github.com/tktcorporation/cross-recorder/commit/2eb22857750485b478292643ba410efec23ddbbb) Thanks [@tktcorporation](https://github.com/tktcorporation)! - On macOS, optional window title hints for on-device dictation now include terms such as `C++`, `C#`, `k8s` and `OAuth2`. When the title contains `pnpm-lock.yaml`, Apple Speech can receive `pnpm` as a spelling hint.
+
+- [#206](https://github.com/tktcorporation/cross-recorder/pull/206) [`75ed245`](https://github.com/tktcorporation/cross-recorder/commit/75ed2459eda25e868f08f35e1059f0f37409a0f3) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep late transcripts in the Library without automatically pasting or copying them when the computer wakes after the recognition timeout.
+
+- [#222](https://github.com/tktcorporation/cross-recorder/pull/222) [`0fa45e3`](https://github.com/tktcorporation/cross-recorder/commit/0fa45e3caf7c09a516f00154cc6b35777b085829) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep consecutive phrases and the words before a correction in Apple Speech transcripts. Dictation and meetings also check for missed speech at the eight-second boundary and preserve the original text if a local retry fails.
+
+- [#217](https://github.com/tktcorporation/cross-recorder/pull/217) [`0f40b96`](https://github.com/tktcorporation/cross-recorder/commit/0f40b961067b86414c4e607dc7e6fcab3877dc24) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Read, search and copy microphone transcripts in Library as one text with a line break wherever Apple Speech missed a section. You can check gap times beside the transcript or at the end of a text file saved with Transcribe Audio File.
+
+- [#221](https://github.com/tktcorporation/cross-recorder/pull/221) [`364693b`](https://github.com/tktcorporation/cross-recorder/commit/364693bb408fbed4366cdc6128c416ed1954dcee) Thanks [@tktcorporation](https://github.com/tktcorporation)! - When the microphone cuts out during Mac dictation, Apple Speech can now transcribe the saved audio from both sides of the interruption as one passage in Library. The original audio stays available, and the app never automatically pastes or copies the partial result.
+
+- [#209](https://github.com/tktcorporation/cross-recorder/pull/209) [`6f724e5`](https://github.com/tktcorporation/cross-recorder/commit/6f724e5d7bb13c294d90f321b4af12f060ab2584) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Keep the words before and after a long pause in Library when Apple Speech misses part of a dictation. Retry the marked sections without automatically pasting an incomplete transcript.
+
 ## 0.22.0
 
 ### Minor Changes

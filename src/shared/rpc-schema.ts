@@ -41,7 +41,7 @@ export type CrossRecorderRPC = {
         response: { success: boolean };
       };
       beginDictation: {
-        params: { nativeMic?: boolean };
+        params: { nativeMic?: boolean; shortcutToken?: string };
         response: { token: string };
       };
       finishDictation: {

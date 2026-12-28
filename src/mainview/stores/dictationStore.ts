@@ -146,9 +146,13 @@ export const useDictationStore = create<DictationState>((set, get) => {
       if (!get().enabled || job) return;
       // The native helper can defer a permission prompt without delaying
       // an authorized microphone. Unknown platforms take the serial path.
-      const { platform, nativeMicAvailable } = useRecordingStore.getState();
+      const { platform, nativeMicAvailable, pendingMicChoice } = useRecordingStore.getState();
       const nativeMic = platform === "darwin" && nativeMicAvailable;
-      const target = nativeMic && shortcutToken ? Promise.resolve(shortcutToken) : request.beginDictation({ nativeMic }).then(({ token }) => token, (cause) => {
+      // A device scan can outlast a shortcut. Claim this press while fresh,
+      // leaving the usual native shortcut free of the extra round trip.
+      const target = nativeMic && shortcutToken && !pendingMicChoice ? Promise.resolve(shortcutToken) : request.beginDictation({
+        nativeMic, ...(nativeMic && shortcutToken && { shortcutToken }),
+      }).then(({ token }) => token, (cause) => {
         console.error("Could not start dictation", cause);
         return null;
       });

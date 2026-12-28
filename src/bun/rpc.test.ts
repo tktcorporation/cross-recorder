@@ -960,6 +960,29 @@ describe("RPC WAV track limit notifications", () => {
     await expect(requests.beginDictation({})).rejects.toThrow("shortcut");
   });
 
+  it("keeps a claimed shortcut through a three-second microphone scan without consuming another press", async ({ onTestFinished }) => {
+    const platform = pinPlatform("darwin");
+    const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    onTestFinished(() => {
+      clock.mockRestore();
+      state.mockRestore();
+      disposeDictation();
+      restorePlatform(platform);
+    });
+    onRecordingShortcut();
+    const shortcutToken: string = mocks.send.toggleRecording.mock.calls.at(-1)?.[0].shortcutToken;
+    expect(shortcutToken).toBeTruthy();
+    await expect(requests.beginDictation({ nativeMic: true, shortcutToken: "other" })).rejects.toThrow("shortcut");
+    const { token } = await requests.beginDictation({ nativeMic: true, shortcutToken });
+    clock.mockReturnValue(4000);
+    await requests.startRecordingSession({
+      ...mixed, tracks: [{ trackKind: "mic", channels: 1 }],
+      config: { ...mixed.config, systemAudioEnabled: false }, nativeSystemAudio: false, dictationToken: token,
+    });
+    expect(mocks.startCapture).toHaveBeenCalledOnce();
+  });
+
   it.for(["promote", "repeat", "late start", "up", "reset", "expired", "disabled", "cancelled", "locked"])(
     "keeps one native start while a hold switches to hands-free (%s)", async (mode, { onTestFinished }) => {
       const platform = pinPlatform("darwin");

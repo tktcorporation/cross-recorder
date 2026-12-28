@@ -728,6 +728,26 @@ describe("useRecording lifecycle", () => {
       }
     });
 
+    it("claims a native shortcut before a slow microphone check finishes", async () => {
+      const choice = Promise.withResolvers<boolean>();
+      fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
+      const actions = mount();
+      await vi.waitFor(() => expect(useRecordingStore.getState().platform).toBe("darwin"));
+      useRecordingStore.setState({ pendingMicChoice: choice.promise });
+      fixtures.handlers.get("toggle-recording")?.({ shortcutToken: "press" });
+      const claimed = fixtures.request.beginDictation.mock.calls.slice();
+      expect(fixtures.manager.start).not.toHaveBeenCalled();
+      useRecordingStore.getState().setSelectedMicId("avf:2222");
+      choice.resolve(true);
+      await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        nativeMic: { label: null, deviceId: "avf:2222" },
+      })));
+      actions.stopRecording();
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+      expect(claimed).toEqual([[{ nativeMic: true, shortcutToken: "press" }]]);
+      expect(fixtures.request.finishDictation).toHaveBeenCalledWith(expect.objectContaining({ token: "target" }));
+    });
+
     it("reports a menu failure even when the scan ended before a shortcut", async () => {
       fixtures.request.getPlatform.mockResolvedValue({ platform: "darwin", nativeMicAvailable: true });
       useRecordingStore.setState({ selectedMicId: "avf:1111", failedMicChoices: { voice: true } });

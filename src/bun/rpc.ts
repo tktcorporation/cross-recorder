@@ -597,8 +597,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       copyDictationText: async ({ text }: { text: string }) => ({
         success: copyDictationText(text),
       }),
-      beginDictation: async ({ nativeMic }: { nativeMic?: boolean }) => {
-        const { token, startupSettled } = beginFromShortcut();
+      beginDictation: async ({ nativeMic, shortcutToken }: CrossRecorderRPC["bun"]["requests"]["beginDictation"]["params"]) => {
+        const { token, startupSettled } = beginFromShortcut(shortcutToken);
         // Only the native mic can defer its permission prompt independently
         // of hardware startup. WebView prompts must still wait here.
         if (nativeMic && process.platform === "darwin") return { token };

@@ -338,6 +338,24 @@ export const PasteLastDictationShortcut: Story = {
   },
 };
 
+export const InterruptedDictation: Story = {
+  beforeEach() { resetRpc([], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: /^Recorder$/ }));
+    const state = useRecordingStore.getState();
+    useDictationStore.setState({ enabled: true, phase: "recording" });
+    state.setSessionState({ type: "recording", sessionId: recording.id, activeTracks: ["mic"], startTime: Date.now() });
+    state.setNativeMicReceiveState("gap");
+    const save = () => canvas.getByRole("button", { name: "Save audio only" });
+    await expect(await canvas.findByText("Check your microphone connection.")).toBeVisible();
+    await expect(save()).toBeEnabled();
+    state.setNativeMicReceiveState("receiving");
+    await expect(await canvas.findByText("Check the partial recording in Library after stopping.")).toBeVisible();
+    await expect(save()).toBeEnabled();
+    await expect(canvas.queryByText("Stop & transcribe")).not.toBeInTheDocument();
+  },
+};
+
 export const Processing: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: /^Recorder$/ }));

@@ -112,6 +112,14 @@ let repetitions = FileTranscript(language: "ja-JP")
 _ = repetitions.receive("はい。", 1.1, 1.1 + 0.6, final: false)
 precondition(repetitions.receive("はい。", 1.7, 2.3, final: true)?.text == "はい。はい。")
 
+// Once file times have advanced, a correction can still arrive in the first second.
+let early = FileTranscript(language: "en")
+_ = early.receive("Go.", 0.1, 0.1 + 0.2, final: false)
+_ = early.receive("To", 0.1 + 0.2, 0.3 + 0.4, final: false)
+let earlyRevision = early.receive("Two.", 0.3, 0.7, final: true)
+precondition(earlyRevision?.text == "Go. Two.")
+precondition(earlyRevision?.first == 0.1 && earlyRevision?.end == 0.7)
+
 // Both a correction with the same end and a one-frame overlap replace the old result.
 let frame = 1.0 / 48_000
 for (start, end) in [(1.1, 1.7), (1.7 - frame, 2.0)] {
@@ -235,7 +243,9 @@ for local in [false, true] {
 for error in [NSError(domain: "Other", code: 1110, userInfo: description),
               NSError(domain: assistant, code: 1101, userInfo: description)] {
     let status = recognitionFailure(error, onDevice: true)
-    precondition(status.count == 1 && status["error"] as? String == "Transcription failed: 音声が検出されませんでした")
+    precondition(status["error"] as? String == "Transcription failed: 音声が検出されませんでした")
+    precondition(status["reason"] as? String == "recognition" && status["onDevice"] as? Bool == true)
+    precondition(recognitionFailure(error, onDevice: false)["reason"] == nil)
     let local = recognitionFailure(error, onDevice: true, redact: true)
     precondition(local["reason"] as? String == "recognition" && local["onDevice"] as? Bool == true)
     precondition(local["error"] as? String == "Transcription failed")

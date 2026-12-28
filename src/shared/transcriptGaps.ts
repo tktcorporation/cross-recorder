@@ -48,7 +48,7 @@ export function validGapPositions(
     position = textOffset + expected.length;
     index = segmentIndex + 1;
   }
-  return true;
+  return matchesSegments(text, segments, plan);
 }
 
 export const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
@@ -91,7 +91,7 @@ function matchesSegments(text: string, segments: TranscriptSegment[], plan: Meet
 export function readPartialTranscript(
   text: string, segments: TranscriptSegment[] | undefined, plan: MeetingRepairPlan, language: string,
 ) {
-  if (!segments || !validGapPositions(text, segments, plan, language) || !matchesSegments(text, segments, plan)) return;
+  if (!segments || !validGapPositions(text, segments, plan, language)) return;
   const ranges: string[] = [];
   const parts: string[] = [];
   let position = 0;

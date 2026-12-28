@@ -67,9 +67,10 @@ final class FileTranscript {
 
     // Match SpeechChunks.ts for rounding of timestamp + duration in a
     // 45-second clip. The tolerance is far smaller than one PCM frame.
+    private let timeTolerance = 2 * 45 * Double.ulpOfOne
+
     private func isEarlier(_ time: Double, than end: Double) -> Bool {
-        let tolerance = 2 * 45 * Double.ulpOfOne
-        return time < end - tolerance
+        return time < end - timeTolerance
     }
 
     private func useFileTimes(_ start: Double, _ stop: Double) -> Bool {
@@ -77,11 +78,14 @@ final class FileTranscript {
         guard fileTimes, let previousStart = last.first, let end = last.end else { return false }
         if !isEarlier(start, than: end) { return true }
         if isEarlier(stop, than: end) { return false }
-        // A restarted clock can include a little leading silence. Trust an
-        // overlap in the first second only if it spans later file times,
-        // e.g. a cumulative 0–4s result after 0–1s and 3–4s.
+        // A restarted clock can include a little leading silence. Once the
+        // clock has advanced, an exact repeat of the latest time span is a
+        // revision even in the first second. A lone 0–1s span is ambiguous.
         let resetWindow = 1.0
-        return start >= resetWindow || (utterances.count > 1 && previousStart >= resetWindow)
+        if start >= resetWindow { return true }
+        guard utterances.count > 1 else { return false }
+        return previousStart >= resetWindow ||
+            (abs(start - previousStart) <= timeTolerance && abs(stop - end) <= timeTolerance)
     }
 
     func receive(_ value: String, _ first: Double?, _ end: Double?, final: Bool, words: [Word] = []) -> Result? {
@@ -184,7 +188,7 @@ func recognitionFailure(_ error: NSError, onDevice: Bool, redact: Bool = false) 
     if error.domain == "kAFAssistantErrorDomain" && error.code == 1110 {
         status["reason"] = "no-speech"
         status["onDevice"] = onDevice
-    } else if redact && onDevice {
+    } else if onDevice {
         // Distinguish a failed recognition task from a fatal setup error without exposing diagnostics.
         status["reason"] = "recognition"
         status["onDevice"] = true

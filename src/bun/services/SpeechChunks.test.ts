@@ -1274,6 +1274,20 @@ it("repairs only the exact stereo gaps, preserving a literal marker, spacing and
   expect(done.plan).toBeUndefined();
 });
 
+it("未認識区間と同じ文言を発言中に見つけても古い位置で置き換えない", async () => {
+  writeRecording(Buffer.alloc(20 * 5 * 2, 5), 1, 5);
+  const tag = "[00:10–00:20 Unrecognized]";
+  const spoken = `🎙 ${tag} first`;
+  const pending = {
+    text: `${spoken} ${tag}`,
+    segments: [{ atMs: 0, text: spoken }, { atMs: 10_000, text: tag }],
+    plan: { rate: 5, channels: 1, frames: 100,
+      gaps: [{ startFrame: 50, endFrame: 100, textOffset: spoken.indexOf(tag), segmentIndex: 1 }] },
+  };
+  const result = await transcribeDictationWav(file, "en", async () => "Full transcript", undefined, pending);
+  expect(result).toEqual({ text: "Full transcript", incomplete: false });
+});
+
 it("preserves frame precision across split retries and rejects stale retry metadata", async () => {
   writeRecording(Buffer.alloc(40 * 5 * 2, 5), 1, 5);
   const first = await transcribeMeetingWav(file, "ja", vi.fn(async (): Promise<SpeechResult> => "後")

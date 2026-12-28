@@ -237,6 +237,9 @@ export class NoSpeechError extends Error {
 /** One local file request failed. Keep other sections, but never infer silence or retry the failed task. */
 export class SpeechSectionError extends Error {}
 
+/** The recognizer failed after setup. Only a speculative split can fall back to an earlier result. */
+export class LocalSpeechTaskError extends Error {}
+
 type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
 type Token = { text: string; range: AudioRange };
@@ -582,7 +585,14 @@ async function transcribe(
           tokens: tokens.filter(token => !discarded.has(token.range)) };
       }
       const chunk = { parts, ranges, tokens, rejectedTiming };
-      if (!retry && mode === "dictation" && omission) return splitPart(pcm, offset, chunk);
+      if (!retry && mode === "dictation" && omission) {
+        try {
+          return await splitPart(pcm, offset, chunk);
+        } catch (error) {
+          if (!(error instanceof LocalSpeechTaskError)) throw error;
+          // The first pass still has the original text and exact gap to retry in Library.
+        }
+      }
       return chunk;
     }
 

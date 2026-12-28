@@ -237,7 +237,7 @@ export class NoSpeechError extends Error {
 /** One local file request failed. Keep other sections, but never infer silence or retry the failed task. */
 export class SpeechSectionError extends Error {}
 
-/** The recognizer failed after setup. Only a speculative split can fall back to an earlier result. */
+/** Only a split retry for missed speech has an earlier result to keep if the local task fails. */
 export class LocalSpeechTaskError extends Error {}
 
 type Recognize = (part: string) => Promise<SpeechResult>;
@@ -474,13 +474,7 @@ async function transcribe(
       const cut = cutAtPause(pcm, pcm.length / 2, rate, frame);
       const left = await processPart(pcm.subarray(0, cut), offset, true);
       const right = await processPart(pcm.subarray(cut), offset + cut, true);
-      if (original && (left.rejectedTiming || right.rejectedTiming)) return original;
       if (mode === "dictation") await checkBoundary(left, right, offset, offset + cut, offset + pcm.length, pcm);
-      const tail = left.parts.at(-1);
-      const head = right.parts[0];
-      if (original && !separator && tail && head && "text" in tail && "text" in head) {
-        if (joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) return original;
-      }
       const parts: TranscriptPart[] = [];
       appendParts(parts, left.parts);
       appendParts(parts, right.parts);
@@ -490,7 +484,22 @@ async function transcribe(
         untimedStart: !left.ranges.length && left.parts.some(part => "text" in part),
         untimedEnd: !right.ranges.length && right.parts.some(part => "text" in part),
       };
-      return original && !preservesDictation(original, combined, offset, pcm.length, rate, frame) ? original : combined;
+      if (!original) return combined;
+      if (left.rejectedTiming || right.rejectedTiming) return original;
+      if (mode === "meeting") {
+        // A failed half cannot replace words already heard on that side of the cut.
+        const hasWords = (chunk: Chunk) => chunk.parts.some(p => "text" in p && wordCharacter.test(p.text));
+        const boundary = offset + cut;
+        const tolerance = byteTolerance(second, offset + pcm.length);
+        if (!hasWords(left) && original.ranges.some(r => r.start < boundary - tolerance)) return original;
+        if (!hasWords(right) && original.ranges.some(r => r.end > boundary + tolerance)) return original;
+        return combined;
+      }
+      const tail = left.parts.at(-1);
+      const head = right.parts[0];
+      if (!separator && tail && head && "text" in tail && "text" in head &&
+          joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) return original;
+      return preservesDictation(original, combined, offset, pcm.length, rate, frame) ? combined : original;
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {
@@ -533,9 +542,6 @@ async function transcribe(
         throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
       }
       const { prefixEnd, suffixStart, internal = [] } = omission ?? {};
-      if (!retry && mode === "meeting" && (prefixEnd !== undefined || suffixStart !== undefined)) {
-        return splitPart(pcm, offset);
-      }
       const parts: TranscriptPart[] = [];
       // Word offsets refer to the original UTF-16 string before trimming.
       const source = internal.length ? raw : text;
@@ -585,7 +591,8 @@ async function transcribe(
           tokens: tokens.filter(token => !discarded.has(token.range)) };
       }
       const chunk = { parts, ranges, tokens, rejectedTiming };
-      if (!retry && mode === "dictation" && omission) {
+      const missingEdge = prefixEnd !== undefined || suffixStart !== undefined;
+      if (!retry && omission && (mode === "dictation" || missingEdge)) {
         try {
           return await splitPart(pcm, offset, chunk);
         } catch (error) {

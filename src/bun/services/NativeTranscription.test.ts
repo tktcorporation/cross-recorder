@@ -443,13 +443,14 @@ exit 1
 `);
   }
 
-  it("音声入力の追加認識だけが端末内で失敗したら初回の発話と八秒の再試行位置を残す", async () => {
+  it.each(["dictation", "meeting"])("追加認識だけが端末内で失敗したら初回の発話と八秒の再試行位置を残す（%s）", async mode => {
     failAfterPartialRecognition(localFailure);
-    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja")).resolves.toMatchObject({
+    const transcribe = mode === "dictation" ? NativeTranscription.transcribeDictation : NativeTranscription.transcribeMeeting;
+    await expect(transcribe("audio.wav", "ja")).resolves.toMatchObject({
       text: "前。[00:31–00:39 未認識]", incomplete: true,
       plan: { gaps: [{ startFrame: 1_478_400, endFrame: 1_862_400 }] },
     });
-    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja")).rejects.toThrow("task failed");
+    await expect(transcribe("audio.wav", "ja")).rejects.toThrow("task failed");
   });
 
   it.each([

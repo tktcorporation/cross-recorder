@@ -1562,18 +1562,33 @@ it("does not let loud unrecognized audio between words mask a missing meeting en
   expect(recognize).toHaveBeenCalledTimes(3);
 });
 
-it("末尾の八秒を再認識できなくても元の語と未認識区間をフレーム単位で残す", async () => {
+it.each(["dictation", "meeting"])("末尾の八秒を再認識できなくても元の語と未認識区間をフレーム単位で残す（%s）", async mode => {
   // 38.8 - 30.8 rounds just below eight seconds.
   writeRecording(Buffer.alloc(1_862_400 * 2, 7), 1, 48_000);
   const recognize = vi.fn<() => Promise<SpeechResult>>()
     .mockResolvedValueOnce({ text: "前。", firstWord: 0, lastWordEnd: 30.8 })
     .mockRejectedValue(new NoSpeechError("音声なし", true));
-  const partial = await transcribeDictationWav(file, "ja", recognize);
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  const partial = await transcribe(file, "ja", recognize);
   expect(recognize).toHaveBeenCalledTimes(3);
   expect(partial).toMatchObject({
     text: "前。[00:31–00:39 未認識]", incomplete: true,
     segments: [{ atMs: 0, text: "前。" }, { atMs: 30_800, text: "[00:31–00:39 未認識]" }],
     plan: { gaps: [{ startFrame: 1_478_400, endFrame: 1_862_400, textOffset: 2, segmentIndex: 1 }] },
+  });
+});
+
+it.each([0, 1])("会議の分割再認識で元の発言がある片側だけ失敗しても初回の文を残す（%i）", async failedHalf => {
+  writeRecording(Buffer.alloc(40 * 5 * 2, 7), 1, 5);
+  let half = 0;
+  const recognize = async (path: string) => {
+    if (path === file) return { text: "元の発言。", firstWord: 0, lastWordEnd: 32 };
+    if (half++ === failedHalf) throw new NoSpeechError("音声なし", true);
+    return "一部。";
+  };
+  expect(await transcribeMeetingWav(file, "ja", recognize)).toMatchObject({
+    text: "元の発言。[00:32–00:40 未認識]", incomplete: true,
+    plan: { gaps: [{ startFrame: 160, endFrame: 200 }] },
   });
 });
 

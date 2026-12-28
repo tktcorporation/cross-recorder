@@ -149,6 +149,19 @@ for (locale, original, boundary, stop, offset, revised, expected) in [
     precondition(final?.words.map { $0.start } == [0.1, boundary])
 }
 
+// A correction can start in an earlier utterance and cover the latest one too.
+let across = FileTranscript(language: "en")
+_ = across.receive("Turn right", 0.1, 0.6, final: false, words: [
+    .init(offset: 0, start: 0.1, end: 0.3), .init(offset: 5, start: 0.3, end: 0.6),
+])
+_ = across.receive("now.", 0.6, 1.1, final: false, words: [.init(offset: 0, start: 0.6, end: 1.1)])
+let spanning = across.receive("left now.", 0.3, 1.1, final: true, words: [
+    .init(offset: 0, start: 0.3, end: 0.6), .init(offset: 5, start: 0.6, end: 1.1),
+])
+precondition(spanning?.text == "Turn left now.")
+precondition(spanning?.words.map { $0.offset } == [0, 5, 10])
+precondition(spanning?.words.map { $0.start } == [0.1, 0.3, 0.6])
+
 // A restarted utterance can begin during a pause in the first result.
 let restarted = FileTranscript(language: "en")
 _ = restarted.receive("Keep this.", 0, 0.8, final: false, words: [

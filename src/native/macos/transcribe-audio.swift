@@ -75,7 +75,8 @@ final class FileTranscript {
 
     // A correction may cover only the last few words of a phrase. Slice
     // the formatted string at the first replaced word, preserving separators.
-    private func replacingSuffix(of old: Result, with update: Result, at start: Double) -> Result? {
+    private func replacingSuffix(of old: Result, with update: Result, at start: Double,
+                                 needsExactStart: Bool) -> Result? {
         guard let first = old.first, isEarlier(first, than: start),
               old.words.first?.start == first, old.words.last?.end == old.end else { return nil }
         var previousEnd = first
@@ -84,7 +85,7 @@ final class FileTranscript {
             guard word.offset > previousOffset, word.end > word.start,
                   !isEarlier(word.start, than: previousEnd) else { return nil }
             if isEarlier(start, than: word.end) {
-                guard index > 0,
+                guard index > 0, !needsExactStart || abs(start - word.start) <= timeTolerance,
                       let range = Range(NSRange(location: 0, length: word.offset), in: old.text) else { return nil }
                 let revised = update.words.map {
                     Word(offset: word.offset + $0.offset, start: $0.start, end: $0.end)
@@ -113,14 +114,15 @@ final class FileTranscript {
         while index > 0, let priorEnd = utterances[index - 1].end, isEarlier(start, than: priorEnd) {
             index -= 1
         }
-        let revision = replacingSuffix(of: utterances[index], with: result, at: start)
-        // Some recognizers restart each utterance near zero. Trust an early
-        // overlap only with a word boundary or an already advancing file clock.
-        if start < 1 {
-            let sameSpan = abs(start - previousStart) <= timeTolerance && abs(stop - end) <= timeTolerance
-            let advanced = utterances.count > 1 && (previousStart >= 1 || sameSpan)
-            let atWord = revision != nil && last.words.contains { abs(start - $0.start) <= timeTolerance }
-            if !advanced && !atWord { return mergeWithoutFileTimes(result) }
+        // A restarted clock can begin near zero. Identify the first word being
+        // replaced in the same utterance that supplies its text and timestamp.
+        let target = utterances[index]
+        let needsAnchor = start < 1 && !(utterances.count > 1 && previousStart >= 1)
+        let revision = replacingSuffix(of: target, with: result, at: start, needsExactStart: needsAnchor)
+        if needsAnchor && revision == nil {
+            guard utterances.count > 1, let first = target.first,
+                  abs(start - first) <= timeTolerance, abs(stop - end) <= timeTolerance
+            else { return mergeWithoutFileTimes(result) }
         }
         utterances.replaceSubrange(index..., with: [revision ?? result])
     }

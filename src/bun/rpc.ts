@@ -244,11 +244,10 @@ export async function chooseResidentInput(selection: StatusSelection): Promise<v
   if (!choice) return;
   if ("microphone" in choice) {
     choosingMic = true;
-    // Allow the native five-second probe to finish without keeping quit
-    // blocked indefinitely if the renderer has disconnected.
-    await Promise.resolve().then(() =>
-      rpc.request.chooseResidentMicrophone(choice.microphone, { maxRequestTime: 8_000 }),
-    ).finally(() => { choosingMic = false; });
+    // Issue the request before a shortcut can be sent on the same channel.
+    // Bound the wait for a five-second scan if the owner disconnects.
+    const choose = async () => rpc.request.chooseResidentMicrophone(choice.microphone, { maxRequestTime: 8_000 });
+    await choose().finally(() => { choosingMic = false; });
     return;
   }
   await setTranscriptionConfig(choice.settings);

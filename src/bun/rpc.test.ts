@@ -306,6 +306,8 @@ describe("resident actions", () => {
       mocks.request.chooseResidentMicrophone.mockReturnValueOnce(pending.promise);
       residentStatus(1);
       const settled = chooseResidentInput(microphone);
+      // Even a shortcut sent in the same turn must follow the selection.
+      expect(mocks.request.chooseResidentMicrophone).toHaveBeenCalledOnce();
       expect(residentStatus().canQuit).toBe(false);
       expect(canQuitNatively()).toBe(false);
       expect(quitWhenIdle()).toBe(false);

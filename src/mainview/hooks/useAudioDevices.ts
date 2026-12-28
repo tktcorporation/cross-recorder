@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRecordingStore } from "../stores/recordingStore.js";
+import { beginDeviceScan, useRecordingStore } from "../stores/recordingStore.js";
 import { MicrophoneCapture } from "@audio/MicrophoneCapture.js";
 import type { AudioDevice } from "@shared/types.js";
 import { useRpc } from "./useRpc.js";
@@ -18,6 +18,7 @@ export function useAudioDevices() {
   const enumerate = useCallback(async (explicit = false, requestAccess = false) => {
     if (manual.current) return;
     const version = ++revision.current;
+    const scan = beginDeviceScan();
     manual.current = explicit;
     if (explicit) setNotice("Checking microphones…");
     try {
@@ -25,8 +26,8 @@ export function useAudioDevices() {
         ? await request.listMicrophones()
         : await MicrophoneCapture.enumerateDevices(requestAccess);
       if (version !== revision.current) return;
-      setDevices(list);
-      const found = list.some((d) => d.deviceId && d.deviceId !== "default");
+      setDevices(list, scan);
+      const found = useRecordingStore.getState().devices.some((d) => d.deviceId !== "default");
       setNotice(explicit && !found ? "Check your microphone connection and access in Settings." : "");
     } catch {
       if (explicit && version === revision.current) {

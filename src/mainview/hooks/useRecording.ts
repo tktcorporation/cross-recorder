@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import {
   useRecordingStore,
   DICTATION_MIC_ERROR,
+  MENU_MIC_ERROR,
   SHORTCUT_MIC_ERROR,
   NO_SOURCES_ERROR,
   PICKER_REQUIRED_ERROR,
@@ -9,7 +10,6 @@ import {
 } from "../stores/recordingStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
 import { useDictationStore } from "../stores/dictationStore.js";
-import { MIC_UNAVAILABLE_ERROR } from "../lib/audioPreferences.js";
 import { useRpc } from "./useRpc.js";
 import { useWindowEvent } from "./useWindowEvent.js";
 import { RecordingSession } from "@audio/RecordingSession.js";
@@ -216,7 +216,7 @@ export function useRecording() {
 
       if (confirmed === false) {
         useRecordingStore.setState(s => ({ failedMicChoices: { ...s.failedMicChoices, [audioMode]: false } }));
-        throw new Error(MIC_UNAVAILABLE_ERROR);
+        throw new Error(MENU_MIC_ERROR);
       }
 
       // The shortcut can arrive before the initial platform query resolves.

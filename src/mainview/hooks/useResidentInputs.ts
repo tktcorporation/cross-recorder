@@ -3,7 +3,7 @@ import type { CrossRecorderRPC, ResidentInputs } from "@shared/rpc-schema.js";
 import type { AudioDevice } from "@shared/types.js";
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
-import { recordingBusy, useRecordingStore } from "../stores/recordingStore.js";
+import { beginDeviceScan, recordingBusy, useRecordingStore } from "../stores/recordingStore.js";
 
 type Choice = CrossRecorderRPC["webview"]["requests"]["chooseResidentMicrophone"]["params"];
 type Menu = Pick<ResidentInputs, "revision" | "profile" | "editable"> & {
@@ -66,7 +66,6 @@ export function useResidentInputs(active: boolean) {
     if (!active) return;
     let mounted = true;
     let refreshing = false;
-    let scan = 0;
     let menu: Menu | undefined;
 
     async function publish() {
@@ -95,14 +94,14 @@ export function useResidentInputs(active: boolean) {
       const { nativeMicAvailable, pendingMicChoice } = useRecordingStore.getState();
       if (refreshing || !menu?.editable || !nativeMicAvailable || pendingMicChoice) return;
       const offered = menu;
-      const generation = ++scan;
+      const scan = beginDeviceScan();
       refreshing = true;
       try {
         // Hidden WebViews can miss devicechange. Keep the last list if this
         // probe fails and try again on the next menu open.
         const fresh = await rpc.request.listMicrophones({});
-        if (mounted && generation === scan && menu === offered && !sameInputs(menu.devices, nativeInputs(fresh, menu.selectedMicId))) {
-          useRecordingStore.getState().setDevices(fresh);
+        if (mounted && menu === offered && !useRecordingStore.getState().pendingMicChoice) {
+          useRecordingStore.getState().setDevices(fresh, scan);
         }
       } catch {
         // A failed probe is not evidence that a microphone was disconnected.
@@ -131,18 +130,19 @@ export function useResidentInputs(active: boolean) {
       if (choice.index === 0) return useRecordingStore.getState().setSelectedMicId(null);
       const device = menu.devices[choice.index - 1];
       if (!device) return;
-      // Discovery at menu open can predate a disconnect. Only the scan
-      // started by this click may commit this choice, by identity, not row.
-      ++scan;
+      // A newer Recorder scan may have already published by the time
+      // confirmation returns. Resolve identities against the accepted list.
+      const scan = beginDeviceScan();
       const pending: Promise<boolean> = Promise.resolve()
         .then(() => rpc.request.listMicrophones({}))
         .then(fresh => {
           const state = useRecordingStore.getState();
-          if (state.pendingMicChoice !== pending ||
-              !state.devices.some(d => d.deviceId === device.deviceId)) return false;
-          state.setDevices(fresh);
-          if (!fresh.some(d => d.kind === "audioinput" && d.deviceId === device.deviceId)) return false;
-          state.setSelectedMicId(device.deviceId);
+          if (state.pendingMicChoice !== pending) return false;
+          state.setDevices(fresh, scan);
+          const current = useRecordingStore.getState();
+          if (current.pendingMicChoice !== pending ||
+              !current.devices.some(d => d.deviceId === device.deviceId)) return false;
+          current.setSelectedMicId(device.deviceId);
           return true;
         })
         .catch(() => false)

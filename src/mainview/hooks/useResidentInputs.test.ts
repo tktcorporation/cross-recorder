@@ -3,7 +3,7 @@ import type { ResidentInputs } from "@shared/rpc-schema.js";
 import type { AudioDevice } from "@shared/types.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
-import { useRecordingStore } from "../stores/recordingStore.js";
+import { beginDeviceScan, useRecordingStore } from "../stores/recordingStore.js";
 import { useResidentInputs } from "./useResidentInputs.js";
 
 const fixture = vi.hoisted(() => ({
@@ -276,6 +276,33 @@ describe("resident inputs", () => {
     expect(recorder().pendingMicChoice).toBeNull();
     expect(recorder().selectedMicId).toBeNull();
     expect(recorder().inactiveAudio.selectedMicId).toBeNull();
+  });
+
+  it.each([{ older: devices }, { older: [first] }])("uses the newer device list when an earlier click scan finishes late %#", async ({ older }) => {
+    const pending = Promise.withResolvers<AudioDevice[]>();
+    fixture.list.mockReturnValue(pending.promise);
+    useResidentInputs(true);
+    choose(2);
+    const choice = recorder().pendingMicChoice;
+    await Promise.resolve();
+    // A focus or devicechange scan has already published the latest inputs.
+    recorder().setDevices([second], beginDeviceScan());
+    pending.resolve(older);
+    expect(await choice).toBe(true);
+    expect(recorder().devices).toEqual([second]);
+    expect(recorder().selectedMicId).toBe(second.deviceId);
+    expect(latest()).toMatchObject({ selected: 1, microphones: ["System Default", "Desk"] });
+  });
+
+  it("does not revive a disconnected input from a focus scan that started before confirmation", async () => {
+    useResidentInputs(true);
+    const focus = beginDeviceScan();
+    fixture.list.mockResolvedValueOnce([second]);
+    choose(2);
+    expect(await recorder().pendingMicChoice).toBe(true);
+    recorder().setDevices(devices, focus);
+    expect(recorder().devices).toEqual([second]);
+    expect(latest()).toMatchObject({ selected: 1, microphones: ["System Default", "Desk"] });
   });
 
   it("keeps duplicate labels attached to device identities across a reorder", async () => {

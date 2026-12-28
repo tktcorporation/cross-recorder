@@ -755,6 +755,12 @@ describe("useRecording lifecycle", () => {
       await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("error"));
       expect(fixtures.manager.start).not.toHaveBeenCalled();
       expect(useRecordingStore.getState().failedMicChoices.voice).toBeFalsy();
+      const state = useRecordingStore.getState();
+      expect(state.recordingError).toMatch(/microphone/i);
+      state.setDevices([{ deviceId: "avf:1111", label: "Previous", kind: "audioinput", isDefault: true }]);
+      expect(useRecordingStore.getState().recordingError).toBe(state.recordingError);
+      state.setSelectedMicId(null);
+      expect(useRecordingStore.getState().recordingError).toBeNull();
     });
 
     it("recovers the saved native mic when the startup query fails during a hidden shortcut", async () => {

@@ -240,7 +240,7 @@ export class SpeechSectionError extends Error {}
 type Recognize = (part: string) => Promise<SpeechResult>;
 type TranscriptPart = { text: string; segments: Segment[]; verbatim?: true } | AudioRange;
 type Token = { text: string; range: AudioRange; joinsPrevious: boolean };
-type Section = { parts: TranscriptPart[] };
+type Section = { parts: TranscriptPart[]; editOffsets?: number[] };
 type Choice<T extends Section = Section> = { current: T; original?: T };
 type TimedSection = Section & {
   ranges: AudioRange[];
@@ -267,6 +267,10 @@ function appendParts(parts: TranscriptPart[], next: TranscriptPart[]) {
   }
 }
 
+function partText(part: TranscriptPart) {
+  return "text" in part ? part.text : "\n";
+}
+
 // Check a repair against the whole transcript. A recovered prefix can
 // turn the previous section's "15" into "150", even across a silent clip.
 // Revert both the text and its timing before examining adjacent sections.
@@ -278,17 +282,24 @@ function checkJoins<T extends Section>(choices: Choice<T>[], separator: string, 
     const previous = choices[index - 1]?.original?.parts.at(-1);
     const first = choice.original?.parts[0];
     const continuesGap = previous && "end" in previous && first && "start" in first && previous.end === first.start;
-    const positions = [candidate.length];
+    const start = candidate.length;
+    const positions = [start];
     for (const part of choice.current.parts) {
-      candidate += "text" in part ? part.text : "\n";
+      candidate += partText(part);
       positions.push(candidate.length);
     }
-    return { choice, positions, continuesGap };
+    return { choice, positions, continuesGap, start };
   });
   const words = wordSegmenter.segment(candidate);
-  for (const [i, { choice, positions, continuesGap }] of checks.entries()) {
+  for (const [i, { choice, positions, continuesGap, start }] of checks.entries()) {
     const { current: { parts }, original } = choice;
     if (!original) continue;
+    // The restored words can also start inside a response. In "二 | 点五"
+    // the join between the original 点 and the new 五 needs the earlier 二.
+    if (choice.current.editOffsets?.some(offset => joinsWord(words, start + offset))) {
+      choice.current = original;
+      continue;
+    }
     for (const [index, position] of positions.entries()) {
       if (index === parts.length && checks[i + 1]?.continuesGap) continue;
       const outside = (index === 0 && !continuesGap) || index === parts.length;
@@ -373,7 +384,8 @@ function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: numb
   if (gap) return { start: offset + gap.from, end: offset + gap.to };
 }
 
-function preservesSpeech(original: Chunk, retry: Chunk, offset: number, length: number, rate: number, frame: number) {
+// Return UTF-16 boundaries between old and new words, or reject the retry.
+function verifiedEdits(original: Chunk, retry: Chunk, offset: number, length: number, rate: number, frame: number) {
   // Untimed text has no tokens to compare. It cannot accompany a verified
   // replacement, even if the other half accounts for every original word.
   if (retry.untimedStart || retry.untimedEnd) return false;
@@ -388,14 +400,15 @@ function preservesSpeech(original: Chunk, retry: Chunk, offset: number, length: 
   const confirmed = original.parts.filter(part => "start" in part);
   // Only count additions between the same original fragments, with timing
   // inside that particular gap. An unchanged marker can stay in a partial retry.
-  let recovered = false;
+  const edits = new Set<number>();
   function accountsForGap(gap: AudioRange, start: number, end = retry.tokens.length) {
     // Apply the same boundary check as a manual repair to both ends of the addition.
     if (start < end && (retry.tokens[start]?.joinsPrevious || retry.tokens[end]?.joinsPrevious)) return false;
     const additions = retry.tokens.slice(start, end).filter(({ text }) => wordCharacter.test(text));
     if (additions.length) {
       if (!additions.every(({ range }) => overlaps(gap, range))) return false;
-      recovered = true;
+      edits.add(start);
+      edits.add(end);
       return true;
     }
     return start === end && gaps.some(marker => marker.start <= gap.start && marker.end >= gap.end);
@@ -419,7 +432,7 @@ function preservesSpeech(original: Chunk, retry: Chunk, offset: number, length: 
   // Without a trailing gap, no extra text belongs after the last matched word.
   if (!suffix && position !== retry.tokens.length) return false;
   if (suffix && !accountsForGap(suffix, position)) return false;
-  if (!recovered) return false;
+  if (!edits.size) return false;
 
   let index = 0;
   for (const word of original.ranges) {
@@ -438,7 +451,20 @@ function preservesSpeech(original: Chunk, retry: Chunk, offset: number, length: 
     if (range.start - cursor >= threshold && confirmed.some(gap => overlaps(gap, uncovered))) return false;
     cursor = Math.max(cursor, range.end);
   }
-  return confirmed.every(gap => covered.some(range => overlaps(gap, range)));
+  if (!confirmed.every(gap => covered.some(range => overlaps(gap, range)))) return false;
+
+  // Keep offsets into exactly the string checkJoins will examine, including
+  // internal whitespace and one newline for each outstanding gap.
+  const text = retry.parts.map(partText).join("");
+  const offsets: number[] = [];
+  let at = 0;
+  for (const [i, token] of retry.tokens.entries()) {
+    while (/\s/u.test(text.charAt(at))) at++;
+    if (!text.startsWith(token.text, at)) return false;
+    if (i && edits.has(i)) offsets.push(at);
+    at += token.text.length;
+  }
+  return text.slice(at).trim() ? false : offsets;
 }
 
 export async function transcribeWav(
@@ -557,10 +583,12 @@ async function transcribe(
         if (mode !== "meeting" || !before || !after ||
             !original.parts.some(g => "start" in g && g.start <= before.start && after.end <= g.end)) return original;
       }
-      if (original && !preservesSpeech(original, combined, offset, pcm.length, rate, frame)) return original;
+      const editOffsets = original && verifiedEdits(original, combined, offset, pcm.length, rate, frame);
+      if (editOffsets === false && original) return original;
       if (mode === "strict" || repair) return combined;
       // A no-speech retry starts with the whole request missing.
-      return { ...combined, original: original ?? { parts: [{ start: offset, end: offset + pcm.length }], ranges: [] } };
+      return { ...combined, editOffsets: editOffsets || undefined,
+        original: original ?? { parts: [{ start: offset, end: offset + pcm.length }], ranges: [] } };
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {
@@ -671,7 +699,8 @@ async function transcribe(
           else ranges.push({ start, end });
         }
       }
-      return { parts: section.parts, ranges, untimedStart: section.untimedStart, untimedEnd: section.untimedEnd };
+      return { parts: section.parts, editOffsets: section.editOffsets, ranges,
+        untimedStart: section.untimedStart, untimedEnd: section.untimedEnd };
     }
 
     async function processRange(offset: number, end: number, cache?: MeetingSpeechCache) {

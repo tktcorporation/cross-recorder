@@ -606,6 +606,19 @@ it.each(["dictation", "meeting"])("自動再認識で復元した数字が前後
   });
 });
 
+it.each(["dictation", "meeting"])("新しい語が認識結果の途中から始まるときも前の区間の数値を保つ（%s）", async mode => {
+  writeRecording(Buffer.alloc(46 * 5 * 2, 7), 1, 5);
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  const recognize = vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "📆 予算は二", firstWord: 0, lastWordEnd: 23 })
+    .mockResolvedValueOnce({ text: "点", firstWord: 0, lastWordEnd: 4 })
+    .mockResolvedValueOnce({ text: "点五", firstWord: 0, lastWordEnd: 8, words: [[0, 0, 4], [1, 5, 8]] })
+    .mockResolvedValueOnce({ text: "円です", firstWord: 1, lastWordEnd: 8 });
+  expect(await transcribe(file, "ja", recognize)).toMatchObject({
+    text: "📆 予算は二点[00:27–00:46 未認識]", incomplete: true,
+  });
+});
+
 it("自動再認識で金額が変わるため初回の文に戻しても次の分割境界の未認識区間を失わない", async () => {
   writeRecording(Buffer.alloc(120 * 5 * 2, 7), 1, 5);
   const recognize = vi.fn<() => Promise<SpeechResult>>()

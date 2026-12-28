@@ -169,6 +169,23 @@ for (value, boundary, expected) in [
     precondition(revised?.words.map { $0.offset } == (expected == value ? [0, 5] : []))
 }
 
+// Revising punctuation at the same time must not disable the file clock:
+// the same words at the next time really were spoken twice.
+for (firstText, finalText, oldOffset, newOffset) in [("Yes please.", "Yes, please.", 4, 5), ("Yes", "Yes.", 0, 0)] {
+    let punctuation = FileTranscript(language: "en")
+    _ = punctuation.receive(firstText, 0.1, 1.1, final: false, words: oldOffset == 0 ? [] : [
+        .init(offset: 0, start: 0.1, end: 0.4), .init(offset: oldOffset, start: 0.5, end: 1.1),
+    ])
+    _ = punctuation.receive(finalText, 0.1, 1.1, final: false, words: newOffset == 0 ? [] : [
+        .init(offset: 0, start: 0.1, end: 0.4), .init(offset: newOffset, start: 0.5, end: 1.1),
+    ])
+    let result = punctuation.receive(finalText, 1.1, 2.1, final: true, words: newOffset == 0 ? [] : [
+        .init(offset: 0, start: 1.1, end: 1.4), .init(offset: newOffset, start: 1.5, end: 2.1),
+    ])
+    precondition(result?.text == finalText + " " + finalText && result?.first == 0.1 && result?.end == 2.1)
+    if newOffset != 0 { precondition(result?.words.map { $0.offset } == [0, 5, 13, 18]) }
+}
+
 // A correction can start in an earlier utterance and cover the latest one too.
 let across = FileTranscript(language: "en")
 _ = across.receive("Turn right", 0.1, 0.6, final: false, words: [

@@ -131,6 +131,9 @@ final class FileTranscript {
     // Near zero, a matching start can be a restarted clock. For a revision
     // of the very first phrase, require a shared timed word and next onset.
     private func sharesOpening(_ old: Result, _ update: Result) -> Bool {
+        // Speech can revise just the punctuation, even for a single word.
+        if let end = old.end, let stop = update.end, abs(end - stop) <= timeTolerance,
+           key(old.text) == key(update.text) { return true }
         guard old.words.count >= 2, update.words.count >= 2 else { return false }
         let first = old.words[0], next = old.words[1]
         let other = update.words[0], following = update.words[1]
@@ -142,7 +145,7 @@ final class FileTranscript {
               abs(next.start - following.start) <= timeTolerance,
               let a = Range(NSRange(location: 0, length: next.offset), in: old.text),
               let b = Range(NSRange(location: 0, length: following.offset), in: update.text) else { return false }
-        return old.text[a] == update.text[b]
+        return key(String(old.text[a])) == key(String(update.text[b]))
     }
 
     private func merge(_ result: Result) {
@@ -169,7 +172,7 @@ final class FileTranscript {
             // A later utterance can anchor a revision. A return to the
             // first utterance could also be a clock reset.
             guard let first = target.first, abs(start - first) <= timeTolerance,
-                  index > 0 || isCumulative(result.text) || sharesOpening(target, result)
+                  index > 0 || isCumulative(result.text) || (utterances.count == 1 && sharesOpening(target, result))
             else { return mergeWithoutFileTimes(result) }
         }
         utterances.replaceSubrange(index..., with: [revision ?? result])

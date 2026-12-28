@@ -41,6 +41,17 @@ describe("planFillerRemoval", () => {
     expect(plan?.apply([1])).toBe("um tools um tools");
   });
 
+  it.each([
+    [{ from: "NY", to: "New York" }, { from: "York um", to: "York UM" }, "New York UM"],
+    [{ from: "New York", to: "NY" }, { from: "YUM", to: "York um" }, "NY um"],
+    [{ from: "NY", to: "New York" }, { from: "YUM", to: "York um" }, "New York um"],
+  ] as const)("protects overlapping dictionary phrases %j and %j", (first, second, expected) => {
+    const rules = { ...preferences, replacements: [first, second] };
+    const plan = planFillerRemoval("New York um campus. Uh, go.", rules);
+    expect(plan?.candidates).toEqual([{ id: 1, word: "Uh", before: " campus. ", after: ", go." }]);
+    expect(plan?.apply([1])).toBe(expected + " campus. go.");
+  });
+
   it("applies the longest dictionary match once, after removing intervening hesitations", () => {
     const rules = { ...preferences, replacements: [
       { from: "git hub", to: "GitHub" }, { from: "git", to: "Git" }, { from: "GitHub", to: "twice" },
@@ -71,6 +82,9 @@ describe("planFillerRemoval", () => {
     "‘I’m ready um git hub’", "'I'm ready um git hub'", "「合図は「開始」、えー、git hub」",
     '"the dogs\' names"', "「both teams' um git hub」", "“My friends' git hub”",
     "“東京's weather”", "`\"`", "`git hub ' um`", "「東京's git hub」",
+    "‘The teachers’ notes, um, are on git hub’", "'The teachers' notes, um, are on git hub'",
+    "‘both teams’ um git hub page’", "'The teachers' notes weren't on git hub, um, either'",
+    "‘both teams’ ‘other teams’", "'two teams' and 'other teams'",
     "『外側「えー、秘密」git hub』", "“Outer “um” git hub”", "「えー、‘I’m ready’ git hub」",
   ])("resumes the dictionary after balanced quotes in %s", (quote) => {
     const rules = { ...preferences, replacements: [{ from: "git hub", to: "GitHub" }] };
@@ -79,6 +93,12 @@ describe("planFillerRemoval", () => {
     const plan = planFillerRemoval(raw + " Um, go.", rules);
     expect(plan?.candidates).toHaveLength(1);
     expect(plan?.apply([1])).toBe("She said " + quote + " on GitHub. go.");
+  });
+
+  it("resumes edits between independent single quotes ending in s", () => {
+    const raw = "'teams' um git hub ‘notes’ uh git hub ‘teams’";
+    const rules = { ...preferences, replacements: [{ from: "git hub", to: "GitHub" }] };
+    expect(planFillerRemoval(raw, rules)?.apply([1, 2])).toBe("'teams' GitHub ‘notes’ GitHub ‘teams’");
   });
 
   it("also considers the spoken spelling ええと, without rewriting text after it", () => {

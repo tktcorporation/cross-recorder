@@ -10,17 +10,38 @@ const literal = /(`+[^`]*`+|(?:\b[a-z]{2,16}:\/\/|www\.)\S+|\S{1,64}@\S+|(?<![\w
 
 const unchanged = (text: string) => text;
 
-function dictionary(rules: DictationPreferences["replacements"], protect = unchanged) {
-  if (!rules.length) return unchanged;
-  const entries = new Map(rules.map(({ from, to }) => [from, to]));
-  // Match original phrases in one pass. Limit word boundaries to ASCII so
+function dictionaryAlternatives(phrases: Iterable<string>) {
+  // Limit word boundaries to ASCII so
   // e.g. "API" matches "新APIを" but not "APIs" or "my_API".
-  const alternatives = [...entries.keys()].sort((a, b) => b.length - a.length).map((phrase) => {
+  return [...phrases].sort((a, b) => b.length - a.length).map((phrase) => {
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return (/^\w/.test(phrase) ? "(?<!\\w)" : "") + escaped + (/\w$/.test(phrase) ? "(?!\\w)" : "");
-  });
-  const pattern = new RegExp(alternatives.join("|"), "gu");
-  return (text: string) => text.replace(pattern, (match) => protect(entries.get(match) ?? match));
+  }).join("|");
+}
+
+function dictionary(rules: DictationPreferences["replacements"]) {
+  if (!rules.length) return unchanged;
+  const entries = new Map(rules.map(({ from, to }) => [from, to]));
+  const pattern = new RegExp(dictionaryAlternatives(entries.keys()), "gu");
+  return (text: string) => text.replace(pattern, (match) => entries.get(match) ?? match);
+}
+
+function hideDictionary(text: string, rules: DictationPreferences["replacements"]) {
+  if (!rules.length) return text;
+  const phrases = new Set(rules.flatMap(({ from, to }) => [from, to]));
+  // Look ahead at every start position, even inside a previous match.
+  // A preferred spelling and another spoken phrase can overlap.
+  const pattern = new RegExp("(?=(" + dictionaryAlternatives(phrases) + "))", "gu");
+  let cursor = 0;
+  const parts: string[] = [];
+  for (const match of text.matchAll(pattern)) {
+    const end = match.index + match[1]!.length;
+    if (end <= cursor) continue;
+    if (match.index > cursor) parts.push(text.slice(cursor, match.index));
+    parts.push("\0".repeat(end - Math.max(cursor, match.index)));
+    cursor = end;
+  }
+  return parts.join("") + text.slice(cursor);
 }
 
 function cleanProse(text: string): string {
@@ -71,24 +92,41 @@ function placeholders(marker: string) {
 
 const pairs = new Map([["「", "」"], ["『", "』"], ["“", "”"], ["‘", "’"], ['"', '"'], ["'", "'"]]);
 
-// Scan once so a nested quote or contraction can't expose the rest of a
-// quotation. Only an unclosed quote shields the remaining prose.
+// Ignore balanced code and escaped quotes. The two control markers must
+// themselves round-trip if they occur in the input.
+// eslint-disable-next-line no-control-regex
+const quoteMarks = /`+[^`\0\u0001]*`+|~~~[^\0\u0001]*?~~~|\\[\\'"]|[\0\u0001「」『』“”‘’"']/gu;
+const latinWord = /[\p{Script=Latin}\d]/u;
+
+// A word-final apostrophe can be a possessive inside single quotes. If
+// another close precedes the next opening, keep the ambiguous span private.
+function hasLaterClose(raw: string, index: number, mark: string) {
+  const rest = raw.slice(index + 1);
+  for (const { 0: next, index: offset } of rest.matchAll(quoteMarks)) {
+    if (next === "‘") return false;
+    if (next !== mark) continue;
+    if (!offset || /\s/u.test(rest[offset - 1]!)) return false;
+    if (!latinWord.test(rest[offset + 1] ?? "")) return true;
+  }
+  return false;
+}
+
+// Only an unclosed quote shields the remaining prose.
 function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
   const closing: string[] = [];
   const parts: string[] = [];
   let from = 0;
-  // Skip balanced code when scanning for quote marks. The two control
-  // markers must themselves round-trip if they occur in the input.
-  // eslint-disable-next-line no-control-regex
-  for (const { 0: mark, index } of raw.matchAll(/`+[^`\0\u0001]*`+|~~~[^\0\u0001]*?~~~|\\[\\'"]|[\0\u0001「」『』“”‘’"']/gu)) {
+  for (const { 0: mark, index } of raw.matchAll(quoteMarks)) {
     if (mark.length > 1) continue;
     // A possessive apostrophe within a different quotation cannot open
     // another quote. A matching closing quote still ends single quotes.
     if (mark === "'" || mark === "’") {
       const previous = raw.charAt(index - 1);
       const inside = closing.length && /[\p{L}\p{N}\p{M}]/u.test(previous);
-      if ((inside || /[\p{Script=Latin}\d]/u.test(previous)) &&
-          (closing.at(-1) !== mark || /[\p{Script=Latin}\d]/u.test(raw.charAt(index + 1)))) continue;
+      const next = raw.charAt(index + 1);
+      if ((inside || latinWord.test(previous)) &&
+          (closing.at(-1) !== mark || latinWord.test(next) ||
+            (/\s/u.test(next) && hasLaterClose(raw, index, mark)))) continue;
     }
     const end = pairs.get(mark);
     if (mark === closing.at(-1)) {
@@ -134,13 +172,9 @@ export function prepareFillerText(raw: string, rules: DictationPreferences["repl
   // Hide both sides of each dictionary rule before asking the model.
   // The transcript retains the original offsets. Apply the dictionary
   // only once, after removal can reunite a phrase such as "git um hub".
-  const hide = (term: string) => "\0".repeat(term.length);
-  const mask = dictionary(rules.flatMap(({ from, to }) => [
-    { from, to: from }, { from: to, to },
-  ]), hide);
   return {
     text,
-    review: mask(text),
+    review: hideDictionary(text, rules),
     substitute,
     restore: (value: string) => quotes.restore(literals.restore(substitute(value))),
   };

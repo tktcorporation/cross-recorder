@@ -20,6 +20,10 @@ describe("formatDictation", () => {
     ["First  line .\r\n\r\n Second  line ?", "First line.\n\nSecond line?"],
     ["Please  open https://example.com/u?x=3.14&b=uh now .", "Please open https://example.com/u?x=3.14&b=uh now."],
     ["um uh えっと", ""],
+    ["15, 000円。15 ,000円", "15, 000円。15 ,000円"],
+    ["１５　，０００円。15 .５", "１５ ，０００円。15 .５"],
+    ["予算は15 , 次は20 。", "予算は15, 次は20。"],
+    ["15,000円 15.5円", "15,000円 15.5円"],
   ])("cleans separated speech tokens in %s", (input, expected) => {
     expect(formatDictation(input)).toBe(expected);
     expect(formatDictation(expected)).toBe(expected);

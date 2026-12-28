@@ -694,6 +694,12 @@ it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and la
   expect(fs.readFileSync(txt, "utf8")).toBe(improved.text);
 
   fs.writeFileSync(txt, "newer transcript");
+  // A stale position can turn a gap repair into a full recognition.
+  recognize.mockResolvedValueOnce({ text: "full replacement", incomplete: false });
+  const conflicted = await attempt("ja", "error");
+  expect(recognize.mock.calls.at(-1)?.[3]).toEqual(improved);
+  expect(conflicted?.transcripts?.mic).toBe(improved.text);
+  expect(fs.readFileSync(txt, "utf8")).toBe("newer transcript");
   recognize.mockResolvedValueOnce({ text: "complete", incomplete: false, repaired: true });
   await attempt("ja", "error");
   expect(recognize.mock.calls.at(-1)?.[3]).toEqual(improved);

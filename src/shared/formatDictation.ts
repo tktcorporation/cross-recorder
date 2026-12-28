@@ -1,4 +1,5 @@
 import { normalizePreferences, supportsFillerRemoval, type DictationPreferences } from "./dictationPreferences.js";
+import { isSpeechDigit } from "./transcriptGaps.js";
 
 // Only remove standalone hesitations. Words such as "like", "well", あの and
 // その are meaningful too often to guess from a transcript alone.
@@ -49,7 +50,11 @@ function hideDictionary(text: string, rules: DictationPreferences["replacements"
 function cleanProse(text: string, removeFillers: boolean): string {
   return (removeFillers ? text.replace(hesitation, "$1") : text)
     .replace(/[ \t　]+/gu, " ")
-    .replace(/ +([、。，！？,]|[.!?](?![\w./]))/gu, "$1")
+    // A space may be the only separation between two results. Removing
+    // it in "15 ,000" would turn unrelated values into a new amount.
+    .replace(/(?<=(.)|^) ([、。，！？,]|[.!?](?![\w./]))(?=(.)|$)/gu,
+      (gap, left = "", mark: string, right = "") =>
+        /[,，.]/u.test(mark) && isSpeechDigit(left) && isSpeechDigit(right) ? gap : mark)
     .replace(/([、。！？]) +(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/gu, "$1")
     .replace(/(?<=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]) (は|が|を|に|へ|で|と|も|の|から|まで) (?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/gu, "$1");
 }
@@ -210,4 +215,29 @@ export function formatDictation(text: string, preferences?: DictationPreferences
   const input = cleanup ? masked.replace(/\r\n?/g, "\n") : masked;
   const removeFillers = language === undefined || supportsFillerRemoval(language);
   return quotes.restore(transformLines(input, cleanup && ((part) => cleanProse(part, removeFillers)), dictionary(replacements)));
+}
+
+// Map cuts in the original transcript to the default formatter's actual
+// output. The formatter only removes hesitations and changes whitespace.
+// Mask the exact hesitations first, including any comma they consume, so
+// repeated words and punctuation align without a text search.
+export function dictationProjection(text: string, language: string) {
+  const formatted = formatDictation(text, undefined, language);
+  if (formatted === text) return;
+  let source = text;
+  if (supportsFillerRemoval(language)) {
+    const quotes = placeholders("\0");
+    const masked = text.replace(quoted, quotes.protect);
+    source = quotes.restore(transformLines(masked, false, part => part.replace(hesitation, span => " ".repeat(span.length))));
+  }
+  const offsets = new Uint32Array(text.length + 1);
+  let next = 0;
+  for (let i = 0; i < source.length; i++) {
+    const char = source.charAt(i);
+    if (char === formatted[next] || (/\s/u.test(char) && /\s/u.test(formatted.charAt(next)))) next++;
+    else if (!/\s/u.test(char)) return null;
+    offsets[i + 1] = next;
+  }
+  // Unknown transformations must not authorize replacing older speech.
+  return next === formatted.length ? { text: formatted, offsets } : null;
 }

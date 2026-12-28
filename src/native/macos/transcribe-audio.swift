@@ -18,6 +18,18 @@ final class FileTranscript {
         let offset: Int // UTF-16 position in formattedString
         let start: Double
         let end: Double
+        var length = 1 // UTF-16 length. Older callback fixtures supply only the onset.
+        var endOffset: Int { offset + length }
+
+        func shifted(by delta: Int) -> Word {
+            Word(offset: offset + delta, start: start, end: end, length: length)
+        }
+
+        func clipped(to visible: NSRange) -> Word? {
+            let kept = NSIntersectionRange(visible, NSRange(location: offset, length: length))
+            guard kept.length > 0 else { return nil }
+            return Word(offset: kept.location - visible.location, start: start, end: end, length: kept.length)
+        }
     }
 
     struct Result {
@@ -39,22 +51,51 @@ final class FileTranscript {
     private var fileTimes = true
     private(set) var finished = false
 
+    // Claim the terminal result before cancelling. Speech can report the
+    // cancellation on the callback queue while the timeout is being written.
+    func timeout(onDevice: Bool) -> [String: Any]? {
+        guard !finished else { return nil }
+        finished = true
+        return recognitionTaskFailure("Transcription timed out after 5 minutes", onDevice: onDevice)
+    }
+
     init(language: String) {
         let code = language.lowercased().prefix(2)
         separator = code == "ja" || code == "zh" ? "" : " "
     }
 
+    private func key(_ text: String) -> String {
+        // Keep the separator in spaced languages so "Nobody" never supersedes "No.".
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        return (words.isEmpty ? text : words.joined(separator: separator)) + separator
+    }
+
+    // A cumulative response can extend one utterance or combine several.
+    // Match each once in order, including both word boundaries in English.
+    private func isCumulative(_ text: String) -> Bool {
+        guard let first = utterances.first else { return false }
+        let next = key(text)
+        let opening = key(first.text)
+        guard next.hasPrefix(opening) else { return false }
+        var remaining = next.dropFirst(opening.count)
+        for part in utterances.dropFirst() {
+            let words = key(part.text)
+            if remaining.hasPrefix(words) {
+                remaining = remaining.dropFirst(words.count)
+            } else if let match = remaining.range(of: separator + words) {
+                remaining = remaining[match.upperBound...]
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
     // Some recognizers restart timestamps at each utterance, or supply (0, 0).
     // With partial reporting disabled, retain distinct utterances, but replace
     // repeated or extended hypotheses. Never report local times as file times.
-    private func appendUntimed(_ result: Result) {
+    private func mergeWithoutFileTimes(_ result: Result) {
         fileTimes = false
-        func key(_ text: String) -> String {
-            // Preserve word boundaries so "Nobody" never supersedes "No.".
-            let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
-            return (words.isEmpty ? text : words.joined(separator: separator)) + separator
-        }
-
         let next = key(result.text)
         let previous = utterances.map { $0.text }.joined(separator: separator)
         if utterances.count > 1 && next.hasPrefix(key(previous)) {
@@ -65,15 +106,347 @@ final class FileTranscript {
         utterances.append(result)
     }
 
-    private func useFileTimes(_ start: Double, _ stop: Double) -> Bool {
-        guard let last = utterances.last else { return true }
-        guard fileTimes, let previous = last.first, let end = last.end else { return false }
-        if start >= end { return true }
-        // Utterance-relative times can include a little leading silence.
-        // Trust an overlapping start in the first second only when it spans
-        // earlier utterances whose timestamps had advanced through the file.
-        if start < 1 { return utterances.count > 1 && previous >= 1 && stop >= end }
-        return stop >= end
+    // Match SpeechChunks.ts for rounding of timestamp + duration in a
+    // 45-second clip. The tolerance is far smaller than one PCM frame.
+    private let timeTolerance = 2 * 45 * Double.ulpOfOne
+
+    private func isEarlier(_ time: Double, than end: Double) -> Bool {
+        return time < end - timeTolerance
+    }
+
+    // Compare only the operator at the join. Normalizing the transcript
+    // itself would change both spelling and UTF-16 offsets.
+    private func operatorKey(_ c: Character) -> Character {
+        switch c {
+        case "－", "−", "﹣", "➖": return "-"
+        case "＋", "﹢", "➕": return "+"
+        case "／": return "/"
+        case "＝": return "="
+        default: return c
+        }
+    }
+
+    private func isSign(_ c: Character) -> Bool {
+        "+-±∓".contains(operatorKey(c))
+    }
+
+    private func isAmountSymbol(_ c: Character) -> Bool {
+        c.unicodeScalars.first?.properties.generalCategory == .currencySymbol || isSign(c)
+    }
+
+    private func containsParticle(_ text: Substring) -> Bool {
+        ["は", "が", "も", "に", "で", "の", "を", "へ", "と", "から", "まで"].contains(where: text.contains)
+    }
+
+    // A variable may start an expression (残高＋15円＝合計額) or be
+    // inside one (合計額＝（残高＋15円）). Look for the neighboring
+    // operation on either side without depending on letter case.
+    private func inExpression(_ left: Substring, _ amount: Substring) -> Bool {
+        func operation(_ c: Character) -> Bool {
+            isSign(c) || c.unicodeScalars.first?.properties.generalCategory == .mathSymbol || "/／*＊".contains(c)
+        }
+        guard let last = left.last, last.isLetter || last.isNumber ||
+                last.unicodeScalars.first?.properties.generalCategory == .closePunctuation else { return false }
+        if let boundary = left.lastIndex(where: { !$0.unicodeScalars.allSatisfy { $0.properties.isXIDContinue } }),
+           let op = left[...boundary].last(where: {
+               !$0.isWhitespace && $0.unicodeScalars.first?.properties.generalCategory != .openPunctuation
+           }), operation(op) { return true }
+        for index in amount.indices {
+            let c = amount[index]
+            if c.isNewline { return false }
+            if operation(c) { return !containsParticle(amount[..<index]) }
+            if c.isLetter || c.isNumber || c.isWhitespace ||
+                c.unicodeScalars.first?.properties.generalCategory == .closePunctuation ||
+                c.unicodeScalars.first?.properties.generalCategory == .currencySymbol || "%％‰‱٪".contains(c) { continue }
+            // Decimal and grouping marks between digits belong to the number.
+            if ".,．，٫٬".contains(c), amount[..<index].last?.isNumber == true,
+               amount[amount.index(after: index)...].first?.isNumber == true { continue }
+            return false
+        }
+        return false
+    }
+
+    // In 100 米ドル+15米ドル even the unit can have several timestamps.
+    // Read the contiguous unit in the formatted string, regardless of
+    // how Speech divides it. Only the space before the unit is optional.
+    private func endsInOperand(_ prefix: Substring, before amount: Substring, attachedSign: Bool) -> Bool {
+        var left = prefix
+        while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
+        guard let last = left.last else { return false }
+        if inExpression(left, amount) { return true }
+        if attachedSign { return false }
+        if last.isNumber || last.unicodeScalars.first?.properties.generalCategory == .closePunctuation { return true }
+        let end = left.endIndex
+        while let c = left.last, !c.isNumber && !c.isWhitespace {
+            let category = c.unicodeScalars.first?.properties.generalCategory
+            guard !isSign(c),
+                  c.isLetter || category == .otherSymbol || category == .currencySymbol ||
+                  "%％‰‱٪/／".contains(c) else { return false }
+            left.removeLast()
+        }
+        let unit = prefix[left.endIndex..<end]
+        // 円/月 is a unit. A division followed by the currency of the
+        // next amount (円/￥−15) is not.
+        if let slash = unit.lastIndex(where: { "/／".contains($0) }) {
+            guard slash != unit.startIndex, unit[unit.index(after: slash)...].first?.isLetter == true else { return false }
+        }
+        while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
+        guard left.last?.isNumber == true else { return false }
+        // A particle ends the unit even when prose follows (3月は約−15円).
+        // Do not require two counters to have the same spelling (3つ−1個).
+        return !containsParticle(unit)
+    }
+
+    // A separator can be timed with either word or neither. Read through
+    // it in the original string (15.5, 10:15, Node.js). Only a sign and
+    // currency belonging to the new operand move with a number.
+    private func replacementStart(in text: String, at cut: String.Index, previousEnd: Int) -> String.Index {
+        let content = text[cut...].drop { c in
+            c.isWhitespace || c.isPunctuation || isAmountSymbol(c) ||
+                c.unicodeScalars.first?.properties.generalCategory == .mathSymbol
+        }
+        guard let first = content.first else { return cut }
+        guard first.isNumber else { return first.isLetter ? content.startIndex : cut }
+        var left = text[..<content.startIndex]
+        var start = content.startIndex
+        var sign = false, currency = false
+        while let c = left.last {
+            left.removeLast()
+            if c.isNewline { break }
+            if c.isWhitespace { continue }
+            guard isAmountSymbol(c) else { break }
+            if isSign(c) {
+                guard !sign else { break }
+                // Keep the operator in X + $15 or 10+15, and the suffix
+                // in C++ 15. A sign can follow a Japanese particle directly.
+                let before = left.last(where: { !$0.isWhitespace })
+                let spaceBefore = left.last?.isWhitespace == true
+                let spaceAfter = text[text.index(after: left.endIndex)].isWhitespace
+                if endsInOperand(left, before: content, attachedSign: spaceBefore && !spaceAfter) { break }
+                if spaceBefore && spaceAfter {
+                    if before?.isLetter == true { break }
+                } else if !spaceBefore, let before {
+                    if before.isCased { break }
+                    if operatorKey(before) == operatorKey(c), left.dropLast().last?.isCased == true,
+                       left.utf16.count < previousEnd || (spaceAfter && !currency) { break }
+                }
+                sign = true
+            } else {
+                guard !currency else { break }
+                currency = true
+            }
+            start = left.endIndex
+        }
+        return start
+    }
+
+    // The first timed range may start on the opening quote or on the
+    // following letter. Find punctuation in the formatted string itself.
+    private func leadingPunctuation(_ text: String) -> Substring {
+        text.prefix { $0.isPunctuation || $0.isWhitespace || isAmountSymbol($0) }
+    }
+
+    // Straight quotes have the same character on both sides of a word.
+    // Ignore apostrophes in contractions like don't without treating
+    // unspaced quotes in 次は＇赤＇ as part of the surrounding words.
+    private func delimiter(in text: String, at i: String.Index) -> Int {
+        let character = text[i]
+        let previous = text[..<i].last
+        let next = text[text.index(after: i)...].first
+        if (character == "’" || character == "'" || character == "＇"),
+           previous?.isCased == true, next?.isCased == true { return 0 }
+        if character == "\"" || character == "＂" || character == "'" || character == "＇" {
+            guard let next, !next.isWhitespace else { return -1 }
+            return next.isPunctuation && previous?.isWhitespace == false ? -1 : 1
+        }
+        switch character.unicodeScalars.first?.properties.generalCategory {
+        case .openPunctuation, .initialPunctuation: return 1
+        case .closePunctuation, .finalPunctuation: return -1
+        default: return 0
+        }
+    }
+
+    private func requiredOpenings(_ text: String) -> Int {
+        var count = 0
+        for i in text.indices.reversed() {
+            count = max(0, count - delimiter(in: text, at: i))
+        }
+        return count
+    }
+
+    // Match the punctuation in the two formatted strings. A symbol can
+    // belong to the next amount even if it is timed with the previous word.
+    private func prefixBeforeCorrection(_ text: String, cut wordStart: String.Index,
+                                        previousEnd: Int, update: String) -> Substring {
+        let cut = replacementStart(in: text, at: wordStart, previousEnd: previousEnd)
+        // If Speech repeats the operator with the right operand (10−15
+        // then −20), the replacement starts at that operator. A separate
+        // unary sign in 10−−15 and a symbol in C++ remain independent.
+        if let op = update.first, let kind = op.unicodeScalars.first?.properties.generalCategory,
+           isSign(op) || kind == .mathSymbol || kind == .dashPunctuation || "/／".contains(op),
+           let i = text[..<cut].lastIndex(where: { !$0.isWhitespace }),
+           operatorKey(text[i]) == operatorKey(op), text[..<i].last.map(operatorKey) != operatorKey(op) {
+            func hasSign(_ operand: Substring) -> Bool {
+                operand.prefix(while: { $0.isWhitespace || isAmountSymbol($0) }).contains(where: isSign)
+            }
+            if !hasSign(text[cut...]) || hasSign(update.dropFirst()) { return text[..<i] }
+        }
+        // At 次は「『赤』」 the cut can be before, inside or after 「『.
+        // If the update is 『青』」 it still needs the original outer 「.
+        var end = cut
+        while end < text.endIndex && delimiter(in: text, at: end) == 1 { end = text.index(after: end) }
+        var prefix = text[..<end]
+        while !prefix.isEmpty, delimiter(in: text, at: text.index(before: prefix.endIndex)) == 1 {
+            prefix.removeLast()
+        }
+        if prefix.endIndex < end {
+            let inherited = text[prefix.endIndex..<end].prefix(requiredOpenings(update))
+            return text[..<inherited.endIndex]
+        }
+        // replacementStart already accounted for the sign and currency exactly
+        // once. Matching them again could remove an operator in 10 − −$15.
+        var leading = update.prefix { $0.isPunctuation && !isAmountSymbol($0) }
+        var stem = prefix
+        while stem.last?.isWhitespace == true { stem.removeLast() }
+        while !leading.isEmpty {
+            if stem.hasSuffix(leading) { return stem.dropLast(leading.count) }
+            leading.removeLast()
+        }
+        return prefix
+    }
+
+    // Search across callbacks but keep the result and its local word
+    // together. A correction can change how two distinct results join.
+    private func revisionStart(from index: Int, at start: Double,
+                               needsExactStart: Bool) -> (part: Int, word: Int)? {
+        guard let first = utterances[index].first, isEarlier(first, than: start) else { return nil }
+        // Durations can overlap and a revised onset can move in either
+        // direction. Among words not yet finished, use the unique closest
+        // onset. Cutting at the first overlapping duration can erase "not"
+        // from "Do not wait." when only "wait" is revised.
+        var closest: (part: Int, word: Int)?
+        var distance = Double.infinity
+        var previousStart = -Double.infinity
+        for i in index..<utterances.count {
+            let part = utterances[i]
+            guard part.words.first?.start == part.first, part.words.last?.end == part.end else { return nil }
+            var endOffset = 0
+            for (j, word) in part.words.enumerated() {
+                guard endOffset <= word.offset, isEarlier(previousStart, than: word.start) else { return nil }
+                previousStart = word.start
+                endOffset = word.endOffset
+                guard isEarlier(start, than: word.end) else { continue }
+                let delta = abs(start - word.start)
+                if isEarlier(delta, than: distance) {
+                    closest = (i, j)
+                    distance = delta
+                } else if !isEarlier(distance, than: delta) {
+                    closest = nil
+                }
+            }
+        }
+        return needsExactStart && distance > timeTolerance ? nil : closest
+    }
+
+    // Slice only the affected response. Earlier utterances keep their
+    // boundaries until combinedResult determines the final spacing.
+    private func replacingSuffix(of old: Result, with update: Result, at index: Int) -> Result? {
+        if index == 0 { return update }
+        guard let range = Range(NSRange(location: 0, length: old.words[index].offset), in: old.text) else { return nil }
+        let prefix = prefixBeforeCorrection(old.text, cut: range.upperBound,
+                                            previousEnd: old.words[index - 1].endOffset, update: update.text)
+        let offset = prefix.utf16.count
+        // A repeated separator may already be timed with the previous word.
+        // Keep its timing once. Clip away any replaced sign or currency.
+        let repeated = update.text.prefix { $0.isPunctuation && !isAmountSymbol($0) }
+        var keep = offset
+        if !repeated.isEmpty, old.text[prefix.endIndex...].hasPrefix(repeated) {
+            keep = max(keep, min(old.words[index - 1].endOffset, offset + repeated.utf16.count))
+        }
+        let retained = old.words.prefix(index).compactMap { $0.clipped(to: NSRange(location: 0, length: keep)) }
+        let visible = NSRange(location: keep - offset, length: update.text.utf16.count - (keep - offset))
+        let revised = update.words.compactMap { $0.clipped(to: visible)?.shifted(by: keep) }
+        guard let onset = retained.first?.start ?? revised.first?.start else { return nil }
+        return Result(text: String(prefix) + update.text, first: onset, end: update.end,
+                      words: retained + revised)
+    }
+
+    // A restarted clock can look like a revision. Require matching word
+    // starts, anchored by a retained word or a shared opening.
+    private func matchesRevision(_ old: Result, with update: Result, from index: Int, at word: Int = 0) -> Bool {
+        // Compare the original timed suffix to the incoming response
+        // before transferring punctuation. A symbol in the retained prefix
+        // may have a timestamp of its own that disappears on replacement.
+        let replaced = old.words.dropFirst(word)
+        guard utterances[index...].allSatisfy({ !$0.words.isEmpty }),
+              !replaced.isEmpty, replaced.count <= update.words.count,
+              old.words.first?.start == old.first, update.words.first?.start == update.first,
+              old.words.last?.end == old.end, update.words.last?.end == update.end else { return false }
+        // A duration can extend beyond the next onset in either response.
+        // Only distinct, ordered starts can identify the same spoken words.
+        var oldStart = -Double.infinity, newStart = -Double.infinity
+        for (before, after) in zip(replaced, update.words) {
+            guard before.end > before.start, after.end > after.start,
+                  isEarlier(oldStart, than: before.start), isEarlier(newStart, than: after.start),
+                  abs(before.start - after.start) <= timeTolerance else { return false }
+            oldStart = before.start
+            newStart = after.start
+        }
+        if word > 0 { return true }
+        if index > 0, let prior = utterances[index - 1].words.last,
+           prior.end > prior.start, !isEarlier(old.words[0].start, than: prior.end) { return true }
+        if old.words.count == 1 { return key(update.text).hasPrefix(key(old.text)) }
+        let first = old.words[0], next = old.words[1]
+        let other = update.words[0], following = update.words[1]
+        guard next.offset > first.offset, following.offset > other.offset,
+              let a = Range(NSRange(location: first.offset, length: next.offset - first.offset), in: old.text),
+              let b = Range(NSRange(location: other.offset, length: following.offset - other.offset), in: update.text),
+              first.offset <= leadingPunctuation(old.text).utf16.count,
+              other.offset <= leadingPunctuation(update.text).utf16.count
+        else { return false }
+        return key(String(old.text[a])) == key(String(update.text[b]))
+    }
+
+    private func merge(_ result: Result) {
+        guard fileTimes, let start = result.first, let stop = result.end,
+              start >= 0, stop.isFinite, stop > start else { return mergeWithoutFileTimes(result) }
+        guard let last = utterances.last, let end = last.end,
+              isEarlier(start, than: end) else {
+            // Identical words at disjoint times are actual repetitions.
+            utterances.append(result)
+            return
+        }
+        let shorter = isEarlier(stop, than: end)
+        var index = utterances.count - 1
+        while index > 0, let priorEnd = utterances[index - 1].end, isEarlier(start, than: priorEnd) {
+            index -= 1
+        }
+        // The revised onset can cross a callback boundary. Compare words
+        // throughout the affected tail, independent of how Speech split it.
+        let needsAnchor = start < 1
+        let point = revisionStart(from: index, at: start, needsExactStart: needsAnchor || shorter)
+        if let point { index = point.part }
+        let target = combinedResult(from: index)
+        let revision = point.flatMap { replacingSuffix(of: utterances[$0.part], with: result, at: $0.word) }
+        // If an update starts inside a timed phrase, a missing or ambiguous
+        // cut cannot authorize erasing the entire phrase.
+        if revision == nil, !target.words.isEmpty, let first = target.first, isEarlier(first, than: start) {
+            return mergeWithoutFileTimes(result)
+        }
+        let revised = revision ?? result
+        if shorter {
+            // A change in duration alone is not a clock reset. A shorter
+            // response without the previous onsets could be another phrase.
+            guard matchesRevision(target, with: result, from: index, at: point?.word ?? 0)
+            else { return mergeWithoutFileTimes(result) }
+        } else if needsAnchor && revision == nil {
+            // A later utterance can anchor a revision. A return to the
+            // first utterance could also be a clock reset.
+            guard let first = target.first, abs(start - first) <= timeTolerance,
+                  index > 0 || isCumulative(result.text) || matchesRevision(target, with: result, from: index)
+            else { return mergeWithoutFileTimes(result) }
+        }
+        utterances.replaceSubrange(index..., with: [revised])
     }
 
     func receive(_ value: String, _ first: Double?, _ end: Double?, final: Bool, words: [Word] = []) -> Result? {
@@ -81,42 +454,58 @@ final class FileTranscript {
         finished = final
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
-            let leading = (value as NSString).range(of: text).location
+            let visible = (value as NSString).range(of: text)
             let aligned = words.compactMap { word -> Word? in
-                guard word.offset >= leading, word.offset < leading + text.utf16.count,
+                guard word.offset >= 0, word.length > 0,
+                      word.length <= value.utf16.count - word.offset,
                       word.start.isFinite, word.end.isFinite else { return nil }
-                return Word(offset: word.offset - leading, start: word.start, end: word.end)
+                return word.clipped(to: visible)
             }
             let result = Result(text: text, first: first, end: end, words: aligned)
-            if let start = first, let stop = end, start >= 0, stop.isFinite, stop > start,
-               useFileTimes(start, stop) {
-                // A revised or cumulative hypothesis replaces overlapping spans.
-                // Identical words at disjoint times are actual repetitions.
-                while let last = utterances.last?.end, last > start {
-                    utterances.removeLast()
-                }
-                utterances.append(result)
-            } else {
-                appendUntimed(result)
-            }
+            merge(result)
         }
-        guard final else { return nil }
+        return final ? combinedResult() : nil
+    }
+
+    // A decimal or thousands separator can be on either side of a cut.
+    // Inspect only the join, never split a number within one response.
+    private func separatesValues(_ left: String, _ right: String) -> Bool {
+        guard let a = left.last, let b = right.first else { return false }
+        if a.isCased && b.isCased || a.isNumber && b.isNumber { return true }
+        let infix = ".,:/'’．，：／٫٬点點"
+        return (b.isNumber && infix.contains(a) && left.dropLast().last?.isNumber == true) ||
+               (a.isNumber && infix.contains(b) && right.dropFirst().first?.isNumber == true)
+    }
+
+    private func combinedResult(from index: Int = 0) -> Result {
         // A final callback after trailing silence can itself be empty.
         // Use only accepted hypotheses. Their offsets must match the joined
         // stdout string, including punctuation and inter-utterance separators.
+        let parts = utterances[index...]
+        if fileTimes, parts.count == 1, let only = parts.first { return only }
+        var text = ""
         var offset = 0
         var aligned: [Word] = []
-        if fileTimes {
-            for part in utterances {
-                for word in part.words {
-                    aligned.append(Word(offset: offset + word.offset, start: word.start, end: word.end))
-                }
-                offset += part.text.utf16.count + separator.utf16.count
+        for part in parts {
+            // In Japanese and Chinese most phrases can touch. Never turn
+            // separate values ("15", "0") into a new number or run two
+            // Latin words together. Leave each response's spelling intact.
+            if !text.isEmpty {
+                let join = separator.isEmpty && separatesValues(text, part.text) ? " " : separator
+                text += join
+                offset += join.utf16.count
             }
+            if fileTimes {
+                for word in part.words {
+                    aligned.append(word.shifted(by: offset))
+                }
+            }
+            text += part.text
+            offset += part.text.utf16.count
         }
-        return Result(text: utterances.map { $0.text }.joined(separator: separator),
-                      first: fileTimes ? utterances.first?.first : nil,
-                      end: fileTimes ? utterances.last?.end : nil, words: aligned)
+        return Result(text: text,
+                      first: fileTimes ? parts.first?.first : nil,
+                      end: fileTimes ? parts.last?.end : nil, words: aligned)
     }
 }
 
@@ -169,19 +558,19 @@ func recognitionStarted(localOnly: Bool, windowTerms: Bool, withTerms: Bool) -> 
     return status
 }
 
+func recognitionTaskFailure(_ message: String, onDevice: Bool) -> [String: Any] {
+    // A failed local task may have an earlier usable result. A setup error cannot.
+    guard onDevice else { return ["error": message] }
+    return ["error": message, "reason": "recognition", "onDevice": true]
+}
+
 func recognitionFailure(_ error: NSError, onDevice: Bool, redact: Bool = false) -> [String: Any] {
     // A framework diagnostic can include request data.
     let message = redact ? "Transcription failed" : "Transcription failed: \(error.localizedDescription)"
-    var status: [String: Any] = ["error": message]
     if error.domain == "kAFAssistantErrorDomain" && error.code == 1110 {
-        status["reason"] = "no-speech"
-        status["onDevice"] = onDevice
-    } else if redact && onDevice {
-        // Distinguish a failed recognition task from a fatal setup error without exposing diagnostics.
-        status["reason"] = "recognition"
-        status["onDevice"] = true
+        return ["error": message, "reason": "no-speech", "onDevice": onDevice]
     }
-    return status
+    return recognitionTaskFailure(message, onDevice: onDevice)
 }
 
 #if !SPEECH_TEST
@@ -358,8 +747,11 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
     callbacks.maxConcurrentOperationCount = 1
     recognizer.queue = callbacks
     let transcript = FileTranscript(language: language)
+    let resultLock = NSLock()
     var remainingCallbacks = 512 // An app-generated file is at most 45 seconds.
     let task = recognizer.recognitionTask(with: request) { result, error in
+        resultLock.lock()
+        defer { resultLock.unlock() }
         guard !transcript.finished else { return }
         if let error = error {
             writeStatus(recognitionFailure(error as NSError, onDevice: onDevice, redact: withTerms || strictFileLocale))
@@ -368,7 +760,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
 
         guard let result = result else { return }
         guard remainingCallbacks > 0 else {
-            writeStatus(["error": "Too many speech recognition callbacks"])
+            writeStatus(recognitionTaskFailure("Too many speech recognition callbacks", onDevice: onDevice))
             exit(1)
         }
         remainingCallbacks -= 1
@@ -378,7 +770,8 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
         let start = segments.first?.timestamp
         let end = segments.last.map { $0.timestamp + $0.duration }
         let words = segments.map {
-            FileTranscript.Word(offset: $0.substringRange.location, start: $0.timestamp, end: $0.timestamp + $0.duration)
+            FileTranscript.Word(offset: $0.substringRange.location, start: $0.timestamp,
+                                end: $0.timestamp + $0.duration, length: $0.substringRange.length)
         }
         guard let complete = transcript.receive(best.formattedString, start, end, final: result.isFinal, words: words)
         else { return }
@@ -403,8 +796,12 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
         resultSemaphore.wait(timeout: .now() + 300)
     }
     if waitResult == .timedOut {
+        resultLock.lock()
+        let failure = transcript.timeout(onDevice: onDevice)
+        resultLock.unlock()
+        guard let failure = failure else { return }
         task.cancel()
-        writeStatus(["error": "Transcription timed out after 5 minutes"])
+        writeStatus(failure)
         exit(1)
     }
 }

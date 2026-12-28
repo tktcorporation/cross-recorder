@@ -426,6 +426,64 @@ ${failure}
     await expect(NativeTranscription.transcribeDictation("audio.wav", "ja")).rejects.toThrow(reason);
   });
 
+  const localFailure = '{"error":"task failed","reason":"recognition","onDevice":true}';
+  it.each(["dictation", "meeting"])("録音の途中で端末内の認識が失敗しても次の区間まで読み進める（%s）", async mode => {
+    const dataSize = 120 * 16_000 * 2;
+    const header = createWavHeader({ sampleRate: 16_000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+    writeStub(`#!/usr/bin/env bash
+if [ ! -f first ]; then touch first; echo 前; exit 0; fi
+if [ ! -f second ]; then touch second; echo '${localFailure}' >&2; exit 1; fi
+echo 後
+`);
+    const transcribe = mode === "dictation" ? NativeTranscription.transcribeDictation : NativeTranscription.transcribeMeeting;
+    await expect(transcribe("audio.wav", "ja")).resolves.toMatchObject({
+      text: "前[00:40–01:20 未認識]後", incomplete: true,
+      // Equal volume makes the pause search choose the 39.9 s midpoint at each cut.
+      plan: { gaps: [{ startFrame: 638_400, endFrame: 1_276_800 }] },
+    });
+  });
+
+  function failAfterPartialRecognition(failure: string) {
+    const dataSize = 1_862_400 * 2;
+    const header = createWavHeader({ sampleRate: 48000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+    writeStub(`#!/usr/bin/env bash
+if [ ! -f first ]; then
+  touch first
+  echo 前。
+  echo '{"status":"completed","firstWord":0,"lastWordEnd":30.8}' >&2
+  exit 0
+fi
+echo '${failure}' >&2
+exit 1
+`);
+  }
+
+  it.each([
+    ["dictation", "task failed"], ["meeting", "task failed"],
+    ["dictation", "Transcription timed out after 5 minutes"], ["meeting", "Transcription timed out after 5 minutes"],
+  ])("追加認識だけが端末内で失敗したら初回の発話と八秒の再試行位置を残す（%s %s）", async (mode, error) => {
+    failAfterPartialRecognition(JSON.stringify({ error, reason: "recognition", onDevice: true }));
+    const transcribe = mode === "dictation" ? NativeTranscription.transcribeDictation : NativeTranscription.transcribeMeeting;
+    await expect(transcribe("audio.wav", "ja")).resolves.toMatchObject({
+      text: "前。[00:31–00:39 未認識]", incomplete: true,
+      plan: { gaps: [{ startFrame: 1_478_400, endFrame: 1_862_400 }] },
+    });
+    await expect(transcribe("audio.wav", "ja")).rejects.toThrow(error);
+  });
+
+  it.each([
+    '{"error":"Permission denied","reason":"speech-permission"}',
+    '{"error":"Transcription timed out after 5 minutes"}',
+    '{"error":"task failed","reason":"recognition","onDevice":false}',
+    `${localFailure}\n{"status":"completed"}`,
+    `${localFailure}\n${localFailure}`,
+  ])("追加認識の権限エラーや端末外の失敗、矛盾した通知は伝える (%s)", async failure => {
+    failAfterPartialRecognition(failure);
+    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja")).rejects.toThrow();
+  });
+
   it("returns the trimmed stdout on success even when stderr is empty", async () => {
     writeStub("#!/usr/bin/env bash\nprintf '  hello world  \\n'\nexit 0\n");
     const result = await NativeTranscription.transcribe(

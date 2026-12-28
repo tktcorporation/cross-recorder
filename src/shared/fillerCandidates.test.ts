@@ -24,6 +24,20 @@ describe("planFillerRemoval", () => {
     expect(plan?.apply([])).toBe(raw);
   });
 
+  it.each([
+    "予算は15,えっと、000円", "予算は１５，えー、０００円", "予算は15,えっと、えー、000円", "Budget 15,um,000",
+  ])("keeps the original amount if the selected removals would join digits in %s", raw => {
+    const plan = planFillerRemoval(raw, preferences);
+    expect(plan?.apply(plan.candidates.map(c => c.id))).toBe(raw);
+  });
+
+  it("checks number boundaries after applying the user's dictionary", () => {
+    const rules = { ...preferences, replacements: [{ from: "金額", to: "15" }] };
+    const plan = planFillerRemoval("金額,えっと、000円", rules);
+    expect(plan?.apply([1])).toBe("15,えっと、000円");
+    expect(planFillerRemoval("えっと、金額,000円", rules)?.apply([1])).toBe("15,000円");
+  });
+
   it("does not expose dictionary phrases or remove fillers in their replacements", () => {
     const rules = { ...preferences, replacements: [
       { from: "um tools", to: "UM Tools" }, { from: "声", to: "uh voice" },

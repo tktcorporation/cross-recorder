@@ -48,16 +48,81 @@ export function validGapPositions(
     position = textOffset + expected.length;
     index = segmentIndex + 1;
   }
-  return true;
+  return matchesSegments(text, segments, plan);
 }
 
-export const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
+const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
+const graphemeSegmenter = new Intl.Segmenter("ja", { granularity: "grapheme" });
 
-// Separately recognized fragments can change a number or Latin word when
-// joined without a space, even when one fragment is just a decimal point.
-export function joinsWord(words: Intl.Segments, boundary: number) {
-  const joined = words.containing(boundary);
-  return joined && joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment);
+// Han numerals are usually Unicode letters, and even a number like 二万
+// can span two Intl segments. Check both sides so 一緒 still joins normally.
+const hanNumeral = /[〇零一二三四五六七八九十百千万億兆壱弐参拾壹貳參萬亿两兩贰叁肆伍陆陸柒捌玖佰仟]/u;
+// Protect words across scripts. Ordinary Han and kana can join directly
+// (東京 + 駅); numeric notation in those scripts is checked separately.
+const protectedWord = /\p{N}|(?!\p{scx=Han}|\p{scx=Hiragana}|\p{scx=Katakana})\p{L}/u;
+// Intl separates signs, currency and operators from their operands. A repair
+// ending in "−" can otherwise silently change an existing "15円" to "−15円".
+const affix = /[\p{Sm}\p{Sc}\p{Pd}\p{Pc}#＃%％﹪٪‰‱؉➕➖]/u;
+const spacing = /^[\p{Zs}\p{Cf}\t]+$/u;
+export const isSpeechDigit = (c: string) => hanNumeral.test(c) || /\p{N}/u.test(c);
+// Unicode word boundaries can fall on either side of the punctuation in
+// 1/2, ９：３０ or Node.js. Require operands on both sides of an infix.
+const infix = /(?![、。！？!?;；])\p{Po}/u;
+function beforeSpace(characters: Intl.Segments, end: number) {
+  let previous = characters.containing(end - 1);
+  while (previous && spacing.test(previous.segment)) previous = characters.containing(previous.index - 1);
+  return previous;
+}
+
+function joinsNotation(characters: Intl.Segments, boundary: number, addSpace = false) {
+  const before = beforeSpace(characters, boundary);
+  let after = characters.containing(boundary);
+  if (!before || !after) return false;
+  // A combining mark, for example, can change the previous letter by itself.
+  if (after.index !== boundary) return true;
+  // Spaces separate words, but not a sign or currency from its amount.
+  // Never look through a line break, which can stand for a missing interval.
+  while (after && spacing.test(after.segment)) after = characters.containing(after.index + after.segment.length);
+  if (!after) return false;
+  const left = before.segment;
+  const right = after.segment;
+  const spaced = addSpace || before.index + left.length !== after.index;
+  const operand = spaced ? isSpeechDigit : (c: string) => hanNumeral.test(c) || protectedWord.test(c);
+  if (affix.test(left)) return operand(right) || affix.test(right);
+  if (affix.test(right)) return operand(left);
+  // In "15 ,000" a repair may have contributed either the comma or
+  // the digits. Check both cuts. A space after the comma still separates.
+  const next = () => characters.containing(after.index + right.length)?.segment ?? "";
+  if (infix.test(right)) return operand(left) && operand(next());
+  if (spaced) return false;
+  // Word segmentation can split even adjacent numbers, e.g. 1½ and 2².
+  // Keep the two scripts distinct as a spoken unit can separate digits (1万5).
+  if ((hanNumeral.test(left) && hanNumeral.test(right)) || (/\p{N}/u.test(left) && /\p{N}/u.test(right))) return true;
+  const previous = () => characters.containing(before.index - 1)?.segment ?? "";
+  if (infix.test(left)) {
+    return (operand(previous()) && operand(right)) ||
+      (isSpeechDigit(right) && isSpeechDigit(beforeSpace(characters, before.index)?.segment ?? ""));
+  }
+  // A decimal point can arrive alone in a repair, e.g. 二 | 点 | 五.
+  const point = /[点點]/u;
+  return (point.test(right) && isSpeechDigit(left) && isSpeechDigit(next())) ||
+    (point.test(left) && isSpeechDigit(previous()) && isSpeechDigit(right));
+}
+
+// Inspect the same UTF-16 offsets at both granularities. Never normalize the
+// text: timed words and saved repair positions refer to its original spelling.
+export function speechBoundaries(text: string) {
+  const words = wordSegmenter.segment(text);
+  const characters = graphemeSegmenter.segment(text);
+  function joinsWord(boundary: number) {
+    if (boundary <= 0 || boundary >= text.length) return false;
+    const joined = words.containing(boundary);
+    return Boolean(joined && joined.index < boundary && protectedWord.test(joined.segment)) ||
+      joinsNotation(characters, boundary);
+  }
+  // A space separates two new values ("15 0"). A leading comma in
+  // a repair ("15 ,000") can still be part of the original value.
+  return { words, joinsWord, joinsAcrossSpace: (offset: number) => joinsNotation(characters, offset, true) };
 }
 
 // Match the surrounding speech too. A stale offset could point at a literal
@@ -91,7 +156,7 @@ function matchesSegments(text: string, segments: TranscriptSegment[], plan: Meet
 export function readPartialTranscript(
   text: string, segments: TranscriptSegment[] | undefined, plan: MeetingRepairPlan, language: string,
 ) {
-  if (!segments || !validGapPositions(text, segments, plan, language) || !matchesSegments(text, segments, plan)) return;
+  if (!segments || !validGapPositions(text, segments, plan, language)) return;
   const ranges: string[] = [];
   const parts: string[] = [];
   let position = 0;

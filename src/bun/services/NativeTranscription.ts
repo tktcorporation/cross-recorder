@@ -368,6 +368,7 @@ async function recognizeFile(
   // stderr に書きうるため、パース失敗行は無条件でスキップする。
   let result: SpeechResult = stdout.trim();
   let noSpeech: NoSpeechError | undefined;
+  let taskFailure: SpeechSectionError | undefined;
   let completed = false;
   for (const rawLine of stderr.trim().split("\n")) {
     const line = rawLine.trim();
@@ -381,7 +382,17 @@ async function recognizeFile(
     }
     if (!msg || typeof msg !== "object") continue;
     const status = msg as Record<string, unknown>;
+    if (taskFailure && (status.error !== undefined || status.status === "completed")) {
+      throw new Error("Native transcription failed");
+    }
     if (typeof status.error === "string") {
+      // Only an unambiguous on-device task error can preserve an earlier
+      // hypothesis. Setup, permission and protocol errors must still surface.
+      if (mode === "default" && status.reason === "recognition" && status.onDevice === true &&
+          proc.exitCode === 1 && !completed && !noSpeech && stdout === "" && status.status === undefined) {
+        taskFailure = new SpeechSectionError(stdin ? "Native transcription failed" : status.error);
+        continue;
+      }
       if (mode === "file") {
         if (status.reason === "speech-permission") throw new FileSpeechError("access");
         if (status.reason === "language") throw new FileSpeechError("language");
@@ -412,6 +423,7 @@ async function recognizeFile(
 
   // The per-request deadline can kill the helper between writing text and reporting completion.
   if (mode === "file" && proc.signalCode === "SIGKILL") throw new SpeechSectionError();
+  if (taskFailure) throw taskFailure;
   if (noSpeech && !completed) throw noSpeech;
   if (mode === "file" && (!completed || !stdout.trim())) throw new FileSpeechError("recognition");
   if (proc.exitCode !== 0) {

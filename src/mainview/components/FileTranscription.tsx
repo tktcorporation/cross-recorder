@@ -101,7 +101,7 @@ function FileTranscriptionBar({ state }: { state: FileTranscriptionState }) {
         {saved ? (
           <p>
             <bdi>{outputName}</bdi>
-            {phase === "partial" && " · Timestamps mark missing speech."}
+            {phase === "partial" && " · See the end for unrecognized intervals."}
           </p>
         ) : phase === "working" ? <p>TXT in Downloads when complete</p> : <p>On this Mac · TXT in Downloads</p>}
         {choose && hint && <p id="file-hint">{hint}</p>}

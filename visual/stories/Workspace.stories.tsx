@@ -411,6 +411,8 @@ export const LibraryLateDictation: Story = {
   },
 };
 
+const joinedSpeech = "The next rehearsal starts at ten.\nPlease bring the revised script.";
+
 export const LibraryPartialTranscript: Story = {
   beforeEach() {
     resetRpc([partialRecording, expiredRecording, meeting], "desktop");
@@ -431,7 +433,8 @@ export const LibraryPartialTranscript: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Open recording" }));
     await expect(canvas.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
     await expect(canvas.getByText("Partial transcript")).toBeVisible();
-    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(partialRecording.transcripts.mic);
+    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(joinedSpeech);
+    await expect(canvas.getByText("Gap 00:12–00:21")).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Transcribe again" })).toBeEnabled();
     await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
   },
@@ -441,7 +444,19 @@ export const LibraryPartialRetryFailed: Story = {
   beforeEach() { resetRpc([partialRecording], "desktop"); },
   play: async ({ canvas, userEvent }) => {
     const row = await canvas.findByRole("button", { expanded: false, name: /Partial transcript/ });
-    await userEvent.click(row);
+    await expect(row).toHaveTextContent("The next rehearsal starts at ten.");
+    await expect(row).not.toHaveTextContent("Unrecognized");
+    // The preview provides a synthetic clipboard. Exercise both copy actions.
+    const write = spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    try {
+      await userEvent.click(canvas.getByRole("button", { name: "Copy transcript" }));
+      await expect(write).toHaveBeenNthCalledWith(1, joinedSpeech);
+      await userEvent.click(row);
+      await userEvent.click(canvas.getByRole("button", { name: "Copy mic transcript" }));
+      await expect(write).toHaveBeenNthCalledWith(2, joinedSpeech);
+    } finally {
+      write.mockRestore();
+    }
     const retry = canvas.getByRole("button", { name: "Transcribe again" });
     await userEvent.click(retry);
     await expect(await canvas.findByRole("alert")).toHaveTextContent("Speech recognition is temporarily unavailable.");
@@ -449,7 +464,8 @@ export const LibraryPartialRetryFailed: Story = {
     await userEvent.click(row);
     await expect(row).toHaveTextContent("Retry failed");
     await userEvent.click(row);
-    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(partialRecording.transcripts.mic);
+    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(joinedSpeech);
+    await expect(canvas.getByText("Gap 00:12–00:21")).toBeVisible();
     await expect(canvas.getByText("Partial transcript")).toBeVisible();
     await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
   },
@@ -470,6 +486,8 @@ export const LibraryPartialRetry: Story = {
     await expect(search).toHaveValue("");
     await expect(canvas.getByRole("button", { name: "Transcribing Mic…" })).toBeDisabled();
     const row = canvas.getByRole("button", { expanded: true, name: /Partial transcript/ });
+    await expect(row).toHaveTextContent("Gap 00:12–00:21");
+    await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(joinedSpeech);
     await userEvent.click(row);
     await expect(row).toHaveTextContent("Transcribing…");
     await expect(canvas.queryByRole("region", { name: "Dictation result" })).not.toBeInTheDocument();
@@ -480,6 +498,7 @@ export const LibraryPartialRetry: Story = {
     await waitFor(() => expect(row).not.toHaveTextContent("Partial transcript"));
     await expect(canvas.queryByRole("region", { name: "Dictation result" })).not.toBeInTheDocument();
     await userEvent.click(row);
+    await expect(row).not.toHaveTextContent("Gap 00:12–00:21");
     await expect(canvas.getByRole("textbox", { name: "Microphone transcript" })).toHaveValue(text);
     await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
   },

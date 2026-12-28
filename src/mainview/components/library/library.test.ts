@@ -84,6 +84,16 @@ it("searches normalized notes and both transcripts locally, including legacy tex
   expect(legacy.copy?.()).toBe("Old");
 });
 
+it("keeps the legacy title and copy when the saved tracks contain only whitespace", () => {
+  const row = libraryEntry({
+    ...recording, tracks: [], transcripts: { mic: "", system: "  " },
+    transcription: { status: "done", text: "Older voice" },
+  });
+  expect(row.title).toBe("Older voice");
+  expect(row.copy?.()).toBe("Older voice");
+  expect(groupEntries([row], "All", "older").size).toBe(1);
+});
+
 it("keeps sources separate when copying after a failed retry", () => {
   const row = libraryEntry({
     ...recording,
@@ -91,6 +101,14 @@ it("keeps sources separate when copying after a failed retry", () => {
     transcription: { status: "error" },
   });
   expect(row.copy?.()).toBe("Microphone\nQuestion\n\nSystem audio\nReply");
+});
+
+it("does not turn a silent system track into an empty microphone transcript", () => {
+  const row = libraryEntry({
+    ...recording, transcription: { status: "done", trackKind: "system", text: "" },
+  });
+  expect(row.byTrack).toEqual({ system: "" });
+  expect(row.copy).toBeUndefined();
 });
 
 it("groups by calendar day across month boundaries and handles invalid dates", () => {
@@ -366,4 +384,52 @@ it("puts notes and both transcripts before meeting playback and copy actions", (
   }
   expect(card.indexOf("Copy minutes")).toBeGreaterThan(playback);
   expect(card).toContain('aria-label="Forward 5 seconds"');
+});
+
+it("reads, searches and copies one partial mic transcript while leaving raw speech and other sources intact", () => {
+  const mark = "[00:02–00:11 未認識]";
+  const before = "東京駅から";
+  const after = "図書館へ。";
+  const raw = before + mark + after;
+  const joined = before + "\n" + after;
+  const item: RecordingMetadata = {
+    ...recording, durationMs: 15_000,
+    transcripts: { mic: raw }, transcription: { status: "done", trackKind: "mic", text: raw, incomplete: true },
+    transcriptSegments: { mic: [
+      { atMs: 0, text: before }, { atMs: 2000, text: mark }, { atMs: 11000, text: after },
+    ] },
+    meetingRepairs: { mic: {
+      language: "ja", source: { dev: 1, ino: 2, size: 30044, mtimeMs: 0, ctimeMs: 0 },
+      plan: { rate: 1000, channels: 1, frames: 15000, gaps: [
+        { startFrame: 2000, endFrame: 11000, textOffset: before.length, segmentIndex: 1 },
+      ] },
+    } },
+  };
+  const entry = libraryEntry(item);
+  expect(entry.copy?.()).toBe(joined);
+  expect(entry.title).toBe(before);
+  expect(groupEntries([entry], "All", "駅から 図書").size).toBe(1);
+  expect(groupEntries([entry], "All", "駅から図書").size).toBe(0);
+  expect(groupEntries([entry], "All", "未認識").size).toBe(0);
+  expect(searchDetails(entry, "駅から 図書").transcript).toBe(joined);
+  for (const isExpanded of [false, true]) {
+    const render = (partialNoticeShown: boolean) => renderToStaticMarkup(createElement(RecordingCard, {
+      entry, query: "", isExpanded, onToggleExpand: vi.fn(), partialNoticeShown,
+    }));
+    const html = render(false);
+    expect(html).toContain(isExpanded ? joined : before);
+    expect(html).not.toContain(mark);
+    expect(html.match(/Partial transcript/g)).toHaveLength(1);
+    expect(html.includes("Gap 00:02–00:11")).toBe(isExpanded);
+    const withNotice = render(true);
+    expect(withNotice).not.toContain("Partial transcript");
+    expect(withNotice.includes("Gap 00:02–00:11")).toBe(isExpanded);
+  }
+  expect(item.transcripts?.mic).toBe(raw);
+  expect(item.transcription?.text).toBe(raw);
+  expect(libraryEntry({ ...item, transcripts: { mic: raw, system: mark } }).copy?.())
+    .toBe(`Microphone\n${joined}\n\nSystem audio\n${mark}`);
+  expect(libraryEntry({ ...item, meeting }).copy?.()).toContain(mark);
+  expect(libraryEntry({ ...item, transcriptSegments: undefined }).copy?.()).toBe(raw);
+  expect(libraryEntry({ ...item, meetingRepairs: undefined }).copy?.()).toBe(raw);
 });

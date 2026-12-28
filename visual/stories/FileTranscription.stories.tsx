@@ -149,7 +149,7 @@ export const Partial: Story = {
     state = { phase: "partial", outputName: "Sample rehearsal (partial).txt", revision: 4 };
     window.dispatchEvent(new Event("focus"));
     await expect(await canvas.findByText("Partial transcript saved in Downloads")).toBeVisible();
-    await expect(canvas.getByText(/Timestamps mark missing speech/)).toBeVisible();
+    await expect(canvas.getByText(/See the end for unrecognized intervals/)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Show in Finder" })).toBeEnabled();
   },
 };

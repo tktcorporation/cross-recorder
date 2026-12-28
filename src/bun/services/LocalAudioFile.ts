@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { extname, isAbsolute } from "node:path";
 import { fileSpeechLanguage } from "../../shared/fileTranscription.js";
+import { readPartialTranscript } from "../../shared/transcriptGaps.js";
 import { decodeCompactAudio } from "./MacAudioCodec.js";
 import { FileSpeechError, localFileRecognizer } from "./NativeTranscription.js";
 import { NoSpeechError, SpeechSectionError, transcribeDictationWav } from "./SpeechChunks.js";
@@ -30,9 +31,13 @@ export async function transcribeLocalFile(
   try {
     const recognize = await localFileRecognizer(locale);
     const run = (wave: string) => transcribeDictationWav(wave, locale, recognize);
-    const { text, incomplete } = extname(absolutePath).toLowerCase() === ".wav"
+    const { text, incomplete, plan, segments } = extname(absolutePath).toLowerCase() === ".wav"
       ? await run(absolutePath)
       : await decodeCompactAudio(absolutePath, run);
+    const reading = incomplete && plan && readPartialTranscript(text, segments, plan, locale);
+    if (reading) {
+      return { text: `${reading.text}\n\n${reading.label} · ${reading.ranges.join(", ")}`, incomplete };
+    }
     return { text, incomplete };
   } catch (error) {
     // Only classified errors leave this boundary. Decoder diagnostics may contain the input path.

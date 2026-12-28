@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecordingMetadata, TranscriptionResult } from "@shared/types.js";
+import { libraryEntry } from "../components/library/library.js";
 import { fileTranscriptionBusy, hasPartialMic, useRecordingStore } from "./recordingStore.js";
 
 const recording: RecordingMetadata = {
@@ -102,6 +103,56 @@ describe("library transcription", () => {
     expect(hasPartialMic(row())).toBe(false);
     expect(row().micRetranscribed).toBe(true);
     expect(row().transcripts?.mic).toBe(done.text);
+  });
+
+  it.each(["event", "history"])("uses the latest mic gaps from %s through failed, partial and complete retries", async (origin) => {
+    function result(end: number, after: string) {
+      const mark = `[00:02–00:${end} Unrecognized]`;
+      const text = `Before ${mark} ${after}`;
+      const segments = [
+        { atMs: 0, text: "Before" }, { atMs: 2000, text: mark }, { atMs: end * 1000, text: after },
+      ];
+      const micRepair = {
+        language: "en", source: { dev: 1, ino: 2, size: 40044, mtimeMs: 1, ctimeMs: 1 },
+        plan: { rate: 1000, channels: 1, frames: 20000, gaps: [
+          { startFrame: 2000, endFrame: end * 1000, textOffset: 7, segmentIndex: 1 },
+        ] },
+      };
+      return { ...done, text, incomplete: true as const, segments, micRepair };
+    }
+    const initial = result(14, "after.");
+    if (origin === "history") {
+      const { segments, micRepair, ...transcription } = initial;
+      state().setRecordings([{
+        ...recording, transcription, transcripts: { mic: initial.text },
+        transcriptSegments: { mic: segments }, meetingRepairs: { mic: micRepair },
+      }]);
+    } else {
+      await state().transcribe("clip", "mic", async () => pending);
+      state().finishTranscription("clip", initial);
+    }
+    const entry = () => {
+      const [item] = state().recordings;
+      if (!item) throw new Error("Missing microphone recording");
+      return libraryEntry(item);
+    };
+    expect(entry().copy?.()).toBe("Before\nafter.");
+    expect(entry().unrecognized).toEqual(["00:02–00:14"]);
+    await state().transcribe("clip", "mic", async () => pending);
+    expect(entry().copy?.()).toBe("Before\nafter.");
+    state().finishTranscription("clip", { status: "error", error: "offline" });
+    expect(entry().unrecognized).toEqual(["00:02–00:14"]);
+    expect(entry().recording.transcripts?.mic).toBe(initial.text);
+    await state().transcribe("clip", "mic", async () => result(10, "and after."));
+    expect(entry().copy?.()).toBe("Before\nand after.");
+    expect(entry().unrecognized).toEqual(["00:02–00:10"]);
+    expect(hasPartialMic(entry().recording)).toBe(true);
+    await state().transcribe("clip", "mic", async () => done);
+    expect(entry().copy?.()).toBe(done.text);
+    expect(entry().unrecognized).toBeUndefined();
+    expect(entry().recording.meetingRepairs?.mic).toBeUndefined();
+    expect(entry().recording.transcriptSegments?.mic).toBeUndefined();
+    expect(hasPartialMic(entry().recording)).toBe(false);
   });
 
   it("does not overwrite a completion event with a late acknowledgement", async () => {

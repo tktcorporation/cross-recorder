@@ -168,7 +168,9 @@ console.log(phrases.join(""));
   expect(partial?.pendingTranscripts).toEqual({ mic: true });
   expect(partial?.transcripts).toEqual({ mic: text });
   expect(partial?.transcription).toEqual({ status: "done", text, trackKind: "mic", incomplete: true });
-  expect(library).toHaveBeenCalledExactlyOnceWith({ ...partial?.transcription, segments: partial?.transcriptSegments?.mic });
+  expect(library).toHaveBeenCalledExactlyOnceWith({
+    ...partial?.transcription, segments: partial?.transcriptSegments?.mic, micRepair: partial?.meetingRepairs?.mic,
+  });
   const gaps = partial?.meetingRepairs?.mic?.plan.gaps;
   expect(gaps).toHaveLength(1);
   const gap = gaps?.[0];

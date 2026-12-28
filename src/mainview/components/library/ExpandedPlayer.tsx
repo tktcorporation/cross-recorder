@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatMeetingMinutes, meetingTranscript } from "@shared/meetingMinutes.js";
-import { transcriptTexts } from "@shared/transcripts.js";
 import { useRpc } from "../../hooks/useRpc.js";
-import { useRecordingStore, type LibraryRecording } from "../../stores/recordingStore.js";
+import { useRecordingStore } from "../../stores/recordingStore.js";
 import { PLAYBACK_TRACK_HEIGHT, useTrackPlayback } from "../../hooks/useTrackPlayback.js";
 import { highlight, type SearchDetails } from "./search.js";
+import type { LibraryEntry } from "./library.js";
 import { Highlights } from "./Highlights.js";
 import { CopyText } from "./CopyText.js";
 import { SelectableText } from "../SelectableText.js";
@@ -55,15 +55,14 @@ function SkipButton({
 }
 
 type Props = {
-  formatted: string | undefined;
-  retry: string | undefined;
-  recording: LibraryRecording;
+  entry: LibraryEntry;
   search: SearchDetails;
   initialJump: boolean;
   onJumpHandled: () => void;
 };
 
-export function ExpandedPlayer({ recording, formatted, retry, search, initialJump, onJumpHandled }: Props) {
+export function ExpandedPlayer({ entry, search, initialJump, onJumpHandled }: Props) {
+  const { recording, formatted, retry, byTrack: transcripts } = entry;
   const dictation = Boolean(formatted);
   const { request } = useRpc();
   const preview = useRecordingStore((s) => s.platform === "browser-preview");
@@ -93,10 +92,6 @@ export function ExpandedPlayer({ recording, formatted, retry, search, initialJum
   const transcribe = useRecordingStore((s) => s.transcribe);
   const isTranscribing = transcription?.status === "transcribing";
   const sources = recording.tracks ?? [];
-  const transcripts = transcriptTexts(recording);
-  if (transcripts.mic === undefined && transcripts.system === undefined && transcription?.status === "done") {
-    transcripts.mic = transcription.text;
-  }
   const primary = retry ?? formatted;
   const minutes = useMemo(() => formatMeetingMinutes(recording), [recording]);
   const timeline = useMemo(() => recording.meeting ? meetingTranscript(recording) : null, [recording]);

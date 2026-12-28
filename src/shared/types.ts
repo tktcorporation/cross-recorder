@@ -92,6 +92,8 @@ export type MeetingRepairPlan = {
   gaps: Array<{ startFrame: number; endFrame: number; textOffset: number; segmentIndex: number }>;
 };
 
+export type TranscriptRepair = { plan: MeetingRepairPlan; language: string; source: AudioFileIdentity };
+
 export type RecordingMetadata = {
   /** Never auto-insert speech or discard WAV files from a partial recording. */
   incompleteAudio?: true;
@@ -100,7 +102,7 @@ export type RecordingMetadata = {
   /** Persisted before starting recognition; failed or interrupted attempts protect the audio. */
   pendingTranscripts?: Partial<Record<TrackKind, true>>;
   /** Saved positions for retrying gaps in meetings and microphone dictation. */
-  meetingRepairs?: Partial<Record<TrackKind, { plan: MeetingRepairPlan; language: string; source: AudioFileIdentity }>>;
+  meetingRepairs?: Partial<Record<TrackKind, TranscriptRepair>>;
   lastTranscriptAt?: string;
   /** Exact formatted output shown after dictation, not regenerated from the current dictionary. */
   formattedDictation?: string;
@@ -140,6 +142,8 @@ export type TranscriptionStatus = "none" | "transcribing" | "done" | "error";
  */
 export type TranscriptionResult = {
   segments?: TranscriptSegment[];
+  /** Live Library events carry the same microphone gap positions as saved history. */
+  micRepair?: TranscriptRepair;
   /** The Library saved text with gaps. Never deliver it as completed dictation. */
   incomplete?: true;
   status: TranscriptionStatus;

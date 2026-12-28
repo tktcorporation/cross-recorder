@@ -74,10 +74,23 @@ export const librarySavedResult = {
   ...dictation, status: "library-saved", text: "",
 } satisfies DictationFeedbackResult;
 
-const partialText = "The next rehearsal starts at ten. [00:12–00:21 Unrecognized] Please bring the revised script.";
+const opening = "The next rehearsal starts at ten.";
+const gap = "[00:12–00:21 Unrecognized]";
+const closing = "Please bring the revised script.";
+const partialText = [opening, gap, closing].join(" ");
 export const partialRecording = {
   ...recording,
   transcripts: { mic: partialText },
+  transcriptSegments: { mic: [
+    { atMs: 0, text: opening }, { atMs: 12_000, text: gap }, { atMs: 21_000, text: closing },
+  ] },
+  meetingRepairs: { mic: {
+    language: "en",
+    source: { dev: 1, ino: 2, size: recording.fileSizeBytes, mtimeMs: 1, ctimeMs: 1 },
+    plan: { rate: 48_000, channels: 1, frames: 42 * 48_000, gaps: [
+      { startFrame: 12 * 48_000, endFrame: 21 * 48_000, textOffset: opening.length + 1, segmentIndex: 1 },
+    ] },
+  } },
   transcription: { status: "done", trackKind: "mic", text: partialText, incomplete: true },
 } satisfies RecordingMetadata;
 

@@ -62,9 +62,9 @@ function placeholders(marker: string) {
       spans.push(value);
       return marker;
     },
-    restore(text: string) {
+    restore(text: string, render = unchanged) {
       let index = 0;
-      return text.replaceAll(marker, () => spans[index++] ?? marker);
+      return text.replaceAll(marker, () => render(spans[index++] ?? marker));
     },
   };
 }
@@ -77,10 +77,12 @@ function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
   const closing: string[] = [];
   const parts: string[] = [];
   let from = 0;
-  for (const { 0: mark, index } of raw.matchAll(/\\[\\'"]|[\0\u0001「」『』“”‘’"']/gu)) {
+  for (const { 0: mark, index } of raw.matchAll(/\\[\\'"]|[\0\u0001\u0002「」『』“”‘’"']/gu)) {
     if (mark.length > 1) continue;
+    // A possessive apostrophe within a different quotation cannot open
+    // another quote. A matching closing quote still ends single quotes.
     if ((mark === "'" || mark === "’") && /[\p{Script=Latin}\d]/u.test(raw.charAt(index - 1)) &&
-        (!closing.length || /[\p{Script=Latin}\d]/u.test(raw.charAt(index + 1)))) continue;
+        (closing.at(-1) !== mark || /[\p{Script=Latin}\d]/u.test(raw.charAt(index + 1)))) continue;
     const end = pairs.get(mark);
     if (mark === closing.at(-1)) {
       closing.pop();
@@ -90,7 +92,7 @@ function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
         from = index;
       }
       closing.push(end);
-    } else if (!closing.length && (mark === "\0" || mark === "\u0001")) {
+    } else if (!closing.length && (mark === "\0" || mark === "\u0001" || mark === "\u0002")) {
       parts.push(raw.slice(from, index));
       from = index;
     } else continue;
@@ -107,10 +109,11 @@ function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
 export function prepareFillerText(raw: string, rules: DictationPreferences["replacements"]) {
   const quotes = placeholders("\0");
   const literals = placeholders("\u0001");
-  const substitute = dictionary(rules, literals.protect);
+  const terms = placeholders("\u0002");
+  const substitute = dictionary(rules, terms.protect);
   const masked = protectQuotedSpeech(raw, quotes.protect);
   let openCode = false;
-  const text = transformLines(masked, false, (part) => {
+  const formatted = transformLines(masked, false, (part) => {
     // Balanced inline code has already been separated from prose.
     if (openCode) return literals.protect(part);
     const opener = part.indexOf("`");
@@ -122,12 +125,14 @@ export function prepareFillerText(raw: string, rules: DictationPreferences["repl
     if (value === "``") openCode = true;
     return literals.protect(value);
   });
-  // Hide preferred spellings that were already correct. Keep offsets aligned
-  // with the source after applying the explicit dictionary exactly once.
-  const hideSpellings = dictionary(rules.map(({ to }) => ({ from: to, to })), (term) => "\0".repeat(term.length));
+  // Keep dictionary context for local checks (e.g. the number in "5 um").
+  // The model sees neither substitutions nor already correct spellings.
+  // Equal-length masks keep both strings on the same UTF-16 offsets.
+  const hide = (term: string) => "\0".repeat(term.length);
+  const hideSpellings = dictionary(rules.map(({ to }) => ({ from: to, to })), hide);
   return {
-    text,
-    review: hideSpellings(text),
+    text: terms.restore(formatted),
+    review: hideSpellings(terms.restore(formatted, hide)),
     restore: (value: string) => quotes.restore(literals.restore(value)),
   };
 }

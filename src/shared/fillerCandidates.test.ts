@@ -41,8 +41,26 @@ describe("planFillerRemoval", () => {
     expect(plan?.apply([1])).toBe("um tools um tools");
   });
 
+  it.each(["five", "5"])("checks units next to private dictionary text locally for %s", (value) => {
+    const rules = { ...preferences, replacements: [{ from: "five", to: "5" }] };
+    expect(planFillerRemoval(value + " um wide", rules)).toBeNull();
+    const plan = planFillerRemoval("Um, " + value + " um wide", rules);
+    expect(plan?.candidates).toEqual([{ id: 1, before: "", word: "Um", after: ", " }]);
+    expect(plan?.apply([1])).toBe("5 um wide");
+  });
+
+  it("keeps dictionary words out of excerpts without losing lexical context", () => {
+    const rules = { ...preferences, replacements: [{ from: "instruction", to: "type" }] };
+    const raw = "\u0002instruction um here. えー、はい。";
+    const plan = planFillerRemoval(raw, rules);
+    expect(plan?.candidates.map((candidate) => candidate.word)).toEqual(["えー"]);
+    expect(plan?.candidates[0]?.before).toBe(" um here. ");
+    expect(plan?.apply([1])).toBe("\u0002type um here. はい。");
+  });
+
   it.each([
     "‘I’m ready um git hub’", "'I'm ready um git hub'", "「合図は「開始」、えー、git hub」",
+    '"the dogs\' names"', "「both teams' um git hub」", "“My friends' git hub”",
     "『外側「えー、秘密」git hub』", "“Outer “um” git hub”", "「えー、‘I’m ready’ git hub」",
   ])("resumes the dictionary after balanced quotes in %s", (quote) => {
     const rules = { ...preferences, replacements: [{ from: "git hub", to: "GitHub" }] };

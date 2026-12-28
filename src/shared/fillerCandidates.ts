@@ -45,13 +45,14 @@ export function planFillerRemoval(
     const start = match.index;
     const end = start + word.length;
     // Stop at line breaks, placeholders for protected text and split surrogates.
-    const before = review.slice(Math.max(0, start - contextLength), start).split(contextBoundary).at(-1) ?? "";
-    const after = review.slice(end, end + contextLength).split(contextBoundary)[0] ?? "";
-    if (protectedUse(word, before, after)) continue;
-    candidates.push({ id: candidates.length + 1, before, word, after });
+    const before = (source: string) => source.slice(Math.max(0, start - contextLength), start).split(contextBoundary).at(-1) ?? "";
+    const after = (source: string) => source.slice(end, end + contextLength).split(contextBoundary)[0] ?? "";
+    const preceding = before(text);
+    if (protectedUse(word, preceding, after(text))) continue;
+    candidates.push({ id: candidates.length + 1, before: before(review), word, after: after(review) });
     // At a line end the only separator precedes the word. Never claim a
     // space already belonging to the previous candidate.
-    const trailing = match[0] === word && /[ 　]$/u.test(before) && start > (spans.at(-1)?.end ?? 0);
+    const trailing = match[0] === word && /[ 　]$/u.test(preceding) && start > (spans.at(-1)?.end ?? 0);
     spans.push({ start: trailing ? start - 1 : start, end: start + match[0].length });
     if (candidates.length === maxCandidates) break;
   }

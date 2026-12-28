@@ -226,6 +226,7 @@ export function residentStatus(inspectId?: number): Pick<StatusSnapshot, "status
   if (inputs?.microphones.labels.length) {
     // Respond with the current list immediately. Only the actions menu
     // asks the hidden window to refresh it for the next opening.
+    floating?.watchShortcut?.();
     void Promise.resolve().then(() => rpc.send.refreshResidentMicrophones({})).catch(() => {});
   }
   return { status: applyingUpdate ? "busy" : status, mode, canPaste, canQuit, ...(inputs && { inputs }) };
@@ -242,6 +243,9 @@ export async function chooseResidentInput(selection: StatusSelection): Promise<v
   if (process.platform !== "darwin" || applyingUpdate || activity().status !== "ready") return;
   const choice = inputMenu.choose(selection);
   if (!choice) return;
+  // The Mac owner can be suspended again while a menu is open. Wake
+  // its WebView without showing it or sending a recording shortcut.
+  floating?.watchShortcut?.();
   if ("microphone" in choice) {
     choosingMic = true;
     // Issue the request before a shortcut can be sent on the same channel.

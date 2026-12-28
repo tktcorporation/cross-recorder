@@ -16,7 +16,7 @@ type Messages = CrossRecorderRPC["webview"]["messages"];
 type Handlers = { [K in keyof Messages]: (detail: Messages[K]) => void };
 const options = rpc as unknown as { maxRequestTime: number; handlers: {
   messages: Handlers;
-  requests: { chooseResidentMicrophone: (params: { revision: string; index: number }) => Promise<null> };
+  requests: { chooseResidentMicrophone: (params: CrossRecorderRPC["webview"]["requests"]["chooseResidentMicrophone"]["params"]) => Promise<null> };
 } };
 const messages = options.handlers.messages;
 
@@ -34,7 +34,7 @@ describe("native RPC window events", () => {
     transport.dispatchEvent.mockImplementationOnce(() => {
       useRecordingStore.setState({ pendingMicChoice: pending.promise });
     });
-    const result = options.handlers.requests.chooseResidentMicrophone({ revision: "test", index: 1 })
+    const result = options.handlers.requests.chooseResidentMicrophone({ revision: "test", profile: "voice", index: 1 })
       .then(acknowledged);
     await Promise.resolve();
     expect(acknowledged).not.toHaveBeenCalled();
@@ -52,7 +52,7 @@ describe("native RPC window events", () => {
     });
     messages.showRecorder({});
     messages.refreshResidentMicrophones({});
-    await options.handlers.requests.chooseResidentMicrophone({ revision: "menu", index: 2 });
+    await options.handlers.requests.chooseResidentMicrophone({ revision: "menu", profile: "meeting", index: 2 });
     messages.residentLanguageChanged({});
     messages.showHistory({});
     messages.fileTranscriptionStatus({ phase: "working", revision: 3 });
@@ -68,7 +68,7 @@ describe("native RPC window events", () => {
     expect(transport.dispatchEvent.mock.calls.map(([event]) => ({ type: event.type, detail: event.detail }))).toEqual([
       { type: "show-recorder", detail: {} },
       { type: "refresh-resident-microphones", detail: {} },
-      { type: "choose-resident-microphone", detail: { revision: "menu", index: 2 } },
+      { type: "choose-resident-microphone", detail: { revision: "menu", profile: "meeting", index: 2 } },
       { type: "resident-language-changed", detail: {} },
       { type: "show-history", detail: {} },
       { type: "file-transcription-status", detail: { phase: "working", revision: 3 } },

@@ -39,7 +39,7 @@ function speechOptions() {
 }
 
 type Choice =
-  | { microphone: { revision: string; index: number } }
+  | { microphone: { revision: string; profile: ResidentInputs["profile"]; index: number } }
   | { settings: TranscriptionConfig };
 
 export class ResidentInputMenu {
@@ -81,7 +81,7 @@ export class ResidentInputMenu {
       // The click belongs to the list still on screen. Forward its original
       // revision so the owner can report a stale choice instead of losing it.
       if (index >= count) return;
-      return { microphone: { revision, index } };
+      return { microphone: { revision, profile: this.current.profile, index } };
     }
     const speech = speechOptions();
     if (speech?.stamp !== stamp) return;

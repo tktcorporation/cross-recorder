@@ -119,7 +119,8 @@ export function useResidentInputs(active: boolean) {
 
     function choose(event: Event) {
       const choice = (event as CustomEvent<Choice>).detail;
-      if (!menu?.editable || !Number.isInteger(choice?.index) || choice.index < 0 || choice.index >= 32) return;
+      if (!menu?.editable || menu.profile !== choice?.profile ||
+          !Number.isInteger(choice.index) || choice.index < 0 || choice.index >= 32) return;
       if (menu.revision !== choice.revision) {
         // A background refresh can remove or reorder a row while it's
         // visible. Never use the same index in the new list or start on

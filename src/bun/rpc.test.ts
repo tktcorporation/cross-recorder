@@ -280,12 +280,29 @@ describe("resident actions", () => {
       expect(mocks.request.chooseResidentMicrophone).not.toHaveBeenCalled();
       await chooseResidentInput(microphone);
       await chooseResidentInput(language);
-      expect(mocks.request.chooseResidentMicrophone).toHaveBeenCalledExactlyOnceWith({ revision: menuInputs.revision, index: 1 }, { maxRequestTime: 8_000 });
+      expect(mocks.request.chooseResidentMicrophone).toHaveBeenCalledExactlyOnceWith({ revision: menuInputs.revision, profile: menuInputs.profile, index: 1 }, { maxRequestTime: 8_000 });
       expect(mocks.saveConfig).not.toHaveBeenCalled();
       expect(mocks.startCapture).not.toHaveBeenCalled();
       expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
       expect(mocks.clipboardReadText).not.toHaveBeenCalled();
       expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    });
+
+    it("wakes a suspended Mac owner for discovery and again for a menu click without reopening it", async () => {
+      const watchShortcut = vi.fn();
+      const reopen = vi.fn();
+      setFloatingPublisher({ publish: vi.fn(), publishLevel: vi.fn(), watchShortcut, reopen });
+      residentStatus();
+      expect(watchShortcut).not.toHaveBeenCalled();
+      residentStatus(1);
+      await Promise.resolve();
+      expect(watchShortcut).toHaveBeenCalledTimes(1);
+      expect(watchShortcut).toHaveBeenCalledBefore(mocks.send.refreshResidentMicrophones);
+      watchShortcut.mockClear();
+      await chooseResidentInput(microphone);
+      expect(watchShortcut).toHaveBeenCalledBefore(mocks.request.chooseResidentMicrophone);
+      expect(reopen).not.toHaveBeenCalled();
+      expect(mocks.send.toggleRecording).not.toHaveBeenCalled();
     });
 
     it("refreshes only on an idle action menu and keeps the checked custom language private", async () => {
@@ -331,7 +348,7 @@ describe("resident actions", () => {
       residentStatus(2);
       await chooseResidentInput({ ...microphone, id: 2, index: 0 });
       expect(mocks.request.chooseResidentMicrophone.mock.calls).toEqual([
-        [{ revision: menuInputs.revision, index: 1 }, { maxRequestTime: 8_000 }], [{ revision: menuInputs.revision, index: 0 }, { maxRequestTime: 8_000 }],
+        [{ revision: menuInputs.revision, profile: menuInputs.profile, index: 1 }, { maxRequestTime: 8_000 }], [{ revision: menuInputs.revision, profile: menuInputs.profile, index: 0 }, { maxRequestTime: 8_000 }],
       ]);
     });
 
@@ -372,7 +389,7 @@ describe("resident actions", () => {
       residentInputs({ ...menuInputs, revision: crypto.randomUUID(), microphones: ["System Default"] });
       await chooseResidentInput(microphone);
       expect(mocks.request.chooseResidentMicrophone).toHaveBeenCalledExactlyOnceWith(
-        { revision: menuInputs.revision, index: 1 }, { maxRequestTime: 8_000 },
+        { revision: menuInputs.revision, profile: menuInputs.profile, index: 1 }, { maxRequestTime: 8_000 },
       );
       await chooseResidentInput(microphone);
       expect(mocks.request.chooseResidentMicrophone).toHaveBeenCalledOnce();
@@ -433,7 +450,7 @@ describe("resident actions", () => {
       }
       residentStatus(2);
       await chooseResidentInput({ ...microphone, id: 2, index: 0 });
-      expect(mocks.request.chooseResidentMicrophone).toHaveBeenCalledExactlyOnceWith({ revision: menuInputs.revision, index: 0 }, { maxRequestTime: 8_000 });
+      expect(mocks.request.chooseResidentMicrophone).toHaveBeenCalledExactlyOnceWith({ revision: menuInputs.revision, profile: menuInputs.profile, index: 0 }, { maxRequestTime: 8_000 });
       expect(mocks.saveConfig).not.toHaveBeenCalled();
     });
 

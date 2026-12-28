@@ -44,8 +44,8 @@ function latest() {
 function refresh() {
   window.dispatchEvent(new Event("refresh-resident-microphones"));
 }
-function choose(index: number, revision = latest().revision) {
-  window.dispatchEvent(new CustomEvent("choose-resident-microphone", { detail: { revision, index } }));
+function choose(index: number, revision = latest().revision, profile: ResidentInputs["profile"] = recorder().audioMode) {
+  window.dispatchEvent(new CustomEvent("choose-resident-microphone", { detail: { revision, index, profile } }));
 }
 
 describe("resident inputs", () => {
@@ -105,6 +105,16 @@ describe("resident inputs", () => {
       expect(new TextEncoder().encode(label).byteLength).toBeLessThanOrEqual(96);
       expect(label).not.toMatch(/[\p{Cc}\p{Cf}\p{Cs}\ufffd]/u);
     }
+  });
+
+  it("ignores a delayed click from another profile without blocking its microphone", () => {
+    useResidentInputs(true);
+    const voice = latest();
+    selectMode("meeting");
+    choose(2, voice.revision, voice.profile);
+    expect(recorder().failedMicChoices.meeting).toBeFalsy();
+    expect(recorder().pendingMicChoice).toBeNull();
+    expect(fixture.list).not.toHaveBeenCalled();
   });
 
   it("retains a checkmark for a microphone past the menu limit", async () => {

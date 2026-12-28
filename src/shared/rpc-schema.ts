@@ -266,7 +266,7 @@ export type CrossRecorderRPC = {
   webview: RPCSchema<{
     requests: {
       chooseResidentMicrophone: {
-        params: { revision: string; index: number };
+        params: { revision: string; profile: ResidentInputs["profile"]; index: number };
         response: null;
       };
     };

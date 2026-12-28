@@ -18,6 +18,53 @@ for args in [["--unknown"], ["--paste-last-pid"], ["--paste-last-pid", "1"],
     expect(InsertionRequest(arguments: args[...]) == nil, "Reject unknown or additional selectors")
 }
 
+expect(windowTerms(from: "pnpmでTypeScriptを使う | GitHub") == ["pnpm", "TypeScript", "GitHub"],
+       "Preserve Latin terms next to Japanese text")
+expect(windowTerms(from: "New Tab — SQL sql CSS Node.js pnpm") == ["SQL", "CSS", "Node.js"],
+       "Deduplicate ignoring case and keep at most three terms")
+for title in ["", "Read the notes for our next meeting", "https://example.test/GitHub",
+              "UserName@example.test", "/Users/PrivateName/Notes", "ghp_PrivateValue",
+              "API key PrivateValue", "Password: PrivateValue", "Bearer PrivateValue",
+              "LongIdentifierThatShouldStayPrivate", String(repeating: "日本語", count: 100) + "SQL"] {
+    expect(windowTerms(from: title).isEmpty, "Ignore prose, sensitive tokens and long titles")
+}
+
+expect(windowTerms(from: "pnpm-lock.yaml — project — Visual Studio Code") == ["pnpm"],
+       "Keep the package manager spelling without adding editor or filename words")
+expect(windowTerms(from: "【npm-lock.json】pnpm-lock.ymlとPNPM") == ["npm", "pnpm"],
+       "Recognize the lockfile shape and preserve the first spelling")
+expect(windowTerms(from: "pnpm、TypeScriptとNode.js") == ["pnpm", "TypeScript", "Node.js"],
+       "Handle Japanese punctuation and particles without a space")
+expect(windowTerms(from: "「C++」とC#、F#") == ["C++", "C#", "F#"],
+       "Keep language symbols intact")
+expect(windowTerms(from: "OAuth2をIPv6とk8sで試す") == ["OAuth2", "IPv6", "k8s"],
+       "Keep short version numbers and numeronyms")
+expect(windowTerms(from: "Vue.js、Next.js、i18n、a11y") == ["Vue.js", "Next.js", "i18n"],
+       "Limit the combined forms to three in title order")
+expect(windowTerms(from: "pnpm-lock.yaml PNPM C++ C++ C# Node.js") == ["pnpm", "C++", "C#"],
+       "Deduplicate before applying the limit")
+expect(windowTerms(from: "SpeechRecognizer SpeechRecognizers") == ["SpeechRecognizer"],
+       "Keep 16-byte terms without truncating longer names")
+for title in ["report-lock.json", "ReleasePlan-lock.yaml", "pnpm.yaml", "pnpm-lock.yaml.bak",
+              "pnpm-private-lock.yaml", "pnpm-lock.jsonl", ".pnpm-lock.yaml", "pnpm-lock.YAML",
+              "C+ C+++ C#7 A# C++17", "OAuth20 OAuth0 Ab123 2359 a012b x0y x1z x95y",
+              "Ｃ＋＋ ｐｎｐｍ ｋ８ｓ",
+              "customer42 UserID4 build-123 example.net npm.test", "Next.js.example", "foo.js"] {
+    expect(windowTerms(from: title).isEmpty, "Never mine arbitrary files, domains, IDs or symbol fragments")
+}
+for sensitive in ["https://example.test", "UserName@example.test", "example＠example.test",
+                  "OAuth2 / C#", "a\\b", "foo_bar", "name=value", "a%20b", "app:note", "\n",
+                  "API key", "ＡＰＩ ｋｅｙ", "Access-Key", "SSHKey", "clientSecret", "SessionID", "Token",
+                  "UserID", "AccountId", "IDcode7", "AccessCode", "verification-code", "JWT",
+                  "credentials.json", ".env.local", "private.pem", "pwd-lock.yaml", "OTP", "ID",
+                  "パスワード", "認証", "トークン", "秘密鍵", "機密"] {
+    expect(windowTerms(from: "pnpm-lock.yaml C++ k8s " + sensitive).isEmpty,
+           "An unsafe suffix must veto even a complete set of candidates")
+}
+let boundedTitle = "C++" + String(repeating: " ", count: 253)
+expect(windowTerms(from: boundedTitle) == ["C++"] && windowTerms(from: boundedTitle + "X").isEmpty,
+       "Keep the title byte limit")
+
 #if canImport(AppKit)
 import AppKit
 
@@ -135,17 +182,6 @@ expect(!reportsEnabledField(role: kAXTextAreaRole, status: .attributeUnsupported
 let front = ForegroundApplication(pid: 1234, bundleIdentifier: "test.editor")
 let other = ForegroundApplication(pid: 4321, bundleIdentifier: "test.other")
 let own = ForegroundApplication(pid: 1234, bundleIdentifier: "dev.crossrecorder.app")
-
-expect(windowTerms(from: "pnpmでTypeScriptを使う | GitHub") == ["pnpm", "TypeScript", "GitHub"],
-       "Preserve Latin terms next to Japanese text")
-expect(windowTerms(from: "New Tab — SQL sql CSS Node.js pnpm") == ["SQL", "CSS", "Node.js"],
-       "Deduplicate ignoring case and keep at most three terms")
-for title in ["", "Read the notes for our next meeting", "https://example.test/GitHub",
-              "UserName@example.test", "/Users/PrivateName/Notes", "ghp_PrivateValue",
-              "API key PrivateValue", "Password: PrivateValue", "Bearer PrivateValue",
-              "LongIdentifierThatShouldStayPrivate", String(repeating: "日本語", count: 100) + "SQL"] {
-    expect(windowTerms(from: title).isEmpty, "Ignore prose, sensitive tokens and long titles")
-}
 
 do {
     let pinned = AXUIElementCreateApplication(5678)

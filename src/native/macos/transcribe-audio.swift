@@ -131,6 +131,21 @@ func matchesFileLanguage(requested: String, actual: String) -> Bool {
            (choice.script == nil || choice.script == model.script)
 }
 
+// Both helpers build independently. Keep these forms aligned with NativeTranscription.
+// Allow acronyms, consonant abbreviations, mixed-case identifiers and .js names.
+// Limit digits to short numeronyms (k8s, i18n) or versioned acronyms (IPv6, OAuth2).
+private func isWindowTerm(_ term: String) -> Bool {
+    let name = #"^(?:[A-Z]{2,6}|[bcdfghjklmnpqrstvwxyz]{3,7}|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z][A-Za-z]*|[A-Z][A-Za-z]+\.js)\z"#
+    let structured = #"^(?:C\+\+|[CF]#|[a-z](?:[2-9]|1[0-9])[a-z]|[A-Z]{2}[a-z]{1,5}[1-9])\z"#
+    let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|key|cookie|session"# +
+                    #"|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:id|otp|pwd|pin|jwt)(?![a-z])"# +
+                    #"|(?-i:ID[a-z]|[a-z]I[Dd](?![a-z]))"#
+    guard (2...16).contains(term.utf8.count),
+          term.range(of: sensitive, options: .regularExpression) == nil else { return false }
+    return term.range(of: name, options: .regularExpression) != nil ||
+           term.range(of: structured, options: .regularExpression) != nil
+}
+
 // Speech can substitute a different locale. Don't even read the private
 // input unless the requested recognizer can run entirely on this Mac.
 func speechWindowTerms(requested: String, actual: String, supportsOnDevice: Bool,
@@ -143,8 +158,7 @@ func speechWindowTerms(requested: String, actual: String, supportsOnDevice: Bool
     let data = input()
     guard data.count <= 128, let terms = try? JSONDecoder().decode([String].self, from: data),
           terms.count <= 3, Set(terms.map { $0.lowercased() }).count == terms.count,
-          terms.allSatisfy({ $0.range(of: #"^(?:[A-Za-z]{2,16}|[A-Z][A-Za-z]{1,12}\.js)\z"#,
-                                      options: .regularExpression) != nil }) else { return [] }
+          terms.allSatisfy(isWindowTerm) else { return [] }
     return terms
 }
 

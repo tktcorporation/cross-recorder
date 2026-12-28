@@ -18,8 +18,19 @@ func contextualTerms(_ json: String) -> [String] {
                       requiresOnDevice: true) { Data(json.utf8) }
 }
 precondition(contextualTerms(#"["pnpm","TypeScript","Node.js"]"#) == ["pnpm", "TypeScript", "Node.js"])
+precondition(contextualTerms(#"["C++","C#","F#"]"#) == ["C++", "C#", "F#"])
+precondition(contextualTerms(#"["OAuth2","IPv6","k8s"]"#) == ["OAuth2", "IPv6", "k8s"])
+precondition(contextualTerms(#"["Vue.js","Next.js","i18n"]"#) == ["Vue.js", "Next.js", "i18n"])
+precondition(contextualTerms(#"["SpeechRecognizer","NativeRecognizer","WindowRecognizer"]"#) ==
+             ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"])
 for invalid in ["", "malformed", #"["full window title"]"#, #"["SQL","sql"]"#,
-                #"["One","Two","Three","Four"]"#, #"["TooLongForAnIdentifier"]"#,
+                #"["One","Two","Three","Four"]"#, #"["SpeechRecognizers"]"#,
+                #"["SQL","pnpm","C++","C#"]"#, #"["TooLongForAnIdentifier"]"#,
+                #"["k8s","pnpm-lock.yaml"]"#, #"["C++","C++"]"#, #"["C#","APIKey"]"#,
+                #"["Bearer","C++"]"#, #"["Credential"]"#, #"["OAuth2","AccessToken"]"#,
+                #"["C+++"]"#, #"["A#"]"#, #"["C++17"]"#, #"["IDcode7"]"#, #"["i018n"]"#,
+                #"["ClientID"]"#, #"["AccountId"]"#, #"["AccessCode"]"#, #"["x1z"]"#,
+                #"["OAuth20"]"#, #"["k8s\n"]"#, #"["Notes"]"#, #"["project"]"#,
                 #"["abc@example.test"]"#, #"["SQL"]"# + String(repeating: " ", count: 128)] {
     precondition(contextualTerms(invalid).isEmpty)
 }

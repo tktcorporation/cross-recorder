@@ -1,3 +1,5 @@
+import Foundation
+
 // A menu paste crosses two processes before binding. Never let a malformed
 // or stale destination turn it into a paste into whichever app is now active.
 enum InsertionRequest: Equatable {
@@ -22,12 +24,53 @@ enum InsertionRequest: Equatable {
     }
 }
 
+// Both helpers build independently. Keep these forms aligned with NativeTranscription.
+// Allow acronyms, consonant abbreviations, mixed-case identifiers and .js names.
+// Limit digits to short numeronyms (k8s, i18n) or versioned acronyms (IPv6, OAuth2).
+private func isWindowTerm(_ term: String) -> Bool {
+    let name = #"^(?:[A-Z]{2,6}|[bcdfghjklmnpqrstvwxyz]{3,7}|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z][A-Za-z]*|[A-Z][A-Za-z]+\.js)\z"#
+    let structured = #"^(?:C\+\+|[CF]#|[a-z](?:[2-9]|1[0-9])[a-z]|[A-Z]{2}[a-z]{1,5}[1-9])\z"#
+    guard (2...16).contains(term.utf8.count) else { return false }
+    return term.range(of: name, options: .regularExpression) != nil ||
+           term.range(of: structured, options: .regularExpression) != nil
+}
+
+// Reject the entire title before considering individual words, including
+// when a credential, path or address comes after the first three terms.
+func windowTerms(from title: String) -> [String] {
+    let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|key|cookie|session"# +
+                    #"|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:id|otp|pwd|pin|jwt)(?![a-z])"# +
+                    #"|(?-i:ID[a-z]|[a-z]I[Dd](?![a-z]))"# +
+                    #"|\.(?:env|pem|p12|pfx)|パスワード|認証|トークン|暗証|秘密|機密|鍵"#
+    guard title.utf8.count <= 256,
+          title.rangeOfCharacter(from: .controlCharacters) == nil else { return [] }
+    // Check full-width variants too. Only original title text can become a hint.
+    let checked = title.folding(options: .widthInsensitive, locale: nil)
+    guard checked.rangeOfCharacter(from: CharacterSet(charactersIn: "@/\\=:_%")) == nil,
+          checked.range(of: sensitive, options: .regularExpression) == nil else { return [] }
+
+    var terms: [String] = []
+    var seen = Set<String>()
+    // A Japanese particle can immediately follow a Latin term.
+    for word in title.split(whereSeparator: { !$0.isASCII || $0.isWhitespace || "()[]|,".contains($0) }) {
+        var term = String(word)
+        // A package manager's lockfile exposes its abbreviation. Don't
+        // split other names on hyphens or dots, or collect the extension.
+        if let suffix = ["-lock.yaml", "-lock.yml", "-lock.json"].first(where: { word.hasSuffix($0) }) {
+            term = String(word.dropLast(suffix.count))
+            guard term.allSatisfy({ $0.isLowercase }) else { continue }
+        }
+        if isWindowTerm(term), seen.insert(term.lowercased()).inserted { terms.append(term) }
+        if terms.count == 3 { break }
+    }
+    return terms
+}
+
 #if !DICTATION_TARGET_TEST || canImport(AppKit)
 import AppKit
 import Darwin
 import Carbon
 import ApplicationServices
-import Foundation
 
 // Keep the same AX object from the recognition-end snapshot through insertion.
 struct Target {
@@ -118,39 +161,6 @@ func foregroundApplication() -> ForegroundApplication? {
     guard let app = NSWorkspace.shared.frontmostApplication,
           let identifier = app.bundleIdentifier else { return nil }
     return ForegroundApplication(pid: app.processIdentifier, bundleIdentifier: identifier)
-}
-
-// Only keep short identifiers and abbreviations. Never split an address,
-// path or credential into fragments that happen to look like words.
-func windowTerms(from title: String) -> [String] {
-    guard title.utf8.count <= 256,
-          title.rangeOfCharacter(from: .controlCharacters) == nil,
-          title.rangeOfCharacter(from: CharacterSet(charactersIn: "@/\\=:_%")) == nil,
-          title.range(of: #"(?i)password|passcode|secret|token|bearer|credential|(?:api|access|private)[ -]?key|パスワード|認証"#,
-                      options: .regularExpression) == nil else { return [] }
-
-    var terms: [String] = []
-    var seen = Set<String>()
-    // A Japanese particle can immediately follow a Latin term.
-    for word in title.split(whereSeparator: { !$0.isASCII || $0.isWhitespace || "()[]|,".contains($0) }) {
-        guard (2...16).contains(word.count) else { continue }
-        if word.hasSuffix(".js") {
-            guard word.count >= 5, word.first?.isUppercase == true,
-                  word.dropLast(3).allSatisfy({ $0.isLetter }) else { continue }
-        } else if !word.allSatisfy({ $0.isLetter }) {
-            continue
-        } else if word.allSatisfy({ $0.isUppercase }) {
-            guard word.count <= 6 else { continue }
-        } else if word.allSatisfy({ $0.isLowercase }) {
-            // Consonant abbreviations survive without admitting ordinary prose.
-            guard (3...7).contains(word.count), !word.contains(where: { "aeiou".contains($0) }) else { continue }
-        } else {
-            guard word.dropFirst().contains(where: { $0.isUppercase }) else { continue }
-        }
-        if seen.insert(word.lowercased()).inserted { terms.append(String(word)) }
-        if terms.count == 3 { break }
-    }
-    return terms
 }
 
 func focusedWindowTerms(

@@ -87,6 +87,12 @@ printf '%s' '["pnpm","TypeScript","Node.js"]'`);
     "echo invalid", "echo '[\"SQL\"]'; exit 1", "echo '[\"full window title\"]'",
     "echo '[\"SQL\",\"sql\"]'", "echo '[\"AA\",\"BB\",\"CC\",\"DD\"]'",
     "echo '[\"PrivateIdentifierThatIsTooLong\"]'", "printf '%256s' '[\"SQL\"]'",
+    "echo '[\"C++\",\"C++\"]'", "echo '[\"C#\",\"AccessToken\"]'", "echo '[\"APIKey\"]'",
+    "echo '[\"k8s\",\"SessionID\"]'", "echo '[\"pnpm-lock.yaml\"]'", "echo '[\"project\"]'",
+    "echo '[\"C+++\",\"OAuth2\"]'", "echo '[\"A#\"]'", "echo '[\"C++17\"]'",
+    "echo '[\"IDcode7\"]'", "echo '[\"i018n\"]'", "echo '[\"OAuth20\"]'",
+    "echo '[\"ClientID\"]'", "echo '[\"AccountId\"]'", "echo '[\"AccessCode\"]'",
+    "echo '[\"SpeechRecognizers\"]'", "echo '[\"x1z\"]'",
   ])("discards malformed or failed probe output (%s)", async (script) => {
     appStub("dictation-target", `# --window-terms\n${script}`);
     expect(await probe()).toEqual([]);
@@ -170,6 +176,37 @@ describe("NativeTranscription.transcribe", () => {
     const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize: 2 });
     fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.from([3, 1])]));
   });
+
+  it.each([
+    ["C++", "C#", "F#"],
+    ["OAuth2", "IPv6", "k8s"],
+    ["Vue.js", "Next.js", "i18n"],
+    ["SpeechRecognizer", "NativeRecognizer", "WindowRecognizer"],
+  ])("preserves %s, %s and %s from the title probe to speech stdin", async (...terms) => {
+    const json = JSON.stringify(terms);
+    appStub("dictation-target", `test "$*" = "--window-terms"
+printf '%s' '${json}'`);
+    appStub(BINARY_NAME, `test "$#" = 4
+test "$4" = "--window-terms-stdin"
+test "$(cat)" = '${json}'
+echo 認識した文`);
+    const hints = await withPlatform("darwin", () => NativeTranscription.captureWindowTerms(new AbortController().signal));
+    expect(hints).toEqual(terms);
+    const result = withPlatform("darwin", () =>
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, () => hints));
+    expect(await result).toMatchObject({ text: "認識した文" });
+  });
+
+  it.each(["OAuth20", "k8s\n", "C++17", "pnpm-lock.yaml", "APIKey", "SessionID", "project"])(
+    "discards the entire hint list at speech launch if it contains %s", async (invalid) => {
+      appStub(BINARY_NAME, `# --window-terms-stdin
+test "$#" = 3 && test -z "$(cat)" || exit 7
+echo plain`);
+      const result = withPlatform("darwin", () =>
+        NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, () => ["C#", invalid]));
+      expect(await result).toMatchObject({ text: "plain" });
+    },
+  );
 
   it("sends hints only over stdin to the app's helper for local previews and final dictation", async () => {
     writeStub("#!/bin/sh\n# --window-terms-stdin\nexit 5\n");

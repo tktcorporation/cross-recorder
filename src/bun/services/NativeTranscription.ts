@@ -38,9 +38,18 @@ function supportsFlag(helper: string, flag: string, signal?: AbortSignal): Promi
   return readFile(helper, { signal }).then((data) => data.includes(flag), () => false);
 }
 
+// Mirror the native helpers at both the probe and the recognition boundary.
+// Three ASCII terms of at most 16 bytes fit in the helpers' 128-byte JSON limit.
+const windowTermName = /^(?:[A-Z]{2,6}|[bcdfghjklmnpqrstvwxyz]{3,7}|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z][A-Za-z]*|[A-Z][A-Za-z]+\.js)$/;
+const structuredWindowTerm = /^(?:C\+\+|[CF]#|[a-z](?:[2-9]|1[0-9])[a-z]|[A-Z]{2}[a-z]{1,5}[1-9])$/;
+const sensitiveWindowTerm = /pass(?:word|code|phrase)|secret|token|bearer|credential|key|cookie|session|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:id|otp|pwd|pin|jwt)(?![a-z])/i;
+const identifierLabel = /ID[a-z]|[a-z]I[Dd](?![a-z])/;
+
 function validWindowTerms(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.length > 0 && value.length <= 3 &&
-    value.every((term) => typeof term === "string" && /^(?:[A-Za-z]{2,16}|[A-Z][A-Za-z]{1,12}\.js)$/.test(term)) &&
+    value.every((term) => typeof term === "string" && term.length <= 16 &&
+      !sensitiveWindowTerm.test(term) && !identifierLabel.test(term) &&
+      (windowTermName.test(term) || structuredWindowTerm.test(term))) &&
     new Set(value.map((term) => term.toLowerCase())).size === value.length;
 }
 

@@ -40,8 +40,8 @@ private func isWindowTerm(_ term: String) -> Bool {
 func windowTerms(from title: String) -> [String] {
     // Match credential labels, not arbitrary capital transitions within names.
     let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|(?:cookie|session)(?:id|value|key)|(?:^|[^a-z])(?:cookie|session)(?![a-z])"# +
-                    #"|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service|user|account|customer)[ -]?key"# +
-                    #"|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])"# +
+                    #"|(?:api|access|private)[ -]?key|(?:public|ssh|client|auth|license|encryption|signing|service|user|account|customer)[ -]?key(?:id|value|file|name)?(?![a-z])"# +
+                    #"|(?:access|verification|recovery|auth|login)[ -]?code(?![a-z])|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])"# +
                     #"|(?:^|[^a-z])(?:key|id)(?:name|value|number|code)(?![a-z])|(?:user|account|client|customer|login)[ -]?id(?![a-z])|(?:^|[^a-z])id[a-z]+[0-9]"# +
                     #"|\.(?:env|pem|p12|pfx)|パス(?:ワード|コード|フレーズ)|ワンタイム|認証|トークン|暗証|秘密|機密|鍵"# +
                     #"|(?:api|アクセス|秘密|暗号|認証|確認|サインイン|ログイン|復旧)[ -]?(?:キー|コード)"#

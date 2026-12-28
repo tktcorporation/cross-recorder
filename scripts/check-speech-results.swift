@@ -25,6 +25,7 @@ precondition(contextualTerms(#"["KeyboardLayout","pnpm"]"#) == ["KeyboardLayout"
 precondition(contextualTerms(#"["VirtualKeyboard","pnpm"]"#) == ["VirtualKeyboard", "pnpm"])
 precondition(contextualTerms(#"["MonkeyType","HotkeyHandler"]"#) == ["MonkeyType", "HotkeyHandler"])
 precondition(contextualTerms(#"["KEYS","TypeScript"]"#) == ["KEYS", "TypeScript"])
+precondition(contextualTerms(#"["UserKeyboard","ClientKeynote"]"#) == ["UserKeyboard", "ClientKeynote"])
 precondition(contextualTerms(#"["AVCaptureSession","HTTPCookie","GitHub"]"#) == ["AVCaptureSession", "HTTPCookie", "GitHub"])
 precondition(contextualTerms(#"["useHotKeyHandler","KeyDown","k8s"]"#) == ["useHotKeyHandler", "KeyDown", "k8s"])
 precondition(contextualTerms(#"["Vue.js","Next.js","i18n"]"#) == ["Vue.js", "Next.js", "i18n"])

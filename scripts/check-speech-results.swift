@@ -234,6 +234,8 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
 // A number's sign and the punctuation around a contraction must appear
 // once, even if the word starts after the symbol in the original string.
 for (original, oldOffset, update, leading, expected, newOffset) in [
+    ("(10 + 30) − 15", 12, "20", 0, "(10 + 30) − 20", 12),
+    ("（10＋30） ＋ 15", 8, "20", 0, "（10＋30） ＋ 20", 10),
     ("残額は−15円", 4, "−20円", 1, "残額は−20円", 4),
     ("残額は− 15円", 5, "−20円", 1, "残額は−20円", 4),
     ("残額は−15円", 4, "+20円", 1, "残額は+20円", 4),
@@ -397,7 +399,8 @@ for (gap, unit) in [("", "円"), (" ", "円"), ("\u{202F}", "分"), ("\u{3000}",
 }
 
 // A date followed by a particle is not the left operand of a subtraction.
-for (prefix, split) in [("3月の残額は", 3), ("3月は", 1), ("3月は", 2), ("3 月も", 2)] {
+for (prefix, split) in [("3月の残額は", 3), ("3月は", 1), ("3月は", 2), ("3 月も", 2),
+                        ("10月は約", 3), ("3月の残額", 2), ("2日で合計", 2)] {
     for sign in ["", "+"] {
         let dated = FileTranscript(language: "ja")
         let end = prefix.utf16.count

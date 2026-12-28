@@ -2056,6 +2056,32 @@ it.each([true, false])("議事録の未認識区間を再分割しても新し�
   expect(result.segments?.map(turn => turn.text)).toEqual(["前", "15", "0", "後"]);
 });
 
+it.each([0, 1])("議事録の再認識で区間両端の換算誤差と %i フレームのはみ出しを区別する", async extra => {
+  const hz = 48_000;
+  const delta = extra / hz;
+  writeRecording(Buffer.alloc(438_720 * 2, 7), 1, hz);
+  const trailing = vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: 1.14, words: [[0, 0, 1.14]] })
+    .mockResolvedValueOnce({ text: "前15", firstWord: 0, lastWordEnd: 2, words: [[0, 0, 1], [1, 1.14 - delta, 2]] })
+    .mockResolvedValueOnce({ text: "0", firstWord: 0.5, lastWordEnd: 1.5 });
+  expect(await transcribeMeetingWav(file, "ja-JP", trailing)).toMatchObject(extra
+    ? { text: "前[00:01–00:09 未認識]", incomplete: true }
+    : { text: "前15 0", incomplete: false });
+
+  writeRecording(Buffer.alloc(10 * hz * 2, 7), 1, hz);
+  const leading = vi.fn<(part: string) => Promise<SpeechResult>>()
+    .mockResolvedValueOnce({ text: "後", firstWord: 8.21, lastWordEnd: 10, words: [[0, 8.21, 10]] })
+    .mockResolvedValueOnce({ text: "15", firstWord: 1, lastWordEnd: 2 })
+    .mockImplementationOnce(async part => {
+      const cut = 10 - (fs.statSync(part).size - 44) / (hz * 2);
+      return { text: "0後", firstWord: 1, lastWordEnd: 10 - cut,
+        words: [[0, 1, 8.21 - cut + delta], [1, 8.5 - cut, 10 - cut]] };
+    });
+  expect(await transcribeMeetingWav(file, "ja-JP", leading)).toMatchObject(extra
+    ? { text: "[00:00–00:08 未認識]後", incomplete: true }
+    : { text: "15 0後", incomplete: false });
+});
+
 it("議事録で同じ認識結果の単語時刻から数字の書式を推測しない", async () => {
   writeRecording(Buffer.alloc(10 * rate * 2, 7));
   const first = await transcribeMeetingWav(file, "ja", vi.fn<() => Promise<SpeechResult>>()

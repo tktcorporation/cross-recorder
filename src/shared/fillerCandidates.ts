@@ -1,5 +1,6 @@
 import { normalizePreferences, type DictationPreferences } from "./dictationPreferences.js";
 import { prepareFillerText } from "./formatDictation.js";
+import { speechBoundaries } from "./transcriptGaps.js";
 
 export type FillerCandidate = { id: number; before: string; word: string; after: string };
 
@@ -27,6 +28,18 @@ function protectedUse(word: string, before: string, after: string) {
   // ええ can be a quoted affirmative before the particle と.
   if (word === "ええと" && /^(?:答|応|頷|うなず|言|い[いうっ]|返|書)/u.test(tail)) return true;
   return /^(?:という|と言|と呼|と書|と話|と発音|とか|って|だけ|だった|を|[はがので](?=[\p{Script=Han}\p{Script=Katakana}]))/u.test(tail);
+}
+
+// Several selected spans can together turn "15,えっと、えー、000" into
+// "15,000". Check their final joins, including private dictionary spellings.
+function joinsSpeech(parts: string[]) {
+  const { joinsWord } = speechBoundaries(parts.join(""));
+  let offset = 0;
+  for (const part of parts) {
+    offset += part.length;
+    if (joinsWord(offset)) return true;
+  }
+  return false;
 }
 
 /** Keep source offsets private. No text returned by a model is ever applied. */
@@ -74,14 +87,17 @@ export function planFillerRemoval(
       if (!Number.isInteger(id) || id < 1 || id > spans.length || selected.has(id)) return restore(text);
       selected.add(id);
     }
-    let result = "";
+    if (!selected.size) return restore(text);
+    const parts: string[] = [];
     let cursor = 0;
     for (const [index, span] of spans.entries()) {
       if (!selected.has(index + 1)) continue;
-      result += text.slice(cursor, span.start);
+      parts.push(text.slice(cursor, span.start));
       cursor = span.end;
     }
-    const edited = restore(result + text.slice(cursor));
+    parts.push(text.slice(cursor));
+    if (joinsSpeech(parts) || (maxPhrase && joinsSpeech(parts.map(substitute)))) return restore(text);
+    const edited = restore(parts.join(""));
     return /[\p{L}\p{N}\p{S}]/u.test(edited) ? edited : restore(text);
   }
   return { candidates, apply };

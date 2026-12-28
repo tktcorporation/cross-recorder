@@ -488,7 +488,8 @@ function verifyEdits(
         // Only separate new turns recorded entirely inside the same meeting gap.
         const before = retry.tokens[split - 1]?.range;
         const after = retry.tokens[split]?.range;
-        if (!meeting || !before || !after || before.start < gap.start || after.end > gap.end) edits.add(split);
+        if (!meeting || !before || !after ||
+            before.start < gap.start - tolerance || after.end > gap.end + tolerance) edits.add(split);
       }
       return true;
     }
@@ -627,8 +628,10 @@ async function transcribe(
       const stop = !after && leading ? leading.end : end;
       const from = before?.end ?? start;
       const to = after?.start ?? stop;
-      if (to - from < MIN_GAP_SECONDS * second - byteTolerance(second, stop)) return;
-      if ((!before || from >= (trailing?.start ?? cut)) && (!after || to <= (leading?.end ?? cut))) return;
+      const tolerance = byteTolerance(second, stop);
+      if (to - from < MIN_GAP_SECONDS * second - tolerance) return;
+      if ((!before || from >= (trailing?.start ?? cut) - tolerance) &&
+          (!after || to <= (leading?.end ?? cut) + tolerance)) return;
       const audio = pcm?.subarray(start - offset, stop - offset) ?? await readExactly(input, pcmOffset + start, stop - start);
       const gap = splitGap(audio, start, left.ranges.concat(right.ranges), left.ranges.length, rate, frame);
       if (!gap) return;

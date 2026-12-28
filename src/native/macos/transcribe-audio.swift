@@ -119,10 +119,11 @@ final class FileTranscript {
     // In 100 米ドル+15米ドル even the unit can have several timestamps.
     // Read the contiguous unit in the formatted string, regardless of
     // how Speech divides it. Only the space before the unit is optional.
-    private func endsInQuantity(_ prefix: Substring) -> Bool {
+    private func endsInOperand(_ prefix: Substring) -> Bool {
         var left = prefix
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
-        if left.last?.isNumber == true { return true }
+        guard let last = left.last else { return false }
+        if last.isNumber || last.unicodeScalars.first?.properties.generalCategory == .closePunctuation { return true }
         let end = left.endIndex
         while let c = left.last, !c.isNumber && !c.isWhitespace {
             let category = c.unicodeScalars.first?.properties.generalCategory
@@ -139,9 +140,9 @@ final class FileTranscript {
         }
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         guard left.last?.isNumber == true else { return false }
-        // A particle separates a topic from a signed amount (3月は−15円).
+        // A particle ends the unit even when prose follows (3月は約−15円).
         // Do not require two counters to have the same spelling (3つ−1個).
-        return !["は", "が", "も", "に", "で", "の", "を", "へ", "と", "から", "まで"].contains(where: unit.hasSuffix)
+        return !["は", "が", "も", "に", "で", "の", "を", "へ", "と", "から", "まで"].contains(where: unit.contains)
     }
 
     // A separator can be timed with either word or neither. Read through
@@ -168,11 +169,11 @@ final class FileTranscript {
                 let before = left.last(where: { !$0.isWhitespace })
                 let spaceBefore = left.last?.isWhitespace == true
                 let spaceAfter = text[text.index(after: left.endIndex)].isWhitespace
-                if (!spaceBefore || spaceAfter) && endsInQuantity(left) { break }
+                if (!spaceBefore || spaceAfter) && endsInOperand(left) { break }
                 if spaceBefore && spaceAfter {
                     if before?.isLetter == true { break }
                 } else if !spaceBefore, let before {
-                    if before.isCased || before.unicodeScalars.first?.properties.generalCategory == .closePunctuation { break }
+                    if before.isCased { break }
                     if before == c, left.dropLast().last?.isCased == true, spaceAfter, !currency { break }
                 }
                 sign = true

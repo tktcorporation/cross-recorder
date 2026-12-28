@@ -267,30 +267,40 @@ function appendParts(parts: TranscriptPart[], next: TranscriptPart[]) {
   }
 }
 
-function partText(part: TranscriptPart) {
-  return "text" in part ? part.text : "\n";
+// Use exactly the same separators for checking an edit and saving it.
+// Saved slices already include their separators on both sides of the gap.
+function transcriptText(separator: string) {
+  let text = "";
+  let separate = false;
+  return {
+    get text() { return text; },
+    append(part: TranscriptPart, gap = "\n") {
+      const verbatim = "text" in part && part.verbatim;
+      if (separate && !verbatim) text += separator;
+      separate = !verbatim && !("text" in part && /\s$/.test(part.text));
+      const offset = text.length;
+      text += "text" in part ? part.text : gap;
+      return offset;
+    },
+  };
 }
 
 // Check a repair against the whole transcript. A recovered prefix can
 // turn the previous section's "15" into "150", even across a silent clip.
 // Revert both the text and its timing before examining adjacent sections.
 function checkJoins<T extends Section>(choices: Choice<T>[], separator: string, separateNewTurns: boolean) {
-  if (separator || !choices.some(choice => choice.original)) return;
-  let candidate = "";
+  if (!choices.some(choice => choice.original)) return;
+  const candidate = transcriptText(separator);
   const checks = choices.map((choice, index) => {
     // Adjacent failed requests would form a single marker in Library.
     const previous = choices[index - 1]?.original?.parts.at(-1);
     const first = choice.original?.parts[0];
     const continuesGap = previous && "end" in previous && first && "start" in first && previous.end === first.start;
-    const start = candidate.length;
-    const positions = [start];
-    for (const part of choice.current.parts) {
-      candidate += partText(part);
-      positions.push(candidate.length);
-    }
-    return { choice, positions, continuesGap, start };
+    const positions = choice.current.parts.map(part => candidate.append(part));
+    positions.push(candidate.text.length);
+    return { choice, positions, continuesGap, start: positions[0] ?? candidate.text.length };
   });
-  const { joinsWord } = speechBoundaries(candidate);
+  const { joinsWord } = speechBoundaries(candidate.text);
   for (const [i, { choice, positions, continuesGap, start }] of checks.entries()) {
     const { current: { parts }, original } = choice;
     if (!original) continue;
@@ -313,7 +323,7 @@ function checkJoins<T extends Section>(choices: Choice<T>[], separator: string, 
       }
       // Keep separate responses inside the same gap distinct in plain
       // text as well as in the timed turns. Never edit a single response.
-      next.text = " " + next.text;
+      if (!separator) next.text = " " + next.text;
     }
   }
 }
@@ -464,7 +474,9 @@ function verifiedEdits(
 
   // Keep offsets into exactly the string checkJoins will examine, including
   // internal whitespace and one newline for each outstanding gap.
-  const text = retry.parts.map(partText).join("");
+  const candidate = transcriptText(separator);
+  for (const part of retry.parts) candidate.append(part);
+  const { text } = candidate;
   const offsets: number[] = [];
   let at = 0;
   for (const [i, token] of retry.tokens.entries()) {
@@ -793,27 +805,20 @@ async function transcribe(
     }
     const segments: Segment[] = [];
     const gaps: MeetingRepairPlan["gaps"] = [];
-    let text = "";
-    let separate = false;
+    const transcript = transcriptText(separator);
     for (const part of results) {
-      // Preserved slices already contain the original separators on both sides.
-      const verbatim = "text" in part && part.verbatim;
-      if (separate && !verbatim) text += separator;
-      // A cut at a word offset can leave the original space before a marker.
-      separate = !verbatim && !("text" in part && /\s$/.test(part.text));
       if ("text" in part) {
         for (const segment of part.segments) segments.push(segment);
-        text += part.text;
+        transcript.append(part);
       } else {
         const startFrame = part.start / frame;
         const endFrame = part.end / frame;
-        gaps.push({ startFrame, endFrame, textOffset: text.length, segmentIndex: segments.length });
         const value = marker(startFrame, endFrame, rate, language);
+        gaps.push({ startFrame, endFrame, textOffset: transcript.append(part, value), segmentIndex: segments.length });
         segments.push({ atMs: Math.round(1000 * startFrame / rate), text: value });
-        text += value;
       }
     }
-    return { text, incomplete: gaps.length > 0,
+    return { text: transcript.text, incomplete: gaps.length > 0,
       ...(mode === "meeting" || gaps.length ? { segments } : {}),
       ...(gaps.length ? { plan: { rate, channels, frames, gaps } } : {}),
       ...(repair ? { repaired: true as const } : {}) };

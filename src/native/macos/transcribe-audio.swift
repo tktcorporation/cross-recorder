@@ -105,7 +105,7 @@ final class FileTranscript {
     // The first timed range may start on the opening quote or on the
     // following letter. Find punctuation in the formatted string itself.
     private func leadingPunctuation(_ text: String) -> Substring {
-        text.prefix { $0.isPunctuation || $0.isWhitespace }
+        text.prefix { $0.isPunctuation || $0.isWhitespace || $0.isMathSymbol || $0.isCurrencySymbol }
     }
 
     private func delimiter(_ character: Character) -> Int {
@@ -114,6 +114,17 @@ final class FileTranscript {
         case .closePunctuation, .finalPunctuation: return -1
         default: return 0
         }
+    }
+
+    // A single quote between letters belongs to the word, as in “don’t”.
+    private func requiredOpenings(_ text: String) -> Int {
+        var count = 0
+        for i in text.indices.reversed() {
+            if text[i] == "’", i != text.startIndex, text[text.index(before: i)].isLetter,
+               text.index(after: i) < text.endIndex, text[text.index(after: i)].isLetter { continue }
+            count = max(0, count - delimiter(text[i]))
+        }
+        return count
     }
 
     // Match the punctuation at the cut in the two formatted strings.
@@ -128,14 +139,15 @@ final class FileTranscript {
             prefix.removeLast()
         }
         if prefix.endIndex < end {
-            let unmatched = update.reversed().reduce(0) { max(0, $0 - delimiter($1)) }
-            let inherited = text[prefix.endIndex..<end].prefix(unmatched)
+            let inherited = text[prefix.endIndex..<end].prefix(requiredOpenings(update))
             return text[..<inherited.endIndex]
         }
         var leading = leadingPunctuation(update)
+        var stem = prefix
+        while stem.last?.isWhitespace == true { stem.removeLast() }
         while !leading.isEmpty {
-            if prefix.hasSuffix(leading) {
-                let kept = prefix.dropLast(leading.count)
+            if stem.hasSuffix(leading) {
+                let kept = stem.dropLast(leading.count)
                 if kept.utf16.count > previousOffset { return kept }
             }
             leading.removeLast()

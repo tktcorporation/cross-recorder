@@ -180,6 +180,26 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
     precondition(fixed?.text == expected && fixed?.words.map { $0.offset } == [0, newOffset, last])
 }
 
+// A number's sign and the punctuation around a contraction must appear
+// once, even if the word starts after the symbol in the original string.
+for (original, oldOffset, update, leading, expected, newOffset) in [
+    ("残額は−15円", 4, "−20円", 1, "残額は−20円", 4),
+    ("残額は− 15円", 5, "−20円", 1, "残額は−20円", 4),
+    ("価格は￥15", 4, "￥20", 0, "価格は￥20", 3),
+    ("Say “no”", 5, "“don’t”", 1, "Say “don’t”", 5),
+    ("Say “no”", 5, "don’t”", 0, "Say “don’t”", 5),
+    ("Say “no”", 5, "don’t", 0, "Say don’t", 4),
+] {
+    let phrase = FileTranscript(language: "en")
+    _ = phrase.receive(original, 0.1, 1.7, final: false, words: [
+        .init(offset: 0, start: 0.1, end: 0.5), .init(offset: oldOffset, start: 1.2, end: 1.7),
+    ])
+    let fixed = phrase.receive(update, 1.2, 1.8, final: true, words: [
+        .init(offset: leading, start: 1.2, end: 1.8),
+    ])
+    precondition(fixed?.text == expected && fixed?.words.map { $0.offset } == [0, newOffset])
+}
+
 // A complete revision starting in the first second can share the first
 // word and the next boundary. A restarted clock alone is not enough.
 for (value, boundary, expected) in [

@@ -62,18 +62,29 @@ const hanNumeral = /[〇零一二三四五六七八九十百千万億兆壱弐�
 const protectedWord = /\p{N}|(?!\p{scx=Han}|\p{scx=Hiragana}|\p{scx=Katakana})\p{L}/u;
 // Intl separates signs, currency and operators from their operands. A repair
 // ending in "−" can otherwise silently change an existing "15円" to "−15円".
-const affix = /[\p{Sm}\p{Sc}\p{Pd}\p{Pc}#＃%％‰‱]/u;
+const affix = /[\p{Sm}\p{Sc}\p{Pd}\p{Pc}#＃%％﹪٪‰‱؉➕➖]/u;
+const spacing = /^[\p{Zs}\p{Cf}\t]+$/u;
+const digit = (c: string) => hanNumeral.test(c) || /\p{N}/u.test(c);
 // Unicode word boundaries can fall on either side of the punctuation in
 // 1/2, ９：３０ or Node.js. Require operands on both sides of an infix.
 const infix = /(?![、。！？!?;；])\p{Po}/u;
 function joinsNotation(characters: Intl.Segments, boundary: number) {
-  const before = characters.containing(boundary - 1);
-  const after = characters.containing(boundary);
+  let before = characters.containing(boundary - 1);
+  let after = characters.containing(boundary);
   if (!before || !after) return false;
   // A combining mark, for example, can change the previous letter by itself.
   if (after.index !== boundary) return true;
+  // Spaces separate words, but not a sign or currency from its amount.
+  // Never look through a line break, which can stand for a missing interval.
+  while (before && spacing.test(before.segment)) before = characters.containing(before.index - 1);
+  while (after && spacing.test(after.segment)) after = characters.containing(after.index + after.segment.length);
+  if (!before || !after) return false;
   const left = before.segment;
   const right = after.segment;
+  if (before.index + left.length !== after.index) {
+    return (affix.test(left) && (digit(right) || affix.test(right))) ||
+      (digit(left) && affix.test(right));
+  }
   if (hanNumeral.test(left) && hanNumeral.test(right)) return true;
   const operand = (c: string) => hanNumeral.test(c) || protectedWord.test(c);
   if (affix.test(left)) return operand(right) || affix.test(right);
@@ -84,7 +95,6 @@ function joinsNotation(characters: Intl.Segments, boundary: number) {
   if (infix.test(left)) return operand(previous()) && operand(right);
   // A decimal point can arrive alone in a repair, e.g. 二 | 点 | 五.
   const point = /[点點]/u;
-  const digit = (c: string) => hanNumeral.test(c) || /\p{N}/u.test(c);
   return (point.test(right) && digit(left) && digit(next())) ||
     (point.test(left) && digit(previous()) && digit(right));
 }

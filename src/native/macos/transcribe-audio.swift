@@ -107,10 +107,47 @@ final class FileTranscript {
         return time < end - timeTolerance
     }
 
+    private func isSign(_ c: Character) -> Bool {
+        "+-−±∓＋－﹢﹣➕➖".contains(c)
+    }
+
     private func isAmountSymbol(_ c: Character) -> Bool {
-        // An operator such as = or ≤ must stay outside the revised amount.
-        c.unicodeScalars.first?.properties.generalCategory == .currencySymbol ||
-            "+-−±∓＋－﹢﹣➕➖".contains(c)
+        c.unicodeScalars.first?.properties.generalCategory == .currencySymbol || isSign(c)
+    }
+
+    // A timed range can start anywhere in −$15. Walk back from the
+    // digits, allowing one sign and one currency, never a previous word.
+    private func amountStart(in text: String, at cut: String.Index, protectedEnd: Int) -> String.Index {
+        let digits = text[cut...].drop(while: { $0.isWhitespace || isAmountSymbol($0) })
+        guard digits.first?.isNumber == true else { return cut }
+        var left = text[..<digits.startIndex]
+        var start = cut
+        var sign = false, currency = false
+        while let c = left.last, left.dropLast().utf16.count >= protectedEnd {
+            left.removeLast()
+            if c.isWhitespace { continue }
+            guard isAmountSymbol(c) else { break }
+            if isSign(c) {
+                guard !sign else { break }
+                // Keep the operator in X + $15 or 10+15, and the suffix
+                // in C++ 15. A sign can follow a Japanese particle directly.
+                let before = left.last(where: { !$0.isWhitespace })
+                let spaceBefore = left.last?.isWhitespace == true
+                let spaceAfter = text[text.index(after: left.endIndex)].isWhitespace
+                if spaceBefore && spaceAfter {
+                    if before?.isNumber == true || before?.isLetter == true { break }
+                } else if !spaceBefore, let before {
+                    if before.isNumber || before.isCased { break }
+                    if isSign(before), left.utf16.count > protectedEnd, spaceAfter { break }
+                }
+                sign = true
+            } else {
+                guard !currency else { break }
+                currency = true
+            }
+            start = min(start, left.endIndex)
+        }
+        return start
     }
 
     // The first timed range may start on the opening quote or on the
@@ -152,23 +189,7 @@ final class FileTranscript {
     private func prefixBeforeCorrection(_ text: String, cut: String.Index,
                                         protectedEnd: Int, update: String) -> Substring {
         var leading = leadingPunctuation(update)
-        // Find the beginning of the original amount before matching quotes.
-        // Its sign belongs to that amount even if the new amount is unsigned.
-        // Never take a symbol inside the preceding timed word, such as C++.
-        var cut = cut
-        if text[cut...].drop(while: { $0.isWhitespace || isAmountSymbol($0) }).first?.isNumber == true {
-            var left = text[..<cut]
-            var start = cut
-            while let c = left.last, (c.isWhitespace || isAmountSymbol(c)),
-                  left.dropLast().utf16.count >= protectedEnd {
-                left.removeLast()
-                if isAmountSymbol(c) { start = left.endIndex }
-            }
-            // An operator in 10 + 15 or a suffix in C++ 15 can also sit
-            // between word ranges. Preserve it unless explicitly replaced.
-            let attached = left.last?.isNumber == true || text[..<start].last?.isCased == true
-            if !attached || leading.contains(where: isAmountSymbol) { cut = start }
-        }
+        let cut = amountStart(in: text, at: cut, protectedEnd: protectedEnd)
         // At 次は「『赤』」 the cut can be before, inside or after 「『.
         // If the update is 『青』」 it still needs the original outer 「.
         var end = cut

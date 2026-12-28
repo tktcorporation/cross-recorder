@@ -187,6 +187,7 @@ describe("NativeTranscription.transcribe", () => {
     ["VirtualKeyboard", "C#", "OAuth2"],
     ["TypeScript", "MonkeyType", "HotkeyHandler"],
     ["TypeScript", "KEYS", "SQL"],
+    ["AVCaptureSession", "HTTPCookie", "GitHub"],
     ["useHotKeyHandler", "KeyDown", "k8s"],
     ["IDisposable", "UIDevice", "C#"],
     ["Vue.js", "Next.js", "i18n"],

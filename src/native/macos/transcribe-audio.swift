@@ -137,7 +137,7 @@ func matchesFileLanguage(requested: String, actual: String) -> Bool {
 private func isWindowTerm(_ term: String) -> Bool {
     let name = #"^(?:[A-Z]{2,6}|[bcdfghjklmnpqrstvwxyz]{3,7}|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z][A-Za-z]*|[A-Z][A-Za-z]+\.js)\z"#
     let structured: Set<String> = ["C++", "C#", "F#", "OAuth2", "IPv4", "IPv6", "k8s", "i18n", "a11y", "l10n"]
-    let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|cookie|session"# +
+    let sensitive = #"(?i)pass(?:word|code|phrase)|secret|token|bearer|credential|(?:cookie|session)(?:id|value|key)|(?:^|[^a-z])(?:cookie|session)(?![a-z])"# +
                     #"|(?:api|access|private|public|ssh|client|auth|license|encryption|signing|service|user|account|customer)[ -]?key"# +
                     #"|(?:access|verification|recovery|auth|login)[ -]?code|(?:^|[^a-z])(?:key|id|otp|pwd|pin|jwt)(?![a-z])"# +
                     #"|(?:^|[^a-z])(?:key|id)(?:name|value|number|code)(?![a-z])|(?:user|account|client|customer|login)[ -]?id(?![a-z])|(?:^|[^a-z])id[a-z]+[0-9]"#

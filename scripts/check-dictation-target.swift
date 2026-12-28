@@ -71,6 +71,9 @@ expect(windowTerms(from: "TypeScript！pnpm？C++！") == ["TypeScript", "pnpm",
        "Question and exclamation marks separate names in Japanese text")
 expect(windowTerms(from: "a11y、l10n、IPv4") == ["a11y", "l10n", "IPv4"],
        "Allow known technical spellings with digits")
+expect(windowTerms(from: "AVCaptureSession と GitHub") == ["AVCaptureSession", "GitHub"] &&
+       windowTerms(from: "URLSession、HTTPCookie") == ["URLSession", "HTTPCookie"],
+       "Framework type names are not standalone session or cookie labels")
 for title in ["report-lock.json", "ReleasePlan-lock.yaml", "pnpm.yaml", "pnpm-lock.yaml.bak",
               "ABcde7 q9z f17q", "パスコード ABcde7", "APIキー ABcde7",
               "pnpm-private-lock.yaml", "pnpm-lock.jsonl", ".pnpm-lock.yaml", "pnpm-lock.YAML",
@@ -84,6 +87,7 @@ for sensitive in ["https://example.test", "UserName@example.test", "example＠ex
                   "API key", "ＡＰＩ ｋｅｙ", "key", "Access-Key", "SSHKey", "clientSecret", "SessionID", "Token",
                   "sshkey", "PrivateKeyValue", "keyValue", "UserKey", "client-key", "APIKEYFILE",
                   "UserID", "AccountId", "IDcode7", "IDname", "IDvalue", "IDnumber", "IDabc3", "AccessCode", "verification-code", "JWT",
+                  "Session", "cookie", "SessionId", "userSessionID", "cookieValue",
                   "credentials.json", ".env.local", "private.pem", "pwd-lock.yaml", "OTP", "ID",
                   "パスワード", "パスコード", "ﾊﾟｽｺｰﾄﾞ", "ワンタイム", "暗証番号", "認証",
                   "APIキー", "ＡＰＩ キー", "API キー", "アクセスキー", "アクセスコード", "サインインコード",

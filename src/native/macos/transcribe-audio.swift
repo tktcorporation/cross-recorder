@@ -116,16 +116,17 @@ final class FileTranscript {
         c.unicodeScalars.first?.properties.generalCategory == .currencySymbol || isSign(c)
     }
 
-    // In 100 円+15円 the unit may have its own timestamp. Look through
-    // one unit and its optional horizontal space, never another word.
-    private func endsInQuantity(_ prefix: Substring, wordStart: Int, right: Substring) -> Bool {
+    // In 100 米ドル+15米ドル even the unit can have several timestamps.
+    // Read the contiguous unit in the formatted string, regardless of
+    // how Speech divides it. Only the space before the unit is optional.
+    private func endsInQuantity(_ prefix: Substring, right: Substring) -> Bool {
         var left = prefix
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         if left.last?.isNumber == true { return true }
         let end = left.endIndex
         while let c = left.last, !c.isNumber && !c.isWhitespace {
             let category = c.unicodeScalars.first?.properties.generalCategory
-            guard left.utf16.count > wordStart, !isSign(c),
+            guard !isSign(c),
                   c.isLetter || category == .otherSymbol || category == .currencySymbol ||
                   "%％‰‱٪/／".contains(c) else { return false }
             left.removeLast()
@@ -133,9 +134,9 @@ final class FileTranscript {
         let unit = prefix[left.endIndex..<end]
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         guard left.last?.isNumber == true else { return false }
-        // A hiragana ending may be a particle (3月は−15円). Require
+        // Hiragana may include a particle (3月は−15円). Require
         // the same counter on the other side in that case (3つ−1つ).
-        if let last = unit.last?.unicodeScalars.first, (0x3040...0x309F).contains(last.value) {
+        if unit.unicodeScalars.contains(where: { (0x3040...0x309F).contains($0.value) }) {
             return right.drop(while: { $0.isNumber || ($0.isWhitespace && !$0.isNewline) }).hasPrefix(unit)
         }
         return true
@@ -160,7 +161,7 @@ final class FileTranscript {
                 let before = left.last(where: { !$0.isWhitespace })
                 let spaceBefore = left.last?.isWhitespace == true
                 let spaceAfter = text[text.index(after: left.endIndex)].isWhitespace
-                if (!spaceBefore || spaceAfter) && endsInQuantity(left, wordStart: previous.offset, right: digits) { break }
+                if (!spaceBefore || spaceAfter) && endsInQuantity(left, right: digits) { break }
                 if spaceBefore && spaceAfter {
                     if before?.isLetter == true { break }
                 } else if !spaceBefore, let before {

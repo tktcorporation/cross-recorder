@@ -240,26 +240,31 @@ for (original, oldOffset, update, leading, expected, newOffset) in [
     precondition(fixed?.text == expected && fixed?.words.map { $0.offset } == [0, newOffset])
 }
 
-// Units can have a separate timestamp. They still belong to the quantity
-// before a binary operator, even without spaces on either side.
+// Even compound units can be split into several timed segments.
 for (gap, unit) in [("", "円"), (" ", "円"), ("\u{202F}", "分"), ("\u{3000}", "キロ"),
-                    ("\u{00A0}", "㎏"), ("\t", "%"), ("", "元"), (" ", "つ")] {
+                    ("\u{00A0}", "㎏"), ("\t", "%"), ("", "元"), (" ", "つ"),
+                    ("", "米ドル"), (" ", "平方メートル"), ("", "キロメートル")] {
     for op in ["+", "−", "＋", "－"] {
         let amount = FileTranscript(language: "ja")
         let start = 3 + gap.utf16.count
         let prefix = "100" + gap + unit + op
         let pos = prefix.utf16.count
-        _ = amount.receive(prefix + "15" + unit, 0.1, 1.7, final: false, words: [
-            .init(offset: 0, start: 0.1, end: 0.4, length: 3),
-            .init(offset: start, start: 0.4, end: 0.5, length: unit.utf16.count),
+        var words = [FileTranscript.Word(offset: 0, start: 0.1, end: 0.4, length: 3)]
+        for index in unit.indices {
+            let time = words.last!.end
+            words.append(.init(offset: start + index.utf16Offset(in: unit), start: time,
+                               end: time + 0.1, length: String(unit[index]).utf16.count))
+        }
+        words += [
             .init(offset: pos, start: 1.2, end: 1.5, length: 2),
             .init(offset: pos + 2, start: 1.5, end: 1.7, length: unit.utf16.count),
-        ])
+        ]
+        _ = amount.receive(prefix + "15" + unit, 0.1, 1.7, final: false, words: words)
         let updated = amount.receive("20" + unit, 1.2, 1.8, final: true, words: [
             .init(offset: 0, start: 1.2, end: 1.6, length: 2),
             .init(offset: 2, start: 1.6, end: 1.8, length: unit.utf16.count),
         ])
-        precondition(updated?.text == prefix + "20" + unit && updated?.words.map { $0.offset } == [0, start, pos, pos + 2])
+        precondition(updated?.text == prefix + "20" + unit && updated?.words.map { $0.offset } == words.map { $0.offset })
     }
 }
 

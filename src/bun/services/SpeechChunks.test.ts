@@ -657,6 +657,49 @@ it.each(["dictation", "meeting"])("履歴からの再試行で見つかった語
   }
 });
 
+it.each(["dictation", "meeting"])("履歴で新しく認識した語は再分割を見送っても時刻と一緒に残す（%s）", async mode => {
+  writeRecording(Buffer.alloc(12 * rate * 2, 7));
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  for (const [prefix, first, left, right, expected, start] of [
+    ["前", "15", "15", "0", "前15[00:04–00:12 未認識]", 4],
+    ["前", "pn", "pn", "pm", "前pn[00:04–00:12 未認識]", 4],
+    ["予算は15", "円", "0", "円", "予算は15[00:02–00:10 未認識]円", 2],
+    ["予算は1", "15", "15", "0", "", 4],
+  ] as const) {
+    const original = await transcribe(file, "ja", vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce({ text: prefix, firstWord: 0, lastWordEnd: 2 })
+      .mockRejectedValue(new SpeechSectionError()));
+    ok(original.plan && original.segments);
+    const t = start === 4 ? 0 : 8;
+    const retry = vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce({ text: first, firstWord: t, lastWordEnd: t + 2 })
+      .mockResolvedValueOnce({ text: left, firstWord: 0, lastWordEnd: 2 })
+      .mockResolvedValueOnce({ text: right, firstWord: 3, lastWordEnd: 4.5 });
+    const result = transcribe(file, "ja", retry, undefined, {
+      text: original.text, segments: original.segments, plan: original.plan,
+    });
+    if (!expected) {
+      await expect(result).rejects.toThrow(/No additional speech/);
+      continue;
+    }
+    const partial = await result;
+    expect(partial).toMatchObject({ text: expected, incomplete: true, repaired: true });
+    expect(retry).toHaveBeenCalledTimes(3);
+    ok(partial.plan && partial.segments);
+    expect(partial.plan.gaps).toMatchObject([{ startFrame: start * rate, endFrame: (start + 8) * rate }]);
+    expect(partial.segments.find(s => s.text === first)?.atMs).toBe((2 + t) * 1000);
+    const remaining = vi.fn(async (path: string) => {
+      expect(fs.statSync(path).size - 44).toBe(8 * rate * 2);
+      return "万";
+    });
+    const final = await transcribe(file, "ja", remaining, undefined, {
+      text: partial.text, segments: partial.segments, plan: partial.plan,
+    });
+    expect(final.text).toBe(expected.replace(/\[.*\]/, "万"));
+    expect(remaining).toHaveBeenCalledOnce();
+  }
+});
+
 it("自動再認識で金額が変わるため初回の文に戻しても次の分割境界の未認識区間を失わない", async () => {
   writeRecording(Buffer.alloc(120 * 5 * 2, 7), 1, 5);
   const recognize = vi.fn<() => Promise<SpeechResult>>()

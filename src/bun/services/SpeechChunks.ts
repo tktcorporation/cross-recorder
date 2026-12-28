@@ -276,8 +276,8 @@ function appendParts(parts: TranscriptPart[], next: TranscriptPart[]) {
 
 // Use exactly the same separators for checking an edit and saving it.
 // Saved slices already include their separators on both sides of the gap.
-function transcriptText(separator: string) {
-  let text = "";
+function transcriptText(separator: string, prefix = "") {
+  let text = prefix;
   let separate = false;
   return {
     get text() { return text; },
@@ -292,12 +292,16 @@ function transcriptText(separator: string) {
   };
 }
 
+type SavedContext = { before: string; after: string };
+
 // Check a repair against the whole transcript. A recovered prefix can
 // turn the previous section's "15" into "150", even across a silent clip.
 // Revert both the text and its timing before examining adjacent sections.
-function checkJoins<T extends Section>(choices: Choice<T>[], separator: string, separateNewTurns: boolean) {
+function checkJoins<T extends Section>(
+  choices: Choice<T>[], separator: string, separateNewTurns: boolean, saved?: SavedContext,
+) {
   if (!choices.some(choice => choice.original)) return;
-  const candidate = transcriptText(separator);
+  const candidate = transcriptText(separator, saved?.before);
   const checks = choices.map((choice, index) => {
     // Adjacent failed requests would form a single marker in Library.
     const previous = choices[index - 1]?.original?.parts.at(-1);
@@ -307,7 +311,7 @@ function checkJoins<T extends Section>(choices: Choice<T>[], separator: string, 
     positions.push(candidate.text.length);
     return { choice, positions, continuesGap };
   });
-  const { joinsWord } = speechBoundaries(candidate.text);
+  const { joinsWord } = speechBoundaries(candidate.text + (saved?.after ?? ""));
   for (const [i, { choice, positions, continuesGap }] of checks.entries()) {
     const { current: { parts }, original } = choice;
     if (!original) continue;
@@ -332,9 +336,9 @@ function checkJoins<T extends Section>(choices: Choice<T>[], separator: string, 
         choice.current = original;
         break;
       }
-      // Keep separate responses inside the same gap distinct in plain
-      // text as well as in the timed turns. Never edit a single response.
-      if (!separator) next.text = " " + next.text;
+      // Separate new turns only in the final pass, after Library has
+      // checked the entire saved gap. Keep edit offsets stable until then.
+      if (!separator && !saved) next.text = " " + next.text;
     }
   }
 }
@@ -620,7 +624,7 @@ async function transcribe(
       };
       if (original && !verifyEdits(original, combined, offset, pcm.length, rate, frame, separator,
         left.tokens.length, mode === "meeting")) return original;
-      if (mode === "strict" || repair) return combined;
+      if (mode === "strict" || (repair && !original)) return combined;
       // A no-speech retry starts with the whole request missing.
       return { ...combined,
         original: original ?? { parts: [{ start: offset, end: offset + pcm.length }], ranges: [] } };
@@ -738,7 +742,7 @@ async function transcribe(
         untimedStart: section.untimedStart, untimedEnd: section.untimedEnd };
     }
 
-    async function processRange(offset: number, end: number, cache?: MeetingSpeechCache) {
+    async function processRange(offset: number, end: number, cache?: MeetingSpeechCache, saved?: SavedContext) {
       type Request = Choice<TimedSection> & AudioRange;
       const requests: Request[] = [];
       while (offset < end) {
@@ -777,9 +781,10 @@ async function transcribe(
         if (silentTail && mode !== "dictation") break;
         offset += chunk.length;
       }
-      // In Library the entire saved gap is one repair, even if recognition
-      // split it again. Its outer boundaries are checked with the saved text.
-      if (!repair) checkJoins(requests, separator, true);
+      // A Library retry can recover part of a gap before splitting again.
+      // Fall back to that first response before testing the remaining
+      // repair against the saved marker. Never discard a safe partial gain.
+      checkJoins(requests, separator, !saved || mode === "meeting", saved);
       if (mode === "dictation") {
         let previous: Request | undefined;
         for (const request of requests) {
@@ -795,13 +800,15 @@ async function transcribe(
       const sections: Choice[] = [];
       let position = 0;
       let index = 0;
-      for (const gap of repair.plan.gaps) {
+      for (const [i, gap] of repair.plan.gaps.entries()) {
         const before: TranscriptPart = { verbatim: true, text: repair.text.slice(position, gap.textOffset),
           segments: repair.segments.slice(index, gap.segmentIndex) };
         const original = { start: gap.startFrame * frame, end: gap.endFrame * frame };
-        const parts = await processRange(original.start, original.end);
-        sections.push({ current: { parts: [before] } }, { original: { parts: [original] }, current: { parts } });
         position = gap.textOffset + marker(gap.startFrame, gap.endFrame, rate, language).length;
+        const parts = await processRange(original.start, original.end, undefined, {
+          before: before.text, after: repair.text.slice(position, repair.plan.gaps[i + 1]?.textOffset),
+        });
+        sections.push({ current: { parts: [before] } }, { original: { parts: [original] }, current: { parts } });
         index = gap.segmentIndex + 1;
       }
       const tail: TranscriptPart = { verbatim: true, text: repair.text.slice(position), segments: repair.segments.slice(index) };

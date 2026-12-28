@@ -3,14 +3,16 @@ import { Effect } from "effect";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { TrackKind, TranscriptionResult } from "../../shared/types.js";
-import { APP_DATA_DIR, TRANSCRIPTION_CONFIG_FILE } from "../../shared/constants.js";
+import { APP_DATA_DIR, TRANSCRIPTION_CONFIG_FILE, WAV_HEADER_SIZE } from "../../shared/constants.js";
 import { useRecordingStore } from "../../mainview/stores/recordingStore.js";
 import { DictationService } from "./DictationService.js";
 import { startSession, writeChunk, finalizeRecording } from "./FileService.js";
 import { fileIdentity } from "./AudioStorage.js";
-import { addRecording, getRecordings, updateRecording } from "./RecordingManager.js";
+import { addRecording, deleteRecording, getRecordings, updateRecording } from "./RecordingManager.js";
 import { isTranscribing, loadConfig, saveConfig, startTranscription, transcribe } from "./TranscriptionService.js";
 import { pinPlatform, restorePlatform } from "./testHelpers/platformMock.js";
+import { NoSpeechError } from "./SpeechChunks.js";
+import { readPartialTranscript } from "../../shared/transcriptGaps.js";
 
 const home = await vi.hoisted(async () => {
   const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -18,7 +20,7 @@ const home = await vi.hoisted(async () => {
   const path = await vi.importActual<typeof import("node:path")>("node:path");
   return fs.mkdtempSync(path.join(os.tmpdir(), "transcription-test-"));
 });
-vi.mock("node:os", () => ({ homedir: () => home }));
+vi.mock("node:os", () => ({ homedir: () => home, tmpdir: () => home }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return { ...actual, writeFileSync: vi.fn(actual.writeFileSync) };
@@ -100,6 +102,119 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   await run(transcribe(recording, "mic", { terms, takePreview }));
   expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined);
   expect(capture).toHaveBeenCalledOnce();
+});
+
+it.for([
+  [" ja-JP", "ja-JP", true],
+  ["ja", "ja", true],
+  ["ja", "ja_JP", true],
+  ["ja", "en", false],
+] as const)("reads and retries interrupted gaps with setting %s and saved locale %s", async ([language, savedLanguage, canRetry], context) => {
+  const platform = pinPlatform("darwin");
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const local = vi.spyOn(native, "localFileRecognizer").mockResolvedValue(vi.fn(async () => "。")
+    .mockRejectedValueOnce(new NoSpeechError("No speech", true))
+    .mockResolvedValueOnce("前。"));
+  const retry = vi.spyOn(native, "transcribeDictation").mockResolvedValue({
+    text: "前。後。", incomplete: false, repaired: true,
+  });
+  context.onTestFinished(() => {
+    retry.mockRestore();
+    local.mockRestore();
+    available.mockRestore();
+    restorePlatform(platform);
+  });
+  const id = "interrupted-partial";
+  const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
+  await run(saveConfig({ apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true }));
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(20 * 48000 * 2, 7)));
+  const recording = { ...await run(finalizeRecording(id, config, { mic: 1, system: 0 })), incompleteAudio: true as const };
+  await run(addRecording(recording));
+  await run(transcribe(recording, "mic", { recoverInterruptedDictation: true }));
+  expect(local).toHaveBeenCalledExactlyOnceWith("ja-JP");
+  const row = (await run(getRecordings())).find(item => item.id === id);
+  const saved = row?.meetingRepairs?.mic;
+  if (!row?.transcripts?.mic || !saved) throw new Error("Missing partial transcript");
+  expect(readPartialTranscript(row.transcripts.mic, row.transcriptSegments?.mic, saved.plan, saved.language))
+    .toEqual({ text: "前。", ranges: ["00:10–00:20"], label: "未認識" });
+  // Older Library entries kept the selected language rather than the locale
+  // passed to Apple Speech. Never retry a gap under an unrelated locale.
+  const legacy = { ...row, meetingRepairs: { mic: { ...saved, language: savedLanguage } } };
+  await run(transcribe(legacy, "mic"));
+  expect(retry).toHaveBeenCalledWith(row.tracks[0]?.filePath, "ja-JP", undefined, canRetry ? {
+    text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan,
+  } : undefined);
+  await run(deleteRecording(id));
+});
+
+it.for([
+  ["en", "en-US"], ["hi", "hi-IN"], ["es_MX", "es-MX"],
+] as const)("recognizes both sides of a microphone interruption with the local %s model", async ([language, locale], context) => {
+  const platform = pinPlatform("darwin");
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const ordinary = vi.spyOn(native, "transcribeDictation").mockRejectedValue(new Error("Unexpected ordinary recognition"));
+  const recognize = vi.fn(async (file: string) => {
+    const pcm = fs.readFileSync(file).subarray(WAV_HEADER_SIZE);
+    return [pcm[0] === 11 && "Before", pcm.at(-1) === 44 && "after."].filter(Boolean).join(" ");
+  });
+  const local = vi.spyOn(native, "localFileRecognizer").mockResolvedValue(recognize);
+  const upload = vi.fn().mockRejectedValue(new Error("Unexpected upload"));
+  vi.stubGlobal("fetch", upload);
+  context.onTestFinished(() => {
+    vi.unstubAllGlobals();
+    local.mockRestore();
+    ordinary.mockRestore();
+    available.mockRestore();
+    restorePlatform(platform);
+  });
+
+  const id = "interrupted";
+  const settings = { apiKey: "unused", apiBaseUrl: "https://example.invalid", model: "whisper-1", language, useNative: true };
+  const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  const before = Buffer.alloc(96000, 11);
+  const after = Buffer.alloc(96000, 44);
+  await run(writeChunk(id, "mic", before));
+  await run(writeChunk(id, "mic", after));
+  const recording = { ...await run(finalizeRecording(id, config, { mic: 2, system: 0 })), incompleteAudio: true as const };
+  await run(addRecording(recording));
+  const options = { recoverInterruptedDictation: true as const };
+  const events: TranscriptionResult[] = [];
+  const notify = (event: TranscriptionResult) => events.push(event);
+  const attempt = async (outcome: "done" | "error") => {
+    events.length = 0;
+    const progress = startTranscription(id, "mic", notify, options);
+    expect(startTranscription(id, "mic", notify, options)).toBe(progress);
+    await vi.waitFor(() => expect(events[1]?.status).toBe(outcome));
+    expect(events).toHaveLength(2);
+    expect(isTranscribing(id)).toBe(false);
+  };
+  // The settings may have changed since the stop request admitted this job.
+  await run(saveConfig({ ...settings, useNative: false }));
+  await attempt("error");
+  await run(saveConfig({ ...settings, language: "" }));
+  await attempt("error");
+  await run(saveConfig(settings));
+  available.mockReturnValueOnce(false);
+  await attempt("error");
+  expect(local).not.toHaveBeenCalled();
+  await attempt("done");
+  expect(local).toHaveBeenCalledExactlyOnceWith(locale);
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(recording.tracks[0]?.filePath);
+  expect(events[1]?.text).toBe("Before after.");
+  const history = (await run(getRecordings())).filter(item => item.id === id);
+  expect(history).toEqual([{ ...recording, transcription: events[1], transcripts: { mic: "Before after." } }]);
+  expect(fs.readFileSync(path.join(recording.filePath, "mic-transcription.txt"), "utf8")).toBe("Before after.");
+  expect(fs.readFileSync(path.join(recording.filePath, "mic.wav")).subarray(WAV_HEADER_SIZE).equals(Buffer.concat([before, after]))).toBe(true);
+  await run(deleteRecording(id));
+  await attempt("error");
+  expect(recognize).toHaveBeenCalledOnce();
+  expect(fs.existsSync(recording.filePath)).toBe(false);
+  expect(ordinary).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
 });
 
 it("acknowledges once, sends the WAV with its basename and persists a retry after failure", async (context) => {

@@ -387,7 +387,7 @@ export function RecordingView({
                   <Keycaps shortcut={accelerator} />
                 </p>
               )}
-              {dictating && !micInterrupted && sessionState.type === "recording" && (
+              {dictating && sessionState.type === "recording" && (
                 <button
                   type="button"
                   className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-foreground/20 px-3 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -479,7 +479,7 @@ export function RecordingView({
           {dictating
             ? nativeMicReceiveState === "gap"
               ? "Check your microphone connection."
-              : "Stop and try again to dictate."
+              : "Check the partial recording in Library after stopping."
             : nativeMicReceiveState === "gap"
             ? "No mic audio. Check your microphone connection."
             : "Mic resumed. Part of the recording may be missing."}

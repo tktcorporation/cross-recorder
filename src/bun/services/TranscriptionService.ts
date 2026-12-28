@@ -21,14 +21,17 @@ import type {
   TranscriptSegment,
 } from "../../shared/types.js";
 import { transcriptTexts } from "../../shared/transcripts.js";
+import { fileSpeechLanguage, localSpeechLocale } from "../../shared/fileTranscription.js";
 import { fileIdentity, sameIdentity } from "./AudioStorage.js";
 import type { DictationTerms } from "./DictationService.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import * as RecordingManager from "./RecordingManager.js";
 
-import type { MeetingSpeechCache } from "./SpeechChunks.js";
+import { transcribeDictationWav, type MeetingSpeechCache } from "./SpeechChunks.js";
 
 export type TranscriptionOptions = {
+  /** A fresh, interrupted dictation may only use the on-device helper. */
+  recoverInterruptedDictation?: true;
   allowNativeFallback?: boolean;
   /** The job's own settings, not a later selection while recognition is in flight. */
   onLanguage?: (language: string) => void;
@@ -252,6 +255,18 @@ export function transcribe(
       config.useNative && process.platform === "darwin";
     const nativeReady = wantsNative && NativeTranscription.isAvailable();
     const apiReady = !!config.apiKey;
+    // Settings can change while the saved row is loading. A fallback ban
+    // alone does not cover an API that has just become the selected provider.
+    // Speech, gap markers, history and a subsequent manual retry must agree
+    // on one locale even for a custom setting such as " ja-JP" or "es_MX".
+    const interruptedLocale = recording.incompleteAudio && !recording.meeting && trackKind === "mic" &&
+      recording.tracks.length === 1 ? localSpeechLocale(config.language) : undefined;
+    const recoveryLocale = options.recoverInterruptedDictation && interruptedLocale;
+    if (options.recoverInterruptedDictation && (!recoveryLocale || !nativeReady || config.useNative !== true)) {
+      return yield* Effect.fail(new TranscriptionError({
+        reason: "On-device dictation recovery unavailable. Review the audio in Library.",
+      }));
+    }
 
     let text: string;
     let segments: TranscriptSegment[] | undefined;
@@ -262,6 +277,7 @@ export function transcribe(
     delete meetingRepairs[trackKind];
 
     if (nativeReady) {
+      const language = interruptedLocale ?? config.language;
       // macOS ネイティブ (Speech.framework) で文字起こし
       const identity = () => Effect.try({
         try: () => fileIdentity(track.filePath),
@@ -274,25 +290,35 @@ export function transcribe(
       const conversion = recording.audioCompaction?.[trackKind];
       const previous = transcripts[trackKind];
       const turns = recording.transcriptSegments?.[trackKind];
+      // Pre-upgrade interruptions saved the setting (e.g. "ja") even though
+      // ordinary recognition expanded it to "ja-JP". Compare the actual model.
+      const sameLanguage = saved?.language === language || (interruptedLocale &&
+        typeof saved?.language === "string" && fileSpeechLanguage(NativeTranscription.toBcp47(saved.language)) === language);
       // A validated WAV → M4A conversion may have run since the first attempt.
-      const retry = saved && saved.language === config.language && previous && turns &&
+      const retry = saved && sameLanguage && previous && turns &&
         (sameIdentity(source, saved.source) ||
           (sameIdentity(source, conversion?.compact) && sameIdentity(saved.source, conversion?.source)))
         ? { text: previous, segments: turns, plan: saved.plan } : undefined;
       const recognition = yield* Effect.tryPromise({
         try: async () => {
+          if (recoveryLocale) {
+            // Read the finalized WAV from the beginning. Use --local-only
+            // even on Macs where ordinary Speech requests can use a server.
+            const local = await NativeTranscription.localFileRecognizer(recoveryLocale);
+            return transcribeDictationWav(track.filePath, recoveryLocale, local);
+          }
           const getTerms = premarked && !retry && !recording.incompleteAudio && options.terms?.matches(recording.id, config)
             ? options.terms.get : undefined;
           const preview = getTerms
-            ? options.takePreview?.(recording.id, trackKind, config.language, getTerms)
-            : options.takePreview?.(recording.id, trackKind, config.language);
+            ? options.takePreview?.(recording.id, trackKind, language, getTerms)
+            : options.takePreview?.(recording.id, trackKind, language);
           if (getTerms) {
-            return NativeTranscription.transcribeDictation(track.filePath, config.language, preview, retry, getTerms);
+            return NativeTranscription.transcribeDictation(track.filePath, language, preview, retry, getTerms);
           }
           return recognize
-            ? recognize(track.filePath, config.language, preview, retry)
+            ? recognize(track.filePath, language, preview, retry)
             : {
-                text: await NativeTranscription.transcribe(track.filePath, config.language, preview),
+                text: await NativeTranscription.transcribe(track.filePath, language, preview),
                 incomplete: false,
                 segments: undefined,
               };
@@ -311,7 +337,7 @@ export function transcribe(
         }));
       }
       if (source && incomplete && "plan" in recognition && recognition.plan) {
-        meetingRepairs[trackKind] = { source, language: config.language, plan: recognition.plan };
+        meetingRepairs[trackKind] = { source, language, plan: recognition.plan };
       }
     } else if (wantsNative && options.allowNativeFallback === false) {
       return yield* Effect.fail(new TranscriptionError({

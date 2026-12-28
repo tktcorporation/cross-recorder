@@ -338,6 +338,24 @@ export const PasteLastDictationShortcut: Story = {
   },
 };
 
+export const InterruptedDictation: Story = {
+  beforeEach() { resetRpc([], "desktop"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: /^Recorder$/ }));
+    const state = useRecordingStore.getState();
+    useDictationStore.setState({ enabled: true, phase: "recording" });
+    state.setSessionState({ type: "recording", sessionId: recording.id, activeTracks: ["mic"], startTime: Date.now() });
+    state.setNativeMicReceiveState("gap");
+    const save = () => canvas.getByRole("button", { name: "Save audio only" });
+    await expect(await canvas.findByText("Check your microphone connection.")).toBeVisible();
+    await expect(save()).toBeEnabled();
+    state.setNativeMicReceiveState("receiving");
+    await expect(await canvas.findByText("Check the partial recording in Library after stopping.")).toBeVisible();
+    await expect(save()).toBeEnabled();
+    await expect(canvas.queryByText("Stop & transcribe")).not.toBeInTheDocument();
+  },
+};
+
 export const Processing: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: /^Recorder$/ }));
@@ -412,6 +430,19 @@ export const LibraryLateDictation: Story = {
 };
 
 const joinedSpeech = "The next rehearsal starts at ten.\nPlease bring the revised script.";
+
+export const LibraryInterruptedAudio: Story = {
+  beforeEach() {
+    resetRpc([{ ...recording, incompleteAudio: true, transcripts: undefined }, expiredRecording], "desktop");
+  },
+  play: async ({ canvas, userEvent }) => {
+    const row = await canvas.findByRole("button", { name: /Incomplete audio/ });
+    await userEvent.click(row);
+    await expect(row).toHaveTextContent("Incomplete audio");
+    await expect(canvas.queryByText("Partial transcript")).not.toBeInTheDocument();
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Play" })).toBeEnabled(), { timeout: 15000 });
+  },
+};
 
 export const LibraryPartialTranscript: Story = {
   beforeEach() {

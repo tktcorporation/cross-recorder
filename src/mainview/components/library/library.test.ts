@@ -25,6 +25,21 @@ const recording: RecordingMetadata = {
     micDeviceId: null,
   },
 };
+it("shows an interruption even after saving only the audio and reopening Library", () => {
+  const audio: RecordingMetadata = {
+    ...recording,
+    incompleteAudio: true,
+    tracks: [{ trackKind: "mic", channels: 1, fileName: "mic.wav", filePath: "/private/mic.wav", fileSizeBytes: 42 }],
+  };
+  for (const isExpanded of [false, true]) {
+    const html = renderToStaticMarkup(createElement(RecordingCard, {
+      entry: libraryEntry(audio), query: "", isExpanded, onToggleExpand: vi.fn(),
+    }));
+    expect(html).toContain("Incomplete audio");
+    expect(html).not.toContain("Partial transcript");
+  }
+});
+
 const meeting = {
   startedAtMs: 0,
   notes: [

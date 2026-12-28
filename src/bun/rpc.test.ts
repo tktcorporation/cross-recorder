@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Effect } from "effect";
 import { FileWriteError } from "../shared/errors.js";
+import { WAV_HEADER_SIZE } from "../shared/constants.js";
 import type { CrossRecorderRPC, ResidentInputs } from "../shared/rpc-schema.js";
 import { languages } from "../shared/speechLanguages.js";
 
@@ -1258,6 +1259,74 @@ describe("RPC WAV track limit notifications", () => {
       expect(dictation.terms?.matches(mic.sessionId, settings)).toBe(false);
       expect(dictation.terms?.matches(mic.sessionId, { ...settings, language: "en" })).toBe(true);
     });
+
+    it("transcribes a resumed mic once for Library after saving and revoking every delivery path", async () => {
+      const token = press();
+      await requests.startRecordingSession({ ...mic, dictationToken: token });
+      await vi.advanceTimersByTimeAsync(30_000);
+      const capture = mocks.startCapture.mock.calls[0];
+      if (!capture) throw new Error("Expected a microphone");
+      const before = Buffer.from([11, 22]);
+      const after = Buffer.from([33, 44]);
+      mocks.writeChunkSync.mockReturnValue({ success: true, chunkSizeBytes: 2, limitReached: false });
+      capture[2](before);
+      capture[5]("gap");
+      capture[5]("receiving");
+      capture[2](after);
+      const recordingId = mic.sessionId;
+      const tracks = [{ trackKind: "mic", channels: 1, fileSizeBytes: WAV_HEADER_SIZE + before.length + after.length }];
+      mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: recordingId, tracks, config: mic.config }));
+      const saved = await requests.finalizeRecording({ ...save, recoverInterruptedDictation: true, incompleteAudio: true });
+      expect(mocks.writeChunkSync.mock.calls).toEqual([[recordingId, "mic", before], [recordingId, "mic", after]]);
+      expect(mocks.addRecording).toHaveBeenCalledExactlyOnceWith({
+        id: recordingId, tracks, config: mic.config, incompleteAudio: true,
+      });
+      expect(saved.transcription).toEqual({ status: "transcribing", trackKind: "mic" });
+      expect(startTranscription).toHaveBeenCalledExactlyOnceWith(recordingId, "mic", expect.any(Function), {
+        recoverInterruptedDictation: true,
+      });
+      expect(mocks.addRecording).toHaveBeenCalledBefore(vi.mocked(startTranscription));
+      expect(dictation.phase).toBeUndefined();
+      expect(mocks.preview.discard).toHaveBeenCalledWith(recordingId);
+      expect(mocks.preview.take).not.toHaveBeenCalled();
+      await expect(requests.finishDictation({ token, recordingId })).rejects.toThrow("current dictation");
+      await requests.discardDictation({ token });
+      const result = { status: "done", trackKind: "mic", text: "Before and after." } as const;
+      vi.mocked(startTranscription).mock.calls[0]?.[2](result);
+      expect(mocks.send.transcriptionStatus).toHaveBeenCalledExactlyOnceWith({ recordingId, result });
+      expect(mocks.send.dictationResult).not.toHaveBeenCalled();
+      expect(dictation.canPasteLast()).toBe(false);
+      expect(mocks.clipboardReadText).not.toHaveBeenCalled();
+      expect(mocks.clipboardWriteText).not.toHaveBeenCalled();
+    });
+
+    it.each(["no intent", "manual", "revoked", "cancel during save", "meeting", "write failure", "empty", "API", "invalid settings", "renderer only"])(
+      "skips automatic recognition for a partial recording with %s", async (scenario) => {
+        const token = scenario === "manual" ? undefined : press();
+        await requests.startRecordingSession({ ...mic, dictationToken: token });
+        const capture = mocks.startCapture.mock.calls[0];
+        if (!capture) throw new Error("Expected a microphone");
+        if (scenario !== "renderer only") capture[5]("gap");
+        if (scenario === "write failure") capture[4]("Disk full");
+        if (scenario === "revoked" && token) await requests.discardDictation({ token });
+        if (scenario === "API") mocks.loadConfig.mockReturnValueOnce(Effect.succeed({ ...settings, useNative: false }));
+        if (scenario === "invalid settings") mocks.loadConfig.mockReturnValueOnce(Effect.fail("invalid"));
+        const tracks = [{ trackKind: "mic", channels: 1, fileSizeBytes: WAV_HEADER_SIZE + (scenario === "empty" ? 0 : 4) }];
+        mocks.finalizeRecording.mockReturnValueOnce(Effect.succeed({ id: mic.sessionId, tracks, config: mic.config }));
+        if (scenario === "cancel during save" && token) {
+          mocks.addRecording.mockReturnValueOnce(Effect.promise(() => requests.discardDictation({ token })));
+        }
+        const saved = await requests.finalizeRecording({
+          ...save, incompleteAudio: true,
+          ...(scenario !== "no intent" && { recoverInterruptedDictation: true as const }),
+          ...(scenario === "meeting" && { meeting: { startedAtMs: 0, notes: [] } }),
+        });
+        expect(saved.incompleteAudio).toBe(true);
+        expect(saved.transcription).toBeUndefined();
+        expect(startTranscription).not.toHaveBeenCalled();
+        expect(dictation.phase).toBeUndefined();
+      },
+    );
 
     it.each(["shortcut", "Web Audio"])("shares only one scoped getter from %s through final recognition", async mode => {
       const shortcutToken = press();

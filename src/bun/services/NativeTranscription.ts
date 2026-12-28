@@ -428,7 +428,7 @@ async function recognizeFile(
  * SFSpeechRecognizer が BCP 47 形式を期待するため。
  * すでに BCP 47 形式の場合はそのまま返す。
  */
-function toBcp47(language: string): string {
+export function toBcp47(language: string): string {
   if (language.includes("-") || language.includes("_")) {
     return language;
   }

@@ -38,12 +38,17 @@ export type LibraryRecording = RecordingMetadata & {
 };
 
 export function hasPartialMic(recording: LibraryRecording) {
-  return !recording.meeting && (recording.micIncomplete ??
-    (recording.transcription?.incomplete === true || Boolean(recording.meetingRepairs?.mic)));
+  if (recording.meeting) return false;
+  // A retry can repair recognition gaps but cannot restore missing PCM.
+  if (recording.incompleteAudio && recording.tracks?.length === 1 &&
+      recording.tracks[0]?.trackKind === "mic" && transcriptTexts(recording).mic?.trim()) return true;
+  return recording.micIncomplete ?? (recording.transcription?.incomplete === true || Boolean(recording.meetingRepairs?.mic));
 }
 
 type StorageUpdate = Pick<RecordingMetadata, "id" | "audioStorage" | "tracks" | "fileSizeBytes">;
 const pendingStorage = new Map<string, StorageUpdate>();
+// The host may finish on-device recovery before the save reply creates its Library row.
+let earlyMicResult: { id: string; result: TranscriptionResult } | undefined;
 
 function applyPendingStorage<T extends RecordingMetadata>(recording: T): T {
   const pending = pendingStorage.get(recording.id);
@@ -231,7 +236,10 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
     // Resuming the stream cannot restore missing speech from earlier in the session.
     nativeMicInterrupted: status === "gap" || (status === "receiving" && state.nativeMicInterrupted),
   })),
-  setSessionState: (state) => set({ sessionState: state }),
+  setSessionState: (state) => {
+    if (state.type !== "stopping") earlyMicResult = undefined;
+    set({ sessionState: state });
+  },
   setSelectedMicId: (id) => set((state) => ({
     pendingMicChoice: null,
     failedMicChoices: { ...state.failedMicChoices, [state.audioMode]: false },
@@ -269,8 +277,17 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   // A snapshot or command response can arrive after a newer native event.
   setFileTranscription: (next) => set((state) =>
     next.revision > state.fileTranscription.revision ? { fileTranscription: next } : state),
-  addRecording: (recording) =>
-    set((s) => ({ recordings: [applyPendingStorage(recording), ...s.recordings] })),
+  addRecording: (recording) => {
+    // A Library snapshot can also beat the reply with the already saved text.
+    if (recording.transcription?.status === "transcribing" &&
+        get().recordings.some(r => r.id === recording.id && r.transcription?.status === "done")) return;
+    set((s) => ({ recordings: [applyPendingStorage(recording), ...s.recordings.filter(r => r.id !== recording.id)] }));
+    if (earlyMicResult?.id === recording.id && recording.incompleteAudio) {
+      const { id, result } = earlyMicResult;
+      earlyMicResult = undefined;
+      get().finishTranscription(id, result);
+    }
+  },
   updateRecordingStorage: (update) => {
     if (get().recordings.some(({ id }) => id === update.id)) {
       set((s) => ({ recordings: s.recordings.map((item) => item.id === update.id ? { ...item, ...update } : item) }));
@@ -303,7 +320,12 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   },
   finishTranscription: (id, result) => {
     if (result.status !== "done" && result.status !== "error") return;
-    const pending = get().recordings.find((r) => r.id === id)?.transcription;
+    const { recordings, sessionState } = get();
+    const pending = recordings.find((r) => r.id === id)?.transcription;
+    if (!pending && result.trackKind === "mic" && sessionState.type === "stopping" && sessionState.sessionId === id) {
+      earlyMicResult = { id, result };
+      return;
+    }
     if (pending?.status !== "transcribing" ||
         (result.trackKind && pending.trackKind !== result.trackKind)) return;
     const transcription = { ...result, trackKind: result.trackKind ?? pending.trackKind };
@@ -367,6 +389,7 @@ export const useRecordingStore = create<RecordingStore>((set, get) => ({
   setPlatform: (platform) => set({ platform }),
   reset: () => {
     publishedScan = beginDeviceScan();
+    earlyMicResult = undefined;
     pendingStorage.clear();
     queued.clear();
     set(initialState);

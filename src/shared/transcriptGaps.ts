@@ -56,6 +56,9 @@ export const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
 // Han numerals are usually Unicode letters, and even a number like 二万
 // can span two Intl segments. Check both sides so 一緒 still joins normally.
 const hanNumeral = /[〇零一二三四五六七八九十百千万億兆壱弐参拾壹貳參萬亿两兩贰叁肆伍陆陸柒捌玖佰仟]/u;
+// Protect words across scripts. Ordinary Han and kana can join directly
+// (東京 + 駅); numeric notation in those scripts is checked separately.
+const protectedWord = /\p{N}|(?!\p{scx=Han}|\p{scx=Hiragana}|\p{scx=Katakana})\p{L}/u;
 // Intl separates signs, currency and operators from their operands. A repair
 // ending in "−" can otherwise silently change an existing "15円" to "−15円".
 const affix = /[\p{Sm}\p{Sc}\p{Pd}\p{Pc}#＃%％‰‱]/u;
@@ -66,7 +69,7 @@ function joinsNotation(text: string, boundary: number) {
   const left = text.charAt(boundary - 1);
   const right = text.charAt(boundary);
   if (hanNumeral.test(left) && hanNumeral.test(right)) return true;
-  const operand = (c: string) => hanNumeral.test(c) || /[\p{N}\p{Script=Latin}]/u.test(c);
+  const operand = (c: string) => hanNumeral.test(c) || protectedWord.test(c);
   if (affix.test(left)) return operand(right) || affix.test(right);
   if (affix.test(right)) return operand(left);
   if (infix.test(right)) return operand(left) && operand(text.charAt(boundary + 1));
@@ -79,13 +82,13 @@ function joinsNotation(text: string, boundary: number) {
   return digit(text.charAt(at - 1)) && digit(text.charAt(at + 1));
 }
 
-// Separately recognized fragments can change a number or Latin word when
+// Separately recognized fragments can change a number or word when
 // joined without a space, even when one fragment is just a decimal point.
 export function joinsWord(words: Intl.Segments, boundary: number) {
   const joined = words.containing(boundary);
   if (!joined) return false;
   return joinsNotation(joined.input, boundary) ||
-    (joined.index < boundary && /[\p{N}\p{Script=Latin}]/u.test(joined.segment));
+    (joined.index < boundary && protectedWord.test(joined.segment));
 }
 
 // Match the surrounding speech too. A stale offset could point at a literal

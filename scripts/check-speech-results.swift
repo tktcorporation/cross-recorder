@@ -151,6 +151,24 @@ for (locale, original, boundary, stop, offset, revised, expected) in [
     precondition(final?.words.map { $0.start } == [0.1, boundary])
 }
 
+// Leading punctuation outside a timed word may occur on both sides of
+// a correction. Realign all following UTF-16 positions, even after emoji.
+for (original, oldOffset, update, leading, expected, newOffset) in [
+    ("次は「赤」", 3, "「青色」", 1, "次は「青色」", 3),
+    ("📆 “赤”", 4, "“青色”", 1, "📆 “青色”", 4),
+    ("次は赤", 2, "「青色」", 1, "次は「青色」", 3),
+    ("次は「赤」", 3, "青色」", 0, "次は「青色」", 3),
+] {
+    let quote = FileTranscript(language: "ja")
+    _ = quote.receive(original, 0.1, 1.7, final: false, words: [
+        .init(offset: 0, start: 0.1, end: 0.5), .init(offset: oldOffset, start: 1.2, end: 1.7),
+    ])
+    let fixed = quote.receive(update, 1.2, 1.8, final: true, words: [
+        .init(offset: leading, start: 1.2, end: 1.5), .init(offset: leading + 1, start: 1.5, end: 1.8),
+    ])
+    precondition(fixed?.text == expected && fixed?.words.map { $0.offset } == [0, newOffset, newOffset + 1])
+}
+
 // A complete revision starting in the first second can share the first
 // word and the next boundary. A restarted clock alone is not enough.
 for (value, boundary, expected) in [

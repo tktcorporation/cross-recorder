@@ -102,6 +102,14 @@ final class FileTranscript {
         return time < end - timeTolerance
     }
 
+    // Quotes in formattedString need not be included in the first segment.
+    private func leadingPunctuation(_ result: Result) -> Substring? {
+        guard let first = result.words.first,
+              let range = Range(NSRange(location: 0, length: first.offset), in: result.text) else { return nil }
+        let prefix = result.text[range]
+        return prefix.allSatisfy({ $0.isPunctuation || $0.isWhitespace }) ? prefix : nil
+    }
+
     // A correction may cover only the last few words of a phrase. Slice
     // the formatted string at the first replaced word, preserving separators.
     private func replacingSuffix(of old: Result, with update: Result, at start: Double,
@@ -116,10 +124,16 @@ final class FileTranscript {
             if isEarlier(start, than: word.end) {
                 guard index > 0, !needsExactStart || abs(start - word.start) <= timeTolerance,
                       let range = Range(NSRange(location: 0, length: word.offset), in: old.text) else { return nil }
-                let revised = update.words.map {
-                    Word(offset: word.offset + $0.offset, start: $0.start, end: $0.end)
+                var prefix = old.text[range]
+                if let overlap = leadingPunctuation(update), !overlap.isEmpty, prefix.hasSuffix(overlap),
+                   word.offset - overlap.utf16.count > previousOffset {
+                    prefix = prefix.dropLast(overlap.count)
                 }
-                return Result(text: String(old.text[range]) + update.text, first: first, end: update.end,
+                let offset = prefix.utf16.count
+                let revised = update.words.map {
+                    Word(offset: offset + $0.offset, start: $0.start, end: $0.end)
+                }
+                return Result(text: String(prefix) + update.text, first: first, end: update.end,
                               words: old.words.prefix(index) + revised)
             }
             previousEnd = word.end
@@ -149,9 +163,7 @@ final class FileTranscript {
               abs(first.end - other.end) <= timeTolerance,
               let a = Range(NSRange(location: first.offset, length: next.offset - first.offset), in: old.text),
               let b = Range(NSRange(location: other.offset, length: following.offset - other.offset), in: update.text),
-              // Quotes in formattedString need not be included in the first segment.
-              old.text[..<a.lowerBound].allSatisfy({ $0.isPunctuation || $0.isWhitespace }),
-              update.text[..<b.lowerBound].allSatisfy({ $0.isPunctuation || $0.isWhitespace })
+              leadingPunctuation(old) != nil, leadingPunctuation(update) != nil
         else { return false }
         return key(String(old.text[a])) == key(String(update.text[b]))
     }

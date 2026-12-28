@@ -910,6 +910,22 @@ it.each([
   }
 });
 
+it.each([
+  ["ru-RU", "за", "то"], ["ko", "아버지", "가"], ["el", "καλή", "μερα"],
+  ["ar", "كتاب", "ة"], ["hi", "किताब", "ें"], ["he", "שלום", "לך"],
+] as const)("再認識で既存の語を別の語に延ばさない（%s、%s｜%s）", async (language, original, suffix) => {
+  writeRecording(Buffer.alloc(10 * rate * 2, 7));
+  for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {
+    const recognize = vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce({ text: original, firstWord: 1.4, lastWordEnd: 2 })
+      .mockResolvedValueOnce({ text: original + suffix, firstWord: 1.4, lastWordEnd: 2.3 })
+      .mockResolvedValueOnce({ text: "OK", firstWord: 0.5, lastWordEnd: 1 });
+    expect(await transcribe(file, language, recognize)).toMatchObject({
+      text: original + " [00:02–00:10 Unrecognized]", incomplete: true,
+    });
+  }
+});
+
 it.each(["150", "pnpm"])("単語としては一つの %s に複数の認識時刻があれば末尾の位置も照合する", async text => {
   writeRecording(Buffer.alloc(12 * rate * 2, 7));
   for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {

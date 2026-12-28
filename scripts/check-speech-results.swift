@@ -275,6 +275,19 @@ precondition(privateFailure["error"] as? String == "Transcription failed")
 precondition(privateFailure["reason"] as? String == "no-speech")
 precondition(privateFailure["onDevice"] as? Bool == true)
 for local in [false, true] {
+    let expired = FileTranscript(language: "ja")
+    guard let timeout = expired.timeout(onDevice: local) else { fatalError("expected timeout") }
+    precondition(expired.receive("遅れた結果", 0, 1, final: true) == nil)
+    precondition(expired.timeout(onDevice: local) == nil)
+    let completed = FileTranscript(language: "ja")
+    precondition(completed.receive("先に完了", 0, 1, final: true)?.text == "先に完了")
+    precondition(completed.timeout(onDevice: local) == nil)
+    precondition(timeout["error"] as? String == "Transcription timed out after 5 minutes")
+    if local {
+        precondition(timeout["reason"] as? String == "recognition" && timeout["onDevice"] as? Bool == true)
+    } else {
+        precondition(timeout["reason"] == nil && timeout["onDevice"] == nil)
+    }
     let status = recognitionFailure(noSpeech, onDevice: local)
     precondition(status["error"] as? String == "Transcription failed: 音声が検出されませんでした")
     precondition(status["reason"] as? String == "no-speech")

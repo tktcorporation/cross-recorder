@@ -322,7 +322,7 @@ function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: numb
   if (gap) return { start: offset + gap.from, end: offset + gap.to };
 }
 
-function preservesDictation(original: Chunk, retry: Chunk, offset: number, length: number, rate: number, frame: number) {
+function preservesSpeech(original: Chunk, retry: Chunk, offset: number, length: number, rate: number, frame: number) {
   const second = rate * frame;
   // Adjacent words can overlap by rounding alone. Require one PCM frame,
   // allowing for arithmetic on both the timestamp and the file offset.
@@ -474,7 +474,7 @@ async function transcribe(
       const cut = cutAtPause(pcm, pcm.length / 2, rate, frame);
       const left = await processPart(pcm.subarray(0, cut), offset, true);
       const right = await processPart(pcm.subarray(cut), offset + cut, true);
-      if (mode === "dictation") await checkBoundary(left, right, offset, offset + cut, offset + pcm.length, pcm);
+      if (mode === "dictation" || original) await checkBoundary(left, right, offset, offset + cut, offset + pcm.length, pcm);
       const parts: TranscriptPart[] = [];
       appendParts(parts, left.parts);
       appendParts(parts, right.parts);
@@ -486,20 +486,11 @@ async function transcribe(
       };
       if (!original) return combined;
       if (left.rejectedTiming || right.rejectedTiming) return original;
-      if (mode === "meeting") {
-        // A failed half cannot replace words already heard on that side of the cut.
-        const hasWords = (chunk: Chunk) => chunk.parts.some(p => "text" in p && wordCharacter.test(p.text));
-        const boundary = offset + cut;
-        const tolerance = byteTolerance(second, offset + pcm.length);
-        if (!hasWords(left) && original.ranges.some(r => r.start < boundary - tolerance)) return original;
-        if (!hasWords(right) && original.ranges.some(r => r.end > boundary + tolerance)) return original;
-        return combined;
-      }
       const tail = left.parts.at(-1);
       const head = right.parts[0];
       if (!separator && tail && head && "text" in tail && "text" in head &&
           joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) return original;
-      return preservesDictation(original, combined, offset, pcm.length, rate, frame) ? combined : original;
+      return preservesSpeech(original, combined, offset, pcm.length, rate, frame) ? combined : original;
     }
 
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {
@@ -581,7 +572,9 @@ async function transcribe(
       }
       addPhrase(source.slice(position, end), segments, suffixStart ?? pcm.length);
       if (suffixStart !== undefined) parts.push({ start: offset + suffixStart, end: offset + pcm.length });
-      const tokens = mode === "dictation" && (retry || omission) ? timedTokens(raw, ranges, internal) : [];
+      const missingEdge = prefixEnd !== undefined || suffixStart !== undefined;
+      const split = !retry && omission && (mode === "dictation" || missingEdge);
+      const tokens = mode !== "strict" && (retry || split) ? timedTokens(raw, ranges, internal) : [];
       // Neither the next boundary nor an automatic retry can use the
       // timestamps of discarded punctuation as evidence of recovered speech.
       if (discarded.size) {
@@ -591,8 +584,7 @@ async function transcribe(
           tokens: tokens.filter(token => !discarded.has(token.range)) };
       }
       const chunk = { parts, ranges, tokens, rejectedTiming };
-      const missingEdge = prefixEnd !== undefined || suffixStart !== undefined;
-      if (!retry && omission && (mode === "dictation" || missingEdge)) {
+      if (split) {
         try {
           return await splitPart(pcm, offset, chunk);
         } catch (error) {

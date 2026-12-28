@@ -443,18 +443,22 @@ exit 1
 `);
   }
 
-  it.each(["dictation", "meeting"])("追加認識だけが端末内で失敗したら初回の発話と八秒の再試行位置を残す（%s）", async mode => {
-    failAfterPartialRecognition(localFailure);
+  it.each([
+    ["dictation", "task failed"], ["meeting", "task failed"],
+    ["dictation", "Transcription timed out after 5 minutes"], ["meeting", "Transcription timed out after 5 minutes"],
+  ])("追加認識だけが端末内で失敗したら初回の発話と八秒の再試行位置を残す（%s %s）", async (mode, error) => {
+    failAfterPartialRecognition(JSON.stringify({ error, reason: "recognition", onDevice: true }));
     const transcribe = mode === "dictation" ? NativeTranscription.transcribeDictation : NativeTranscription.transcribeMeeting;
     await expect(transcribe("audio.wav", "ja")).resolves.toMatchObject({
       text: "前。[00:31–00:39 未認識]", incomplete: true,
       plan: { gaps: [{ startFrame: 1_478_400, endFrame: 1_862_400 }] },
     });
-    await expect(transcribe("audio.wav", "ja")).rejects.toThrow("task failed");
+    await expect(transcribe("audio.wav", "ja")).rejects.toThrow(error);
   });
 
   it.each([
     '{"error":"Permission denied","reason":"speech-permission"}',
+    '{"error":"Transcription timed out after 5 minutes"}',
     '{"error":"task failed","reason":"recognition","onDevice":false}',
     `${localFailure}\n{"status":"completed"}`,
     `${localFailure}\n${localFailure}`,

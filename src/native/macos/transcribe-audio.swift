@@ -39,6 +39,14 @@ final class FileTranscript {
     private var fileTimes = true
     private(set) var finished = false
 
+    // Claim the terminal result before cancelling. Speech can report the
+    // cancellation on the callback queue while the timeout is being written.
+    func timeout(onDevice: Bool) -> [String: Any]? {
+        guard !finished else { return nil }
+        finished = true
+        return recognitionTaskFailure("Transcription timed out after 5 minutes", onDevice: onDevice)
+    }
+
     init(language: String) {
         let code = language.lowercased().prefix(2)
         separator = code == "ja" || code == "zh" ? "" : " "
@@ -210,19 +218,19 @@ func recognitionStarted(localOnly: Bool, windowTerms: Bool, withTerms: Bool) -> 
     return status
 }
 
+func recognitionTaskFailure(_ message: String, onDevice: Bool) -> [String: Any] {
+    // A failed local task may have an earlier usable result. A setup error cannot.
+    guard onDevice else { return ["error": message] }
+    return ["error": message, "reason": "recognition", "onDevice": true]
+}
+
 func recognitionFailure(_ error: NSError, onDevice: Bool, redact: Bool = false) -> [String: Any] {
     // A framework diagnostic can include request data.
     let message = redact ? "Transcription failed" : "Transcription failed: \(error.localizedDescription)"
-    var status: [String: Any] = ["error": message]
     if error.domain == "kAFAssistantErrorDomain" && error.code == 1110 {
-        status["reason"] = "no-speech"
-        status["onDevice"] = onDevice
-    } else if onDevice {
-        // A failed local task may have an earlier usable result. A setup error cannot.
-        status["reason"] = "recognition"
-        status["onDevice"] = true
+        return ["error": message, "reason": "no-speech", "onDevice": onDevice]
     }
-    return status
+    return recognitionTaskFailure(message, onDevice: onDevice)
 }
 
 #if !SPEECH_TEST
@@ -399,8 +407,11 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
     callbacks.maxConcurrentOperationCount = 1
     recognizer.queue = callbacks
     let transcript = FileTranscript(language: language)
+    let resultLock = NSLock()
     var remainingCallbacks = 512 // An app-generated file is at most 45 seconds.
     let task = recognizer.recognitionTask(with: request) { result, error in
+        resultLock.lock()
+        defer { resultLock.unlock() }
         guard !transcript.finished else { return }
         if let error = error {
             writeStatus(recognitionFailure(error as NSError, onDevice: onDevice, redact: withTerms || strictFileLocale))
@@ -409,7 +420,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
 
         guard let result = result else { return }
         guard remainingCallbacks > 0 else {
-            writeStatus(["error": "Too many speech recognition callbacks"])
+            writeStatus(recognitionTaskFailure("Too many speech recognition callbacks", onDevice: onDevice))
             exit(1)
         }
         remainingCallbacks -= 1
@@ -444,8 +455,12 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
         resultSemaphore.wait(timeout: .now() + 300)
     }
     if waitResult == .timedOut {
+        resultLock.lock()
+        let failure = transcript.timeout(onDevice: onDevice)
+        resultLock.unlock()
+        guard let failure = failure else { return }
         task.cancel()
-        writeStatus(["error": "Transcription timed out after 5 minutes"])
+        writeStatus(failure)
         exit(1)
     }
 }

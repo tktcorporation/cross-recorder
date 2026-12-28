@@ -57,7 +57,15 @@ export const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
 // can span two Intl segments. Check both sides so 一緒 still joins normally.
 const hanNumeral = /[〇零一二三四五六七八九十百千万億兆壱弐参拾壹貳參萬亿两兩贰叁肆伍陆陸柒捌玖佰仟]/u;
 function joinsHanNumerals(text: string, boundary: number) {
-  return hanNumeral.test(text.charAt(boundary - 1)) && hanNumeral.test(text.charAt(boundary));
+  const left = text.charAt(boundary - 1);
+  const right = text.charAt(boundary);
+  if (hanNumeral.test(left) && hanNumeral.test(right)) return true;
+  // A decimal point can arrive alone in a repair, e.g. 二 | 点 | 五.
+  const point = /[点點.．]/u;
+  const at = point.test(right) ? boundary : point.test(left) ? boundary - 1 : -1;
+  if (at < 1) return false;
+  const digit = (c: string) => hanNumeral.test(c) || /\p{N}/u.test(c);
+  return digit(text.charAt(at - 1)) && digit(text.charAt(at + 1));
 }
 
 // Separately recognized fragments can change a number or Latin word when

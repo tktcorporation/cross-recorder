@@ -271,9 +271,10 @@ function timedTokens(text: string, ranges: WordRange[], internal: WordGap[]) {
     const words = wordSegmenter.segment(text.slice(start, end));
     for (const { segment, index } of words) {
       if (!segment.trim()) continue;
-      const pieces = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(segment) ? [...segment] : [segment];
+      // Speech may give several timestamps to one number or identifier.
+      // Associate each code point with its own range while keeping word boundaries.
       let position = start + index;
-      for (const piece of pieces) {
+      for (const piece of segment) {
         while ((ranges[word + 1]?.index ?? Infinity) <= position) word++;
         const range = ranges[word];
         if (!range) return [];
@@ -346,7 +347,8 @@ function preservesSpeech(original: Chunk, retry: Chunk, offset: number, length: 
   let position = 0;
   let nextGap = 0;
   for (const token of original.tokens) {
-    const matches = (candidate?: Token) => candidate?.text === token.text && overlaps(token.range, candidate.range);
+    const matches = (candidate?: Token) => candidate?.text === token.text &&
+      candidate.joinsPrevious === token.joinsPrevious && overlaps(token.range, candidate.range);
     const gap = confirmed[nextGap];
     if (gap && gap.end <= token.range.start + tolerance) {
       const start = position;
@@ -358,6 +360,8 @@ function preservesSpeech(original: Chunk, retry: Chunk, offset: number, length: 
     position++;
   }
   const suffix = confirmed[nextGap];
+  // Without a trailing gap, no extra text belongs after the last matched word.
+  if (!suffix && position !== retry.tokens.length) return false;
   if (suffix && !accountsForGap(suffix, position)) return false;
   if (!recovered) return false;
 
@@ -491,7 +495,14 @@ async function transcribe(
       const tail = left.parts.at(-1);
       const head = right.parts[0];
       if (!separator && tail && head && "text" in tail && "text" in head &&
-          joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) return original;
+          joinsWord(wordSegmenter.segment(tail.text + head.text), tail.text.length)) {
+        // Only new meeting turns inside the same gap can be separated safely.
+        // The Library repair below will keep their timestamps and add a space.
+        const before = left.ranges.at(-1);
+        const after = right.ranges[0];
+        if (mode !== "meeting" || !repair || !before || !after ||
+            !original.parts.some(g => "start" in g && g.start <= before.start && after.end <= g.end)) return original;
+      }
       return preservesSpeech(original, combined, offset, pcm.length, rate, frame) ? combined : original;
     }
 

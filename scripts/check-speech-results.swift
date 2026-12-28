@@ -347,7 +347,8 @@ for op in ["＋", "−"] {
 }
 
 // The start of the timed word does not determine who owns the operator.
-for left in ["10", "10円", "𝟙𝟘", "100米ドル", "X", "総額＝残高", "x = 仕入額", "ق=رصيد"] {
+for left in ["10", "10円", "𝟙𝟘", "100米ドル", "X", "総額＝残高", "x = 仕入額", "ق=رصيد",
+             "総額＝（残高", "z = [ ( 取引額", "合計＊（原価"] {
     for op in ["+", "−", "＝", "×", " / ", " + "] {
         for sign in ["", "￥", "−$"] {
             let prefix = left + op
@@ -466,6 +467,19 @@ for (prefix, split) in [("3月の残額は", 3), ("3月は", 1), ("3月は", 2),
         precondition(updated?.words.map { $0.offset } == [0, split, end + sign.utf16.count])
     }
 }
+
+// A timed range can include outer whitespace trimmed from the callback.
+let padded = FileTranscript(language: "en")
+_ = padded.receive("  Do not wait. ", 0.1, 1.7, final: false, words: [
+    .init(offset: 0, start: 0.1, end: 0.4, length: 4),
+    .init(offset: 5, start: 0.4, end: 1.2, length: 3),
+    .init(offset: 9, start: 1.2, end: 1.7, length: 6),
+])
+let trimmed = padded.receive(" send. ", 1.2, 1.8, final: true, words: [
+    .init(offset: 0, start: 1.2, end: 1.8, length: 7),
+])
+precondition(trimmed?.text == "Do not send.")
+precondition(trimmed?.words.map { $0.offset } == [0, 3, 7] && trimmed?.words.map { $0.length } == [2, 3, 5])
 
 // Symbols inside a previous word belong to that word, including after
 // trimming the callback and shifting its positions across a second revision.

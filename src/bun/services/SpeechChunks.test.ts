@@ -972,6 +972,43 @@ it.each(["dictation", "meeting"])("前の語の長さが重なっても後続の
   expect(retry).toMatchObject({ text: "Do not send. Wait. Again.", incomplete: false, repaired: true });
 });
 
+it.each(["dictation", "meeting"])("訂正前後の語が同時に終わっても、その後の8秒だけを再試行する（%s）", async mode => {
+  writeRecording(Buffer.alloc(10.2 * rate * 2, 7));
+  const recognize = vi.fn(async () => ({
+    text: "Do not do it. Again.", firstWord: 0.1, lastWordEnd: 10.2,
+    words: [[0, 0.1, 0.4], [3, 0.4, 1.2], [7, 1.1, 1.2], [10, 1.2, 1.7], [14, 9.7, 10.2]],
+  }));
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  const partial = await transcribe(file, "en", recognize);
+  expect(partial).toMatchObject({
+    text: "Do not do it. [00:02–00:10 Unrecognized] Again.", incomplete: true,
+    plan: { gaps: [{ startFrame: 1.7 * rate, endFrame: 9.7 * rate }] },
+  });
+  expect(recognize).toHaveBeenCalledOnce();
+  ok(partial.plan && partial.segments);
+  const retry = await transcribe(file, "en", async () => "Wait.", undefined, {
+    text: partial.text, segments: partial.segments, plan: partial.plan,
+  });
+  expect(retry).toMatchObject({ text: "Do not do it. Wait. Again.", incomplete: false, repaired: true });
+});
+
+it.each(["dictation", "meeting"])("内側の語から数えて8秒でも認識済みの区間を空白に含めない（%s）", async mode => {
+  writeRecording(Buffer.alloc(14 * rate * 2, 7));
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  for (const start of [13 - 1 / rate, 13]) {
+    const recognize = vi.fn(async () => ({
+      text: "甲乙丙丁", firstWord: 0, lastWordEnd: 14,
+      words: [[0, 0, 5], [1, 1, 5], [2, 2, 3], [3, start, 14]],
+    }));
+    const result = await transcribe(file, "ja", recognize);
+    expect(result).toMatchObject(start < 13 ? { text: "甲乙丙丁", incomplete: false } : {
+      text: "甲乙丙[00:05–00:13 未認識]丁", incomplete: true,
+      plan: { gaps: [{ startFrame: 5 * rate, endFrame: 13 * rate }] },
+    });
+    expect(recognize).toHaveBeenCalledOnce();
+  }
+});
+
 it.each(["dictation", "meeting"])("最初の単語時刻が不正なら発言全体の時刻で語の一致を推測しない（%s）", async mode => {
   writeRecording(Buffer.alloc(16 * rate * 2, 7));
   const recognize = vi.fn<() => Promise<SpeechResult>>()

@@ -49,7 +49,7 @@ function turns(result: SpeechResult, text: string, offset: number, duration: num
       cut = index;
       start = time;
     }
-    previousEnd = end;
+    previousEnd = Math.max(previousEnd, end);
     previousOffset = index;
   }
   const tail = text.slice(cut).trim();
@@ -110,24 +110,28 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
     if (!Number.isInteger(index) || index <= previousOffset || index >= text.length ||
         (text.charCodeAt(index) & 0xfc00) === 0xdc00 ||
         !Number.isFinite(time) || !Number.isFinite(end) ||
-        (previousOffset !== -1 && time <= previousStart) || end <= previousEnd ||
+        (previousOffset !== -1 && time <= previousStart) ||
         time >= duration || end <= time || end > lastWordEnd ||
         (previousOffset === -1 && time !== firstWord)) return fallback;
     // Overlapping durations cannot prove a replacement, but ordered words
     // still expose later gaps. Keep those gaps available for a Library retry.
-    if (time < previousEnd - TIMING_TOLERANCE) usableForRepair = false;
+    if (time < previousEnd - TIMING_TOLERANCE || end <= previousEnd) usableForRepair = false;
     if (time - previousEnd >= MIN_GAP_SECONDS - TIMING_TOLERANCE) {
       // Inward rounding must not consume the entire neighboring word.
       const from = previousEnd - previousStart > 2 * TIMING_TOLERANCE ? previousEnd - TIMING_TOLERANCE : previousEnd;
       const to = end - time > 2 * TIMING_TOLERANCE ? time + TIMING_TOLERANCE : time;
       gaps.push({ index, from: Math.ceil(from * rate) * frame, to: Math.floor(to * rate) * frame });
     }
-    ranges.push(range(time, end, index));
+    // A corrected word may finish with or inside an earlier word. Its
+    // text still counts, but it cannot move the coverage boundary back.
+    if (end > previousEnd) {
+      ranges.push(range(time, end, index));
+      previousEnd = end;
+    }
     previousStart = time;
-    previousEnd = end;
     previousOffset = index;
   }
-  return previousEnd === lastWordEnd ? { ranges, gaps, usableForRepair } : fallback;
+  return words.at(-1)?.[2] === lastWordEnd ? { ranges, gaps, usableForRepair } : fallback;
 }
 
 // Apple can return a final result for only some phrases. A long gap alone

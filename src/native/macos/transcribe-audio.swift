@@ -136,12 +136,14 @@ final class FileTranscript {
         while let c = left.last, c.isWhitespace && !c.isNewline { left.removeLast() }
         guard let last = left.last else { return false }
         if last.isNumber || last.unicodeScalars.first?.properties.generalCategory == .closePunctuation { return true }
-        // A variable in an expression can use a script without letter
-        // case. In 総額＝残高＋15 the operator follows an identifier.
+        // Look through grouping and whitespace before the identifier.
+        // 総額＝残高＋15 and 総額＝（残高＋15） use the same operator.
         if last.isLetter,
            let boundary = left.lastIndex(where: { !$0.unicodeScalars.allSatisfy { $0.properties.isXIDContinue } }),
-           let op = left[...boundary].last(where: { !$0.isWhitespace }),
-           isSign(op) || op.unicodeScalars.first?.properties.generalCategory == .mathSymbol || "/／".contains(op) {
+           let op = left[...boundary].last(where: {
+               !$0.isWhitespace && $0.unicodeScalars.first?.properties.generalCategory != .openPunctuation
+           }),
+           isSign(op) || op.unicodeScalars.first?.properties.generalCategory == .mathSymbol || "/／*＊".contains(op) {
             return true
         }
         let end = left.endIndex
@@ -397,12 +399,14 @@ final class FileTranscript {
         finished = final
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
-            let leading = (value as NSString).range(of: text).location
+            let visible = (value as NSString).range(of: text)
             let aligned = words.compactMap { word -> Word? in
-                guard word.offset >= leading, word.offset < leading + text.utf16.count, word.length > 0,
+                guard word.offset >= 0, word.length > 0,
                       word.length <= value.utf16.count - word.offset,
                       word.start.isFinite, word.end.isFinite else { return nil }
-                return word.shifted(by: -leading)
+                let kept = NSIntersectionRange(visible, NSRange(location: word.offset, length: word.length))
+                guard kept.length > 0 else { return nil }
+                return Word(offset: kept.location - visible.location, start: word.start, end: word.end, length: kept.length)
             }
             let result = Result(text: text, first: first, end: end, words: aligned)
             merge(result)

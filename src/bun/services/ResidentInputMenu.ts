@@ -44,7 +44,7 @@ type Choice =
 
 export class ResidentInputMenu {
   private current?: typeof editableInputs.Type;
-  private offered?: { id: number; revision: string; stamp?: string };
+  private offered?: { id: number; revision: string; count: number; stamp?: string };
 
   update(message: ResidentInputs) {
     const parsed = decode(message);
@@ -65,7 +65,7 @@ export class ResidentInputMenu {
       checked = labels.length;
       labels.push("Custom language");
     }
-    this.offered = { id, revision: this.current.revision, stamp: speech?.stamp };
+    this.offered = { id, revision: this.current.revision, count: microphones.length, stamp: speech?.stamp };
     return {
       profile,
       microphones: { labels: microphones, selected },
@@ -75,14 +75,16 @@ export class ResidentInputMenu {
 
   choose({ id, action, index }: StatusSelection): Choice | undefined {
     if (!this.current || this.offered?.id !== id || !Number.isInteger(index) || index < 0) return;
-    const { stamp, revision } = this.offered;
+    const { stamp, revision, count } = this.offered;
     this.offered = undefined;
-    const speech = speechOptions();
-    if (speech?.stamp !== stamp) return;
     if (action === "select-microphone") {
-      if (revision !== this.current.revision || index >= this.current.microphones.length) return;
+      // The click belongs to the list still on screen. Forward its original
+      // revision so the owner can report a stale choice instead of losing it.
+      if (index >= count) return;
       return { microphone: { revision, index } };
     }
+    const speech = speechOptions();
+    if (speech?.stamp !== stamp) return;
     const language = speech?.choices[index]?.[0];
     if (!speech || language === undefined || language === speech.config.language) return;
     return { settings: { ...speech.config, language } };

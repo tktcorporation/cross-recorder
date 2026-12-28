@@ -107,6 +107,37 @@ describe("resident inputs", () => {
     }
   });
 
+  it("retains a checkmark for a microphone past the menu limit", async () => {
+    const many = Array.from({ length: 36 }, (_, n) => ({ ...first, label: "Mic " + n, deviceId: "avf:" + n }));
+    recorder().setDevices(many);
+    recorder().setSelectedMicId("avf:35");
+    useResidentInputs(true);
+    expect(latest().microphones).toHaveLength(32);
+    expect(latest().microphones[latest().selected]).toBe("Mic 35");
+    fixture.list.mockResolvedValue(many);
+    refresh();
+    await Promise.resolve();
+    expect(latest().microphones[latest().selected]).toBe("Mic 35");
+    choose(latest().selected);
+    expect(await recorder().pendingMicChoice).toBe(true);
+    expect(recorder().selectedMicId).toBe("avf:35");
+  });
+
+  it("blocks the next capture when an open menu loses the chosen device", async () => {
+    recorder().setSelectedMicId(first.deviceId);
+    useResidentInputs(true);
+    const { revision } = latest();
+    fixture.list.mockResolvedValue([first]);
+    refresh();
+    await vi.waitFor(() => expect(latest().microphones).toHaveLength(2));
+    choose(2, revision);
+    expect(recorder().failedMicChoices.voice).toBe(true);
+    expect(recorder().selectedMicId).toBe(first.deviceId);
+    expect(fixture.list).toHaveBeenCalledOnce();
+    choose(0);
+    expect(recorder().failedMicChoices.voice).toBeFalsy();
+  });
+
   it("rejects stale and invalid indices and refreshes changed native identities before selection", async () => {
     useResidentInputs(true);
     const { revision } = latest();

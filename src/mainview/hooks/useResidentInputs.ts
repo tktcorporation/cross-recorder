@@ -21,9 +21,13 @@ function newRevision(): string {
   }).join("");
 }
 
-function nativeInputs(devices: AudioDevice[]) {
+function nativeInputs(devices: AudioDevice[], selected: string | null) {
   // The first of the 32 menu entries is reserved for System Default.
-  return devices.filter((d) => d.kind === "audioinput" && /^avf:[a-f0-9]+$/.test(d.deviceId)).slice(0, 31);
+  const available = devices.filter((d) => d.kind === "audioinput" && /^avf:[a-f0-9]+$/.test(d.deviceId));
+  const inputs = available.slice(0, 31);
+  const current = available.find(d => d.deviceId === selected);
+  if (current && !inputs.includes(current)) inputs[30] = current;
+  return inputs;
 }
 
 function sameInputs(a: AudioDevice[], b: AudioDevice[]) {
@@ -70,7 +74,7 @@ export function useResidentInputs(active: boolean) {
       const { audioMode, selectedMicId, nativeMicAvailable, devices } = state;
       const editable = mounted && state.platform === "darwin" && !recordingBusy(state) &&
         useDictationStore.getState().phase === "idle";
-      const inputs = editable && nativeMicAvailable ? nativeInputs(devices) : [];
+      const inputs = editable && nativeMicAvailable ? nativeInputs(devices, selectedMicId) : [];
       if (menu?.profile === audioMode && menu.editable === editable &&
           menu.selectedMicId === selectedMicId && sameInputs(menu.devices, inputs)) return;
       const revision = newRevision();
@@ -97,7 +101,7 @@ export function useResidentInputs(active: boolean) {
         // Hidden WebViews can miss devicechange. Keep the last list if this
         // probe fails and try again on the next menu open.
         const fresh = await rpc.request.listMicrophones({});
-        if (mounted && generation === scan && menu === offered && !sameInputs(menu.devices, nativeInputs(fresh))) {
+        if (mounted && generation === scan && menu === offered && !sameInputs(menu.devices, nativeInputs(fresh, menu.selectedMicId))) {
           useRecordingStore.getState().setDevices(fresh);
         }
       } catch {
@@ -107,10 +111,22 @@ export function useResidentInputs(active: boolean) {
       }
     }
 
+    function unavailable() {
+      useRecordingStore.setState(state => ({
+        pendingMicChoice: null, failedMicChoices: { ...state.failedMicChoices, [state.audioMode]: true },
+      }));
+    }
+
     function choose(event: Event) {
       const choice = (event as CustomEvent<Choice>).detail;
-      if (!menu?.editable || menu.revision !== choice?.revision || !Number.isInteger(choice.index) ||
-          choice.index < 0 || choice.index > menu.devices.length) return;
+      if (!menu?.editable || !Number.isInteger(choice?.index) || choice.index < 0 || choice.index >= 32) return;
+      if (menu.revision !== choice.revision) {
+        // A background refresh can remove or reorder a row while it's
+        // visible. Never use the same index in the new list or start on
+        // the old mic after a rejected click.
+        if (!useRecordingStore.getState().pendingMicChoice) unavailable();
+        return;
+      }
       if (choice.index === 0) return useRecordingStore.getState().setSelectedMicId(null);
       const device = menu.devices[choice.index - 1];
       if (!device) return;
@@ -134,9 +150,7 @@ export function useResidentInputs(active: boolean) {
           if (state.pendingMicChoice === pending) {
             // Successful choices clear the pending request when the selection
             // is saved. A failure must reach even a shortcut pressed later.
-            useRecordingStore.setState({
-              pendingMicChoice: null, failedMicChoices: { ...state.failedMicChoices, [state.audioMode]: true },
-            });
+            unavailable();
           }
         });
       useRecordingStore.setState({ pendingMicChoice: pending });

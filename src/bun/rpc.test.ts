@@ -367,10 +367,18 @@ describe("resident actions", () => {
       expect(mocks.saveConfig).toHaveBeenCalledOnce();
     });
 
-    it("rejects stale renderer revisions, Settings drafts and any changed saved speech setting", async () => {
+    it("reports a click on a removed input against its original list without reviving that list", async () => {
       residentStatus(1);
-      residentInputs({ ...menuInputs, revision: crypto.randomUUID() });
+      residentInputs({ ...menuInputs, revision: crypto.randomUUID(), microphones: ["System Default"] });
       await chooseResidentInput(microphone);
+      expect(mocks.request.chooseResidentMicrophone).toHaveBeenCalledExactlyOnceWith(
+        { revision: menuInputs.revision, index: 1 }, { maxRequestTime: 8_000 },
+      );
+      await chooseResidentInput(microphone);
+      expect(mocks.request.chooseResidentMicrophone).toHaveBeenCalledOnce();
+    });
+
+    it("rejects Settings drafts and any changed saved speech setting", async () => {
       residentStatus(2);
       residentInputs({ ...menuInputs, editable: false });
       await chooseResidentInput({ ...language, id: 2 });

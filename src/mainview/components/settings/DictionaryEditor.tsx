@@ -10,7 +10,10 @@ import { ChevronDownIcon } from "../ui/icons.js";
 const field = "mt-1 block h-9 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring";
 const empty = { from: "", to: "" };
 
-function FillerStatus({ model }: { model: NonNullable<DictationPreferences["fillerModel"]> }) {
+function FillerStatus({ model, onRetry }: {
+  model: NonNullable<DictationPreferences["fillerModel"]>;
+  onRetry: () => void;
+}) {
   const [available, setAvailable] = useState<boolean | null>(null);
   useEffect(() => {
     if (available !== null) return;
@@ -21,23 +24,26 @@ function FillerStatus({ model }: { model: NonNullable<DictationPreferences["fill
     return () => { active = false; };
   }, [model, available]);
 
+  const name = model === "apple" ? "Apple Intelligence" : "Ollama";
   return (
-    <div role="status" id="dictionary-cleanup-hint">
-      <p>
-        {available === true && "Ready. "}
-        {model === "apple" ? "Apple Intelligence" : "Ollama"} checks short dictation excerpts locally
-        for hesitations. If the check fails, your wording stays intact.
-      </p>
-      {available === null && <p>Checking availability…</p>}
-      {available === false && (
-        <div className="mt-1 flex flex-wrap items-center gap-x-2">
-          <p className="min-w-0 flex-[1_1_18rem]">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div role="status" id="dictionary-cleanup-hint" className="min-w-0 flex-[1_1_18rem]">
+        {available === null && `Checking ${name}… `}
+        {available === true && `${name} is ready. `}
+        {available === false && (
+          <p>
             Unavailable. {model === "apple"
               ? "Turn on Apple Intelligence on macOS 26 or later."
-              : <>Start Ollama and run <code className="select-all text-foreground">ollama pull qwen3:0.6b</code> in a terminal.</>}
+              : <>Start Ollama and run <code className="inline-block max-w-full select-all text-foreground">ollama pull qwen3:0.6b</code> in a terminal.</>}
           </p>
-          <Button type="button" variant="link" size="sm" onClick={() => setAvailable(null)}>Check again</Button>
-        </div>
+        )}
+        Only short excerpts are checked for fillers on this device.
+      </div>
+      {available === false && (
+        <Button type="button" variant="link" size="sm" onClick={() => {
+          onRetry();
+          setAvailable(null);
+        }}>Check again</Button>
       )}
     </div>
   );
@@ -53,6 +59,7 @@ export function DictionaryEditor() {
   const [draft, setDraft] = useState(empty);
   const [sample, setSample] = useState("Um, send the notes.");
   const customSample = useRef(false);
+  const cleanupSelect = useRef<HTMLSelectElement>(null);
   const spoken = useRef<HTMLInputElement>(null);
 
   function save(next: DictationPreferences) {
@@ -93,7 +100,7 @@ export function DictionaryEditor() {
             <label htmlFor="dictionary-cleanup" className="text-sm font-medium text-foreground">
               Dictation cleanup
             </label>
-            <select id="dictionary-cleanup" aria-describedby="dictionary-cleanup-hint"
+            <select ref={cleanupSelect} id="dictionary-cleanup" aria-describedby="dictionary-cleanup-hint"
               className="min-h-9 max-w-full min-w-0 rounded-md border border-muted-foreground/60 bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               value={fillerModel ?? (cleanup ? "standard" : "off")}
               onChange={({ target: { value } }) => save(normalizePreferences({
@@ -108,7 +115,9 @@ export function DictionaryEditor() {
             </select>
           </div>
           {fillerModel
-            ? open && desktop && <FillerStatus key={fillerModel} model={fillerModel} />
+            ? open && desktop && (
+              <FillerStatus key={fillerModel} model={fillerModel} onRetry={() => cleanupSelect.current?.focus()} />
+            )
             : <p id="dictionary-cleanup-hint">{cleanup
               ? "Removes common filler words and fixes spacing."
               : "Keeps filler words and spacing. Dictionary rules still apply."}</p>}

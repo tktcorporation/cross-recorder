@@ -58,6 +58,31 @@ export const Off: Story = {
   },
 };
 
+export const BrowserPreview: Story = {
+  beforeEach() { useRecordingStore.setState({ platform: "browser-preview" }); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await expect(canvas.getByRole("combobox", cleanup)).toHaveDisplayValue("Standard");
+    await expect(canvas.getByRole("option", { name: "Local Qwen3 (Ollama)" })).toBeDisabled();
+    await expect(canvas.queryByRole("option", { name: "Apple Intelligence" })).not.toBeInTheDocument();
+    await expect(probe).not.toHaveBeenCalled();
+  },
+};
+
+export const Checking: Story = {
+  tags: ["visual"],
+  play: async ({ canvas, userEvent }) => {
+    probe.mockReturnValueOnce(new Promise<boolean>(() => {}));
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await userEvent.selectOptions(select, "apple");
+    await expect(await canvas.findByText(/Checking Apple Intelligence…/)).toBeVisible();
+    await expect(select).toHaveAccessibleDescription(/short excerpts .*on this device/);
+    await expect(canvas.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+    await expect(probe).toHaveBeenCalledExactlyOnceWith("apple");
+  },
+};
+
 export const AppleUnavailable: Story = {
   tags: ["visual"],
   beforeEach() {
@@ -66,8 +91,10 @@ export const AppleUnavailable: Story = {
   play: async ({ canvas, userEvent }) => {
     await expect(probe).not.toHaveBeenCalled();
     await userEvent.click(canvas.getByText("Personal dictionary"));
-    await expect(canvas.getByRole("combobox", cleanup)).toHaveDisplayValue("Apple Intelligence");
+    const select = canvas.getByRole("combobox", cleanup);
+    await expect(select).toHaveDisplayValue("Apple Intelligence");
     await expect(await canvas.findByText(/Turn on Apple Intelligence on macOS 26/)).toBeVisible();
+    await expect(select).toHaveAccessibleDescription(/^Unavailable\. .*short excerpts .*on this device/);
     await expect(canvas.queryByText(/ollama pull/)).not.toBeInTheDocument();
     await expect(canvas.getByLabelText("Dictionary preview")).toHaveTextContent("Um, send the minutes.");
     await expect(probe).toHaveBeenCalledExactlyOnceWith("apple");
@@ -82,7 +109,9 @@ export const OllamaUnavailable: Story = {
     const select = canvas.getByRole("combobox", cleanup);
     await userEvent.selectOptions(select, "Local Qwen3 (Ollama)");
     await expect(await canvas.findByText("ollama pull qwen3:0.6b")).toBeVisible();
-    await expect(select).toHaveAccessibleDescription(/Ollama checks short dictation excerpts locally/);
+    await expect(select).toHaveAccessibleDescription(/^Unavailable\. Start Ollama .*short excerpts .*on this device/);
+    await expect(select).not.toHaveAccessibleDescription(/Check again/);
+    await expect(canvas.getByRole("button", { name: "Check again" })).toBeEnabled();
     await expect(canvas.queryByText(/macOS 26/)).not.toBeInTheDocument();
     await expect(probe).toHaveBeenCalledExactlyOnceWith("ollama");
   },
@@ -96,7 +125,9 @@ export const OllamaReady: Story = {
     const select = canvas.getByRole("combobox", cleanup);
     await userEvent.selectOptions(select, "ollama");
     await userEvent.click(await canvas.findByRole("button", { name: "Check again" }));
-    await expect(await canvas.findByText(/Ready\. Ollama/)).toBeVisible();
+    await expect(await canvas.findByText(/Ollama is ready\./)).toBeVisible();
+    await expect(select).toHaveFocus();
+    await expect(select).toHaveAccessibleDescription(/short excerpts .*on this device/);
     await expect(canvas.queryByText(/ollama pull/)).not.toBeInTheDocument();
     const sample = canvas.getByLabelText("Sample text (dictionary only)");
     await userEvent.clear(sample);
@@ -119,9 +150,9 @@ export const ChangeMode: Story = {
     await userEvent.click(canvas.getByText("Personal dictionary"));
     const select = canvas.getByRole("combobox", cleanup);
     await userEvent.selectOptions(select, "apple");
-    await expect(await canvas.findByText("Checking availability…")).toBeVisible();
+    await expect(await canvas.findByText(/Checking Apple Intelligence…/)).toBeVisible();
     await userEvent.selectOptions(select, "ollama");
-    await expect(await canvas.findByText(/Ready\. Ollama/)).toBeVisible();
+    await expect(await canvas.findByText(/Ollama is ready\./)).toBeVisible();
     resolveApple(false);
     await userEvent.click(canvas.getByRole("button", { name: "Edit notes" }));
     await userEvent.type(canvas.getByLabelText("Written"), " today");
@@ -129,7 +160,7 @@ export const ChangeMode: Story = {
     await expect(readPreferences()).toMatchObject({ fillerModel: "ollama", replacements: [{ to: "minutes today" }] });
     await userEvent.click(canvas.getByRole("button", { name: "Remove notes" }));
     await expect(readPreferences()).toEqual({ cleanup: true, fillerModel: "ollama", replacements: [] });
-    await expect(select).toHaveAccessibleDescription(/Ready\. Ollama/);
+    await expect(select).toHaveAccessibleDescription(/Ollama is ready\./);
     await userEvent.selectOptions(select, "off");
     await expect(readPreferences()).toEqual({ cleanup: false, replacements: [] });
     await userEvent.selectOptions(select, "standard");

@@ -122,6 +122,7 @@ import {
   canQuitNatively, quitWhenIdle, residentStatus, chooseResidentInput, pasteFromMenu, onPasteLastShortcut,
 } from "./rpc.js";
 import { dictation, DictationService } from "./services/DictationService.js";
+import * as localFillers from "./services/LocalFillers.js";
 import { startTranscription } from "./services/TranscriptionService.js";
 import { pinPlatform, restorePlatform, withPlatform } from "./services/testHelpers/platformMock.js";
 
@@ -131,6 +132,20 @@ type RequestHandlers = {
   [K in keyof BunRequests]: (params: BunRequests[K]["params"]) => Promise<BunRequests[K]["response"]>;
 };
 const requests = (rpc as unknown as { handlers: { requests: RequestHandlers } }).handlers.requests;
+
+it("checks only a named local filler model and rejects text or unknown models", async ({ onTestFinished }) => {
+  const probe = vi.spyOn(localFillers, "fillerModelStatus").mockResolvedValue("unavailable");
+  onTestFinished(() => probe.mockRestore());
+  for (const invalid of [null, "cloud", ["apple"], { model: "ollama", text: "private sample" }]) {
+    // @ts-expect-error Simulate untrusted parameters at the RPC boundary.
+    expect(await requests.getFillerModelStatus(invalid)).toBe("unavailable");
+  }
+  expect(probe).not.toHaveBeenCalled();
+  probe.mockResolvedValueOnce("ready");
+  expect(await requests.getFillerModelStatus("apple")).toBe("ready");
+  expect(await requests.getFillerModelStatus("ollama")).toBe("unavailable");
+  expect(probe.mock.calls).toEqual([["apple"], ["ollama"]]);
+});
 
 it("protects an MP3 export without blocking an unrelated Paste Last shortcut", async ({ onTestFinished }) => {
   const controls = vi.spyOn(desktopControls, "getState").mockReturnValue({
@@ -1131,6 +1146,49 @@ describe("RPC WAV track limit notifications", () => {
       expect(mocks.startCapture).toHaveBeenCalledOnce();
     },
   );
+
+  it("accepts a preload message only from the active dictation after startup", async ({ onTestFinished }) => {
+    const { prepareOllamaFillers } = (rpc as unknown as {
+      handlers: { messages: { prepareOllamaFillers: (message: unknown) => void } };
+    }).handlers.messages;
+    const prepare = vi.spyOn(localFillers, "prepareOllamaFillers").mockResolvedValue(undefined);
+    const setLanguage = (language: string) => {
+      mocks.loadConfig.mockReturnValueOnce(Effect.succeed({ language }));
+      loadDictationSettings();
+    };
+    setLanguage("ja");
+    const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });
+    onTestFinished(() => {
+      state.mockRestore();
+      prepare.mockRestore();
+      setLanguage("");
+      mocks.hasActiveRecording.mockReset();
+      disposeDictation();
+    });
+    onRecordingShortcut();
+    const { token } = await requests.beginDictation({});
+    const owner = { token, sessionId: mixed.sessionId };
+    const start = requests.startRecordingSession({
+      ...mixed, config: { ...mixed.config, systemAudioEnabled: false }, nativeSystemAudio: false,
+      tracks: [{ trackKind: "mic", channels: 1 }], dictationToken: token,
+    });
+    mocks.hasActiveRecording.mockReturnValue(true);
+    prepareOllamaFillers(owner);
+    await start;
+    prepareOllamaFillers(null);
+    prepareOllamaFillers({ ...owner, token: "stale" });
+    prepareOllamaFillers({ ...owner, sessionId: "other" });
+    setLanguage("de");
+    prepareOllamaFillers(owner);
+    setLanguage("");
+    prepareOllamaFillers(owner);
+    expect(prepare).not.toHaveBeenCalled();
+    setLanguage("en_GB");
+    prepareOllamaFillers(owner);
+    await requests.discardDictation({ token });
+    prepareOllamaFillers(owner);
+    expect(prepare).toHaveBeenCalledExactlyOnceWith();
+  });
 
   it("rejects stale and replayed dictation tokens before opening files or microphone", async ({ onTestFinished }) => {
     const state = vi.spyOn(desktopControls, "getState").mockReturnValue({ ...desktopControls.getState(), shortcutEnabled: true });

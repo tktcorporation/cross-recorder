@@ -1,0 +1,204 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn } from "storybook/test";
+import { defaultPreferences, type FillerModelStatus } from "@shared/dictationPreferences.js";
+import { DictionaryEditor } from "../../src/mainview/components/settings/DictionaryEditor";
+import { readPreferences, savePreferences } from "../../src/mainview/lib/dictationPreferences";
+import type { rpc } from "../../src/mainview/rpc";
+import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
+import { resetRpc } from "./electrobun-view";
+
+const probe = fn<typeof rpc.request.getFillerModelStatus>();
+const cleanup = { name: "Dictation cleanup" };
+const rule = { from: "notes", to: "minutes" };
+
+const meta = {
+  component: DictionaryEditor,
+  decorators: [(Story) => (
+    <main className="@container mx-auto w-full max-w-[41rem] px-5 pt-5 sm:px-8 sm:pt-8">
+      <Story />
+    </main>
+  )],
+  beforeEach() {
+    savePreferences(defaultPreferences);
+    useRecordingStore.setState({ platform: "darwin" });
+    probe.mockReset().mockResolvedValue("unavailable");
+    resetRpc([], "desktop", "ready", { getFillerModelStatus: probe });
+    return () => { savePreferences(defaultPreferences); };
+  },
+} satisfies Meta<typeof DictionaryEditor>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Standard: Story = {
+  tags: ["visual"],
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await expect(select).toHaveDisplayValue("Standard");
+    await expect(select).toHaveAccessibleDescription(/fixes spacing/);
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent(/^send the notes\.$/);
+    await expect(probe).not.toHaveBeenCalled();
+  },
+};
+
+export const Off: Story = {
+  beforeEach() {
+    useRecordingStore.setState({ platform: "win32" });
+    savePreferences({ cleanup: false, replacements: [rule] });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await expect(select).toHaveDisplayValue("Off");
+    await expect(canvas.queryByRole("option", { name: "Apple Intelligence" })).not.toBeInTheDocument();
+    await expect(canvas.getByRole("option", { name: "Local Qwen3 (Ollama)" })).toBeEnabled();
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("Um, send the minutes.");
+    await expect(probe).not.toHaveBeenCalled();
+  },
+};
+
+export const BrowserPreview: Story = {
+  beforeEach() { useRecordingStore.setState({ platform: "browser-preview" }); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await expect(canvas.getByRole("combobox", cleanup)).toHaveDisplayValue("Standard");
+    await expect(canvas.getByRole("option", { name: "Local Qwen3 (Ollama)" })).toBeDisabled();
+    await expect(canvas.queryByRole("option", { name: "Apple Intelligence" })).not.toBeInTheDocument();
+    await expect(probe).not.toHaveBeenCalled();
+  },
+};
+
+export const Checking: Story = {
+  tags: ["visual"],
+  play: async ({ canvas, userEvent }) => {
+    probe.mockReturnValueOnce(new Promise<FillerModelStatus>(() => {}));
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await userEvent.selectOptions(select, "apple");
+    await expect(await canvas.findByText(/Checking Apple Intelligence…/)).toBeVisible();
+    await expect(select).toHaveAccessibleDescription(/short excerpts .*on this device/);
+    await expect(canvas.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+    await expect(probe).toHaveBeenCalledExactlyOnceWith("apple");
+  },
+};
+
+export const OtherLanguage: Story = {
+  tags: ["visual"],
+  args: { language: "pt-BR" },
+  beforeEach() {
+    savePreferences({ cleanup: true, fillerModel: "ollama", replacements: [rule] });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await expect(select).toHaveAccessibleDescription(/choose English or Japanese/);
+    await expect(probe).not.toHaveBeenCalled();
+    await userEvent.selectOptions(select, "standard");
+    const sample = canvas.getByLabelText("Sample text");
+    await userEvent.clear(sample);
+    await userEvent.type(sample, "Quero um café.");
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("Quero um café.");
+  },
+};
+
+export const AppleEnglishOnly: Story = {
+  tags: ["visual"],
+  args: { language: "ja-JP" },
+  play: async ({ canvas, userEvent }) => {
+    probe.mockResolvedValueOnce("english-only");
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await userEvent.selectOptions(select, "apple");
+    await expect(await canvas.findByText(/supports English only/)).toBeVisible();
+    await expect(select).toHaveAccessibleDescription(/For Japanese, try Local Qwen3/);
+    await expect(canvas.queryByText(/is ready/)).not.toBeInTheDocument();
+    await expect(probe).toHaveBeenCalledExactlyOnceWith("apple");
+  },
+};
+
+export const AppleUnavailable: Story = {
+  tags: ["visual"],
+  beforeEach() {
+    savePreferences({ cleanup: true, fillerModel: "apple", replacements: [rule] });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await expect(probe).not.toHaveBeenCalled();
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await expect(select).toHaveDisplayValue("Apple Intelligence");
+    await expect(await canvas.findByText(/Turn on Apple Intelligence on macOS 26/)).toBeVisible();
+    await expect(select).toHaveAccessibleDescription(/^Unavailable\. .*short excerpts .*on this device/);
+    await expect(canvas.queryByText(/ollama pull/)).not.toBeInTheDocument();
+    await expect(canvas.getByLabelText("Dictionary preview")).toHaveTextContent("Um, send the minutes.");
+    await expect(probe).toHaveBeenCalledExactlyOnceWith("apple");
+  },
+};
+
+export const OllamaUnavailable: Story = {
+  tags: ["visual"],
+  beforeEach() { useRecordingStore.setState({ platform: "linux" }); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await userEvent.selectOptions(select, "Local Qwen3 (Ollama)");
+    await expect(await canvas.findByText("ollama pull qwen3:0.6b")).toBeVisible();
+    await expect(select).toHaveAccessibleDescription(/^Unavailable\. Start Ollama .*short excerpts .*on this device/);
+    await expect(select).not.toHaveAccessibleDescription(/Check again/);
+    await expect(canvas.getByRole("button", { name: "Check again" })).toBeEnabled();
+    await expect(canvas.queryByText(/macOS 26/)).not.toBeInTheDocument();
+    await expect(probe).toHaveBeenCalledExactlyOnceWith("ollama");
+  },
+};
+
+export const OllamaReady: Story = {
+  tags: ["visual"],
+  play: async ({ canvas, userEvent }) => {
+    probe.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce("ready");
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await userEvent.selectOptions(select, "ollama");
+    await userEvent.click(await canvas.findByRole("button", { name: "Check again" }));
+    await expect(await canvas.findByText(/Ollama is ready\./)).toBeVisible();
+    await expect(select).toHaveFocus();
+    await expect(select).toHaveAccessibleDescription(/short excerpts .*on this device/);
+    await expect(canvas.queryByText(/ollama pull/)).not.toBeInTheDocument();
+    const sample = canvas.getByLabelText("Sample text (dictionary only)");
+    await userEvent.clear(sample);
+    await userEvent.type(sample, "Um, send the notes.");
+    await userEvent.type(canvas.getByLabelText("Spoken"), rule.from);
+    await userEvent.type(canvas.getByLabelText("Written"), rule.to);
+    await userEvent.click(canvas.getByRole("button", { name: "Add rule" }));
+    await expect(canvas.getByLabelText("Dictionary preview")).toHaveTextContent("Um, send the minutes.");
+    await expect(readPreferences()).toEqual({ cleanup: true, fillerModel: "ollama", replacements: [rule] });
+    await expect(probe.mock.calls).toEqual([["ollama"], ["ollama"]]);
+  },
+};
+
+export const ChangeMode: Story = {
+  beforeEach() { savePreferences({ cleanup: true, replacements: [rule] }); },
+  play: async ({ canvas, userEvent }) => {
+    let resolveApple!: (status: FillerModelStatus) => void;
+    const pending = new Promise<FillerModelStatus>((resolve) => { resolveApple = resolve; });
+    probe.mockReturnValueOnce(pending).mockResolvedValueOnce("ready");
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const select = canvas.getByRole("combobox", cleanup);
+    await userEvent.selectOptions(select, "apple");
+    await expect(await canvas.findByText(/Checking Apple Intelligence…/)).toBeVisible();
+    await userEvent.selectOptions(select, "ollama");
+    await expect(await canvas.findByText(/Ollama is ready\./)).toBeVisible();
+    resolveApple("unavailable");
+    await userEvent.click(canvas.getByRole("button", { name: "Edit notes" }));
+    await userEvent.type(canvas.getByLabelText("Written"), " today");
+    await userEvent.click(canvas.getByRole("button", { name: "Save rule" }));
+    await expect(readPreferences()).toMatchObject({ fillerModel: "ollama", replacements: [{ to: "minutes today" }] });
+    await userEvent.click(canvas.getByRole("button", { name: "Remove notes" }));
+    await expect(readPreferences()).toEqual({ cleanup: true, fillerModel: "ollama", replacements: [] });
+    await expect(select).toHaveAccessibleDescription(/Ollama is ready\./);
+    await userEvent.selectOptions(select, "off");
+    await expect(readPreferences()).toEqual({ cleanup: false, replacements: [] });
+    await userEvent.selectOptions(select, "standard");
+    await expect(readPreferences()).toEqual(defaultPreferences);
+    await expect(probe.mock.calls).toEqual([["apple"], ["ollama"]]);
+  },
+};

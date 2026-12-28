@@ -10,6 +10,7 @@ const fixtures = vi.hoisted(() => ({
     finalizeRecording: vi.fn(),
     getPlatform: vi.fn(),
     beginDictation: vi.fn(),
+    prepareOllamaFillers: vi.fn(),
     finishDictation: vi.fn(),
     discardDictation: vi.fn(),
   },
@@ -66,6 +67,7 @@ vi.mock("@audio/AudioCaptureManager.js", () => ({
 }));
 
 import { useRecording } from "./useRecording.js";
+import * as preferences from "../lib/dictationPreferences.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { useRecordingStore } from "../stores/recordingStore.js";
@@ -258,6 +260,44 @@ describe("useRecording lifecycle", () => {
       fixtures.handlers.get("toggle-recording")?.({});
       return actions;
     }
+
+    it("prepares Ollama only after capture succeeds and still finishes if the message fails", async ({ onTestFinished }) => {
+      const read = vi.spyOn(preferences, "readPreferences").mockReturnValueOnce({
+        cleanup: true, fillerModel: "ollama", replacements: [{ from: "private", to: "rule" }],
+      });
+      onTestFinished(() => read.mockRestore());
+      const capture = Promise.withResolvers<string>();
+      fixtures.manager.start.mockReturnValueOnce(capture.promise);
+      fixtures.request.prepareOllamaFillers.mockRejectedValueOnce(new Error("unavailable"));
+      const actions = dictate();
+      await vi.waitFor(() => expect(fixtures.manager.start).toHaveBeenCalledOnce());
+      expect(read).not.toHaveBeenCalled();
+      expect(fixtures.request.prepareOllamaFillers).not.toHaveBeenCalled();
+      capture.resolve("s1");
+      await vi.waitFor(() => expect(fixtures.request.prepareOllamaFillers)
+        .toHaveBeenCalledExactlyOnceWith({ token: "target", sessionId: "s1" }));
+      expect(useRecordingStore.getState().sessionState.type).toBe("recording");
+      actions.stopRecording();
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledWith(
+        expect.objectContaining({ preferences: { cleanup: true, replacements: [] } }),
+      ));
+    });
+
+    it.for(["manual", "meeting", "apple", "standard", "cancelled"])("skips model loading for %s", async (mode, { onTestFinished }) => {
+      const read = vi.spyOn(preferences, "readPreferences").mockReturnValue({
+        cleanup: true, replacements: [],
+        fillerModel: mode === "apple" ? "apple" : mode === "standard" ? undefined : "ollama",
+      });
+      onTestFinished(() => read.mockRestore());
+      if (mode === "meeting") useMeetingStore.getState().selectNextRecordingMode("meeting");
+      const actions = mount();
+      if (mode === "manual") actions.startRecording();
+      else fixtures.handlers.get("toggle-recording")?.({});
+      if (mode === "cancelled") actions.stopRecording();
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type)
+        .toBe(mode === "cancelled" ? "idle" : "recording"));
+      expect(fixtures.request.prepareOllamaFillers).not.toHaveBeenCalled();
+    });
 
     it.each(["Fn", "chord", "web", "unknown"])("uses a shortcut token only for a known native Mac mic (%s)", async (mode) => {
       const fast = mode === "Fn" || mode === "chord";

@@ -1,4 +1,5 @@
 import type { FloatingUpdate } from "../shared/floating.js";
+import { supportsFillerRemoval } from "../shared/dictationPreferences.js";
 import type { FileTranscriptionCommand } from "../shared/fileTranscription.js";
 import { FileTranscription } from "./services/FileTranscription.js";
 import type { FloatingWindow } from "./services/FloatingWindow.js";
@@ -34,6 +35,7 @@ import { DesktopControlsService } from "./services/DesktopControls.js";
 import { createMacAudioStorage, resolvePlaybackPath } from "./services/AudioStorage.js";
 import { playDictationCue } from "./services/DictationCue.js";
 import { dictation, hostHelperPath, windowTermsLanguage } from "./services/DictationService.js";
+import { fillerModelStatus, prepareOllamaFillers } from "./services/LocalFillers.js";
 import { LibrarySessions } from "./services/LibrarySessions.js";
 import { openLibraryAudio } from "./services/LibraryAudio.js";
 import { exportLibraryMp3 } from "./services/LibraryMp3.js";
@@ -82,13 +84,18 @@ function copyDictationText(text: string): boolean {
 }
 
 let termsLanguage: string | undefined;
+let canPreloadFillers = false;
+
+function rememberDictationSettings(config?: TranscriptionConfig) {
+  termsLanguage = config && windowTermsLanguage(config);
+  canPreloadFillers = supportsFillerRemoval(config?.language);
+}
 
 // Run once before registering shortcuts. The capture path must not open the
 // config file, and a read failure leaves title access disabled.
 export function loadDictationSettings() {
-  if (process.platform !== "darwin") return;
   const loaded = Effect.runSyncExit(TranscriptionService.loadConfig());
-  termsLanguage = loaded._tag === "Success" ? windowTermsLanguage(loaded.value) : undefined;
+  rememberDictationSettings(loaded._tag === "Success" ? loaded.value : undefined);
 }
 
 function termsFor(sessionId: string) {
@@ -235,7 +242,7 @@ export function residentStatus(inspectId?: number): Pick<StatusSnapshot, "status
 async function setTranscriptionConfig(params: TranscriptionConfig) {
   await runRequest(TranscriptionService.saveConfig(params));
   dictation.terms?.discard();
-  termsLanguage = windowTermsLanguage(params);
+  rememberDictationSettings(params);
   return { success: true };
 }
 
@@ -600,6 +607,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
       copyDictationText: async ({ text }: { text: string }) => ({
         success: copyDictationText(text),
       }),
+      getFillerModelStatus: async (model: unknown) =>
+        model === "apple" || model === "ollama" ? fillerModelStatus(model) : "unavailable" as const,
       beginDictation: async ({ nativeMic, shortcutToken }: CrossRecorderRPC["bun"]["requests"]["beginDictation"]["params"]) => {
         const { token, startupSettled } = beginFromShortcut(shortcutToken);
         // Only the native mic can defer its permission prompt independently
@@ -1014,6 +1023,12 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (process.platform === "darwin" && (message?.cue === "start" || message?.cue === "complete")) {
           playDictationCue(message.cue);
         }
+      },
+      prepareOllamaFillers: (message) => {
+        if (!canPreloadFillers || !pending?.sessionId || pending.saved || pending.token !== message?.token ||
+            pending.sessionId !== message.sessionId || opening.has(pending.sessionId) ||
+            captureMode !== "dictation" || !FileService.hasActiveRecording()) return;
+        void prepareOllamaFillers();
       },
       logFromRenderer: (payload: { level: string; message: string }) => {
         console.log(`[renderer:${payload.level}]`, payload.message);

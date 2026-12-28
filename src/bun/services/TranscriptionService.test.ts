@@ -82,7 +82,9 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   const terms = service.terms;
   const takePreview = vi.fn();
   const file = path.join(recording.filePath, "mic.wav");
-  await run(transcribe(recording, "mic", { terms, takePreview }));
+  const onLanguage = vi.fn();
+  await run(transcribe(recording, "mic", { terms, takePreview, onLanguage }));
+  expect(onLanguage).toHaveBeenCalledExactlyOnceWith("ja");
   expect(takePreview).toHaveBeenCalledExactlyOnceWith(id, "mic", "ja", terms?.get);
   expect(recognize).toHaveBeenCalledExactlyOnceWith(file, "ja", undefined, undefined, terms?.get);
   expect(recognize.mock.calls[0]?.[4]?.()).toEqual(["SyntheticTerm"]);

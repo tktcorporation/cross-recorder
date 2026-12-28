@@ -10,6 +10,7 @@ import {
 } from "../stores/recordingStore.js";
 import { useMeetingStore } from "../stores/meetingStore.js";
 import { useDictationStore } from "../stores/dictationStore.js";
+import { readPreferences } from "../lib/dictationPreferences.js";
 import { useRpc } from "./useRpc.js";
 import { useWindowEvent } from "./useWindowEvent.js";
 import { RecordingSession } from "@audio/RecordingSession.js";
@@ -332,6 +333,15 @@ export function useRecording() {
       pendingNativeRef.current = [];
       for (const notification of nativePending) handleNativeNotification(notification);
       for (const notify of earlyEvents) notify();
+      // Only overlap loading with a confirmed dictation that survived early capture errors.
+      if (dictationToken) {
+        void Promise.resolve().then(() => {
+          if (session.getState().type === "recording" && useDictationStore.getState().phase === "recording" &&
+              readPreferences().fillerModel === "ollama") {
+            return request.prepareOllamaFillers({ token: dictationToken, sessionId });
+          }
+        }).catch(() => {});
+      }
     } catch (err) {
       // Dismissing the browser prompt can reject with NotAllowedError.
       // Keep real cleanup failures visible even after a cancellation.

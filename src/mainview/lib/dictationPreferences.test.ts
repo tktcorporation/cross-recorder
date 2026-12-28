@@ -38,6 +38,20 @@ it("stores only normalized settings and uses them for the next dictation", () =>
   expect(readPreferences()).toEqual(defaultPreferences);
 });
 
+it.each(["apple", "ollama"] as const)("preserves %s through corrections without saving sample text", (fillerModel) => {
+  const data = localStorageFixture();
+  const preferences = { ...defaultPreferences, fillerModel };
+  expect(savePreferences(preferences)).toBe(true);
+  const rule = { from: "git hub", to: "GitHub" };
+  expect(previewCorrection(readPreferences(), rule, "Um, open git hub.", "en")).toBe("Um, open GitHub.");
+  expect(saveCorrection(rule.from, rule.to, undefined)).toBeNull();
+  const saved = { ...preferences, replacements: [rule] };
+  expect(readPreferences()).toStrictEqual(saved);
+  expect([...data.values()].map((value) => JSON.parse(value))).toEqual([saved]);
+  expect(savePreferences({ ...saved, cleanup: false })).toBe(true);
+  expect(readPreferences()).toStrictEqual({ cleanup: false, replacements: [rule] });
+});
+
 it("reports corrupted JSON and falls back to the default formatter", () => {
   vi.stubGlobal("window", { localStorage: { getItem: () => "{" } });
   expect(loadPreferences().error).toBeTruthy();
@@ -84,9 +98,15 @@ it("previews future wording locally without writing the transcript or changing a
   savePreferences(preferences);
   const before = [...data.entries()];
   const rule = { from: "ぎっとはぶ", to: "GitHub" };
-  expect(previewCorrection(preferences, rule, "えっと、ぎっとはぶで共有")).toBe("GitHubで共有");
-  expect(previewCorrection(preferences, rule, "「ぎっとはぶ」で共有")).toBe("「ぎっとはぶ」で共有");
-  expect(previewCorrection(preferences, rule, "議事録".repeat(1000) + rule.from)).toBe("GitHub");
+  expect(previewCorrection(preferences, rule, "えっと、ぎっとはぶで共有", "ja")).toBe("GitHubで共有");
+  expect(previewCorrection(preferences, rule, "「ぎっとはぶ」で共有", "ja")).toBe("「ぎっとはぶ」で共有");
+  expect(previewCorrection(preferences, rule, "議事録".repeat(1000) + rule.from, "ja")).toBe("GitHub");
   expect([...data.entries()]).toEqual(before);
   expect(preferences.replacements[0]?.to).toBe("Github");
+});
+
+it.each(["pt-BR", "auto", ""])("keeps a meaningful 'um' in correction previews for %s", (language) => {
+  const preferences = { cleanup: true, replacements: [] };
+  const rule = { from: "café", to: "Café" };
+  expect(previewCorrection(preferences, rule, "Quero um café.", language)).toBe("Quero um Café.");
 });

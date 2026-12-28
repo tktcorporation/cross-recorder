@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { normalizePreferences } from "@shared/dictationPreferences.js";
+import { useRpc } from "../hooks/useRpc.js";
+import { useWindowEvent } from "../hooks/useWindowEvent.js";
 import { loadPreferences, previewCorrection, saveCorrection } from "../lib/dictationPreferences.js";
 import { Button } from "./ui/button.js";
 
@@ -8,9 +10,26 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
   const existing = preferences.replacements.find((rule) => rule.from === from);
   const [to, setTo] = useState(existing?.to ?? "");
   const [error, setError] = useState<string | null>(null);
+  const { request } = useRpc();
+  const [language, setLanguage] = useState("");
+  const [revision, setRevision] = useState(0);
+  useWindowEvent("resident-language-changed", () => {
+    setLanguage("");
+    setRevision((value) => value + 1);
+  }, []);
+  useEffect(() => {
+    // Only Standard removes hesitations locally in this preview. If the
+    // language is unknown, leave words such as Portuguese "um" intact.
+    if (!preferences.cleanup || preferences.fillerModel) return;
+    let active = true;
+    request.getTranscriptionConfig({}).then(({ language }) => {
+      if (active) setLanguage(language ?? "");
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [preferences, request, revision]);
 
   const changed = Boolean(to.trim()) && to.trim() !== (existing?.to ?? from);
-  const preview = changed && !loadError ? previewCorrection(preferences, { from, to }, text) : "";
+  const preview = changed && !loadError ? previewCorrection(preferences, { from, to }, text, language) : "";
 
   return (
     <form className="mt-2 space-y-2 rounded-lg border border-border p-3 text-xs"

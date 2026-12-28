@@ -1,4 +1,4 @@
-import { normalizePreferences, type DictationPreferences } from "./dictationPreferences.js";
+import { normalizePreferences, supportsFillerRemoval, type DictationPreferences } from "./dictationPreferences.js";
 
 // Only remove standalone hesitations. Words such as "like", "well", あの and
 // その are meaningful too often to guess from a transcript alone.
@@ -8,57 +8,206 @@ const hesitation = /(^|[ \t　])(?:[Uu]m+|[Uu]h+|えー+と|えっと|えー+|�
 const quoted = /\0|「[^」]*」?|『[^』]*』?|“[^”]*”?|‘[^’]*’?|"(?:\\.|[^"\\])*"|(?<!\w)'(?:\\.|[^'\\])*'(?!\w)/gu;
 const literal = /(`+[^`]*`+|(?:\b[a-z]{2,16}:\/\/|www\.)\S+|\S{1,64}@\S+|(?<![\w.-])(?:[a-z0-9-]{1,63}\.){1,20}[a-z]{2,63}\b(?::\d{1,5})?(?:[/?#]\S*)?)/giu;
 
-function dictionary(rules: DictationPreferences["replacements"]) {
-  if (!rules.length) return (text: string) => text;
-  const entries = new Map(rules.map(({ from, to }) => [from, to]));
-  // Match original phrases in one pass. Limit word boundaries to ASCII so
+const unchanged = (text: string) => text;
+
+function dictionaryAlternatives(phrases: Iterable<string>) {
+  // Limit word boundaries to ASCII so
   // e.g. "API" matches "新APIを" but not "APIs" or "my_API".
-  const alternatives = [...entries.keys()].sort((a, b) => b.length - a.length).map((phrase) => {
+  return [...phrases].sort((a, b) => b.length - a.length).map((phrase) => {
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return (/^\w/.test(phrase) ? "(?<!\\w)" : "") + escaped + (/\w$/.test(phrase) ? "(?!\\w)" : "");
-  });
-  const pattern = new RegExp(alternatives.join("|"), "gu");
+  }).join("|");
+}
+
+function dictionary(rules: DictationPreferences["replacements"]) {
+  if (!rules.length) return unchanged;
+  const entries = new Map(rules.map(({ from, to }) => [from, to]));
+  const pattern = new RegExp(dictionaryAlternatives(entries.keys()), "gu");
   return (text: string) => text.replace(pattern, (match) => entries.get(match) ?? match);
 }
 
-function cleanProse(text: string): string {
-  return text
-    .replace(hesitation, "$1")
+function hideDictionary(text: string, rules: DictationPreferences["replacements"]) {
+  if (!rules.length) return text;
+  const phrases = new Set(rules.flatMap(({ from, to }) => [from, to]));
+  // Look ahead at every start position, even inside a previous match.
+  // A preferred spelling and another spoken phrase can overlap.
+  const pattern = new RegExp("(?=(" + dictionaryAlternatives(phrases) + "))", "gu");
+  let cursor = 0;
+  const parts: string[] = [];
+  for (const match of text.matchAll(pattern)) {
+    const phrase = match[1];
+    if (!phrase) continue;
+    const end = match.index + phrase.length;
+    if (end <= cursor) continue;
+    if (match.index > cursor) parts.push(text.slice(cursor, match.index));
+    parts.push("\0".repeat(end - Math.max(cursor, match.index)));
+    cursor = end;
+  }
+  return parts.join("") + text.slice(cursor);
+}
+
+function cleanProse(text: string, removeFillers: boolean): string {
+  return (removeFillers ? text.replace(hesitation, "$1") : text)
     .replace(/[ \t　]+/gu, " ")
     .replace(/ +([、。，！？,]|[.!?](?![\w./]))/gu, "$1")
     .replace(/([、。！？]) +(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/gu, "$1")
     .replace(/(?<=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]) (は|が|を|に|へ|で|と|も|の|から|まで) (?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/gu, "$1");
 }
 
-/** Local, conservative cleanup for dictated prose. Never invent sentence endings. */
-export function formatDictation(text: string, preferences?: DictationPreferences): string {
-  const { cleanup, replacements } = normalizePreferences(preferences);
-  if (!cleanup && !replacements.length) return text;
-  const substitute = dictionary(replacements);
-  // The dictionary forbids control characters. Mask even pre-existing NULs
-  // so one placeholder always corresponds to one untouched span.
-  const spans: string[] = [];
-  const masked = text.replace(quoted, (quote) => {
-    spans.push(quote);
-    return "\0";
-  });
-  const input = cleanup ? masked.replace(/\r\n?/g, "\n") : masked;
+function transformLines(
+  input: string, cleanup: false | ((text: string) => string), substitute: (text: string) => string, protect = unchanged,
+) {
   let fence: string | undefined;
   const formatted = input.replace(/[^\r\n]+/g, (line) => {
     const marker = line.match(/^\s*(```|~~~)/)?.[1];
     if (fence || marker) {
       if (marker && (!fence || fence === marker)) fence = fence ? undefined : marker;
-      return line;
+      return protect(line);
     }
     if (!line.trim()) return cleanup ? "" : line;
     // Preserve indentation and spacing in likely code or shell input.
-    if (/^(?: {4}|\t)|^\s*(?:[$#]|\/\/|(?:const|let|def|class|function|import|return)\s)|=>|[{};]|^\s*[\w.]+\s*=/.test(line)) return line;
+    if (/^(?: {4}|\t)|^\s*(?:[$#]|\/\/|(?:const|let|def|class|function|import|return)\s)|=>|[{};]|^\s*[\w.]+\s*=/.test(line)) return protect(line);
     const result = line.split(literal)
-      .map((part, index) => index % 2 ? part : substitute(cleanup ? cleanProse(part) : part))
+      .map((part, index) => index % 2 ? protect(part) : substitute(cleanup ? cleanup(part) : part))
       .join("");
     return cleanup ? result.trim() : result;
   });
-  const result = cleanup ? formatted.replace(/^\n+|\n+$/g, "") : formatted;
-  let index = 0;
-  return result.replace(/\0/g, () => spans[index++] ?? "\0");
+  return cleanup ? formatted.replace(/^\n+|\n+$/g, "") : formatted;
+}
+
+// The dictionary forbids controls. Mask pre-existing markers before classifying
+// code lines so each surviving placeholder maps to one untouched span.
+function placeholders(marker: string) {
+  const spans: string[] = [];
+  return {
+    protect(value: string) {
+      spans.push(value);
+      return marker;
+    },
+    restore(text: string) {
+      let index = 0;
+      return text.replaceAll(marker, () => spans[index++] ?? marker);
+    },
+  };
+}
+
+const pairs = new Map([["「", "」"], ["『", "』"], ["“", "”"], ["‘", "’"], ['"', '"'], ["'", "'"]]);
+
+// Ignore balanced code and escaped quotes. The two control markers must
+// themselves round-trip if they occur in the input.
+// eslint-disable-next-line no-control-regex
+const quoteMarks = /`+[^`\0\u0001]*`+|~~~[^\0\u0001]*?~~~|\\[\\'"]|[\0\u0001「」『』“”‘’"']/gu;
+const latinWord = /[\p{Script=Latin}\d]/u;
+
+// Use the same boundaries in the scan and its lookahead. In particular,
+// the quote after a bracket in 'yes' ('go') starts a new quotation.
+function apostropheKind(text: string, index: number, mark: string) {
+  const previous = text.charAt(index - 1);
+  const next = text.charAt(index + 1);
+  if (latinWord.test(previous) && latinWord.test(next)) return "word";
+  // A Japanese name can carry an English possessive (東京's).
+  if (/[\p{L}\p{N}\p{M}]/u.test(previous) && /^[sS](?:\s|[.,!?]|$)/u.test(text.slice(index + 1, index + 3))) return "word";
+  // A second quote can open right after Japanese prose, regardless of
+  // whether its first character is a Latin letter, a kana or a symbol.
+  if (mark === "'" && (!previous || /[\s\p{Ps}\p{Pi}\p{Pd}]/u.test(previous) ||
+    (!latinWord.test(previous) && /\S/u.test(next)))) return "open";
+  return "close";
+}
+
+// A word-final apostrophe can be a possessive inside single quotes. If
+// another close precedes the next opening, keep the ambiguous span private.
+function hasLaterClose(raw: string, index: number, mark: string) {
+  const rest = raw.slice(index + 1);
+  for (const { 0: next, index: offset } of rest.matchAll(quoteMarks)) {
+    if (next === "‘") return false;
+    if (next !== mark) continue;
+    const kind = apostropheKind(rest, offset, next);
+    if (kind !== "word") return kind === "close";
+  }
+  return false;
+}
+
+// Only an unclosed quote shields the remaining prose.
+function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
+  const closing: string[] = [];
+  const parts: string[] = [];
+  let from = 0;
+  for (const { 0: mark, index } of raw.matchAll(quoteMarks)) {
+    if (mark.length > 1) continue;
+    // A possessive apostrophe within a different quotation cannot open
+    // another quote. A matching closing quote still ends single quotes.
+    if (mark === "'" || mark === "’") {
+      const kind = apostropheKind(raw, index, mark);
+      if (kind === "word") continue;
+      const previous = raw.charAt(index - 1);
+      if (kind === "close" && (latinWord.test(previous) || (closing.length && /[\p{L}\p{N}\p{M}]/u.test(previous))) &&
+          (closing.at(-1) !== mark || (/[sS]/.test(previous) && /\s/u.test(raw.charAt(index + 1)) &&
+            hasLaterClose(raw, index, mark)))) continue;
+    }
+    const end = pairs.get(mark);
+    if (mark === closing.at(-1)) {
+      closing.pop();
+    } else if (end) {
+      if (!closing.length) {
+        parts.push(raw.slice(from, index));
+        from = index;
+      }
+      closing.push(end);
+    } else if (!closing.length && (mark === "\0" || mark === "\u0001")) {
+      parts.push(raw.slice(from, index));
+      from = index;
+    } else continue;
+    if (!closing.length) {
+      parts.push(protect(raw.slice(from, index + 1)));
+      from = index + 1;
+    }
+  }
+  parts.push(closing.length ? protect(raw.slice(from)) : raw.slice(from));
+  return parts.join("");
+}
+
+/** Only unprotected prose can be considered for removal or used as model context. */
+export function prepareFillerText(raw: string, rules: DictationPreferences["replacements"]) {
+  const quotes = placeholders("\0");
+  const literals = placeholders("\u0001");
+  const substitute = dictionary(rules);
+  const masked = protectQuotedSpeech(raw, quotes.protect);
+  let openCode = false;
+  const text = transformLines(masked, false, (part) => {
+    // Balanced inline code has already been separated from prose.
+    if (openCode) return literals.protect(part);
+    const opener = part.indexOf("`");
+    if (opener < 0) return part;
+    openCode = true;
+    return part.slice(0, opener) + literals.protect(part.slice(opener));
+  }, (value) => {
+    // Two bare backticks may be the start of an unfinished inline fragment.
+    if (value === "``") openCode = true;
+    return literals.protect(value);
+  });
+  // Hide both sides of each dictionary rule before asking the model.
+  // The transcript retains the original offsets. Apply the dictionary
+  // only once, after removal can reunite a phrase such as "git um hub".
+  return {
+    text,
+    review: hideDictionary(text, rules),
+    substitute,
+    restore: (value: string) => quotes.restore(literals.restore(substitute(value))),
+  };
+}
+
+/** Local, conservative cleanup for dictated prose. Never invent sentence endings. */
+export function formatDictation(text: string, preferences?: DictationPreferences, language?: string): string {
+  const { cleanup, fillerModel, replacements } = normalizePreferences(preferences);
+  if (fillerModel) {
+    if (!replacements.length) return text;
+    const prepared = prepareFillerText(text, replacements);
+    return prepared.restore(prepared.text);
+  }
+  if (!cleanup && !replacements.length) return text;
+  const quotes = placeholders("\0");
+  const masked = text.replace(quoted, quotes.protect);
+  const input = cleanup ? masked.replace(/\r\n?/g, "\n") : masked;
+  const removeFillers = language === undefined || supportsFillerRemoval(language);
+  return quotes.restore(transformLines(input, cleanup && ((part) => cleanProse(part, removeFillers)), dictionary(replacements)));
 }

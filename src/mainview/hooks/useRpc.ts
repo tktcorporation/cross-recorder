@@ -41,6 +41,8 @@ export function useRpc() {
         return rpc.request.openPermissionSettings({ kind });
       },
       beginDictation: (params: Parameters<typeof rpc.request.beginDictation>[0]) => rpc.request.beginDictation(params),
+      prepareOllamaFillers: (params: Parameters<typeof rpc.send.prepareOllamaFillers>[0]) =>
+        rpc.send.prepareOllamaFillers(params),
       finishDictation: (params: Parameters<typeof rpc.request.finishDictation>[0]) => rpc.request.finishDictation(params),
       discardDictation: (params: { token: string }) => rpc.request.discardDictation(params),
       getDesktopControls: () => rpc.request.getDesktopControls({}),

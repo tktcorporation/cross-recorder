@@ -2,6 +2,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { DictationPreferences } from "../../shared/dictationPreferences.js";
 import type { TranscriptionResult } from "../../shared/types.js";
 import { DictationService, insertionResult } from "./DictationService.js";
+import { selectFillers } from "./LocalFillers.js";
+
+vi.mock("./LocalFillers.js", () => ({ selectFillers: vi.fn(async () => []) }));
+const select = vi.mocked(selectFillers);
 
 function setup(status = "inserted", preferences?: DictationPreferences, recordingMs = 0) {
   const target = { insert: vi.fn(async (_text: string) => status), cancel: vi.fn() };
@@ -9,6 +13,7 @@ function setup(status = "inserted", preferences?: DictationPreferences, recordin
   const callbacks: Array<(result: TranscriptionResult) => void> = [];
   const service = new DictationService(open, (_id, _kind, notify, options) => {
     expect(options?.allowNativeFallback).toBe(false);
+    options?.onLanguage?.("en-US");
     callbacks.push(notify);
     return { status: "transcribing" };
   }, "linux");
@@ -25,7 +30,10 @@ function setup(status = "inserted", preferences?: DictationPreferences, recordin
   return { service, open, target, token, notify, done, callbacks, library, copyToClipboard };
 }
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => {
+  select.mockReset();
+  vi.useRealTimers();
+});
 
 it.for(["late save", "timeout", "sleep", "replacement", "cancel", "error", "complete"])(
   "revokes the original terms getter on %s", async (outcome, context) => {
@@ -305,6 +313,8 @@ function deliveryFixture(
   initialFocus: string | null,
   retainForPasteLast = false,
   recordingMs = 0,
+  preferences?: DictationPreferences,
+  language: string | null = "ja",
 ) {
   vi.useFakeTimers();
   let focus = initialFocus;
@@ -320,7 +330,8 @@ function deliveryFixture(
       cancel,
     };
   });
-  const service = new DictationService(open, (_id, _kind, onResult) => {
+  const service = new DictationService(open, (_id, _kind, onResult, options) => {
+    if (language !== null) options?.onLanguage?.(language);
     recognize = onResult;
     return { status: "transcribing" };
   }, platform);
@@ -330,7 +341,7 @@ function deliveryFixture(
   const job = service.begin(performance.now(), retainForPasteLast);
   vi.advanceTimersByTime(recordingMs);
   expect(open).not.toHaveBeenCalled();
-  expect(service.requestTranscriptionAndInsertion(job.token, "clip", notify, library, undefined, copy)).toBe(true);
+  expect(service.requestTranscriptionAndInsertion(job.token, "clip", notify, library, preferences, copy)).toBe(true);
   expect(open).not.toHaveBeenCalled();
   return {
     service, open, notify, cancel, insert, copy, library, recognize, token: job.token, startupSettled: job.startupSettled,
@@ -341,9 +352,256 @@ function deliveryFixture(
   };
 }
 
-function macFixture(focus: string | null, retainForPasteLast = false) {
-  return deliveryFixture("darwin", focus, retainForPasteLast);
+function macFixture(focus: string | null, retainForPasteLast = false, preferences?: DictationPreferences) {
+  return deliveryFixture("darwin", focus, retainForPasteLast, 0, preferences);
 }
+
+const local: DictationPreferences = {
+  cleanup: true, fillerModel: "apple", replacements: [{ from: "voice", to: "Voice" }],
+};
+
+it.each([
+  ["pt-BR", "Quero um café."],
+  ["de", "Treffen um acht Uhr."],
+  ["", "Tenho um livro."],
+  [null, "Morgen um sieben fahren wir los."],
+] as const)("keeps ordinary words when recognition language is %s", async (language, raw) => {
+  const mac = deliveryFixture("darwin", "A", false, 0, local, language);
+  mac.done(raw + " voice");
+  expect(select).not.toHaveBeenCalled();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", raw + " Voice");
+});
+
+it.each(["en", "en_GB", "JA-Jpan-JP"])("offers fillers for %s dictation", async (language) => {
+  const mac = deliveryFixture("darwin", "A", false, 0, local, language);
+  select.mockResolvedValueOnce([1]);
+  mac.done("Um, voice");
+  expect(select).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(0);
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", "Voice");
+});
+
+it.each([
+  { preferences: undefined, raw: "Um,   hello !", text: "hello!" },
+  { preferences: { cleanup: true, replacements: [] }, raw: "Um,  hello !", text: "hello!" },
+  { preferences: { ...local, cleanup: false }, raw: "Um,  voice !", text: "Um,  Voice !" },
+  { preferences: local, raw: "「えっと、」  voice !", text: "「えっと、」  Voice !" },
+])("starts insertion synchronously without a model request for $raw", async ({ preferences, raw, text }) => {
+  const mac = macFixture("A", false, preferences);
+  mac.done(raw);
+  expect(select).not.toHaveBeenCalled();
+  expect(mac.open).toHaveBeenCalledOnce();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", text);
+});
+
+it.each(["apple", "ollama"] as const)("publishes raw speech before %s and binds once to the final field", async (fillerModel) => {
+  const preferences = { ...local, fillerModel };
+  const mac = macFixture("before", true, preferences);
+  const pending = Promise.withResolvers<number[]>();
+  select.mockReturnValueOnce(pending.promise);
+  preferences.fillerModel = fillerModel === "apple" ? "ollama" : "apple";
+  const raw = "Um,  voice   uh here !";
+  const text = "Voice   uh here !";
+  vi.advanceTimersByTime(119_999);
+  mac.done(raw);
+  mac.done("Um, duplicate");
+  expect(mac.service.phase).toBe("preparing");
+  expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: raw });
+  expect(mac.library).toHaveBeenCalledBefore(select);
+  expect(select).toHaveBeenCalledExactlyOnceWith(fillerModel, [
+    expect.objectContaining({ id: 1, word: "Um" }), expect.objectContaining({ id: 2, word: "uh" }),
+  ], expect.any(AbortSignal));
+  await vi.advanceTimersByTimeAsync(3_999);
+  mac.service.pasteLast();
+  expect(mac.open).not.toHaveBeenCalled();
+  expect(mac.copy).not.toHaveBeenCalled();
+  expect(mac.notify).not.toHaveBeenCalled();
+  mac.focus("after");
+  pending.resolve([1]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.open).toHaveBeenCalledOnce();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("after", text);
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "inserted", text, raw }));
+  mac.focus("retry");
+  mac.service.pasteLast();
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenLastCalledWith("retry", text);
+  expect(select).toHaveBeenCalledOnce();
+  expect(mac.library).toHaveBeenCalledOnce();
+  expect(mac.notify).toHaveBeenCalledOnce();
+  expect(mac.copy).not.toHaveBeenCalled();
+});
+
+it("leaves a replacement dictation's settings and insertion intact when a cancelled model replies", async () => {
+  vi.useFakeTimers();
+  const first = setup("inserted", { ...local, fillerModel: "ollama" });
+  const pending = Promise.withResolvers<number[]>();
+  select.mockReturnValueOnce(pending.promise);
+  first.done("Um, old voice");
+  const next = first.service.begin();
+  const notify = vi.fn();
+  first.service.requestTranscriptionAndInsertion(next.token, "next", notify);
+  first.callbacks[1]?.({ status: "done", text: "Um,   new voice !" });
+  pending.resolve([1]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(first.notify).not.toHaveBeenCalled();
+  expect(first.copyToClipboard).not.toHaveBeenCalled();
+  expect(select).toHaveBeenCalledOnce();
+  expect(first.target.insert).toHaveBeenCalledExactlyOnceWith("new voice!");
+  expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "inserted", token: next.token }));
+});
+
+it.each([
+  ["permission", 2_999, true],
+  ["permission", 3_000, false],
+  ["pasteboard-changed", 0, false],
+] as const)("respects %s after %s ms of focus lookup following model selection", async (reason, elapsed, copy) => {
+  const mac = macFixture("A", false, local);
+  select.mockResolvedValueOnce([1]);
+  mac.done("Um, voice");
+  await vi.advanceTimersByTimeAsync(0);
+  vi.setSystemTime(Date.now() + elapsed);
+  mac.ready(reason);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).not.toHaveBeenCalled();
+  if (copy) expect(mac.copy).toHaveBeenCalledExactlyOnceWith("Voice");
+  else expect(mac.copy).not.toHaveBeenCalled();
+  expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    status: "copy", reason, raw: "Um, voice", text: "Voice",
+  }));
+});
+
+it("omits speech and error details from model and delivery diagnostics", async ({ onTestFinished }) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => log.mockRestore());
+  const mac = macFixture("A", false, local);
+  const raw = "Um, private snippet";
+  select.mockRejectedValueOnce(new Error(raw));
+  mac.library.mockImplementationOnce(() => { throw new Error(raw); });
+  mac.notify.mockImplementationOnce(() => { throw new Error(raw); });
+  mac.done(raw);
+  await vi.advanceTimersByTimeAsync(0);
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", raw);
+  expect(log.mock.calls).toEqual([["[Dictation] Library delivery failed"], ["[Dictation] Result delivery failed"]]);
+});
+
+it.for(["rejection", "invalid IDs", "no selection", "timeout", "sleep", "clock rollback"])(
+  "keeps speech and dictionary edits only on %s, even if a late selection arrives", async (outcome, context) => {
+    const mac = macFixture("A", true, local);
+    const pending = Promise.withResolvers<number[]>();
+    select.mockReturnValueOnce(pending.promise);
+    const raw = "Um,   voice !";
+    const text = "Um,   Voice !";
+    mac.done(raw);
+    const signal = select.mock.calls[0]?.[2];
+    expect(signal?.aborted).toBe(false);
+    if (outcome === "timeout") {
+      await vi.advanceTimersByTimeAsync(3_999);
+      expect(mac.open).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    if (outcome === "sleep") vi.setSystemTime(Date.now() + 4_000);
+    if (outcome === "clock rollback") {
+      vi.setSystemTime(Date.now() - 10_000);
+      const clock = vi.spyOn(performance, "now").mockReturnValue(4_000);
+      context.onTestFinished(() => clock.mockRestore());
+    }
+    if (outcome === "rejection") pending.reject(new Error("private snippet"));
+    else if (outcome === "invalid IDs") pending.resolve([1, 99]);
+    else if (outcome === "no selection") pending.resolve([]);
+    else pending.resolve([1]);
+    await vi.advanceTimersByTimeAsync(0);
+    if (["timeout", "sleep", "clock rollback"].includes(outcome)) expect(signal?.aborted).toBe(true);
+    expect(mac.open).toHaveBeenCalledOnce();
+    expect(mac.copy).not.toHaveBeenCalled();
+    mac.ready("permission");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mac.insert).not.toHaveBeenCalled();
+    expect(mac.copy).toHaveBeenCalledExactlyOnceWith(text);
+    expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      status: "copy", text, raw, reason: "permission", copiedToClipboard: true,
+    }));
+  },
+);
+
+it.each(["cancel", "shutdown", "delete", "clear", "replace", "expired"])(
+  "aborts pending filler selection and prevents writes on %s", async (action) => {
+    const mac = macFixture("A", true, local);
+    const pending = Promise.withResolvers<number[]>();
+    select.mockReturnValueOnce(pending.promise);
+    const raw = "Um, voice";
+    mac.done(raw);
+    const delivered = vi.fn();
+    void mac.service.waitForDelivery(mac.token).then(delivered);
+    const signal = select.mock.calls[0]?.[2];
+    if (action === "cancel") mac.discard();
+    if (action === "shutdown") mac.service.discardCurrentSession();
+    if (action === "delete") mac.service.forgetRecording("clip");
+    if (action === "clear") mac.service.clearLast();
+    if (action === "replace") mac.service.begin();
+    if (action === "expired") vi.setSystemTime(Date.now() + 300_000);
+    pending.resolve([1]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(signal?.aborted).toBe(true);
+    expect(delivered).toHaveBeenCalledOnce();
+    expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: raw });
+    mac.service.pasteLast();
+    expect(mac.open).not.toHaveBeenCalled();
+    expect(mac.copy).not.toHaveBeenCalled();
+    if (action === "expired") {
+      expect(mac.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        status: "copy", reason: "expired", raw, text: "Um, Voice",
+      }));
+    } else expect(mac.notify).not.toHaveBeenCalled();
+    if (action === "replace") expect(mac.service.phase).toBe("recording");
+    mac.service.discardCurrentSession();
+  },
+);
+
+it("allows delivery without reuse when Paste Last is disabled during selection", async () => {
+  const mac = macFixture("A", true, local);
+  select.mockResolvedValueOnce([1]);
+  mac.done("Um, voice");
+  mac.service.revokePasteLast();
+  await vi.advanceTimersByTimeAsync(0);
+  mac.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", "Voice");
+  expect(mac.service.canPasteLast()).toBe(false);
+});
+
+it.each(["unsafe", "incomplete", "error", "cancelled in Library", "late"])(
+  "skips the local model for %s recognition", async (reason) => {
+    const mac = macFixture("A", true, local);
+    if (reason === "cancelled in Library") mac.library.mockImplementationOnce(mac.discard);
+    if (reason === "late") vi.setSystemTime(Date.now() + 120_000);
+    const raw = reason === "unsafe" ? "Um, voice\n" : "Um, voice";
+    mac.recognize({
+      status: reason === "error" ? "error" : "done", text: raw, incomplete: reason === "incomplete" ? true : undefined,
+    });
+    expect(mac.library).toHaveBeenCalledOnce();
+    expect(mac.open).not.toHaveBeenCalled();
+    if (reason === "late") {
+      mac.service.pasteLast();
+      mac.ready();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mac.insert).toHaveBeenCalledExactlyOnceWith("A", "Um, Voice");
+      expect(mac.copy).not.toHaveBeenCalled();
+    }
+    expect(select).not.toHaveBeenCalled();
+  },
+);
 
 it.each(["on time", "timed out", "overdue", "superseded"])("keeps partial dictation in Library only (%s)", (timing) => {
   const mac = macFixture("field", true);

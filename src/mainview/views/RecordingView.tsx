@@ -248,7 +248,7 @@ export function RecordingView({
     state.phase !== "local-saved" && !currentResult;
   const localRecording = dictationEnabled && !preview && !meetingReady && sessionState.type === "idle";
   const dictationHint = mac
-    ? "Text goes into the field that’s active when transcription finishes."
+    ? "Keep the destination field active through cleanup and pasting."
     : "Focus a text field in another app first";
   const showDictation =
     platform &&

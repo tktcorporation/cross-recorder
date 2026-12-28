@@ -43,10 +43,11 @@ export function previewCorrection(
   preferences: DictationPreferences,
   draft: DictationPreferences["replacements"][number],
   text: string,
+  language: string,
 ) {
   const sample = text.length <= 160 ? text : draft.from;
   const others = preferences.replacements.filter((rule) => rule.from !== draft.from);
-  return formatDictation(sample, { ...preferences, replacements: [...others, draft] });
+  return formatDictation(sample, { ...preferences, replacements: [...others, draft] }, language);
 }
 
 export function saveRule(

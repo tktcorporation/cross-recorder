@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 import { formatDictation } from "./formatDictation.js";
 
 describe("formatDictation", () => {
+  it.each(["pt", "de-DE", ""])("preserves um and still cleans spacing with language %s", (language) => {
+    expect(formatDictation("  um  café !", { cleanup: true, replacements: [] }, language)).toBe("um café!");
+  });
+
+  it.each(["apple", "ollama"] as const)("keeps verbatim text and only applies the dictionary pending %s review", (fillerModel) => {
+    const preferences = { cleanup: true, fillerModel, replacements: [{ from: "voice", to: "speech" }] };
+    expect(formatDictation("  Um,  voice  !\r\nえっと、声  「voice」\r\n", preferences))
+      .toBe("  Um,  speech  !\r\nえっと、声  「voice」\r\n");
+    expect(formatDictation("Um, \"voice\nuh voice", preferences)).toBe("Um, \"voice\nuh voice");
+  });
+
   it.each([
     ["  Um,  hello  uh world ! ", "hello world!"],
     ["えーと、明日 は 東京 に 行く 。 また ね ！", "明日は東京に行く。また ね！"],

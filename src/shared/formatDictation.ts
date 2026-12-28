@@ -62,9 +62,9 @@ function placeholders(marker: string) {
       spans.push(value);
       return marker;
     },
-    restore(text: string, render = unchanged) {
+    restore(text: string) {
       let index = 0;
-      return text.replaceAll(marker, () => render(spans[index++] ?? marker));
+      return text.replaceAll(marker, () => spans[index++] ?? marker);
     },
   };
 }
@@ -77,14 +77,19 @@ function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
   const closing: string[] = [];
   const parts: string[] = [];
   let from = 0;
-  // Match the three internal markers in raw input so they round-trip literally.
+  // Skip balanced code when scanning for quote marks. The two control
+  // markers must themselves round-trip if they occur in the input.
   // eslint-disable-next-line no-control-regex
-  for (const { 0: mark, index } of raw.matchAll(/\\[\\'"]|[\0\u0001\u0002「」『』“”‘’"']/gu)) {
+  for (const { 0: mark, index } of raw.matchAll(/`+[^`\0\u0001]*`+|~~~[^\0\u0001]*?~~~|\\[\\'"]|[\0\u0001「」『』“”‘’"']/gu)) {
     if (mark.length > 1) continue;
     // A possessive apostrophe within a different quotation cannot open
     // another quote. A matching closing quote still ends single quotes.
-    if ((mark === "'" || mark === "’") && /[\p{Script=Latin}\d]/u.test(raw.charAt(index - 1)) &&
-        (closing.at(-1) !== mark || /[\p{Script=Latin}\d]/u.test(raw.charAt(index + 1)))) continue;
+    if (mark === "'" || mark === "’") {
+      const previous = raw.charAt(index - 1);
+      const inside = closing.length && /[\p{L}\p{N}\p{M}]/u.test(previous);
+      if ((inside || /[\p{Script=Latin}\d]/u.test(previous)) &&
+          (closing.at(-1) !== mark || /[\p{Script=Latin}\d]/u.test(raw.charAt(index + 1)))) continue;
+    }
     const end = pairs.get(mark);
     if (mark === closing.at(-1)) {
       closing.pop();
@@ -94,7 +99,7 @@ function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
         from = index;
       }
       closing.push(end);
-    } else if (!closing.length && (mark === "\0" || mark === "\u0001" || mark === "\u0002")) {
+    } else if (!closing.length && (mark === "\0" || mark === "\u0001")) {
       parts.push(raw.slice(from, index));
       from = index;
     } else continue;
@@ -111,31 +116,33 @@ function protectQuotedSpeech(raw: string, protect: (span: string) => string) {
 export function prepareFillerText(raw: string, rules: DictationPreferences["replacements"]) {
   const quotes = placeholders("\0");
   const literals = placeholders("\u0001");
-  const terms = placeholders("\u0002");
-  const substitute = dictionary(rules, terms.protect);
+  const substitute = dictionary(rules);
   const masked = protectQuotedSpeech(raw, quotes.protect);
   let openCode = false;
-  const formatted = transformLines(masked, false, (part) => {
+  const text = transformLines(masked, false, (part) => {
     // Balanced inline code has already been separated from prose.
     if (openCode) return literals.protect(part);
     const opener = part.indexOf("`");
-    if (opener < 0) return substitute(part);
+    if (opener < 0) return part;
     openCode = true;
-    return substitute(part.slice(0, opener)) + literals.protect(part.slice(opener));
+    return part.slice(0, opener) + literals.protect(part.slice(opener));
   }, (value) => {
     // Two bare backticks may be the start of an unfinished inline fragment.
     if (value === "``") openCode = true;
     return literals.protect(value);
   });
-  // Keep dictionary context for local checks (e.g. the number in "5 um").
-  // The model sees neither substitutions nor already correct spellings.
-  // Equal-length masks keep both strings on the same UTF-16 offsets.
+  // Hide both sides of each dictionary rule before asking the model.
+  // The transcript retains the original offsets. Apply the dictionary
+  // only once, after removal can reunite a phrase such as "git um hub".
   const hide = (term: string) => "\0".repeat(term.length);
-  const hideSpellings = dictionary(rules.map(({ to }) => ({ from: to, to })), hide);
+  const mask = dictionary(rules.flatMap(({ from, to }) => [
+    { from, to: from }, { from: to, to },
+  ]), hide);
   return {
-    text: terms.restore(formatted),
-    review: hideSpellings(terms.restore(formatted, hide)),
-    restore: (value: string) => quotes.restore(literals.restore(value)),
+    text,
+    review: mask(text),
+    substitute,
+    restore: (value: string) => quotes.restore(literals.restore(substitute(value))),
   };
 }
 

@@ -36,7 +36,8 @@ export function planFillerRemoval(
 ): { candidates: FillerCandidate[]; apply: (ids: unknown) => string } | null {
   const { fillerModel, replacements } = normalizePreferences(preferences);
   if (!fillerModel) return null;
-  const { text, review, restore } = prepareFillerText(raw, replacements);
+  const { text, review, substitute, restore } = prepareFillerText(raw, replacements);
+  const maxPhrase = replacements.reduce((n, { from }) => Math.max(n, from.length), 0);
   const candidates: FillerCandidate[] = [];
   const spans: { start: number; end: number }[] = [];
   for (const match of review.matchAll(hesitation)) {
@@ -49,6 +50,14 @@ export function planFillerRemoval(
     const after = (source: string) => source.slice(end, end + contextLength).split(contextBoundary)[0] ?? "";
     const preceding = before(text);
     if (protectedUse(word, preceding, after(text))) continue;
+    // A rule can expand a spoken number to a digit next to a unit (5 um).
+    // Also check that spelling locally, without putting it in the prompt.
+    if (maxPhrase) {
+      const width = contextLength + maxPhrase;
+      const left = substitute(text.slice(Math.max(0, start - width), start)).split(contextBoundary).at(-1) ?? "";
+      const right = substitute(text.slice(end, end + width)).split(contextBoundary)[0] ?? "";
+      if (protectedUse(word, left.slice(-contextLength), right.slice(0, contextLength))) continue;
+    }
     candidates.push({ id: candidates.length + 1, before: before(review), word, after: after(review) });
     // At a line end the only separator precedes the word. Never claim a
     // space already belonging to the previous candidate.

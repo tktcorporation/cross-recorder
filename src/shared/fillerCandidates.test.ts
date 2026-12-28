@@ -41,6 +41,15 @@ describe("planFillerRemoval", () => {
     expect(plan?.apply([1])).toBe("um tools um tools");
   });
 
+  it("applies the longest dictionary match once, after removing intervening hesitations", () => {
+    const rules = { ...preferences, replacements: [
+      { from: "git hub", to: "GitHub" }, { from: "git", to: "Git" }, { from: "GitHub", to: "twice" },
+    ] };
+    const plan = planFillerRemoval("open git um hub and git hub", rules);
+    expect(plan?.apply([1])).toBe("open GitHub and GitHub");
+    expect(plan?.apply([])).toBe("open Git um hub and GitHub");
+  });
+
   it.each(["five", "5"])("checks units next to private dictionary text locally for %s", (value) => {
     const rules = { ...preferences, replacements: [{ from: "five", to: "5" }] };
     expect(planFillerRemoval(value + " um wide", rules)).toBeNull();
@@ -61,6 +70,7 @@ describe("planFillerRemoval", () => {
   it.each([
     "‘I’m ready um git hub’", "'I'm ready um git hub'", "「合図は「開始」、えー、git hub」",
     '"the dogs\' names"', "「both teams' um git hub」", "“My friends' git hub”",
+    "“東京's weather”", "`\"`", "`git hub ' um`", "「東京's git hub」",
     "『外側「えー、秘密」git hub』", "“Outer “um” git hub”", "「えー、‘I’m ready’ git hub」",
   ])("resumes the dictionary after balanced quotes in %s", (quote) => {
     const rules = { ...preferences, replacements: [{ from: "git hub", to: "GitHub" }] };
@@ -75,6 +85,11 @@ describe("planFillerRemoval", () => {
     const plan = planFillerRemoval("ええと、pnpm は、ええと 日本語でも使えます。", preferences);
     expect(plan?.candidates.map((choice) => choice.word)).toEqual(["ええと", "ええと"]);
     expect(plan?.apply([1, 2])).toBe("pnpm は、日本語でも使えます。");
+  });
+
+  it("round-trips literal controls within inline samples before a quote", () => {
+    const raw = "Um, `x\0` 「ok」 done";
+    expect(planFillerRemoval(raw, preferences)?.apply([1])).toBe(raw.slice(4));
   });
 
   it("keeps private source ranges independent of the returned candidate objects", () => {

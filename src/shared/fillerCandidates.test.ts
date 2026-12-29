@@ -175,6 +175,11 @@ describe("planFillerRemoval", () => {
   });
 
   it.each([
+    "えっと、と2かい言いました。", "えーと、と、にかい言った。", "えっと、と、さんど繰り返した。", "えっと、とニカイ言いました。",
+    "えっと、とちょうど2回言いました。", "えっと、と何ども言った。", "えっと、とにど書いた。",
+    "I counted one um and one uh in the recording.", "I heard one um in the recording.",
+    "I heard two um in this clip.", "She counted one um and two uh in the recording.",
+    "She repeated one uh twice.", "I heard one um, then one uh.", "I counted 1 um and 1 uh.",
     "えっと、と計2回言いました。", "えっと、とたったの一回言いました。", "えっと、と約二〜三度繰り返した。",
     "I heard uh at least once.", "I heard um exactly twice.", "Count um in this recording.",
     "One uh is enough for the demo.", "The final um marks the edit point.",
@@ -218,6 +223,7 @@ describe("planFillerRemoval", () => {
     "えっと、とりあえず2回押して。", "えっと、とにかく2回押して。", "えっと、はじめに二回押してください。",
     "えっと、ところが一回も届かないんです。",
     "Um, once we finish, go.", "Um once we finish, go.", "I uh once had a dog.", "Um twice a week works.",
+    "Just one uh, small correction.", "えっと、にかい押してください。", "えっと、にど試して。",
   ])(
     "still offers ordinary hesitation in %s", raw => {
       expect(planFillerRemoval(raw, preferences)?.candidates).toHaveLength(1);

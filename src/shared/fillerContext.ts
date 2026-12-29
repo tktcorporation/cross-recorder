@@ -12,13 +12,16 @@ function japaneseMention(next: string) {
   // standalone count. The first kana of an adverb can look like a particle
   // ("とりあえず2回押す", "はじめに二回試す").
   const clause = compact.split(/[。.!?！？\r\n\0]/u, 1)[0] ?? "";
-  const count = /^(?:[とをがは]|も(?!\p{Script=Hiragana}))(.+?)[回度](.*)$/u.exec(clause);
+  // Keep the kanji counter when available ("ちょうど2回"). Kana counts
+  // like にかい may have neither a digit nor a kanji numeral.
+  const attached = /^(?:[とをがは]|も(?!\p{Script=Hiragana}))(.+)$/u.exec(clause)?.[1];
+  const count = attached?.match(/^(.+?)[回度](.*)$/u) ?? attached?.match(/^(.+?)(?:かい|カイ|[どド])(.*)$/u);
   if (count?.[1]) {
     const number = [...count[1]].findIndex(c => c === "何" || c === "数" || isSpeechDigit(c));
     const rest = count[2] ?? "";
     if (number === 0) return true;
     const aboutSpeech = /い[ういっ]|言|呼|書|話|発音|答|述|聞|繰り返|つぶや|口|出|数え|使|入力/u;
-    if (number > 0 && (aboutSpeech.test(rest) || /^(?:$|です|だった)/u.test(rest))) return true;
+    if (aboutSpeech.test(rest) || (number > 0 && /^(?:$|です|だった)/u.test(rest))) return true;
   }
   const reported = /^(?:って|と(?:い[ういっ]|言|呼|書|話|発音|答|述|聞))/u;
   const noun = /^(?:を|だけ(?!ど|れ)|とか(?!く)|だった|ばっ?かり|[はがので](?=[\p{Script=Han}\p{Script=Katakana}]))/u;
@@ -27,10 +30,23 @@ function japaneseMention(next: string) {
 
 function englishMention(left: string, right: string, pause: boolean) {
   const name = /\b(?:word(?: (?:is|was))?|named|called|spell(?:ed)?|say|said|typed?|write|wrote|written|uttered|count(?:ed|ing)?|u[hm] (?:and|or))$/iu;
+  const reporting = /\b(?:hear|heard|hearing|repeat\w*|mention\w*|record\w*|us(?:e[ds]?|ing)|u[hm],? (?:then|and|or))$/i;
   const determiner = /\b(?:an|each|every|only|single|(?:this|that|the|my|your) (?:first|last|final)|count(?:ed)? \w+)$/i;
   if (name.test(left) || determiner.test(left) ||
       /^(?:means?|stands for|sounds like|(?:and|or) u[hm])\b/i.test(right) ||
       (/\buse[ds]?$/i.test(left) && /^as\b/i.test(right))) return true;
+
+  // The quantity can determine the cited noun ("heard one um and one
+  // uh"), without a frequency adverb after it. Allow a pause opening the
+  // next phrase when there is no evidence of a quotation.
+  const modifier = /(?:^| )([\p{L}\p{Nd}-]+)$/u.exec(left);
+  if (modifier?.[1]) {
+    const prefix = left.slice(0, modifier.index);
+    const quantified = /^(?:one|many|several|\p{Nd}+)$/iu.test(modifier[1]);
+    const nounEnd = !pause && /^(?:$|[.!?。！？]|(?:in|and|or|from|on|before|after)\b)/iu.test(right);
+    if (quantified && nounEnd) return true;
+    if ((quantified || nounEnd) && (name.test(prefix) || reporting.test(prefix))) return true;
+  }
 
   const clause = right.split(/[.!?。！？\r\n\0]/u, 1)[0] ?? "";
   const count = /\b(?:once|twice|thrice|(?:one|\p{Nd}+) time|[\p{L}\p{Nd}-]+ times)\b/iu.exec(clause);
@@ -39,7 +55,7 @@ function englishMention(left: string, right: string, pause: boolean) {
     // clause. With a reporting verb, allow modifiers before the count.
     const rest = clause.slice(count.index + count[0].length);
     if (!pause && count.index === 0 && /^(?:$|[,、，]| in\b)/iu.test(rest)) return true;
-    if (/\b(?:hear|heard|hearing|repeat\w*|mention\w*|record\w*|us(?:e[ds]?|ing))$/i.test(left) ||
+    if (reporting.test(left) ||
         /\b(?:said|heard|spoken|counted|used|appears?|occur\w*)\b/i.test(clause)) return true;
   }
 

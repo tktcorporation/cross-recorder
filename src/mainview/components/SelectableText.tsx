@@ -22,12 +22,18 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
   const [language, setLanguage] = useState("");
   const [revision, setRevision] = useState(0);
   useWindowEvent("resident-language-changed", () => {
+    // Hide language-dependent choices until the menu's new language is known.
     setLanguage("");
-    setChecked([]);
     setRevision((value) => value + 1);
   }, []);
   useEffect(() => {
     let active = true;
+    function applyLanguage(next: string) {
+      setLanguage(next);
+      if (!hasKana && !japaneseLanguage.test(next)) {
+        setChecked((values) => values.filter((value) => !kana.test(value)));
+      }
+    }
     const stop = watchCorrectionSettings((change) => {
       setError(null);
       if ("preferences" in change) {
@@ -36,14 +42,11 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
       }
       // An earlier config read must not undo the successful language save.
       active = false;
-      setLanguage(change.language);
-      if (!hasKana && !japaneseLanguage.test(change.language)) {
-        setChecked((values) => values.filter((value) => !kana.test(value)));
-      }
+      applyLanguage(change.language);
     });
-    if (needsLanguage) request.getTranscriptionConfig({}).then(({ language }) => {
-      if (active) setLanguage(language ?? "");
-    }).catch(() => {});
+    if (needsLanguage) request.getTranscriptionConfig({}).catch(() => null).then((config) => {
+      if (active) applyLanguage(config?.language ?? "");
+    });
     return () => { active = false; stop(); };
   }, [hasKana, needsLanguage, request, revision]);
 

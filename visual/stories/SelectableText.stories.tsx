@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import { defaultPreferences } from "@shared/dictationPreferences.js";
 import App from "../../src/mainview/App";
 import { SelectableText } from "../../src/mainview/components/SelectableText";
@@ -224,6 +224,33 @@ export const ChangeLanguageInSettings: Story = {
     await changeLanguage("en");
     await expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument();
     await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
+    await userEvent.click(canvas.getByRole("button", save));
+    await expect(readPreferences().replacements).toEqual([{ from: "PNPM", to: "pnpm" }, { from: spaced.name, to: "pnpm" }]);
+  },
+};
+
+export const ChangeLanguageFromMenu: Story = {
+  args: { text: "PNPM is up to date." },
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    async function chooseLanguage(language: string) {
+      const read = fn(async () => ({ ...savedSpeech, language, nativeAvailable: true }));
+      resetRpc([], "desktop", "ready", { getTranscriptionConfig: read });
+      window.dispatchEvent(new CustomEvent("resident-language-changed", { detail: {} }));
+      await waitFor(() => expect(read).toHaveBeenCalled());
+    }
+    await userEvent.type(await openCorrection(context), "pnpm");
+    await chooseLanguage("ja-JP");
+    await userEvent.click(await canvas.findByRole("checkbox", kana));
+    await userEvent.click(canvas.getByRole("checkbox", spaced));
+    await chooseLanguage("ja");
+    await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
+    await expect(await canvas.findByRole("checkbox", kana)).toBeChecked();
+    await chooseLanguage("en");
+    await expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument();
+    await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
+    await chooseLanguage("ja");
+    await expect(await canvas.findByRole("checkbox", kana)).not.toBeChecked();
     await userEvent.click(canvas.getByRole("button", save));
     await expect(readPreferences().replacements).toEqual([{ from: "PNPM", to: "pnpm" }, { from: spaced.name, to: "pnpm" }]);
   },

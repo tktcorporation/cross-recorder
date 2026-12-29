@@ -523,12 +523,13 @@ function splitGap(
 
 // Mark UTF-16 boundaries between old and new words, or reject the retry.
 function verifyEdits(
-  original: Chunk, retry: Chunk, offset: number, length: number, rate: number, frame: number, separator: string,
+  original: Chunk, retry: Chunk, offset: number, pcm: Buffer, rate: number, frame: number, separator: string,
   split: number, meeting: boolean,
 ) {
   // Untimed text has no tokens to compare. It cannot accompany a verified
   // replacement, even if the other half accounts for every original word.
   if (retry.untimedStart || retry.untimedEnd) return false;
+  const { length } = pcm;
   const second = rate * frame;
   // Adjacent words can overlap by rounding alone. Require one PCM frame,
   // allowing for arithmetic on both the timestamp and the file offset.
@@ -601,8 +602,18 @@ function verifyEdits(
   const threshold = MIN_GAP_SECONDS * second - tolerance;
   let cursor = offset;
   for (const range of [...covered, { start: offset + length, end: offset + length }]) {
-    if (range.start - cursor >= threshold &&
-        confirmed.some(gap => Math.min(gap.end, range.start) - Math.max(gap.start, cursor) >= threshold)) return false;
+    if (range.start - cursor >= threshold) {
+      for (const gap of confirmed) {
+        const from = Math.max(gap.start, cursor);
+        const to = Math.min(gap.end, range.start);
+        if (to - from < threshold) continue;
+        // A long digital pause is safe to skip. Include partial frames on
+        // both ends so one audible sample on either channel still vetoes it.
+        const start = Math.floor((from - offset + tolerance) / frame) * frame;
+        const end = Math.ceil((to - offset - tolerance) / frame) * frame;
+        if (!nearSilence(pcm.subarray(start, end))) return false;
+      }
+    }
     cursor = Math.max(cursor, range.end);
   }
   if (!confirmed.every(gap => covered.some(range => overlaps(gap, range)))) return false;
@@ -764,7 +775,7 @@ async function transcribe(
         untimedStart: !left.ranges.length && left.parts.some(part => "text" in part),
         untimedEnd: !right.ranges.length && right.parts.some(part => "text" in part),
       };
-      if (original && !verifyEdits(original, combined, offset, pcm.length, rate, frame, separator,
+      if (original && !verifyEdits(original, combined, offset, pcm, rate, frame, separator,
         left.tokens.length, mode === "meeting")) return original;
       if (mode === "strict" || (repair && !original)) return combined;
       return { ...combined, original: original ?? { parts: [{ start: offset, end: offset + pcm.length }], ranges: [] } };

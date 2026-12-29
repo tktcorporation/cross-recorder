@@ -20,23 +20,24 @@ import type {
   TranscriptionResult,
   TranscriptSegment,
 } from "../../shared/types.js";
-import { transcriptTexts } from "../../shared/transcripts.js";
-import { fileSpeechLanguage, localSpeechLocale } from "../../shared/fileTranscription.js";
+import { hasPartialMic, transcriptTexts } from "../../shared/transcripts.js";
+import { localSpeechLocale } from "../../shared/fileTranscription.js";
 import { fileIdentity, sameIdentity } from "./AudioStorage.js";
 import type { DictationTerms } from "./DictationService.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import * as RecordingManager from "./RecordingManager.js";
 
-import { transcribeDictationWav, type MeetingSpeechCache } from "./SpeechChunks.js";
+import { hasSpeechContent, transcribeDictationWav, type MeetingSpeechCache } from "./SpeechChunks.js";
 
 export type TranscriptionOptions = {
   /** A fresh, interrupted dictation may only use the on-device helper. */
   recoverInterruptedDictation?: true;
+  /** Allow Whisper API when the Mac helper is missing. On-device dictation always stays local. */
   allowNativeFallback?: boolean;
   /** The job's own settings, not a later selection while recognition is in flight. */
   onLanguage?: (language: string) => void;
   terms?: Pick<DictationTerms, "get" | "matches">;
-  takePreview?: (id: string, kind: TrackKind, language: string, getTerms?: NativeTranscription.WindowTerms) => MeetingSpeechCache | undefined;
+  takePreview?: (id: string, kind: TrackKind, language: string, context?: NativeTranscription.DictationContext) => MeetingSpeechCache | undefined;
 };
 
 const configPath = path.join(
@@ -58,9 +59,11 @@ const defaultConfig: TranscriptionConfig = {
 // crosses the settings boundary, including for old or malformed config files.
 function speechSettings(saved: Partial<TranscriptionConfig>): TranscriptionConfig {
   const { apiKey, apiBaseUrl, model, language, useNative } = { ...defaultConfig, ...saved };
+  const explicit = typeof saved.useNative === "boolean" && typeof saved.language === "string";
   return {
     apiKey, apiBaseUrl, model, language, useNative,
-    windowTerms: saved.windowTerms === true && typeof saved.useNative === "boolean" && typeof saved.language === "string",
+    windowTerms: explicit && saved.windowTerms === true,
+    ...(explicit && saved.speechTranscriber === true ? { speechTranscriber: true } : {}),
   };
 }
 
@@ -204,7 +207,7 @@ function updateHistory(id: string, patch: Partial<RecordingMetadata>, durable: b
  *
  * 背景: 録音完了後にユーザーが手動で実行する。
  * macOS でネイティブが利用可能かつ useNative=true の場合は Speech.framework を使用し、
- * それ以外の場合は OpenAI Whisper API にフォールバックする。
+ * API への自動切り替えは呼び出し元が許可し、端末内限定の指定がない場合に限る。
  * 結果は録音ディレクトリ内の .txt ファイルに保存し、メタデータにも記録する。
  *
  * @param recording - 対象の録音メタデータ
@@ -228,7 +231,6 @@ export function transcribe(
       yield* updateHistory(recording.id, { pendingTranscripts }, true);
     }
     const config = yield* loadConfig();
-    options.onLanguage?.(config.language);
 
     const track = recording.tracks.find((t) => t.trackKind === trackKind);
     if (!track) {
@@ -247,21 +249,28 @@ export function transcribe(
       );
     }
 
-    // ネイティブ文字起こしを試みるか判定
-    // macOS でユーザーがネイティブを希望している場合はネイティブを優先する。
-    // バイナリが見つからない場合は API キーがあれば自動フォールバックする。
-    // どちらも利用不可の場合のみエラーを出す。
-    const wantsNative =
-      config.useNative && process.platform === "darwin";
-    const nativeReady = wantsNative && NativeTranscription.isAvailable();
-    const apiReady = !!config.apiKey;
-    // Settings can change while the saved row is loading. A fallback ban
-    // alone does not cover an API that has just become the selected provider.
+    // Keep an explicit on-device choice local even if this settings file
+    // moves to another computer or the app's helper goes missing.
+    const dictation = !recording.meeting && trackKind === "mic" && recording.tracks.length === 1;
+    const transcripts = transcriptTexts(recording);
+    const previous = transcripts[trackKind];
+    const saved = recording.meetingRepairs?.[trackKind];
+    const speechTranscriber = dictation && config.useNative === true && config.speechTranscriber === true &&
+      !options.recoverInterruptedDictation;
+    // Repairing a partial dictation in Standard must also stay on the Mac.
+    const savedPartial = dictation && hasPartialMic(recording);
+    const replacingDictation = savedPartial || (dictation && Boolean(previous?.trim()));
+    const requireAppHelper = speechTranscriber || (savedPartial && config.useNative === true);
+    const wantsNative = config.useNative && process.platform === "darwin";
+    const nativeReady = wantsNative && NativeTranscription.isAvailable(requireAppHelper);
+    const apiReady = Boolean(config.apiKey);
     // Speech, gap markers, history and a subsequent manual retry must agree
     // on one locale even for a custom setting such as " ja-JP" or "es_MX".
-    const interruptedLocale = recording.incompleteAudio && !recording.meeting && trackKind === "mic" &&
-      recording.tracks.length === 1 ? localSpeechLocale(config.language) : undefined;
-    const recoveryLocale = options.recoverInterruptedDictation && interruptedLocale;
+    const localLocale = dictation && nativeReady ? localSpeechLocale(config.language) : undefined;
+    const recoveryLocale = options.recoverInterruptedDictation && recording.incompleteAudio && localLocale;
+    options.onLanguage?.(localLocale ?? config.language);
+    // Settings can change while the saved row is loading. A fallback ban
+    // alone does not cover an API that has just become the selected provider.
     if (options.recoverInterruptedDictation && (!recoveryLocale || !nativeReady || config.useNative !== true)) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "On-device dictation recovery unavailable. Review the audio in Library.",
@@ -272,13 +281,11 @@ export function transcribe(
     let segments: TranscriptSegment[] | undefined;
     let incomplete = false;
     let repaired = false;
-    let repairRequested = false;
-    const transcripts = transcriptTexts(recording);
     const meetingRepairs = { ...recording.meetingRepairs };
     delete meetingRepairs[trackKind];
 
     if (nativeReady) {
-      const language = interruptedLocale ?? config.language;
+      const language = localLocale ?? config.language;
       // macOS ネイティブ (Speech.framework) で文字起こし
       const identity = () => Effect.try({
         try: () => fileIdentity(track.filePath),
@@ -287,22 +294,15 @@ export function transcribe(
       const recognize = recording.meeting ? NativeTranscription.transcribeMeeting
         : trackKind === "mic" ? NativeTranscription.transcribeDictation : undefined;
       const source = recognize ? yield* identity() : undefined;
-      const saved = recording.meetingRepairs?.[trackKind];
       const conversion = recording.audioCompaction?.[trackKind];
-      const previous = transcripts[trackKind];
       const turns = recording.transcriptSegments?.[trackKind];
-      // Pre-upgrade interruptions saved the setting (e.g. "ja") even though
-      // ordinary recognition expanded it to "ja-JP". Compare the actual model.
-      const sameLanguage = saved?.language === language || (interruptedLocale &&
-        typeof saved?.language === "string" && fileSpeechLanguage(NativeTranscription.toBcp47(saved.language)) === language);
+      // Older entries may store the selected language instead of its locale.
+      const sameLanguage = saved?.language === language || (localLocale && localSpeechLocale(saved?.language) === localLocale);
       // A validated WAV → M4A conversion may have run since the first attempt.
       const retry = saved && sameLanguage && previous && turns &&
         (sameIdentity(source, saved.source) ||
           (sameIdentity(source, conversion?.compact) && sameIdentity(saved.source, conversion?.source)))
         ? { text: previous, segments: turns, plan: saved.plan } : undefined;
-      // Rejected gap positions can turn a repair into a full transcription.
-      // The user's edited file still needs protection in either case.
-      repairRequested = Boolean(retry && !recoveryLocale);
       const recognition = yield* Effect.tryPromise({
         try: async () => {
           if (recoveryLocale) {
@@ -311,13 +311,18 @@ export function transcribe(
             const local = await NativeTranscription.localFileRecognizer(recoveryLocale);
             return transcribeDictationWav(track.filePath, recoveryLocale, local);
           }
+          if (replacingDictation) {
+            const request = retry ?? (savedPartial ? "partial" : "complete");
+            return NativeTranscription.transcribeDictation(track.filePath, language, undefined, request, { speechTranscriber });
+          }
           const getTerms = premarked && !retry && !recording.incompleteAudio && options.terms?.matches(recording.id, config)
             ? options.terms.get : undefined;
-          const preview = getTerms
-            ? options.takePreview?.(recording.id, trackKind, language, getTerms)
+          const context = speechTranscriber || getTerms ? { speechTranscriber, getTerms } : undefined;
+          const preview = context
+            ? options.takePreview?.(recording.id, trackKind, language, context)
             : options.takePreview?.(recording.id, trackKind, language);
-          if (getTerms) {
-            return NativeTranscription.transcribeDictation(track.filePath, language, preview, retry, getTerms);
+          if (context) {
+            return NativeTranscription.transcribeDictation(track.filePath, language, preview, retry, context);
           }
           return recognize
             ? recognize(track.filePath, language, preview, retry)
@@ -343,7 +348,7 @@ export function transcribe(
       if (source && incomplete && "plan" in recognition && recognition.plan) {
         meetingRepairs[trackKind] = { source, language, plan: recognition.plan };
       }
-    } else if (wantsNative && options.allowNativeFallback === false) {
+    } else if (requireAppHelper || (wantsNative && options.allowNativeFallback === false)) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "Macの音声認識を利用できません。アプリを再インストールするか、設定でWhisper APIを選択してください。音声は送信していません。",
       }));
@@ -375,7 +380,7 @@ export function transcribe(
 
     // A successful request can still return no text. Preserve the previous
     // transcript and keep the audio marked for retry in that case.
-    if (!text.trim()) {
+    if (!text.trim() || (replacingDictation && !hasSpeechContent(text))) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "No transcript returned. Retry in Library.",
       }));
@@ -385,17 +390,23 @@ export function transcribe(
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);
     let textAlreadySaved = false;
-    if (incomplete || repairRequested) {
-      // The text file may have survived a failed metadata update.
-      const previous = transcripts[trackKind];
+    // File replacement precedes the history write. A missing or stale history
+    // row cannot tell us whether the last dictation was partial or edited.
+    const protectTranscript = dictation || Boolean(saved);
+    if (incomplete || protectTranscript) {
       const onDisk = yield* Effect.try({
-        try: () => fs.existsSync(txtPath) ? fs.readFileSync(txtPath, "utf8") : undefined,
+        try: () => {
+          const stat = fs.lstatSync(txtPath, { throwIfNoEntry: false });
+          if (!stat) return undefined;
+          if (!stat.isFile()) throw new Error("Not a regular transcript file");
+          return fs.readFileSync(txtPath, "utf8");
+        },
         catch: (error) => new FileReadError({ path: txtPath, reason: String(error) }),
       });
       textAlreadySaved = onDisk === text;
-      if (repairRequested && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
+      if (protectTranscript && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
         return yield* Effect.fail(new TranscriptionError({
-          reason: `保存済みの文字起こしと ${txtFileName} の内容が異なるため、上書きしませんでした。ファイルを確認してください。`,
+          reason: `履歴と内容が異なるため、以前の ${txtFileName} を上書きしませんでした。別名に変更してから再試行してください。`,
         }));
       }
       if (incomplete && !repaired && (previous?.trim() || (!textAlreadySaved && onDisk?.trim()))) {

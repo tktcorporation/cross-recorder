@@ -11,7 +11,7 @@ import { fileIdentity } from "./AudioStorage.js";
 import { addRecording, deleteRecording, getRecordings, updateRecording } from "./RecordingManager.js";
 import { isTranscribing, loadConfig, saveConfig, startTranscription, transcribe } from "./TranscriptionService.js";
 import { pinPlatform, restorePlatform } from "./testHelpers/platformMock.js";
-import { NoSpeechError } from "./SpeechChunks.js";
+import { NoSpeechError, transcribeDictationWav } from "./SpeechChunks.js";
 import { readPartialTranscript } from "../../shared/transcriptGaps.js";
 
 const home = await vi.hoisted(async () => {
@@ -51,6 +51,21 @@ it("persists only a boolean opt-in and never enables it through missing settings
   expect((await run(loadConfig())).windowTerms).toBe(true);
 });
 
+it("keeps the existing settings format unless SpeechTranscriber is explicitly enabled", async () => {
+  const file = path.join(home, APP_DATA_DIR, TRANSCRIPTION_CONFIG_FILE);
+  const settings = await run(loadConfig());
+  expect(settings).not.toHaveProperty("speechTranscriber");
+  await run(saveConfig(settings));
+  for (const saved of [{ language: "ja" }, { useNative: true }, { ...settings, speechTranscriber: "true" }]) {
+    fs.writeFileSync(file, JSON.stringify({ speechTranscriber: true, ...saved }));
+    expect(await run(loadConfig())).not.toHaveProperty("speechTranscriber");
+  }
+  await run(saveConfig({ ...settings, speechTranscriber: true }));
+  expect(await run(loadConfig())).toEqual({ ...settings, speechTranscriber: true });
+  await run(saveConfig({ ...settings, speechTranscriber: false }));
+  expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(settings);
+});
+
 it("passes the live getter only to the matching fresh local microphone job", async context => {
   const platform = pinPlatform("darwin");
   const native = await import("./NativeTranscription.js");
@@ -86,22 +101,80 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   const file = path.join(recording.filePath, "mic.wav");
   const onLanguage = vi.fn();
   await run(transcribe(recording, "mic", { terms, takePreview, onLanguage }));
-  expect(onLanguage).toHaveBeenCalledExactlyOnceWith("ja");
-  expect(takePreview).toHaveBeenCalledExactlyOnceWith(id, "mic", "ja", terms?.get);
-  expect(recognize).toHaveBeenCalledExactlyOnceWith(file, "ja", undefined, undefined, terms?.get);
-  expect(recognize.mock.calls[0]?.[4]?.()).toEqual(["SyntheticTerm"]);
+  expect(onLanguage).toHaveBeenCalledExactlyOnceWith("ja-JP");
+  const standard = { speechTranscriber: false, getTerms: terms?.get };
+  expect(takePreview).toHaveBeenCalledExactlyOnceWith(id, "mic", "ja-JP", standard);
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(file, "ja-JP", undefined, undefined, standard);
+  expect(recognize.mock.calls[0]?.[4]?.getTerms?.()).toEqual(["SyntheticTerm"]);
   expect(fs.readFileSync(path.join(recording.filePath, "mic-transcription.txt"), "utf8")).toBe("hello");
   expect(JSON.stringify(await run(getRecordings()))).not.toContain("SyntheticTerm");
   await run(transcribe(recording, "mic", { takePreview }));
-  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja");
-  expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined);
+  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja-JP");
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja-JP", undefined, undefined);
   await run(saveConfig({ ...settings, language: "en" }));
   await run(transcribe(recording, "mic", { terms, takePreview }));
-  expect(recognize).toHaveBeenLastCalledWith(file, "en", undefined, undefined);
+  expect(recognize).toHaveBeenLastCalledWith(file, "en-US", undefined, undefined);
   await run(saveConfig({ ...settings, windowTerms: false }));
   await run(transcribe(recording, "mic", { terms, takePreview }));
-  expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined);
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja-JP", undefined, undefined);
+  await run(saveConfig({ ...settings, speechTranscriber: true }));
+  const live = { speechTranscriber: true, getTerms: terms?.get };
+  const cache = new Map();
+  takePreview.mockReturnValueOnce(cache);
+  await run(transcribe(recording, "mic", { terms, takePreview }));
+  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja-JP", live);
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja-JP", cache, undefined, live);
+  const saved = (await run(getRecordings())).find(item => item.id === id);
+  if (!saved?.transcripts?.mic) throw new Error("Missing dictation");
+  takePreview.mockClear();
+  await run(transcribe(saved, "mic", { terms, takePreview }));
+  expect(takePreview).not.toHaveBeenCalled();
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja-JP", undefined, "complete", { speechTranscriber: true });
   expect(capture).toHaveBeenCalledOnce();
+});
+
+it.for([
+  [" ja-JP", true, true],
+  ["jpn", true, true],
+  ["jpn", true, false],
+  ["jpn", false, true],
+] as const)("keeps %s through Library gap repair (SpeechTranscriber %s → %s)", async ([language, first, second], context) => {
+  const platform = pinPlatform("darwin");
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const recognize = vi.spyOn(native, "transcribeDictation")
+    .mockImplementationOnce((file, locale) => transcribeDictationWav(file, locale,
+      vi.fn(async () => "。").mockRejectedValueOnce(new NoSpeechError("No speech", true)).mockResolvedValueOnce("前。")))
+    .mockResolvedValueOnce({ text: "前。後。", incomplete: false, repaired: true });
+  context.onTestFinished(() => {
+    recognize.mockRestore();
+    available.mockRestore();
+    restorePlatform(platform);
+  });
+  const id = "dictation-partial";
+  const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
+  const settings = { apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true, speechTranscriber: first };
+  await run(saveConfig(settings));
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(20 * 48000 * 2, 7)));
+  const recording = await run(finalizeRecording(id, config, { mic: 1, system: 0 }));
+  await run(addRecording(recording));
+  const onLanguage = vi.fn();
+  await run(transcribe(recording, "mic", { onLanguage }));
+  const row = (await run(getRecordings())).find(item => item.id === id);
+  const saved = row?.meetingRepairs?.mic;
+  if (!row?.transcripts?.mic || !saved) throw new Error("Missing partial transcript");
+  expect(saved.language).toBe("ja-JP");
+  expect(onLanguage).toHaveBeenCalledExactlyOnceWith(saved.language);
+  expect(readPartialTranscript(row.transcripts.mic, row.transcriptSegments?.mic, saved.plan, saved.language))
+    .toEqual({ text: "前。", ranges: ["00:10–00:20"], label: "未認識" });
+  await run(saveConfig({ ...settings, language: first === second ? "ja-JP" : language, speechTranscriber: second }));
+  await run(transcribe(row, "mic"));
+  const attempt = recognize.mock.calls.at(-1);
+  expect(attempt?.[1]).toBe("ja-JP");
+  expect(attempt?.[3]).toEqual({ text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan });
+  expect(attempt?.[4]?.speechTranscriber === true).toBe(second);
+  await run(deleteRecording(id));
 });
 
 it.for([
@@ -145,7 +218,7 @@ it.for([
   await run(transcribe(legacy, "mic"));
   expect(retry).toHaveBeenCalledWith(row.tracks[0]?.filePath, "ja-JP", undefined, canRetry ? {
     text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan,
-  } : undefined);
+  } : "partial", { speechTranscriber: false });
   await run(deleteRecording(id));
 });
 
@@ -172,7 +245,8 @@ it.for([
   });
 
   const id = "interrupted";
-  const settings = { apiKey: "unused", apiBaseUrl: "https://example.invalid", model: "whisper-1", language, useNative: true };
+  const settings = { apiKey: "unused", apiBaseUrl: "https://example.invalid", model: "whisper-1", language, useNative: true,
+    speechTranscriber: true };
   const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
   await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
   const before = Buffer.alloc(96000, 11);
@@ -203,7 +277,9 @@ it.for([
   expect(local).not.toHaveBeenCalled();
   await attempt("done");
   expect(local).toHaveBeenCalledExactlyOnceWith(locale);
-  expect(recognize).toHaveBeenCalledExactlyOnceWith(recording.tracks[0]?.filePath);
+  expect(recognize.mock.calls).toEqual([[recording.tracks[0]?.filePath, {
+    frames: 96000, rate: 48000, recovering: false,
+  }]]);
   expect(events[1]?.text).toBe("Before after.");
   const history = (await run(getRecordings())).filter(item => item.id === id);
   expect(history).toEqual([{ ...recording, transcription: events[1], transcripts: { mic: "Before after." } }]);
@@ -237,6 +313,7 @@ it("acknowledges once, sends the WAV with its basename and persists a retry afte
     language: "ja",
     useNative: false,
     windowTerms: true,
+    speechTranscriber: true,
   }));
 
   const config = {
@@ -423,7 +500,7 @@ it("does not upload dictation when selected Mac recognition is unavailable", asy
   const native = await import("./NativeTranscription.js");
   const available = vi.spyOn(native, "isAvailable").mockReturnValue(false);
   context.onTestFinished(() => { available.mockRestore(); });
-  const uploads = vi.fn(() => new Response("unexpected"));
+  const uploads = vi.fn(() => new Response("API result"));
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: uploads });
   context.onTestFinished(() => server.stop(true));
   await run(saveConfig({
@@ -442,7 +519,29 @@ it("does not upload dictation when selected Mac recognition is unavailable", asy
   startTranscription(id, "mic", (status) => updates.push(status), { allowNativeFallback: false });
   await vi.waitFor(() => expect(updates.at(-1)?.status).toBe("error"));
   expect(updates.at(-1)?.error).toContain("音声は送信していません");
+  // A direct Library retry cannot bypass an explicit on-device choice.
+  // Switching back to Standard must not upload a repair either.
+  const saved = (await run(getRecordings())).find(item => item.id === id);
+  if (!saved?.tracks[0]) throw new Error("Missing recording");
+  const source = fileIdentity(saved.tracks[0].filePath);
+  if (!source) throw new Error("Missing audio");
+  const plan = { rate: 48000, channels: 1, frames: 2,
+    gaps: [{ startFrame: 1, endFrame: 2, textOffset: 1, segmentIndex: 1 }] };
+  for (const host of ["darwin", "linux"] as const) {
+    pinPlatform(host);
+    await run(saveConfig({ ...await run(loadConfig()), speechTranscriber: true }));
+    await expect(run(transcribe(saved, "mic"))).rejects.toThrow("音声は送信していません");
+    await run(saveConfig({ ...await run(loadConfig()), speechTranscriber: false }));
+    const partial = { ...saved, meetingRepairs: { mic: { language: "ja-JP", plan, source } } };
+    await expect(run(transcribe(partial, "mic"))).rejects.toThrow("音声は送信していません");
+  }
   expect(uploads).not.toHaveBeenCalled();
+  const interrupted = { ...saved, incompleteAudio: true as const, transcripts: { mic: "以前の文" } };
+  await expect(run(transcribe(interrupted, "mic"))).rejects.toThrow("音声は送信していません");
+  expect(uploads).not.toHaveBeenCalled();
+  await run(saveConfig({ ...await run(loadConfig()), useNative: false }));
+  await expect(run(transcribe(interrupted, "mic"))).resolves.toMatchObject({ text: "API result" });
+  expect(uploads).toHaveBeenCalledTimes(1);
 });
 
 const meetingInputs: Array<{ name: string; sources: [TrackKind, ...TrackKind[]] }> = [
@@ -530,7 +629,7 @@ it("keeps partial meetings pending and routes non-meeting mic and system tracks 
     strict.mockRestore();
   });
   await run(saveConfig({
-    apiKey: "", apiBaseUrl: "", model: "whisper-1", language: "ja", useNative: true,
+    apiKey: "", apiBaseUrl: "", model: "whisper-1", language: "ja", useNative: true, speechTranscriber: true,
   }));
   const config = {
     sampleRate: 48000, channels: 2, bitDepth: 16, micEnabled: true,
@@ -604,7 +703,7 @@ it("keeps partial meetings pending and routes non-meeting mic and system tracks 
   expect(meeting).toHaveBeenCalledTimes(6);
 });
 
-it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and language and protects a divergent text file", async (mode, context) => {
+it.for(["meeting", "dictation", "switch-to-standard", "switch-to-transcriber"])("retries %s gaps only for matching audio and language and protects a divergent text file", async (mode, context) => {
   const platform = pinPlatform("darwin");
   const native = await import("./NativeTranscription.js");
   const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
@@ -628,8 +727,9 @@ it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and la
   }));
   const wav = path.join(recording.filePath, "mic.wav");
   const txt = path.join(recording.filePath, "mic-transcription.txt");
+  let speechTranscriber = mode === "switch-to-standard";
   const attempt = async (language: string, status: "done" | "error") => {
-    await run(saveConfig({ apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true }));
+    await run(saveConfig({ apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true, speechTranscriber }));
     const updates: TranscriptionResult[] = [];
     startTranscription(id, "mic", (result) => updates.push(result));
     await vi.waitFor(() => expect(updates[1]?.status).toBe(status));
@@ -646,10 +746,10 @@ it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and la
   expect(initial?.transcription).toEqual({ status: "done", trackKind: "mic", text: first.text, incomplete: true });
   expect(initial?.transcriptSegments?.mic).toEqual(first.segments);
   recognize.mockResolvedValueOnce({ text: "worse", incomplete: true });
-  const mismatched = await attempt("en", "error");
+  const mismatched = await attempt(mode === "meeting" ? "en" : "ja-US", "error");
   expect(mismatched?.transcription).toEqual(initial?.transcription);
   expect(mismatched?.meetingRepairs).toEqual(initial?.meetingRepairs);
-  expect(recognize.mock.calls.at(-1)?.[3]).toBeUndefined();
+  expect(recognize.mock.calls.at(-1)?.[3]).toBe(mode === "meeting" ? undefined : "partial");
 
   const m4a = path.join(recording.filePath, "mic.m4a");
   fs.writeFileSync(m4a, "compacted");
@@ -694,6 +794,13 @@ it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and la
   expect(fs.readFileSync(txt, "utf8")).toBe(improved.text);
 
   fs.writeFileSync(txt, "newer transcript");
+  // A new language rules out gap repair, but never discards manual edits.
+  recognize.mockResolvedValueOnce({ text: "another language", incomplete: false });
+  await attempt("en", "error");
+  expect(recognize.mock.calls.at(-1)?.[3]).toBe(mode === "meeting" ? undefined : "partial");
+  expect(fs.readFileSync(txt, "utf8")).toBe("newer transcript");
+  // Only the model changes. Both recognizers use ja-JP for the "ja" setting.
+  speechTranscriber = mode === "switch-to-transcriber";
   // A stale position can turn a gap repair into a full recognition.
   recognize.mockResolvedValueOnce({ text: "full replacement", incomplete: false });
   const conflicted = await attempt("ja", "error");
@@ -708,7 +815,10 @@ it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and la
   fs.appendFileSync(m4a, Buffer.alloc(4));
   recognize.mockResolvedValueOnce({ text: "full replacement", incomplete: false });
   const complete = await attempt("ja", "done");
-  expect(recognize.mock.calls.at(-1)?.[3]).toBeUndefined();
+  expect(recognize.mock.calls.at(-1)?.[3]).toBe(mode === "meeting" ? undefined : "partial");
+  if (mode !== "meeting") {
+    expect(recognize.mock.calls.at(-1)?.[4]).toEqual({ speechTranscriber });
+  }
   expect(complete?.transcription?.incomplete).toBeUndefined();
   expect(complete?.transcriptSegments?.mic).toBeUndefined();
   expect(complete?.meetingRepairs?.mic).toBeUndefined();
@@ -782,6 +892,81 @@ async function savedTranscript(id: string) {
   return { recording, txt };
 }
 
+it.for(["recognition", "recording", "complete"])("protects the transcript without a repair plan (%s)", async (source, context) => {
+  const id = "partial-no-plan-" + source;
+  const { txt } = await savedTranscript(id);
+  const platform = pinPlatform("darwin");
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const recognize = vi.spyOn(native, "transcribeDictation").mockResolvedValue({ text: "全文", incomplete: false });
+  context.onTestFinished(() => {
+    restorePlatform(platform);
+    available.mockRestore();
+    recognize.mockRestore();
+  });
+  await run(saveConfig({ ...await run(loadConfig()), useNative: true }));
+  const saved = await run(updateRecording(id, {
+    ...(source === "recording" ? { incompleteAudio: true as const } : {}),
+    transcription: { status: "done", trackKind: "mic", text: "前の原文",
+      ...(source === "recognition" ? { incomplete: true as const } : {}) },
+  }));
+  expect(saved.meetingRepairs).toBeUndefined();
+  fs.writeFileSync(txt, "手で直した文");
+  await expect(run(transcribe(saved, "mic"))).rejects.toThrow("上書きしませんでした");
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(saved.tracks[0]?.filePath, "ja-JP", undefined,
+    source === "complete" ? "complete" : "partial", { speechTranscriber: false });
+  expect(fs.readFileSync(txt, "utf8")).toBe("手で直した文");
+  expect((await run(getRecordings())).find(item => item.id === id)?.transcripts?.mic).toBe("前の原文");
+
+  fs.writeFileSync(txt, "前の原文");
+  recognize.mockResolvedValueOnce({ text: "。", incomplete: false });
+  await expect(run(transcribe(saved, "mic"))).rejects.toThrow("No transcript");
+  expect(fs.readFileSync(txt, "utf8")).toBe("前の原文");
+  expect((await run(getRecordings())).find(item => item.id === id)).toMatchObject({
+    transcripts: { mic: "前の原文" }, pendingTranscripts: { mic: true },
+  });
+});
+
+it("keeps a completed dictation when a full API retry returns only punctuation", async (context) => {
+  const id = "no-speech-api-retry";
+  const { txt } = await savedTranscript(id);
+  const saved = await run(updateRecording(id, {
+    transcription: { status: "done", trackKind: "mic", text: "前の原文" },
+  }));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("…。")));
+  context.onTestFinished(() => { vi.unstubAllGlobals(); });
+  await expect(run(transcribe(saved, "mic"))).rejects.toThrow("No transcript");
+  expect(fs.readFileSync(txt, "utf8")).toBe("前の原文");
+  expect((await run(getRecordings())).find(item => item.id === id)).toMatchObject({
+    transcription: saved.transcription, transcripts: saved.transcripts, pendingTranscripts: { mic: true },
+  });
+});
+
+it.for(["interrupted", "missing history", "stale history"])("checks the on-disk dictation even on a complete retry (%s)", async (source, context) => {
+  const id = "file-only-" + source;
+  const { txt } = await savedTranscript(id);
+  const saved = await run(updateRecording(id, {
+    ...(source === "interrupted" ? { incompleteAudio: true as const } : {}),
+    ...(source === "stale history" ? {} : { transcripts: undefined, transcription: undefined }),
+  }));
+  fs.writeFileSync(txt, "手で直した文");
+  const response = vi.fn(async () => new Response("新しい全文"));
+  vi.stubGlobal("fetch", response);
+  context.onTestFinished(() => { vi.unstubAllGlobals(); });
+  await expect(run(transcribe(saved, "mic"))).rejects.toThrow("上書きしませんでした");
+  expect(fs.readFileSync(txt, "utf8")).toBe("手で直した文");
+  const after = (await run(getRecordings())).find(item => item.id === id);
+  expect(after?.transcripts).toEqual(saved.transcripts);
+  expect(after?.pendingTranscripts?.mic).toBe(true);
+
+  // A match can repair history without replacing the surviving file.
+  response.mockResolvedValueOnce(new Response("手で直した文"));
+  const before = fileIdentity(txt);
+  await expect(run(transcribe(saved, "mic"))).resolves.toMatchObject({ text: "手で直した文" });
+  expect(fileIdentity(txt)).toEqual(before);
+  expect((await run(getRecordings())).find(item => item.id === id)?.transcripts?.mic).toBe("手で直した文");
+});
+
 it.for(["legacy metadata", "text file"])("protects the only previous dictation in %s on a partial retry", async (source, context) => {
   const id = "protected-" + source;
   const { txt } = await savedTranscript(id);
@@ -827,6 +1012,12 @@ it("clears dictation gaps and timings when a full API retry succeeds", async (co
   }));
   vi.stubGlobal("fetch", vi.fn(async () => new Response("complete")));
   context.onTestFinished(() => { vi.unstubAllGlobals(); });
+  fs.writeFileSync(txt, "edited after recognition");
+  const blocked: TranscriptionResult[] = [];
+  startTranscription(id, "mic", result => blocked.push(result));
+  await vi.waitFor(() => expect(blocked[1]?.error).toContain("上書きしませんでした"));
+  expect(fs.readFileSync(txt, "utf8")).toBe("edited after recognition");
+  fs.writeFileSync(txt, text);
   const updates: TranscriptionResult[] = [];
   startTranscription(id, "mic", result => updates.push(result));
   await vi.waitFor(() => expect(updates[1]).toEqual({ status: "done", text: "complete", trackKind: "mic" }));

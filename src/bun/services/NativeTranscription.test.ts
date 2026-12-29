@@ -23,7 +23,7 @@ import * as path from "node:path";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import { cutAtPause, NoSpeechError, SpeechSectionError } from "./SpeechChunks.js";
-import { withPlatform } from "./testHelpers/platformMock.js";
+import { pinPlatform, restorePlatform, withPlatform } from "./testHelpers/platformMock.js";
 
 const BINARY_NAME = "transcribe-audio";
 
@@ -174,6 +174,405 @@ describe("NativeTranscription.checkPermission", () => {
   });
 });
 
+describe("on-device dictation", () => {
+  const model = { speechTranscriber: true as const };
+  const timing = { firstWord: 0.1, lastWordEnd: 1.8, words: [[0, 0.1, 0.5], [2, 0.5, 1.8]] };
+  const completed = { status: "completed", engine: "speech-transcriber", ...timing };
+  const success = `echo '今日です。'
+echo '${JSON.stringify(completed)}' >&2`;
+  const fallback = `echo legacy >> calls
+echo '従来の認識'
+echo '{"status":"completed"}' >&2`;
+  const dictation = (getTerms?: NativeTranscription.WindowTerms) =>
+    NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, { ...model, getTerms });
+  function audio(seconds: number) {
+    const dataSize = seconds * 16_000 * 2;
+    const header = createWavHeader({ sampleRate: 16_000, channels: 1, bitDepth: 16, dataSize });
+    fs.writeFileSync("audio.wav", Buffer.concat([Buffer.from(header), Buffer.alloc(dataSize, 6)]));
+  }
+  beforeEach(context => {
+    const platform = pinPlatform("darwin");
+    context.onTestFinished(() => restorePlatform(platform));
+    audio(2);
+    writeStub("#!/bin/sh\n# --speech-transcriber --window-terms-stdin\ntouch unsafe\nexit 5\n");
+  });
+
+  it("never uses a launch-directory helper and runs an older app helper only once locally", async () => {
+    expect(NativeTranscription.isAvailable(true)).toBe(false);
+    expect(await NativeTranscription.speechTranscriberHelper()).toBeUndefined();
+    appStub(BINARY_NAME, `test "$*" = "--local-only=audio.wav --language ja-JP --strict-file-locale"
+# --window-terms-stdin
+test -z "$(cat)"
+${fallback}`);
+    expect(await NativeTranscription.speechTranscriberHelper()).toBeUndefined();
+    const hints = vi.fn(() => ["PrivateHint"]);
+    await expect(dictation(hints)).resolves.toEqual({ text: "従来の認識", incomplete: false });
+    expect(hints).not.toHaveBeenCalled();
+    expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
+  it.each(["", "--speech-transcriber"])("rejects an older local helper without language verification (%s)", async flag => {
+    appStub(BINARY_NAME, `# --local-only --window-terms-stdin ${flag}
+touch wrong-language
+${fallback}`);
+    await expect(dictation()).rejects.toThrow("On-device dictation unavailable");
+    expect(fs.existsSync("wrong-language")).toBe(false);
+  });
+
+  function modelStub(script: string) {
+    appStub(BINARY_NAME, `# --speech-transcriber --strict-file-locale
+${script}`);
+  }
+
+  it("uses the same verified app helper for a timed preview and a final request with stdin-only hints", async () => {
+    modelStub(`test "$*" = "--local-only=audio.wav --language ja-JP --speech-transcriber --window-terms-stdin"
+if env | grep -q PrivateHint; then exit 7; fi
+test "$(cat)" = '["PrivateHint"]'
+echo '{"status":"started"}' >&2
+${success}`);
+    expect(await NativeTranscription.speechTranscriberHelper()).toBe(path.join(tempDir, "app", BINARY_NAME));
+    expect(await NativeTranscription.speechTranscriberHelper(AbortSignal.abort())).toBeUndefined();
+    expect(await withPlatform("linux", () => NativeTranscription.speechTranscriberHelper())).toBeUndefined();
+    const getTerms = () => ["PrivateHint"];
+    await expect(NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, { ...model, getTerms }))
+      .resolves.toEqual({ text: "今日です。", ...timing });
+    await expect(dictation(getTerms)).resolves.toEqual({ text: "今日です。", incomplete: false });
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
+  it("normalizes the selected model locale and omits invalid hints", async () => {
+    modelStub(`test "$*" = "--local-only=audio.wav --language hi-IN --speech-transcriber"
+# --window-terms-stdin
+test -z "$(cat)"
+${success}`);
+    const context = { ...model, getTerms: () => ["PrivateHint", "APIKey"] };
+    await expect(NativeTranscription.transcribeDictation("audio.wav", "hi", undefined, undefined, context))
+      .resolves.toEqual({ text: "今日です。", incomplete: false });
+  });
+
+  it.each([
+    ["not installed", 'echo \'{"error":"model","reason":"unavailable"}\' >&2; exit 1'],
+    ["no speech", 'echo \'{"error":"empty","reason":"no-speech","onDevice":true}\' >&2; exit 1'],
+    ["crash", `${success}\nexit 3`],
+    ["prefix", "echo partial"],
+    ["empty text", `echo '${JSON.stringify(completed)}' >&2`],
+    ["wrong engine", `echo partial; echo '${JSON.stringify({ ...completed, engine: "legacy" })}' >&2`],
+    ["off-device result", `echo partial; echo '${JSON.stringify({ ...completed, onDevice: false })}' >&2`],
+    ["conflicting reason", `echo partial; echo '${JSON.stringify({ ...completed, reason: "no-speech" })}' >&2`],
+    ["missing words", `echo partial; echo '${JSON.stringify({ ...completed, words: [] })}' >&2`],
+    ["only punctuation", `echo 。; echo '${JSON.stringify({ ...completed, firstWord: 0, lastWordEnd: 1, words: [[0, 0, 1]] })}' >&2`],
+    ["truncated text", `echo x; echo '${JSON.stringify(completed)}' >&2`],
+    ["out-of-range timing", `echo partial; echo '${JSON.stringify({ ...completed, words: [[0, 0.1, 9]], lastWordEnd: 9 })}' >&2`],
+    ["contradictory status", `${success}\necho '{"error":"failed"}' >&2`],
+    ["duplicate completion", `${success}\n${success}`],
+  ])("retries the same WAV locally once after %s with strict language matching and no private hints", async (_, failure) => {
+    modelStub(`test "$1 $2 $3" = "--local-only=audio.wav --language ja-JP"
+if [ "\${4:-}" = "--speech-transcriber" ]; then
+  test "$5" = "--window-terms-stdin"
+  test "$(cat)" = '["PrivateHint"]'
+  echo new >> calls
+  ${failure}
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+test "$#" = 4
+test -z "$(cat)"
+${fallback}`);
+    const terms = vi.fn<NativeTranscription.WindowTerms>().mockReturnValue(["PrivateHint"]);
+    await expect(dictation(terms)).resolves.toEqual({ text: "従来の認識", incomplete: false });
+    expect(terms).toHaveBeenCalledOnce();
+    expect(fs.readFileSync("calls", "utf8")).toBe("new\nlegacy\n");
+  });
+
+  it("reports permission denial without retrying or exposing private diagnostics", async () => {
+    modelStub(`# --speech-transcriber --window-terms-stdin
+echo launch >> calls
+echo '{"error":"PrivateHint","reason":"speech-permission"}' >&2
+exit 1`);
+    await expect(dictation(() => ["PrivateHint"])).rejects.toHaveProperty("message",
+      "Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.");
+    expect(fs.readFileSync("calls", "utf8")).toBe("launch\n");
+  });
+
+  it("skips both helpers when reading an expiring hint revokes the preview", async () => {
+    modelStub(`# --speech-transcriber --window-terms-stdin
+touch launched
+${success}`);
+    const cancel = new AbortController();
+    const getTerms = () => { cancel.abort(); return undefined; };
+    const pending = NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", cancel.signal, { ...model, getTerms });
+    await expect(pending).rejects.toBeInstanceOf(DOMException);
+    expect(fs.existsSync("launched")).toBe(false);
+  });
+
+  it("rejects unconfirmed text from both helpers", async () => {
+    modelStub(`# --speech-transcriber
+echo launch >> calls
+echo partial`);
+    await expect(dictation()).rejects.toThrow("Incomplete on-device speech response");
+    expect(fs.readFileSync("calls", "utf8")).toBe("launch\nlaunch\n");
+  });
+
+  it.for(["cancel", "timeout"])("kills a stalled preview and discards even its completed output on %s", async (reason, context) => {
+    modelStub(`if [ "\${4:-}" = "--speech-transcriber" ]; then
+  ${success}
+  echo $$ > pid
+  exec sleep 8
+fi
+${fallback}`);
+    const cancel = new AbortController();
+    const timeout = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout.signal);
+    context.onTestFinished(() => deadline.mockRestore());
+    const pending = NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", cancel.signal, model);
+    await vi.waitFor(() => expect(fs.existsSync("pid")).toBe(true), { interval: 5 });
+    expect(deadline).toHaveBeenCalledWith(10_000);
+    if (reason === "cancel") {
+      cancel.abort();
+      await expect(pending).rejects.toBe(cancel.signal.reason);
+      expect(fs.existsSync("calls")).toBe(false);
+    } else {
+      timeout.abort();
+      await expect(pending).resolves.toBe("従来の認識");
+      expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+    }
+    expect(() => process.kill(Number(fs.readFileSync("pid", "utf8")), 0)).toThrow();
+  });
+
+  it("keeps SpeechChunks local no-speech retries and selects the new recognizer for each split", async () => {
+    audio(20);
+    modelStub(`case "$1" in
+  --local-only=audio.wav)
+    echo "\${4:-legacy}" >> calls
+    echo '{"error":"silent","reason":"no-speech","onDevice":true}' >&2
+    exit 1 ;;
+  --local-only=*)
+    test "$4" = "--speech-transcriber"
+    echo split >> calls
+    if [ ! -f first ]; then touch first; echo 前; else echo 後; fi
+    echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":9,"words":[[0,0,9]]}' >&2 ;;
+  *) exit 9 ;;
+esac`);
+    await expect(dictation()).resolves.toEqual({ text: "前後", incomplete: false });
+    expect(fs.readFileSync("calls", "utf8")).toBe("--speech-transcriber\n--strict-file-locale\nsplit\nsplit\n");
+  });
+
+  it.each(["missing", "stale"])("checks full dictation retries when gap positions are %s", async positions => {
+    const retry = positions === "missing" ? "partial" as const : {
+      text: "前", segments: [{ atMs: 0, text: "前" }],
+      plan: { rate: 16000, channels: 1, frames: 1, gaps: [] },
+    };
+    const attempt = (speechTranscriber: boolean) =>
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, retry, { speechTranscriber });
+    const punctuation = `echo 。
+echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":1,"words":[[0,0,1]]}' >&2`;
+    modelStub(`if [ "$4" = "--speech-transcriber" ]; then
+  ${punctuation}
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+echo 。
+echo '{"status":"completed"}' >&2`);
+    await expect(attempt(false)).rejects.toThrow("No speech");
+    await expect(attempt(true)).rejects.toThrow("No speech");
+    modelStub(`if [ "$4" = "--speech-transcriber" ]; then
+  ${punctuation}
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+${fallback}`);
+    await expect(attempt(true)).resolves.toEqual({ text: "従来の認識", incomplete: false });
+    expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+  });
+
+  it("checks even a complete replacement without changing the Standard recognition path", async () => {
+    const attempt = (speechTranscriber: boolean) =>
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, "complete", { speechTranscriber });
+    writeStub(`#!/bin/sh
+set -eu
+test "$*" = "audio.wav --language ja-JP"
+echo 。
+echo '{"status":"completed"}' >&2`);
+    await expect(attempt(false)).rejects.toThrow("No speech");
+    modelStub(`if [ "$4" = "--speech-transcriber" ]; then
+  echo 。
+  echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":1,"words":[[0,0,1]]}' >&2
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+${fallback}`);
+    await expect(attempt(true)).resolves.toEqual({ text: "従来の認識", incomplete: false });
+    expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+  });
+
+  it("keeps overlapping words on first recognition but checks a Library gap with Standard", async () => {
+    const overlap = { ...completed, firstWord: 0, lastWordEnd: 2, words: [[0, 0, 1.1], [1, 1, 2]] };
+    modelStub(`test "$1" = "--local-only=audio.wav"
+if [ "$4" = "--speech-transcriber" ]; then
+  echo 甲乙
+  echo '${JSON.stringify(overlap)}' >&2
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+${fallback}`);
+    await expect(dictation()).resolves.toEqual({ text: "甲乙", incomplete: false });
+    expect(fs.existsSync("calls")).toBe(false);
+    const retry = {
+      text: "[00:00–00:02 未認識]", segments: [{ atMs: 0, text: "[00:00–00:02 未認識]" }],
+      plan: { rate: 16000, channels: 1, frames: 32000,
+        gaps: [{ startFrame: 0, endFrame: 32000, textOffset: 0, segmentIndex: 0 }] },
+    };
+    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, retry, model))
+      .resolves.toMatchObject({ text: "従来の認識", incomplete: false, repaired: true });
+    expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+  });
+
+  it("checks overlapping times on each automatic split with Standard", async () => {
+    audio(40);
+    modelStub(`if [ "$1" = "--local-only=audio.wav" ]; then
+  echo '{"error":"silent","reason":"no-speech","onDevice":true}' >&2
+  exit 1
+fi
+if [ "$4" = "--speech-transcriber" ]; then
+  echo 甲乙丙
+  echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":20,"words":[[0,0,1],[1,18,19.1],[2,19,20]]}' >&2
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+if [ ! -f first ]; then touch first; echo 前; else echo 後; fi
+echo '{"status":"completed"}' >&2`);
+    await expect(dictation()).resolves.toEqual({ text: "前後", incomplete: false });
+  });
+
+  it.each(["failure", "punctuation"])("leaves a gap when the local fallback has only punctuation after %s", async response => {
+    audio(120);
+    modelStub(`if [ "$4" = "--strict-file-locale" ]; then
+  echo legacy >> calls
+  echo …。
+  echo '{"status":"completed"}' >&2
+  exit 0
+fi
+test "$4" = "--speech-transcriber"
+if [ ! -f first ]; then touch first; echo 前。
+elif [ ! -f middle ]; then touch middle; ${response === "failure" ? "exit 1" : "echo 。"}
+else echo 後！; fi
+echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":38,"words":[[0,0,38]]}' >&2`);
+    const result = await dictation();
+    expect(result.text).toMatch(/^前。\[00:38–01:\d\d 未認識\]後！$/);
+    expect(result.incomplete).toBe(true);
+    expect(result.plan?.gaps).toHaveLength(1);
+    expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+  });
+
+  it("does not cache a punctuation-only preview after both recognizers return no words", async () => {
+    modelStub(`if [ "$4" = "--speech-transcriber" ]; then
+  echo 。
+  echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":1,"words":[[0,0,1]]}' >&2
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+echo ー
+echo '{"status":"completed"}' >&2`);
+    await expect(NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, model))
+      .rejects.toThrow("No speech");
+  });
+
+  it.each(["language", "unavailable"])("keeps both sides when Standard cannot retry a section (%s)", async reason => {
+    audio(120);
+    modelStub(`test "$3" = "ja-JP"
+if [ "$4" = "--strict-file-locale" ]; then
+  echo '{"error":"Cannot retry","reason":"${reason}"}' >&2
+  exit 1
+fi
+test "$4" = "--speech-transcriber"
+if [ ! -f first ]; then touch first; echo 前
+elif [ ! -f middle ]; then touch middle; exit 1
+else echo 後; fi
+echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":38,"words":[[0,0,38]]}' >&2`);
+    const result = await dictation();
+    expect(result.text).toMatch(/^前\[00:38–01:\d\d 未認識\]後$/);
+    expect(result.incomplete).toBe(true);
+    expect(result.plan?.gaps).toHaveLength(1);
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
+  it.each(["language", "unavailable"])("keeps the initial words if Standard cannot check a suspected omission (%s)", async reason => {
+    audio(40);
+    modelStub(`if [ "$1" = "--local-only=audio.wav" ]; then
+  test "$4" = "--speech-transcriber"
+  echo 前。
+  echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":30,"words":[[0,0,30]]}' >&2
+  exit 0
+fi
+if [ "$4" = "--strict-file-locale" ]; then
+  touch retried
+  echo '{"error":"Cannot retry","reason":"${reason}"}' >&2
+fi
+exit 1`);
+    await expect(dictation()).resolves.toMatchObject({ text: "前。[00:30–00:40 未認識]", incomplete: true });
+    expect(fs.existsSync("retried")).toBe(true);
+  });
+
+  it.each([true, false])("repairs an interrupted fallback locally without live hints (SpeechTranscriber %s)", async (speechTranscriber) => {
+    audio(80);
+    const confirmed = `test "$4" = "--speech-transcriber"
+echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":38,"words":[[0,0,38]]}' >&2`;
+    modelStub(`if [ ! -f first ]; then
+  touch first
+  ${confirmed}
+  echo 前
+elif [ "$4" = "--speech-transcriber" ]; then
+  exit 1
+else
+  test "$4" = "--strict-file-locale"
+  echo partial
+  kill -KILL $$
+fi`);
+    const partial = await dictation();
+    // The gap includes the audio after the last timed word, before the cut.
+    expect(partial).toMatchObject({ text: "前[00:38–01:20 未認識]", incomplete: true });
+    ok(partial.plan && partial.segments);
+    const retry = { text: partial.text, segments: partial.segments, plan: partial.plan };
+    modelStub(`# --window-terms-stdin --speech-transcriber
+case "$1" in --local-only=audio.wav) exit 2 ;; --local-only=*) ;; *) exit 3 ;; esac
+test "$2 $3" = "--language ja-JP"
+test "$#" = 4
+${speechTranscriber ? confirmed : `test "$4" = "--strict-file-locale"
+echo '{"status":"completed"}' >&2`}
+echo 後`);
+    const getTerms = vi.fn(() => ["PrivateHint"]);
+    const repaired = await NativeTranscription.transcribeDictation("audio.wav", "ja", undefined,
+      retry, { speechTranscriber, getTerms });
+    expect(repaired).toEqual({ text: "前後", incomplete: false, repaired: true });
+    expect(getTerms).not.toHaveBeenCalled();
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
+  it("rejects a locale variant the SpeechTranscriber helper cannot represent before launching either model", async () => {
+    modelStub("# --speech-transcriber\ntouch unsafe");
+    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja-JP-hepburn", undefined, undefined, model))
+      .rejects.toThrow("language");
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
+  it.each(["language", "unavailable"])("rejects a Standard-only repair when the recognizer cannot run (%s)", async reason => {
+    const repair = () => NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, {
+      text: "[00:00–00:02 未認識]", segments: [{ atMs: 0, text: "[00:00–00:02 未認識]" }],
+      plan: { rate: 16000, channels: 1, frames: 32000,
+        gaps: [{ startFrame: 0, endFrame: 32000, textOffset: 0, segmentIndex: 0 }] },
+    });
+    appStub(BINARY_NAME, "touch unsafe");
+    await expect(repair()).rejects.toThrow();
+    expect(fs.existsSync("unsafe")).toBe(false);
+    appStub(BINARY_NAME, `test "$4" = "--strict-file-locale"
+echo '{"error":"Cannot retry","reason":"${reason}"}' >&2
+exit 1`);
+    await expect(repair()).rejects.toThrow("Cannot retry");
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+});
+
 describe("NativeTranscription.transcribe", () => {
   beforeEach(() => {
     const header = createWavHeader({ sampleRate: 16000, channels: 1, bitDepth: 16, dataSize: 2 });
@@ -204,7 +603,7 @@ echo 認識した文`);
     const hints = await withPlatform("darwin", () => NativeTranscription.captureWindowTerms(new AbortController().signal));
     expect(hints).toEqual(terms);
     const result = withPlatform("darwin", () =>
-      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, () => hints));
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, { getTerms: () => hints }));
     expect(await result).toMatchObject({ text: "認識した文" });
   });
 
@@ -214,7 +613,7 @@ echo 認識した文`);
 test "$#" = 3 && test -z "$(cat)" || exit 7
 echo plain`);
       const result = withPlatform("darwin", () =>
-        NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, () => ["C#", invalid]));
+        NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, { getTerms: () => ["C#", invalid] }));
       expect(await result).toMatchObject({ text: "plain" });
     },
   );
@@ -232,10 +631,10 @@ case "$1" in
 esac`);
     const hints = () => ["pnpm", "PrivateHint", "Node.js"];
     const preview = withPlatform("darwin", () =>
-      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, hints));
+      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, { getTerms: hints }));
     expect(await preview).toBe("preview");
     const final = withPlatform("darwin", () =>
-      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, hints));
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, { getTerms: hints }));
     expect(await final).toMatchObject({ text: "final" });
   });
 
@@ -247,7 +646,7 @@ test "$#" = 3 && test -z "$(cat)" || exit 7
 echo plain`);
     const hints = vi.fn(() => ["PrivateHint"]);
     const preview = withPlatform("darwin", () =>
-      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, hints));
+      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, { getTerms: hints }));
     expect(await preview).toBe("plain");
     expect(hints).not.toHaveBeenCalled();
   });
@@ -266,7 +665,7 @@ else
 fi`);
     const hints = vi.fn<NativeTranscription.WindowTerms>().mockReturnValueOnce(["pnpm"]);
     const result = withPlatform("darwin", () =>
-      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, hints));
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, { getTerms: hints }));
     expect(await result).toMatchObject({ text: "冒頭結論" });
     expect(hints).toHaveBeenCalledTimes(2);
   });
@@ -276,7 +675,7 @@ fi`);
 echo '{"error":"PrivateHint","reason":"speech-permission"}' >&2
 exit 1`);
     const result = withPlatform("darwin", () =>
-      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, () => ["PrivateHint"]));
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, undefined, { getTerms: () => ["PrivateHint"] }));
     await expect(result).rejects.toMatchObject({
       message: "Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.",
     });
@@ -288,7 +687,7 @@ test "$(cat)" = '["PrivateHint"]'
 echo '{"error":"PrivateHint","reason":"${silent ? "no-speech" : "unavailable"}","onDevice":true}' >&2
 exit 1`);
     const result = withPlatform("darwin", () =>
-      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, () => ["PrivateHint"]));
+      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, { getTerms: () => ["PrivateHint"] }));
     await expect(result).rejects.toThrow(silent ? "No speech detected" : "Native transcription failed");
     if (silent) await expect(result).rejects.toBeInstanceOf(NoSpeechError);
   });
@@ -406,10 +805,12 @@ echo 結論
     const first = await NativeTranscription.transcribeDictation("audio.wav", "ja");
     expect(first).toMatchObject({ text: "[00:00–00:40 未認識]結論", incomplete: true });
     ok(first.segments && first.plan);
-    writeStub("#!/usr/bin/env bash\necho 冒頭\n");
-    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, {
-      text: first.text, segments: first.segments, plan: first.plan,
-    })).resolves.toEqual({ text: "冒頭結論", incomplete: false, repaired: true });
+    appStub(BINARY_NAME, `test "$4" = "--strict-file-locale"
+echo 冒頭
+echo '{"status":"completed"}' >&2`);
+    const retry = { text: first.text, segments: first.segments, plan: first.plan };
+    await expect(withPlatform("darwin", () => NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, retry)))
+      .resolves.toEqual({ text: "冒頭結論", incomplete: false, repaired: true });
   });
 
   it.each([
@@ -435,7 +836,7 @@ echo '{"status":"started"}' >&2
 echo '{"error":"PrivateHint","reason":"recognition","onDevice":true}' >&2
 exit 1`);
     const result = withPlatform("darwin", () =>
-      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, () => ["PrivateHint"]));
+      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, { getTerms: () => ["PrivateHint"] }));
     await expect(result).rejects.toBeInstanceOf(SpeechSectionError);
     await expect(result).rejects.toHaveProperty("message", "Native transcription failed");
   });

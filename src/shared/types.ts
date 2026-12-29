@@ -171,12 +171,16 @@ export type TranscriptionConfig = {
   /**
    * macOS のネイティブ音声認識を使用するか。
    * true の場合、macOS で Speech.framework が利用可能ならネイティブを優先する。
-   * ネイティブが使えない場合（非 macOS、権限なし等）は API にフォールバック。
+   * SpeechTranscriber を選んだ音声入力では、再試行も端末内に限る。
    */
   useNative: boolean;
+  /** Opt in to SpeechTranscriber for on-device dictation. Meetings keep their own recognizer. */
+  speechTranscriber?: boolean;
   /** Allow on-device macOS dictation to use temporary terms from the focused window. */
   windowTerms?: boolean;
 };
+
+export type SpeechTranscriberStatus = "ready" | "download" | "downloading" | "unsupported" | "error";
 
 export type UpdateStatus =
   | "idle"

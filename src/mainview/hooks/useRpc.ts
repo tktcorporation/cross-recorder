@@ -92,6 +92,10 @@ export function useRpc() {
         rpc.request.exportRecording(params),
       transcribeRecording: (params: Parameters<typeof rpc.request.transcribeRecording>[0]) =>
         rpc.request.transcribeRecording(params),
+      getSpeechTranscriberStatus: (params: Parameters<typeof rpc.request.getSpeechTranscriberStatus>[0]) =>
+        rpc.request.getSpeechTranscriberStatus(params),
+      installSpeechTranscriber: (params: Parameters<typeof rpc.request.installSpeechTranscriber>[0]) =>
+        rpc.request.installSpeechTranscriber(params),
       getTranscriptionConfig: (params: Parameters<typeof rpc.request.getTranscriptionConfig>[0]) =>
         rpc.request.getTranscriptionConfig(params),
       setTranscriptionConfig: (params: Parameters<typeof rpc.request.setTranscriptionConfig>[0]) =>

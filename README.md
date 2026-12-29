@@ -110,11 +110,23 @@ Windows supports standard Edit and RichEdit controls. Linux requires an AT-SPI a
 
 For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_dictation_gtk.py --run` with the AT-SPI bindings above, `xvfb`, `xauth`, `dbus-run-session`, `at-spi2-core` and `gir1.2-gtk-3.0`. The test uses an isolated display and session bus.
 
+### Choose a dictation model on Mac
+
+In **Settings → Speech recognition**, enable **Use Apple speech recognition**. Choose a language, select **SpeechTranscriber** under **Dictation model** and click **Save**. **Standard** remains the default. You can switch back at any time.
+
+SpeechTranscriber requires macOS 26 or later, a supported Mac and a model for the chosen language. Click **Download** if prompted to get the model from Apple. Changing the setting alone does not start a download. If the model is unavailable or cannot finish a section, Cross Recorder tries Standard on the Mac. This choice never sends your dictation to an API.
+
+The choice applies to microphone dictation and its retries in Library. Meetings and **File → Transcribe Audio File…** keep their existing recognition methods.
+
+On Windows and Linux, save your API settings to select the transcription service. If you already have a key and see **Use Whisper API**, check the destination and click the button to use it for retries. If you moved a SpeechTranscriber configuration from a Mac, choose **Set up Whisper API** first.
+
 ### Technical names in dictation
+
+If the spelling differs only in capitalization, add the exact result and your preferred spelling to the [personal dictionary](#personal-dictionary). For example, use `PNPM` → `pnpm` and `NPM` → `npm`. These rules leave `PM` and `TNPM` intact.
 
 On macOS 13 or later, select Apple Speech in **Settings**, turn on **Use window title hints** and save. This option is off by default. With Accessibility access, Cross Recorder checks the active window title once when you start dictating. It picks up to three short terms, such as `pnpm` or `TypeScript`, for on-device recognition. A hint can influence spelling, including when the title is unrelated to what you say. Turn it off if names in the title distract the recognizer.
 
-For example, a window named `pnpm-lock.yaml` can suggest `pnpm` without a dictionary entry. Names containing digits or symbols must match a short list that includes `C++`, `C#`, `k8s` and `OAuth2`. Cross Recorder skips titles with recognizable paths, addresses or credential labels, but cannot tell whether every name is private. It takes no screenshot and reads no field text for hints. It never saves the title or the list of hints or sends them to a transcription API. If a hint is unavailable, dictation continues. Meetings and Library retries use no window hints.
+For example, a window named `pnpm-lock.yaml` can suggest `pnpm` without a dictionary entry. Names containing digits or symbols must match a short list that includes `C++`, `C#`, `k8s` and `OAuth2`. Cross Recorder skips titles with recognizable paths, addresses or credential labels, but cannot tell whether every name is private. It takes no screenshot and reads no field text for hints. It never saves the title or the list of hints or sends them to a transcription API. If a hint is unavailable, dictation continues. Meetings, Library retries and the fallback from SpeechTranscriber to Standard use no window hints.
 
 ### Longer dictations
 
@@ -132,7 +144,9 @@ If a gap remains, Cross Recorder keeps reading to the end. In **Library**, you c
 
 If your Mac stops receiving microphone audio during dictation, finish with your usual shortcut or the stop button in Recorder. With Apple Speech selected, Cross Recorder tries to transcribe the saved audio on your Mac and puts the result in **Library**. It cannot recover sound the microphone never delivered. Check the partial recording before copying the text. This recovery never sends audio to a cloud service or changes your clipboard. Choose **Save audio only** to skip transcription.
 
-Choose **Transcribe again** to retry just the marked audio with the same language and Apple Speech. If no new speech is found, the previous transcript remains available. The [Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
+Choose **Transcribe again** to retry just the marked audio with the same language and Apple Speech. For dictation, both models check the language on your Mac before filling a gap. If your Mac cannot recognize that language on-device or finds no new speech, the previous transcript remains available. The [Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
+
+If you edit `mic-transcription.txt` outside the app, Cross Recorder keeps your changes when you retry a dictation. If the file differs from both Library and the new result, rename the file to keep a copy and try again.
 
 For **meetings**, Apple Speech handles the microphone and system audio separately. When it reports no speech in a section of at least 16 seconds, on-device recognition retries that section once in two shorter parts. If some speech was recognized, the transcript marks unresolved sections with approximate time ranges, such as `[00:40–01:20 Unrecognized]`. These ranges identify what to replay. They do not prove that the audio was silent. A partial result never replaces an existing transcript for that source. The original audio stays available for retry. If nothing was recognized on a track, the app still reports an error for that track.
 

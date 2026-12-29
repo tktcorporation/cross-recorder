@@ -930,28 +930,22 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
 
     let locale = Locale(identifier: language)
     guard let recognizer = SFSpeechRecognizer(locale: locale) else {
-        if strictFileLocale { unavailableLanguage() }
+        if localOnly { unavailableLanguage() }
         writeStatus(["error": "Speech recognizer not available for language: \(language)"])
         exit(1)
     }
 
-    if strictFileLocale {
+    // SFSpeechRecognizer can silently select the keyboard language. Neither
+    // a preview nor a local retry may fill in words from a different model.
+    if localOnly {
         guard #available(macOS 13, *), recognizer.supportsOnDeviceRecognition,
               matchesFileLanguage(requested: language, actual: recognizer.locale.identifier)
         else { unavailableLanguage() }
     }
 
     guard recognizer.isAvailable else {
-        writeStatus(["error": "Speech recognizer is not available. Check system settings."])
+        writeStatus(["error": "Speech recognizer is not available. Check system settings.", "reason": "unavailable"])
         exit(1)
-    }
-
-    // 権限チェック
-    if localOnly {
-        guard #available(macOS 13, *), recognizer.supportsOnDeviceRecognition else {
-            writeStatus(["error": "On-device speech recognition unavailable"])
-            exit(1)
-        }
     }
 
     var authStatus = SFSpeechRecognizer.authorizationStatus()
@@ -998,7 +992,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
     }
 
     let onDevice = request.requiresOnDeviceRecognition
-    if strictFileLocale && !onDevice { unavailableLanguage() }
+    if localOnly && !onDevice { unavailableLanguage() }
     let withTerms = !request.contextualStrings.isEmpty
     writeStatus(recognitionStarted(localOnly: localOnly, windowTerms: windowTerms, withTerms: withTerms))
 

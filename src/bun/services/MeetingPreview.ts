@@ -3,9 +3,10 @@ import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WAV_HEADER_SIZE } from "../../shared/constants.js";
+import { localSpeechLocale } from "../../shared/fileTranscription.js";
 import type { RecordingConfig, TrackKind } from "../../shared/types.js";
 import type { DictationTerms } from "./DictationService.js";
-import type { WindowTerms } from "./NativeTranscription.js";
+import type { DictationContext } from "./NativeTranscription.js";
 import {
   CUT_TARGET_SECONDS, cutAtPause, nearSilence, NoSpeechError, PREVIEW_WINDOW_SECONDS, type SpeechResult, SpeechSectionError,
 } from "./SpeechChunks.js";
@@ -14,7 +15,7 @@ import { pcmWaveHeader, readExactly } from "./PcmWave.js";
 type Track = { trackKind: TrackKind; channels: number };
 type Entry = { bytes: number; result: SpeechResult; digest: string };
 type Options = {
-  recognize: (file: string, language: string, signal: AbortSignal, getTerms?: WindowTerms) => Promise<SpeechResult>;
+  recognize: (file: string, language: string, signal: AbortSignal, context?: DictationContext) => Promise<SpeechResult>;
   onRelease: () => void;
 };
 
@@ -26,7 +27,7 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     stop: () => void;
     promote?: () => void;
     language: string;
-    getTerms?: WindowTerms;
+    context?: DictationContext;
     caches: Map<TrackKind, Map<number, Entry>>;
     expiry?: ReturnType<typeof setTimeout>;
   }>();
@@ -41,10 +42,18 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
   }
 
   function start(id: string, directory: string, config: RecordingConfig, tracks: Track[], language: string,
-    terms?: Pick<DictationTerms, "get" | "signal">) {
+    dictation?: { terms?: Pick<DictationTerms, "get" | "signal">; speechTranscriber?: boolean }) {
     if (config.bitDepth !== 16 || !Number.isInteger(config.sampleRate) ||
         config.sampleRate <= 0 || config.sampleRate > 192000) return;
     discard(id);
+    const micDictation = tracks.length === 1 && tracks[0]?.trackKind === "mic" ? dictation : undefined;
+    const terms = micDictation?.terms;
+    if (terms?.signal.aborted) return;
+    const speechTranscriber = micDictation?.speechTranscriber === true;
+    // Match the locale used for gap repair. A promoted meeting starts over
+    // with the user's original language setting and its own recognizer.
+    const previewLanguage = micDictation ? localSpeechLocale(language) ?? "" : language;
+    if (!previewLanguage) return;
     const rate = config.sampleRate;
     const inputs = tracks.map(({ trackKind, channels }) => ({
       path: join(directory, trackKind + ".wav"), channels, trackKind,
@@ -60,17 +69,19 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     const quiesce = () => { accepting = false; clearInterval(timer); };
     const stop = () => { quiesce(); controller.abort(); };
     const getTerms = terms?.get;
+    const context = speechTranscriber || getTerms ? { speechTranscriber, getTerms } : undefined;
     // A promoted meeting can still be hours long. Rebuild its prefix from
     // the original WAV without any dictation context or previously cached text.
-    const promote = getTerms ? () => {
+    const promote = context || previewLanguage !== language ? () => {
       if (accepting) start(id, directory, config, tracks, language);
     } : undefined;
-    sessions.set(id, { quiesce, stop, promote, language, getTerms, caches: new Map(inputs.map(t => [t.trackKind, t.cache])) });
+    sessions.set(id, { quiesce, stop, promote, language: previewLanguage, context,
+      caches: new Map(inputs.map(t => [t.trackKind, t.cache])) });
     // Revocation can also arrive after take(), between two reads of the WAV.
     terms?.signal.addEventListener("abort", () => {
       for (const input of inputs) input.cache.clear();
       const session = sessions.get(id);
-      if (session && session.getTerms === getTerms) {
+      if (session && session.context === context) {
         discard(id);
         if (session.expiry) onRelease();
       }
@@ -107,7 +118,7 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
             const part = join(dir, "part.wav");
             await writeFile(part, Buffer.concat([pcmWaveHeader(channels, rate, bytes), chunk]), { mode: 0o600 });
             if (!accepting) break;
-            const result = await recognize(part, language, signal, getTerms);
+            const result = await recognize(part, previewLanguage, signal, context);
             if (!signal.aborted && (typeof result === "string" ? result : result.text).trim()) {
               input.cache.set(offset, { bytes, result, digest: createHash("sha256").update(chunk).digest("hex") });
             }
@@ -139,14 +150,19 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     session.expiry.unref();
   }
 
-  function take(id: string, kind: TrackKind, language: string, getTerms?: WindowTerms) {
+  function take(id: string, kind: TrackKind, language: string, context?: DictationContext) {
     const session = sessions.get(id);
     if (!session?.expiry) return;
-    if (session.getTerms && (session.getTerms !== getTerms || !session.getTerms())) return;
+    const getTerms = session.context?.getTerms;
+    // Only the dictation that supplied the temporary terms can claim its preview.
+    if (getTerms !== context?.getTerms || (getTerms && !getTerms())) return;
+    // The owner's first request releases the original PCM for compression,
+    // even if a language or model change requires recognizing it again.
     const cache = session.caches.get(kind);
     session.caches.delete(kind);
     if (!session.caches.size) discard(id);
-    return language === session.language ? cache : undefined;
+    const sameModel = Boolean(session.context?.speechTranscriber) === Boolean(context?.speechTranscriber);
+    return language === session.language && sameModel ? cache : undefined;
   }
   return { start, quiesce: (id: string) => sessions.get(id)?.quiesce(), finish, discard, take,
     promote: (id: string) => sessions.get(id)?.promote?.(),

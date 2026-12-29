@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, type ReactNode } from "react";
 import type { TranscriptionConfig } from "@shared/types.js";
 import {
   apiReady,
+  appleLanguageError,
   defaults,
   serviceHost,
   setupStatus,
@@ -24,7 +25,10 @@ import { DictationTest } from "./DictationTest.js";
 import { DEFAULT_HOLD, DEFAULT_HANDS_FREE, formatShortcut } from "@shared/shortcuts.js";
 import { PermissionHelp } from "./PermissionHelp.js";
 import { ShortcutEditor } from "./ShortcutEditor.js";
+import { SpeechTranscriberAvailability } from "./SpeechTranscriberAvailability.js";
 import { languages } from "../../lib/speechLanguages.js";
+
+const speechSelect = "min-h-10 w-full min-w-0 rounded-md border border-muted-foreground/60 bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
 function SettingRow({
   id,
@@ -97,6 +101,7 @@ export function SettingsPanel({
   const [tested, setTested] = useState(false);
   const [reload, setReload] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
+  const modelSelect = useRef<HTMLSelectElement>(null);
   const platform = useRecordingStore((s) => s.platform);
   const enabled = useDictationStore((s) => s.enabled);
   const setDictationEnabled = useDictationStore((s) => s.setEnabled);
@@ -110,6 +115,7 @@ export function SettingsPanel({
   const busy = useDictationStore((s) => s.phase !== "idle");
   const [saved, setSaved] = useState<TranscriptionConfig | null>(null);
   const [config, setConfig] = useState(defaults);
+  const [speechOpen, setSpeechOpen] = useState(false);
   const [custom, setCustom] = useState(false);
   const [nativeAvailable, setNativeAvailable] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -147,12 +153,8 @@ export function SettingsPanel({
     custom ||
     (config.language !== "" &&
       !languages.some(([code]) => code === config.language));
-  const languageError =
-    !config.language.trim() && (!api || customLanguage)
-      ? api
-        ? "Enter a language code or choose Detect automatically."
-        : "Choose a language for Apple speech recognition."
-      : null;
+  const languageError = !api ? appleLanguageError(config)
+    : !config.language.trim() && customLanguage ? "Enter a language code or choose Detect automatically." : null;
   const invalid =
     Boolean(languageError) ||
     (api && Boolean(config.apiKey.trim()) && !apiReady(config));
@@ -167,8 +169,14 @@ export function SettingsPanel({
       Boolean(desktop.error?.toLowerCase().includes("shortcut")));
   const windowTermsChanged = (saved?.windowTerms === true) !== (config.windowTerms === true);
   const reactivatingWindowTerms = saved?.useNative === false && config.windowTerms === true;
+  const speechTranscriber = config.speechTranscriber === true;
+  const modelChanged = (saved?.speechTranscriber === true) !== speechTranscriber;
+  const checkModel = speechTranscriber && !languageError && (setup || speechOpen);
+  // Older API settings on Windows/Linux kept the hidden Apple default. Let
+  // the user confirm the displayed service even without changing the key.
+  const confirmApi = !nativeAvailable && config.useNative && apiReady(config);
   const dirty = saved !== null && (
-    windowTermsChanged || saved.useNative !== config.useNative ||
+    windowTermsChanged || modelChanged || saved.useNative !== config.useNative ||
     saved.language !== config.language || saved.apiKey !== config.apiKey ||
     saved.apiBaseUrl !== config.apiBaseUrl || saved.model !== config.model
   );
@@ -251,12 +259,14 @@ export function SettingsPanel({
   async function save() {
     setSaving(true);
     setError(null);
+    const selection = confirmApi ? { ...config, useNative: false } : config;
     const result = await request
-      .setTranscriptionConfig(config)
+      .setTranscriptionConfig(selection)
       .catch(() => null);
     if (result?.success) {
-      if (enabled && api && !apiReady(config)) setEnabled(false);
-      setSaved(config);
+      if (enabled && api && !apiReady(selection)) setEnabled(false);
+      setConfig(selection);
+      setSaved(selection);
       setSavedNotice(true);
     } else {
       setError("Couldn’t save speech settings. Try again.");
@@ -425,7 +435,7 @@ export function SettingsPanel({
           }}
           aria-invalid={Boolean(languageError) && !customLanguage}
           aria-describedby={languageError ? "language-error" : undefined}
-          className="min-h-10 w-full min-w-0 rounded-md border border-muted-foreground/60 bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          className={speechSelect}
         >
           {languages.map(([code, label]) => (
             <option key={code} value={code}>
@@ -474,7 +484,16 @@ export function SettingsPanel({
       )}
     </>
   );
-  const speechFields = saved && (
+  // Moving a Mac configuration to another platform is not consent to upload audio.
+  const chooseService = !nativeAvailable && config.useNative && speechTranscriber;
+  const speechFields = saved && (chooseService ? (
+    <div className="flex flex-wrap items-center justify-between gap-3 py-2">
+      <p className="text-sm text-muted-foreground">SpeechTranscriber requires a Mac.</p>
+      <Button size="sm" variant="secondary" disabled={busy || saving} onClick={() => edit({ useNative: false })}>
+        Set up Whisper API
+      </Button>
+    </div>
+  ) : (
     <fieldset
       disabled={busy || saving}
       className="grid min-w-0 gap-4 py-2 sm:grid-cols-2"
@@ -488,7 +507,9 @@ export function SettingsPanel({
             id="native-speech"
             checked={config.useNative}
             // A hidden Apple-only draft must not be saved with API settings.
-            onCheckedChange={(useNative) => edit({ useNative, windowTerms: saved.windowTerms })}
+            onCheckedChange={(useNative) => edit({
+              useNative, windowTerms: saved.windowTerms, speechTranscriber: saved.speechTranscriber,
+            })}
           />
         </div>
       )}
@@ -526,7 +547,32 @@ export function SettingsPanel({
         </>
       )}
       {languageField}
-      {setup && (api || !config.apiKey.trim()) && (
+      {macControls && !api && (!setup || modelChanged) && (
+        <>
+          <div className="flex min-w-0 flex-col gap-1.5 text-[13px] text-muted-foreground">
+            <label htmlFor="dictation-model">Dictation model</label>
+            <select
+              ref={modelSelect}
+              id="dictation-model"
+              value={speechTranscriber ? "speechTranscriber" : "standard"}
+              onChange={({ target }) => edit({ speechTranscriber: target.value === "speechTranscriber" })}
+              aria-describedby={checkModel ? "dictation-model-status" : undefined}
+              className={speechSelect}
+            >
+              <option value="standard">Standard</option>
+              <option value="speechTranscriber">SpeechTranscriber</option>
+            </select>
+          </div>
+          {checkModel && (
+            <SpeechTranscriberAvailability
+              key={config.language}
+              language={config.language}
+              onAction={() => modelSelect.current?.focus({ preventScroll: true })}
+            />
+          )}
+        </>
+      )}
+      {setup && (
         <p className="wrap-anywhere text-[13px] leading-5 text-muted-foreground sm:col-span-2">
           {api
             ? `Dictation sends microphone audio to ${
@@ -535,15 +581,9 @@ export function SettingsPanel({
             : "Dictation uses Apple only. No API key is needed."}
         </p>
       )}
-      {config.apiKey.trim() && (!setup || !api) && (
+      {api && config.apiKey.trim() && !setup && (
         <p className="wrap-anywhere text-[13px] text-muted-foreground sm:col-span-2">
-          {api
-            ? `Transcription sends audio to ${
-                destination ?? "the configured API"
-              }.`
-            : `Library transcription may use ${
-                destination ?? "your API"
-              } if Apple speech recognition is unavailable. Dictation uses Apple only.`}
+          Transcription sends audio to {destination ?? "the configured API"}.
         </p>
       )}
       {!languageError && (invalid || error) && (
@@ -572,15 +612,15 @@ export function SettingsPanel({
           </Button>
           <Button
             size="sm"
-            disabled={!dirty || invalid || saving || busy}
+            disabled={(!dirty && !confirmApi) || invalid || saving || busy}
             onClick={() => void save()}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Saving…" : confirmApi && !dirty ? "Use Whisper API" : "Save"}
           </Button>
         </div>
       )}
     </fieldset>
-  );
+  ));
 
   if (setup) {
     if (blocked) return <MicrophoneHelp platform={platform} />;
@@ -591,7 +631,7 @@ export function SettingsPanel({
       step === 0
         ? !languageError && (preview || (saved && (!api || apiReady(config))))
         : preview || (step === 1 ? status.completed[1] : enabled && !setupHint);
-    const needsSave = !preview && step === 0 && dirty;
+    const needsSave = !preview && step === 0 && (dirty || confirmApi);
     const hold = Boolean(desktop.globeEnabled && !desktop.shortcutEnabled);
     const chord = formatShortcut(hold ? holdKey : desktop.accelerator, mac);
     async function advance() {
@@ -818,7 +858,7 @@ export function SettingsPanel({
       {permissionHelp}
       {!preview && !saved && speechLoading}
       {saved && (
-        <details className="group border-t border-border">
+        <details className="group border-t border-border" onToggle={(event) => setSpeechOpen(event.currentTarget.open)}>
           <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
             <span className="shrink-0">Speech recognition</span>
             <span className="ml-auto truncate text-xs font-normal text-muted-foreground">

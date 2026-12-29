@@ -18,6 +18,16 @@ const home = await vi.hoisted(async () => {
 vi.mock("node:os", async (original) => ({
   ...await original<typeof import("node:os")>(), homedir: () => home,
 }));
+// Local repairs must use the bundled helper, independent of the launch directory.
+vi.mock("node:path", async (original) => {
+  const path = await original<typeof import("node:path")>();
+  return { ...path, resolve(...parts: string[]) {
+    return parts[0] === (import.meta.dir ?? import.meta.dirname) && parts[1] === "../../../build/native" &&
+        parts[2] === "transcribe-audio"
+      ? path.join(home, "app", parts[2])
+      : path.resolve(...parts);
+  } };
+});
 afterAll(() => fs.rmSync(home, { recursive: true, force: true }));
 
 async function run<A, E>(effect: Effect.Effect<A, E>) {
@@ -36,11 +46,19 @@ function mockSpeechHelper(context: TestContext, body: string) {
   process.chdir(home);
   const bin = join(home, "build", "native");
   fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(join(bin, "transcribe-audio"), `#!/usr/bin/env bun
-const pcm = Buffer.from(await Bun.file(process.argv[2]).arrayBuffer()).subarray(44);
+  const script = `#!/usr/bin/env bun
+const local = process.argv[2].startsWith("--local-only=");
+if (local !== (import.meta.dir === process.cwd() + "/app")) process.exit(2);
+if (local && process.argv.slice(3).join(" ") !== "--language ja-JP --strict-file-locale") process.exit(3);
+const file = local ? process.argv[2].slice("--local-only=".length) : process.argv[2];
+const pcm = Buffer.from(await Bun.file(file).arrayBuffer()).subarray(44);
 const phrases = ["東京駅。", "図書館。", "青い空。"].filter((_, i) => pcm.includes(i + 1));
 ${body}
-`, { mode: 0o755 });
+if (local) console.error(JSON.stringify({ status: "completed" }));
+`;
+  const app = join(home, "app");
+  fs.mkdirSync(app, { recursive: true });
+  for (const directory of [bin, app]) fs.writeFileSync(join(directory, "transcribe-audio"), script, { mode: 0o755 });
 }
 
 it("recovers the middle phrase in dictation and Library and preserves the full text if a retry fails", async (context) => {
@@ -120,6 +138,14 @@ console.log(seconds > 60 ? phrases.at(-1) : phrases.join(""));
 it("saves both sides of an eight-minute dictation and retries only the missing audio", async (context) => {
   mockSpeechHelper(context, `
 import { appendFileSync } from "node:fs";
+if (await Bun.file("wrong-language").exists()) {
+  if (local) {
+    console.error(JSON.stringify({ error: "Wrong language", reason: "language" }));
+    process.exit(1);
+  }
+  console.log("Unrelated speech");
+  process.exit(0);
+}
 if (await Bun.file("retry-middle").exists()) {
   appendFileSync("retried", JSON.stringify([pcm.indexOf(2), pcm.length]) + "\\n");
 } else if (pcm.includes(2)) {
@@ -186,6 +212,15 @@ console.log(phrases.join(""));
   expect(await retry()).toMatchObject({ status: "error", error: expect.stringContaining("No additional speech") });
   expect(await read()).toEqual(partial);
   expect(fs.readFileSync(txt, "utf8")).toBe(text);
+
+  // Missing timing metadata forces a full pass but never relaxes local recognition.
+  await run(updateRecording(id, { transcriptSegments: undefined }));
+  fs.writeFileSync("wrong-language", "");
+  expect(await retry()).toMatchObject({ status: "error", error: expect.stringContaining("Wrong language") });
+  expect((await read())?.transcripts?.mic).toEqual(text);
+  expect(fs.readFileSync(txt, "utf8")).toBe(text);
+  fs.unlinkSync("wrong-language");
+  await run(updateRecording(id, { transcriptSegments: partial?.transcriptSegments }));
 
   fs.writeFileSync("retry-middle", "");
   const full = { status: "done", trackKind: "mic", text: "東京駅。図書館。青い空。" };

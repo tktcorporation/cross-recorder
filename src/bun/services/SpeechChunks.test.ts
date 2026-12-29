@@ -1984,12 +1984,12 @@ it("rebalances dictation when a taken preview is revoked during the silent tail 
   });
   preview.start("clip", dir, { sampleRate: 5, channels: 1, bitDepth: 16, micEnabled: true,
     systemAudioEnabled: false, micDeviceId: null }, [{ trackKind: "mic", channels: 1 }], "en",
-    { get, signal: scope.signal });
+    { terms: { get, signal: scope.signal } });
   const tick = timer.mock.calls.at(-1)?.[0];
   if (typeof tick !== "function") throw new Error("Missing preview timer");
   await tick();
   preview.finish("clip");
-  const cache = preview.take("clip", "mic", "en", get);
+  const cache = preview.take("clip", "mic", "en-US", { getTerms: get });
   expect(cache?.get(0)?.result).toBe("preview");
 
   const read = PcmWave.readExactly;
@@ -2000,7 +2000,7 @@ it("rebalances dictation when a taken preview is revoked during the silent tail 
   });
   context.onTestFinished(() => spy.mockRestore());
   const duration = async (part: string) => String((fs.statSync(part).size - 44) / second);
-  const result = await transcribeDictationWav(file, "en", duration, cache);
+  const result = await transcribeDictationWav(file, "en-US", duration, cache);
   expect(cache?.size).toBe(0);
   expect(result.text).toBe("23 23");
 });

@@ -1,4 +1,5 @@
 import type { Access, DictationAccessKind, PermissionReport } from "@shared/permissions.js";
+import { dictationModelLocale } from "@shared/fileTranscription.js";
 import type { DesktopControls, TranscriptionConfig } from "@shared/types.js";
 import { omitNullishEntries } from "@/lib/utils.js";
 
@@ -26,12 +27,19 @@ export function serviceHost(value: string): string | null {
   }
 }
 
+export function appleLanguageError(config: TranscriptionConfig) {
+  if (!config.language.trim()) return "Choose a language for Apple speech recognition.";
+  if (config.speechTranscriber && !dictationModelLocale(config.language))
+    return "Enter a valid language code, such as ja-JP.";
+  return null;
+}
+
 export function speechAction(
   config: TranscriptionConfig,
   nativeAvailable: boolean,
 ) {
-  if (nativeAvailable && config.useNative)
-    return config.language.trim() ? null : "Choose a speech language";
+  if (nativeAvailable && config.useNative) return appleLanguageError(config);
+  if (config.useNative && config.speechTranscriber) return "Choose a speech service";
   if (!config.apiKey.trim()) return "Add a speech API key";
   if (!serviceHost(config.apiBaseUrl)) return "Fix the speech API URL";
   if (!config.model.trim()) return "Enter a speech model";

@@ -9,11 +9,13 @@ do {
     precondition(SpeechTranscriberRequest(status)?.action == .status)
     precondition(SpeechTranscriberRequest(install)?.action == .install)
     precondition(SpeechTranscriberRequest(install)?.language == "zh-Hant-TW")
+    precondition(SpeechTranscriberRequest([status[0], "--language", "es-419"])?.action == .status)
     precondition(SpeechTranscriberRequest(recognize)?.action == .transcribe(file: "音声 1.wav", windowTerms: false))
     precondition(SpeechTranscriberRequest(recognize + terms)?.action == .transcribe(file: "音声 1.wav", windowTerms: true))
     let invalid: [[String]] = [
         [], Array(status.dropLast()), status + terms, install + ["audio.wav"], status + install,
         ["--install-speech-transcriber", "--language", ""], ["--check-speech-transcriber", "--language", "--check"],
+        [status[0], "--language", "ja-JP-hepburn"], [status[0], "--language", "de-DE-1996"],
         ["audio.wav"] + Array(recognize.dropFirst()), ["--local-only="] + Array(recognize.dropFirst()),
         Array(recognize.dropLast()), recognize + terms + terms, recognize + ["--strict-file-locale"],
         recognize + ["--request-speech-access"], recognize + ["--check"], recognize + ["--language", "ja-JP"],

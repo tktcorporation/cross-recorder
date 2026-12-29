@@ -1,6 +1,89 @@
 // Run on macOS or Linux with Swift installed:
 // cat src/native/macos/transcribe-audio.swift scripts/check-speech-results.swift | swift -D SPEECH_TEST -
 // These are synthetic file callbacks. No speech engine or authorization is needed.
+do {
+    let status = ["--speech-transcriber-status", "--language", "ja-JP"]
+    let install = ["--install-speech-transcriber", "--language", "zh-Hant-TW"]
+    let recognize = ["--local-only=音声 1.wav", "--language", "en-US", "--speech-transcriber"]
+    let terms = ["--window-terms-stdin"]
+    precondition(SpeechTranscriberRequest(status)?.action == .status)
+    precondition(SpeechTranscriberRequest(install)?.action == .install)
+    precondition(SpeechTranscriberRequest(install)?.language == "zh-Hant-TW")
+    precondition(SpeechTranscriberRequest(recognize)?.action == .transcribe(file: "音声 1.wav", windowTerms: false))
+    precondition(SpeechTranscriberRequest(recognize + terms)?.action == .transcribe(file: "音声 1.wav", windowTerms: true))
+    let invalid: [[String]] = [
+        [], Array(status.dropLast()), status + terms, install + ["audio.wav"], status + install,
+        ["--install-speech-transcriber", "--language", ""], ["--speech-transcriber-status", "--language", "--check"],
+        ["audio.wav"] + Array(recognize.dropFirst()), ["--local-only="] + Array(recognize.dropFirst()),
+        Array(recognize.dropLast()), recognize + terms + terms, recognize + ["--strict-file-locale"],
+        recognize + ["--request-speech-access"], recognize + ["--check"], recognize + ["--language", "ja-JP"],
+    ]
+    for bad in invalid {
+        precondition(SpeechTranscriberRequest(bad) == nil)
+    }
+}
+
+do {
+    typealias Segment = FileTranscript.FinalSegment
+    func joinFinals(_ segments: [Segment], language: String = "ja-JP") -> FileTranscript.Result? {
+        try? FileTranscript.joinFinals(segments, language: language, duration: 45)
+    }
+    let first = Segment(start: 0, end: 1, text: " 📆", words: [.init(offset: 1, start: 0.1, end: 0.9, length: 2)])
+    let repeated = Segment(start: 1, end: 2, text: "はい。", words: [.init(offset: 0, start: 1, end: 2)])
+    let pause = Segment(start: 2, end: 17, text: " ", words: [])
+    let again = Segment(start: 17, end: 18, text: "はい。", words: [.init(offset: 0, start: 17, end: 18)])
+    let amount = Segment(start: 41, end: 42, text: "15", words: [.init(offset: 0, start: 41, end: 42, length: 2)])
+    let tail = Segment(start: 44, end: 45, text: "0  ", words: [.init(offset: 0, start: 44, end: 44.9)])
+    let joined = joinFinals([first, repeated, pause, again, amount, tail, pause])
+    precondition(joined?.text == "📆はい。はい。15 0")
+    precondition(joined?.first == 0.1 && joined?.end == 44.9)
+    precondition(joined?.words.map { $0.offset } == [0, 2, 5, 8, 11])
+    let status = joined?.completion(engine: "speech-transcriber")
+    precondition(status?["engine"] as? String == "speech-transcriber")
+    precondition(status?["status"] as? String == "completed")
+    precondition(joined?.completion()["engine"] == nil)
+    if #available(macOS 13, *) {
+        precondition(status?["firstWord"] as? Double == 0.1 && status?["lastWordEnd"] as? Double == 44.9)
+        precondition(status?["words"] as? [[Double]] == [
+            [0, 0.1, 0.9], [2, 1, 2], [5, 17, 18], [8, 41, 42], [11, 44, 44.9],
+        ])
+    }
+    let spaced = Segment(start: 1, end: 2, text: "  API.", words: [.init(offset: 2, start: 1, end: 2)])
+    let english = joinFinals([first, spaced], language: "en-US")
+    precondition(english?.text == "📆  API." && english?.words.last?.offset == 4)
+
+    // Never publish a prefix when a later final has invalid timing or UTF-16 offsets.
+    precondition(joinFinals([]) == nil && joinFinals([pause]) == nil)
+    for bad in [
+        first, Segment(start: 1, end: 1, text: "話", words: []),
+        Segment(start: 1, end: 2, text: "話", words: []),
+        Segment(start: 1, end: 2, text: "📆", words: [.init(offset: 1, start: 1, end: 2)]),
+        Segment(start: 1, end: 2, text: "話", words: [.init(offset: 0, start: 1, end: .nan)]),
+        Segment(start: 1, end: 2, text: "話", words: [.init(offset: 0, start: 1, end: 1)]),
+        Segment(start: 1, end: 2, text: "話", words: [.init(offset: 0, start: 1, end: 3)]),
+        Segment(start: 1, end: 2, text: "話す", words: [
+            .init(offset: 0, start: 1.5, end: 2), .init(offset: 1, start: 1, end: 1.5),
+        ]),
+        Segment(start: 44, end: 46, text: "話", words: [.init(offset: 0, start: 44, end: 46)]),
+    ] {
+        precondition(joinFinals([first, bad]) == nil)
+    }
+}
+
+#if os(macOS) && compiler(>=6.2)
+if #available(macOS 26.0, *) {
+    var text = AttributedString(" 📆 API。")
+    let second = CMTime(value: 1, timescale: 1)
+    text[text.range(of: "📆")!].audioTimeRange = CMTimeRange(start: .zero, duration: second)
+    text[text.range(of: " API")!].audioTimeRange = CMTimeRange(start: second, duration: second)
+    let range = CMTimeRange(start: .zero, duration: CMTime(value: 2, timescale: 1))
+    let final = try FileTranscript.FinalSegment(text, range: range)
+    precondition(final.words.map { $0.offset } == [1, 4])
+    precondition(final.words.map { $0.start } == [0, 1] && final.words.last?.end == 2)
+    precondition((try? FileTranscript.FinalSegment(AttributedString("No time"), range: range)) == nil)
+}
+#endif
+
 if #available(macOS 13, *) {
     for (requested, actual) in [("ja-JP", "ja_JP"), ("fr-CA", "fr_CA"),
                                 ("zh-CN", "zh-Hans_CN"), ("zh-Hant", "zh_TW"), ("en", "en_GB")] {

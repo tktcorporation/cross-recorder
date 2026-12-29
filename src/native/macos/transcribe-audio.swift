@@ -1,15 +1,48 @@
 // transcribe-audio.swift
-// macOS の Speech.framework (SFSpeechRecognizer) を使用して音声ファイルを文字起こしする。
+// macOS の Speech.framework を使用して音声ファイルを文字起こしする。
 // API キー不要・オフラインで動作可能（macOS 13+ のオンデバイスモデル使用時）。
 //
 // Usage: transcribe-audio <wav-file-path> [--language ja-JP] [--check]
 //        transcribe-audio --local-only=<wav-file-path> --language ja-JP --strict-file-locale
+//        transcribe-audio --local-only=<wav-file-path> --language ja-JP --speech-transcriber [--window-terms-stdin]
+//        transcribe-audio --speech-transcriber-status --language ja-JP
+//        transcribe-audio --install-speech-transcriber --language ja-JP
 //        transcribe-audio --request-speech-access
 // Output: 文字起こしテキストを stdout に出力
 // Status: JSON メッセージを stderr に出力 ({"status":"started"}, {"error":"..."})
 // macOS 10.15+ 必須（Speech.framework の要件）
 
 import Foundation
+
+// Recognize these commands before the legacy parser, which ignores unknown
+// options and can request permission for a positional file.
+struct SpeechTranscriberRequest {
+    enum Action: Equatable {
+        case status, install
+        case transcribe(file: String, windowTerms: Bool)
+    }
+
+    let action: Action
+    let language: String
+
+    init?(_ args: [String]) {
+        guard args.count >= 3, args[1] == "--language",
+              args[2].range(of: #"^[A-Za-z]{2,3}(?:[-_][A-Za-z]{4})?(?:[-_](?:[A-Za-z]{2}|[0-9]{3}))?\z"#,
+                            options: .regularExpression) != nil else { return nil }
+        language = args[2]
+        switch args[0] {
+        case "--speech-transcriber-status" where args.count == 3: action = .status
+        case "--install-speech-transcriber" where args.count == 3: action = .install
+        default:
+            guard args[0].hasPrefix("--local-only="),
+                  args.count == 4 || args.count == 5 && args[4] == "--window-terms-stdin",
+                  args[3] == "--speech-transcriber" else { return nil }
+            let file = String(args[0].dropFirst("--local-only=".count))
+            guard file.lowercased().hasSuffix(".wav") else { return nil }
+            action = .transcribe(file: file, windowTerms: args.count == 5)
+        }
+    }
+}
 
 // A file request can produce one result per utterance, with only the last
 // callback marked final. Serialize updates on the recognizer's callback queue.
@@ -43,6 +76,18 @@ final class FileTranscript {
         func noSpeechFailure(onDevice: Bool) -> [String: Any]? {
             guard text.isEmpty else { return nil }
             return ["error": "No speech detected", "reason": "no-speech", "onDevice": onDevice]
+        }
+
+        func completion(engine: String? = nil) -> [String: Any] {
+            var status: [String: Any] = ["status": "completed"]
+            if let engine { status["engine"] = engine }
+            // Permit a local retry only with on-device recognition. Keep words off stderr.
+            if #available(macOS 13, *), let first, let end {
+                status["firstWord"] = first
+                status["lastWordEnd"] = end
+                status["words"] = words.map { [Double($0.offset), $0.start, $0.end] }
+            }
+            return status
         }
     }
 
@@ -490,7 +535,7 @@ final class FileTranscript {
             // In Japanese and Chinese most phrases can touch. Never turn
             // separate values ("15", "0") into a new number or run two
             // Latin words together. Leave each response's spelling intact.
-            if !text.isEmpty {
+            if !text.isEmpty, text.last?.isWhitespace != true, part.text.first?.isWhitespace != true {
                 let join = separator.isEmpty && separatesValues(text, part.text) ? " " : separator
                 text += join
                 offset += join.utf16.count
@@ -507,7 +552,49 @@ final class FileTranscript {
                       first: fileTimes ? parts.first?.first : nil,
                       end: fileTimes ? parts.last?.end : nil, words: aligned)
     }
+
+    struct FinalSegment {
+        let start, end: Double
+        let text: String
+        let words: [Word]
+    }
+
+    // SpeechTranscriber emits independent finals. Never run their text
+    // through the revision logic for SFSpeechRecognizer callbacks.
+    static func joinFinals(_ segments: [FinalSegment], language: String, duration: Double) throws -> Result {
+        let transcript = FileTranscript(language: language)
+        var through = 0.0
+        for segment in segments where segment.text.contains(where: { !$0.isWhitespace }) {
+            guard segment.start >= 0, !transcript.isEarlier(segment.start, than: through),
+                  segment.start < segment.end, segment.end <= duration + 0.5, duration.isFinite,
+                  let first = segment.words.first, let last = segment.words.last
+            else { throw InvalidSpeechResult() }
+            through = segment.end
+            var offset = 0, time = segment.start
+            for word in segment.words {
+                guard word.offset >= offset, word.length > 0, word.length <= segment.text.utf16.count - word.offset,
+                      Range(NSRange(location: word.offset, length: word.length), in: segment.text) != nil,
+                      word.start >= time, word.start < duration, word.start < word.end, word.end <= through
+                else { throw InvalidSpeechResult() }
+                offset = word.endOffset
+                time = word.start
+            }
+            transcript.utterances.append(Result(text: segment.text, first: first.start, end: last.end,
+                                                words: segment.words))
+        }
+        // Keep whitespace within the transcript. The host trims stdout
+        // before interpreting UTF-16 offsets, so trim the outer edges once.
+        let joined = transcript.combinedResult()
+        let text = joined.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw InvalidSpeechResult() }
+        let visible = (joined.text as NSString).range(of: text, options: .literal)
+        let words = joined.words.compactMap { $0.clipped(to: visible) }
+        guard words.count == joined.words.count else { throw InvalidSpeechResult() }
+        return Result(text: text, first: joined.first, end: joined.end, words: words)
+    }
 }
+
+struct InvalidSpeechResult: Error {}
 
 // Match only the language, script and region the user chose. Speech can
 // spell a script implicitly (e.g. zh_TW for a Traditional Chinese model).
@@ -584,6 +671,33 @@ func fileSpeechAccess(_ status: SFSpeechRecognizerAuthorizationStatus, localOnly
 }
 #endif
 
+#if os(macOS) && compiler(>=6.2)
+import AVFoundation
+import CoreMedia
+
+@available(macOS 26.0, *)
+extension FileTranscript.FinalSegment {
+    init(_ attributed: AttributedString, range: CMTimeRange) throws {
+        let text = String(attributed.characters)
+        var words: [FileTranscript.Word] = []
+        for (time, run) in attributed.runs[\.audioTimeRange] {
+            guard let indices = Range(run, in: text) else { throw InvalidSpeechResult() }
+            let fragment = text[indices]
+            // Separators and punctuation may have no time attribute.
+            guard let time else {
+                if fragment.contains(where: { $0.isLetter || $0.isNumber }) { throw InvalidSpeechResult() }
+                continue
+            }
+            guard let first = fragment.firstIndex(where: { !$0.isWhitespace }) else { continue }
+            let span = NSRange(first..<indices.upperBound, in: text)
+            words.append(.init(offset: span.location, start: time.start.seconds,
+                               end: time.end.seconds, length: span.length))
+        }
+        self.init(start: range.start.seconds, end: range.end.seconds, text: text, words: words)
+    }
+}
+#endif
+
 #if !SPEECH_TEST
 // Report only this process’s speech authorization, without prompting.
 @available(macOS 10.15, *)
@@ -651,6 +765,99 @@ func writeStatus(_ dict: [String: Any]) {
         FileHandle.standardError.write(Data((str + "\n").utf8))
     }
 }
+
+// MARK: - On-device SpeechTranscriber
+
+enum SpeechAssetState: String {
+    case ready, download, downloading, unsupported, error
+}
+
+extension SpeechTranscriberRequest {
+    func finish(_ state: SpeechAssetState) -> Never {
+        if case .transcribe = action {
+            // Never expose a file path, a window term, or partial speech on failure.
+            writeStatus(recognitionTaskFailure("Transcription failed", onDevice: true))
+            exit(1)
+        }
+        print(state.rawValue)
+        exit(0)
+    }
+}
+
+#if os(macOS) && compiler(>=6.2)
+@available(macOS 26.0, *)
+func speechAssets(_ module: SpeechTranscriber, locale: Locale, install: Bool) async throws -> SpeechAssetState {
+    switch await AssetInventory.status(forModules: [module]) {
+    case .installed: return .ready
+    case .downloading: return .downloading
+    case .unsupported: return .unsupported
+    case .supported:
+        let reserved = await AssetInventory.reservedLocales
+        if !reserved.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) {
+            guard install else { return .download }
+            try await AssetInventory.reserve(locale: locale)
+        }
+        // On macOS 27 a reserved language can still report .supported
+        // when Apple has nothing left to install.
+        guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module])
+        else { return .ready }
+        guard install else { return .download }
+        try await request.downloadAndInstall()
+        return try await speechAssets(module, locale: locale, install: false)
+    @unknown default: return .error
+    }
+}
+
+@available(macOS 26.0, *)
+extension SpeechTranscriberRequest {
+    func run() async -> Never {
+        if case .transcribe = action, SFSpeechRecognizer.authorizationStatus() != .authorized {
+            writeStatus(["error": "Speech recognition permission required", "reason": "speech-permission"])
+            exit(1)
+        }
+        guard SpeechTranscriber.isAvailable,
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language)),
+              matchesFileLanguage(requested: language, actual: locale.identifier)
+        else { finish(.unsupported) }
+        let module = SpeechTranscriber(locale: locale, preset: .timeIndexedTranscriptionWithAlternatives)
+        guard module.selectedLocales.count == 1, let selected = module.selectedLocales.first,
+              matchesFileLanguage(requested: language, actual: selected.identifier)
+        else { finish(.unsupported) }
+
+        do {
+            let state = try await speechAssets(module, locale: selected, install: action == .install)
+            guard case let .transcribe(path, windowTerms) = action, state == .ready else { finish(state) }
+            let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+            guard file.length > 0 else { finish(.error) }
+            let duration = Double(file.length) / file.processingFormat.sampleRate
+            let analyzer = SpeechAnalyzer(modules: [module])
+            let terms = windowTerms ? speechWindowTerms(
+                requested: language, actual: selected.identifier, supportsOnDevice: true, requiresOnDevice: true
+            ) { FileHandle.standardInput.readData(ofLength: 129) } : []
+            if !terms.isEmpty {
+                let context = AnalysisContext()
+                context.contextualStrings[.general] = terms
+                try await analyzer.setContext(context)
+            }
+            writeStatus(recognitionStarted(localOnly: true, windowTerms: windowTerms, withTerms: !terms.isEmpty))
+            let results = module.results
+            try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
+            var segments: [FileTranscript.FinalSegment] = []
+            for try await result in results where result.isFinal {
+                segments.append(try .init(result.text, range: result.range))
+            }
+            // Releasing the analyzer early closes the stream before delayed finals arrive.
+            withExtendedLifetime(analyzer) {}
+            let complete = try FileTranscript.joinFinals(segments, language: language, duration: duration)
+            FileHandle.standardOutput.write(Data(complete.text.utf8))
+            writeStatus(complete.completion(engine: "speech-transcriber"))
+            exit(0)
+        } catch {
+            finish(.error)
+        }
+    }
+}
+#endif
 
 // MARK: - Transcription
 
@@ -786,14 +993,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
             exit(1)
         }
         FileHandle.standardOutput.write(Data(complete.text.utf8))
-        var completion: [String: Any] = ["status": "completed"]
-        // Permit a local retry only with on-device recognition. Keep words off stderr.
-        if #available(macOS 13, *), let first = complete.first, let last = complete.end {
-            completion["firstWord"] = first
-            completion["lastWordEnd"] = last
-            completion["words"] = complete.words.map { [Double($0.offset), $0.start, $0.end] }
-        }
-        writeStatus(completion)
+        writeStatus(complete.completion())
         resultSemaphore.signal()
     }
 
@@ -872,6 +1072,16 @@ func run() {
 
 if #available(macOS 10.15, *) {
     let args = CommandLine.arguments.dropFirst()
+    if args.contains(where: { $0.hasPrefix("--speech-transcriber") || $0.hasPrefix("--install-speech-transcriber") }) {
+        guard let request = SpeechTranscriberRequest(Array(args)) else { exit(1) }
+        #if os(macOS) && compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            Task.detached { await request.run() }
+            dispatchMain()
+        }
+        #endif
+        request.finish(.unsupported)
+    }
     if args.contains("--request-speech-access") {
         // No audio file, recognizer, or input stream is needed for authorization.
         guard args.elementsEqual(["--request-speech-access"]),

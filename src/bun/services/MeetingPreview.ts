@@ -7,7 +7,7 @@ import type { RecordingConfig, TrackKind } from "../../shared/types.js";
 import type { DictationTerms } from "./DictationService.js";
 import type { WindowTerms } from "./NativeTranscription.js";
 import {
-  CUT_TARGET_SECONDS, cutAtPause, nearSilence, NoSpeechError, PREVIEW_WINDOW_SECONDS, type SpeechResult,
+  CUT_TARGET_SECONDS, cutAtPause, nearSilence, NoSpeechError, PREVIEW_WINDOW_SECONDS, type SpeechResult, SpeechSectionError,
 } from "./SpeechChunks.js";
 import { pcmWaveHeader, readExactly } from "./PcmWave.js";
 
@@ -112,9 +112,8 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
               input.cache.set(offset, { bytes, result, digest: createHash("sha256").update(chunk).digest("hex") });
             }
           } catch (error) {
-            // A quiet microphone must not defer the other side of the conversation.
-            // Leave this interval uncached for the final pass.
-            if (!(error instanceof NoSpeechError)) throw error;
+            // この区間は録音後に認識する。offset は進んでいるので録音中に同じ音声を再試行しない。
+            if (!(error instanceof NoSpeechError || error instanceof SpeechSectionError)) throw error;
           } finally {
             await rm(dir, { recursive: true, force: true });
           }

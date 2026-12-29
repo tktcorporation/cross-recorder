@@ -22,7 +22,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createWavHeader } from "../../mainview/audio/WavEncoder.js";
 import * as NativeTranscription from "./NativeTranscription.js";
-import { cutAtPause, NoSpeechError } from "./SpeechChunks.js";
+import { cutAtPause, NoSpeechError, SpeechSectionError } from "./SpeechChunks.js";
 import { withPlatform } from "./testHelpers/platformMock.js";
 
 const BINARY_NAME = "transcribe-audio";
@@ -427,6 +427,42 @@ ${failure}
   });
 
   const localFailure = '{"error":"task failed","reason":"recognition","onDevice":true}';
+  it("録音中に端末内の認識だけが失敗したら、ヒントを伏せて区間の失敗を伝える", async () => {
+    appStub(BINARY_NAME, `test "$1" = "--local-only=audio.wav"
+test "$4" = "--window-terms-stdin"
+test "$(cat)" = '["PrivateHint"]'
+echo '{"status":"started"}' >&2
+echo '{"error":"PrivateHint","reason":"recognition","onDevice":true}' >&2
+exit 1`);
+    const result = withPlatform("darwin", () =>
+      NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, () => ["PrivateHint"]));
+    await expect(result).rejects.toBeInstanceOf(SpeechSectionError);
+    await expect(result).rejects.toThrow("Native transcription failed");
+  });
+
+  it.each([
+    ['{"error":"Permission denied","reason":"speech-permission","onDevice":true}', "", 1],
+    ['{"error":"Unavailable","reason":"language","onDevice":true}', "", 1],
+    ['{"error":"task failed","reason":"recognition","onDevice":false}', "", 1],
+    ['{"error":"task failed","reason":"recognition","onDevice":"true"}', "", 1],
+    [localFailure, "partial", 1],
+    [localFailure, "", 3],
+    [`${localFailure}\n${localFailure}`, "", 1],
+    [`${localFailure}\n{"status":"completed"}`, "", 1],
+    [`{"status":"completed"}\n${localFailure}`, "", 1],
+    [`${silent}\n${localFailure}`, "", 1],
+  ])("権限・設定・端末外の失敗や矛盾した通知では先行処理を止める（%s, %s, exit %i）", async (stderr, stdout, code) => {
+    writeStub(`#!/bin/sh
+echo '${stderr}' >&2
+printf '%s' '${stdout}'
+exit ${code}
+`);
+    const result = NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja");
+    await expect(result).rejects.toBeInstanceOf(Error);
+    await expect(result).rejects.not.toBeInstanceOf(SpeechSectionError);
+    await expect(result).rejects.not.toBeInstanceOf(NoSpeechError);
+  });
+
   it.each(["dictation", "meeting"])("録音の途中で端末内の認識が失敗しても次の区間まで読み進める（%s）", async mode => {
     const dataSize = 120 * 16_000 * 2;
     const header = createWavHeader({ sampleRate: 16_000, channels: 1, bitDepth: 16, dataSize });

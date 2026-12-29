@@ -7,6 +7,20 @@ import {
 
 const key = "cross-recorder-dictation-preferences";
 
+// Settings and open corrections share a window, so localStorage writes do
+// not fire a storage event. Publish only successful changes to open forms.
+type CorrectionChange = { preferences: DictationPreferences } | { language: string };
+const listeners = new Set<(change: CorrectionChange) => void>();
+
+export function watchCorrectionSettings(listener: (change: CorrectionChange) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function notifyCorrectionSettings(change: CorrectionChange) {
+  for (const listener of listeners) listener(change);
+}
+
 export function loadPreferences() {
   if (typeof window === "undefined") return { preferences: defaultPreferences, error: null };
   try {
@@ -29,13 +43,15 @@ export function readPreferences(): DictationPreferences {
 }
 
 export function savePreferences(preferences: DictationPreferences): boolean {
+  const next = normalizePreferences(preferences);
   try {
-    window.localStorage.setItem(key, JSON.stringify(normalizePreferences(preferences)));
-    return true;
+    window.localStorage.setItem(key, JSON.stringify(next));
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
     return false;
   }
+  notifyCorrectionSettings({ preferences: next });
+  return true;
 }
 
 const letterNames: Record<string, string> = {
@@ -72,7 +88,7 @@ export function previewCorrection(
   return formatDictation(sample, { ...preferences, replacements: [...others, draft, ...extra] }, language);
 }
 
-export function ruleLimitError(count: number, spellings: readonly string[]) {
+function ruleLimitError(count: number, spellings: readonly string[]) {
   if (count > 50) return "Remove a rule before adding another. You can save up to 50.";
   if (count + spellings.length > 50) return "Choose fewer spellings or remove rules. You can save up to 50.";
   return null;
@@ -99,22 +115,32 @@ export function saveRule(
     : { preferences, error: "Couldn’t save changes. Check local storage and try again." };
 }
 
+// Check the same draft against live preferences for both preview and save.
+export function checkCorrection(
+  preferences: DictationPreferences, from: string, to: string, previous: string | undefined, spellings: readonly string[],
+) {
+  const current = preferences.replacements.find((rule) => rule.from === from);
+  const conflict = "This rule changed. Cancel and reopen it to review the latest version.";
+  const additions: string[] = [];
+  if (previous !== current?.to) return { additions, error: conflict };
+  const allowed = spellingChoices(from, to, true);
+  for (const spelling of spellings) {
+    if (!allowed.includes(spelling)) return { additions, error: conflict };
+    const existing = preferences.replacements.find((rule) => rule.from === spelling);
+    if (existing && existing.to !== to.trim()) {
+      return { additions, error: `The rule for “${spelling}” changed. Uncheck it or cancel and reopen to review it.` };
+    }
+    if (!existing) additions.push(spelling);
+  }
+  const count = preferences.replacements.length + (current ? 0 : 1);
+  return { additions, error: ruleLimitError(count, additions) };
+}
+
 // A result and its original transcript can each have an open correction.
 export function saveCorrection(from: string, to: string, previous: string | undefined, spellings: readonly string[] = []) {
   const { preferences, error } = loadPreferences();
   if (error) return error;
-  const current = preferences.replacements.find((rule) => rule.from === from);
-  const conflict = "This rule changed. Cancel and reopen it to review the latest version.";
-  if (previous !== current?.to) return conflict;
-  const additions: string[] = [];
-  const allowed = spellingChoices(from, to, true);
-  for (const spelling of spellings) {
-    if (!allowed.includes(spelling)) return conflict;
-    const existing = preferences.replacements.find((rule) => rule.from === spelling);
-    if (existing && existing.to !== to.trim()) {
-      return `The rule for “${spelling}” changed. Uncheck it or cancel and reopen to review it.`;
-    }
-    if (!existing) additions.push(spelling);
-  }
-  return saveRule(preferences, { from, to }, current?.from ?? null, additions).error;
+  const checked = checkCorrection(preferences, from, to, previous, spellings);
+  if (checked.error) return checked.error;
+  return saveRule(preferences, { from, to }, previous === undefined ? null : from, checked.additions).error;
 }

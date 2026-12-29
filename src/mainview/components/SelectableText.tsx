@@ -2,17 +2,22 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { normalizePreferences } from "@shared/dictationPreferences.js";
 import { useRpc } from "../hooks/useRpc.js";
 import { useWindowEvent } from "../hooks/useWindowEvent.js";
-import { loadPreferences, previewCorrection, ruleLimitError, saveCorrection, spellingChoices } from "../lib/dictationPreferences.js";
+import { checkCorrection, loadPreferences, previewCorrection, saveCorrection, spellingChoices, watchCorrectionSettings } from "../lib/dictationPreferences.js";
 import { Button } from "./ui/button.js";
 
+const kana = /[\p{sc=Hiragana}\p{sc=Katakana}]/u;
+const japaneseLanguage = /^(?:ja|jpn)(?:[-_]|$)/i;
+
 function CorrectionForm({ from, text, close }: { from: string; text: string; close: (saved: boolean) => void }) {
-  const [{ preferences, error: loadError }] = useState(loadPreferences);
-  const existing = preferences.replacements.find((rule) => rule.from === from);
-  const [to, setTo] = useState(existing?.to ?? "");
+  const [{ preferences, error: loadError }, setPreferences] = useState(loadPreferences);
+  // Refresh capacity and preview without changing the rule the user started editing.
+  const [original] = useState(() => preferences.replacements.find((rule) => rule.from === from));
+  const [to, setTo] = useState(original?.to ?? "");
   const [checked, setChecked] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
-  const hasKana = useMemo(() => /[\p{sc=Hiragana}\p{sc=Katakana}]/u.test(text), [text]);
+  const hasKana = useMemo(() => kana.test(text), [text]);
+  const needsLanguage = !hasKana || (preferences.cleanup && !preferences.fillerModel);
   const { request } = useRpc();
   const [language, setLanguage] = useState("");
   const [revision, setRevision] = useState(0);
@@ -22,24 +27,35 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
     setRevision((value) => value + 1);
   }, []);
   useEffect(() => {
-    // Language also determines whether to offer kana for Latin-only text.
-    if (hasKana && (!preferences.cleanup || preferences.fillerModel)) return;
     let active = true;
-    request.getTranscriptionConfig({}).then(({ language }) => {
+    const stop = watchCorrectionSettings((change) => {
+      setError(null);
+      if ("preferences" in change) {
+        setPreferences({ preferences: change.preferences, error: null });
+        return;
+      }
+      // An earlier config read must not undo the successful language save.
+      active = false;
+      setLanguage(change.language);
+      if (!hasKana && !japaneseLanguage.test(change.language)) {
+        setChecked((values) => values.filter((value) => !kana.test(value)));
+      }
+    });
+    if (needsLanguage) request.getTranscriptionConfig({}).then(({ language }) => {
       if (active) setLanguage(language ?? "");
     }).catch(() => {});
-    return () => { active = false; };
-  }, [hasKana, preferences, request, revision]);
+    return () => { active = false; stop(); };
+  }, [hasKana, needsLanguage, request, revision]);
 
-  const japanese = hasKana || /^(?:ja|jpn)(?:[-_]|$)/i.test(language);
+  const japanese = hasKana || japaneseLanguage.test(language);
   const choices = loadError ? [] : spellingChoices(from, to, japanese)
-    .filter((value) => !preferences.replacements.some((rule) => rule.from === value));
+    .filter((value) => checked.includes(value) || !preferences.replacements.some((rule) => rule.from === value));
   const selected = choices.filter((value) => checked.includes(value));
-  const changed = selected.length > 0 || (Boolean(to.trim()) && to.trim() !== (existing?.to ?? from));
-  const limitError = changed && ruleLimitError(preferences.replacements.length + (existing ? 0 : 1), selected);
-  const canSave = changed && !loadError && !limitError;
-  const message = loadError || limitError || error;
-  const preview = canSave ? previewCorrection(preferences, { from, to }, text, language, selected) : "";
+  const changed = selected.length > 0 || (Boolean(to.trim()) && to.trim() !== (original?.to ?? from));
+  const check = checkCorrection(preferences, from, to, original?.to, selected);
+  const canSave = changed && !loadError && !check.error;
+  const message = loadError || (changed && check.error) || error;
+  const preview = canSave ? previewCorrection(preferences, { from, to }, text, language, check.additions) : "";
 
   return (
     <form className="mt-2 space-y-2 rounded-lg border border-border p-3 text-xs"
@@ -50,12 +66,12 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
       onSubmit={(event) => {
         event.preventDefault();
         if (!canSave) return;
-        const failure = saveCorrection(from, to, existing?.to, selected);
+        const failure = saveCorrection(from, to, original?.to, selected);
         if (failure) setError(failure);
         else close(true);
       }}>
       <p className="wrap-anywhere text-muted-foreground">
-        {existing ? "Update rule for " : "When I say "}<strong className="text-foreground">{from}</strong>
+        {original ? "Update rule for " : "When I say "}<strong className="text-foreground">{from}</strong>
       </p>
       <div className="flex flex-wrap items-start gap-2">
         <div className="min-w-0 flex-[1_1_12rem]">

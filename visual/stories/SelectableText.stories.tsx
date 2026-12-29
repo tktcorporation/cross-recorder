@@ -1,18 +1,22 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect } from "storybook/test";
 import { defaultPreferences } from "@shared/dictationPreferences.js";
+import App from "../../src/mainview/App";
 import { SelectableText } from "../../src/mainview/components/SelectableText";
 import { readPreferences, savePreferences } from "../../src/mainview/lib/dictationPreferences";
+import { useDictationStore } from "../../src/mainview/stores/dictationStore";
+import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { resetRpc, savedSpeech } from "./electrobun-view";
+import { dictation, shortDictation } from "./fixtures";
 
 const meta = {
   component: SelectableText,
   args: { text: "PNPMを更新して、P N P Mのバージョンを確認。", label: "Latest transcript", library: true },
-  decorators: [(Story) => (
+  decorators: [(Story, { args }) => args.library ? (
     <main style={{ maxWidth: 640, margin: "auto", padding: 24 }}>
       <Story />
     </main>
-  )],
+  ) : <Story />],
   beforeEach() {
     savePreferences(defaultPreferences);
     return () => { savePreferences(defaultPreferences); };
@@ -27,7 +31,7 @@ const kana = { name: "ピーエヌピーエム" };
 const save = { name: "Save" };
 
 async function openCorrection({ args, canvas, userEvent }: PlayContext) {
-  await userEvent.click(canvas.getByRole("textbox", { name: args.label }));
+  await userEvent.click(await canvas.findByRole("textbox", { name: args.label }));
   await userEvent.keyboard("{Home}{Shift>}{ArrowRight>4/}{/Shift}");
   await userEvent.click(await canvas.findByRole("button", { name: "Add to dictionary" }));
   const input = canvas.getByRole("textbox", { name: "Write" });
@@ -129,11 +133,12 @@ export const Narrow: Story = {
   },
 };
 
+const almostFull = Array.from({ length: 49 }, (_, i) => ({ from: "phrase " + i, to: "word" }));
+
 export const RuleLimit: Story = {
   tags: ["visual"],
   beforeEach() {
-    const replacements = Array.from({ length: 49 }, (_, i) => ({ from: "phrase " + i, to: "word" }));
-    savePreferences({ cleanup: true, replacements });
+    savePreferences({ cleanup: true, replacements: almostFull });
   },
   play: async (context) => {
     const { canvas, userEvent } = context;
@@ -154,5 +159,98 @@ export const RuleLimit: Story = {
     await expect(canvas.getByRole("alert")).toHaveTextContent(/fewer spellings.*50/);
     await expect(spelling).toBeChecked();
     await expect(readPreferences().replacements).toHaveLength(49);
+  },
+};
+
+// Recorder stays mounted while Settings edits the same dictionary and language.
+const recorder = {
+  args: { label: "Dictated text", text: "PNPM is up to date.", library: false },
+  render: () => <App />,
+  beforeEach() { resetRpc([shortDictation], "desktop"); },
+};
+
+async function openRecorderDraft(context: PlayContext) {
+  const { args, canvas, userEvent } = context;
+  await userEvent.click(canvas.getByRole("button", { name: "Recorder" }));
+  const { setSessionState } = useRecordingStore.getState();
+  setSessionState({ type: "stopping", sessionId: dictation.recordingId });
+  setSessionState({ type: "idle" });
+  useDictationStore.setState({ result: { ...dictation, text: args.text, status: "inserted" } });
+  const input = await openCorrection(context);
+  await userEvent.type(input, "pnpm");
+  await userEvent.click(canvas.getByRole("checkbox", spaced));
+}
+
+export const RemoveRuleInSettings: Story = {
+  ...recorder,
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    savePreferences({ cleanup: true, replacements: almostFull });
+    await openRecorderDraft(context);
+    await expect(canvas.getByRole("button", save)).toBeDisabled();
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await userEvent.click(canvas.getByRole("button", { name: "Remove phrase 0" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Recorder" }));
+    await expect(canvas.getByRole("textbox", { name: "Write" })).toHaveValue("pnpm");
+    await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
+    await expect(canvas.getByRole("button", save)).toBeEnabled();
+    await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
+    const controls = canvas.getByRole("region", { name: "Recording controls" });
+    await expect(controls).toContainElement(canvas.getByRole("heading", { level: 2, name: "Recording controls" }));
+    await userEvent.click(canvas.getByRole("button", save));
+    await expect(readPreferences().replacements).toEqual([
+      ...almostFull.slice(1), { from: "PNPM", to: "pnpm" }, { from: spaced.name, to: "pnpm" },
+    ]);
+  },
+};
+
+export const ChangeLanguageInSettings: Story = {
+  ...recorder,
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    async function changeLanguage(language: string) {
+      await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+      await userEvent.click(await canvas.findByText("Speech recognition"));
+      await userEvent.selectOptions(canvas.getByRole("combobox", { name: "Language" }), language);
+      await userEvent.click(canvas.getByRole("button", save));
+      await expect(await canvas.findByText("Saved")).toBeVisible();
+      await userEvent.click(canvas.getByRole("button", { name: "Recorder" }));
+    }
+    await openRecorderDraft(context);
+    await expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument();
+    await changeLanguage("ja");
+    await userEvent.click(await canvas.findByRole("checkbox", kana));
+    await changeLanguage("en");
+    await expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument();
+    await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
+    await userEvent.click(canvas.getByRole("button", save));
+    await expect(readPreferences().replacements).toEqual([{ from: "PNPM", to: "pnpm" }, { from: spaced.name, to: "pnpm" }]);
+  },
+};
+
+export const ConflictInSettings: Story = {
+  ...recorder,
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    await openRecorderDraft(context);
+    async function addRule(from: string) {
+      await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+      await userEvent.click(canvas.getByText("Personal dictionary"));
+      await userEvent.type(canvas.getByRole("textbox", { name: "Spoken" }), from);
+      await userEvent.type(canvas.getByRole("textbox", { name: "Written" }), "other");
+      await userEvent.click(canvas.getByRole("button", { name: "Add rule" }));
+      await userEvent.click(canvas.getByRole("button", { name: "Recorder" }));
+    }
+    await addRule(spaced.name);
+    await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
+    await expect(canvas.getByRole("alert")).toHaveTextContent(/P N P M.*changed/);
+    await expect(canvas.getByRole("button", save)).toBeDisabled();
+    await userEvent.click(canvas.getByRole("checkbox", spaced));
+    await expect(canvas.getByRole("button", save)).toBeEnabled();
+    await addRule("PNPM");
+    await expect(canvas.getByRole("alert")).toHaveTextContent("This rule changed.");
+    await expect(canvas.getByRole("button", save)).toBeDisabled();
+    await expect(readPreferences().replacements).toEqual([{ from: spaced.name, to: "other" }, { from: "PNPM", to: "other" }]);
   },
 };

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { useRecorderSetup } from "../components/settings/useSetupStatus.js";
 import { useFloatingRecorder } from "../hooks/useFloatingRecorder.js";
 import "../components/recording/recorder.css";
@@ -60,6 +60,7 @@ export function RecordingView({
   desktop,
   onOpenRecording,
 }: RecordingViewProps) {
+  const titleId = useId();
   const armed = useMeetingStore((s) => s.armed);
   const hasMeeting = useMeetingStore((s) => s.meeting !== null);
   const dictationPhase = useDictationStore((s) => s.phase);
@@ -260,11 +261,12 @@ export function RecordingView({
     !recordingError;
 
   return (
-    <section aria-label="Recording controls"
+    <section aria-labelledby={titleId}
       className="capture-stage"
       data-meeting={meetingReady || hasMeeting}
       data-live={isRecording}
     >
+      <h2 id={titleId} className="sr-only">Recording controls</h2>
       <div className="capture-mode-row">
         {showMode && (
           <MeetingMode

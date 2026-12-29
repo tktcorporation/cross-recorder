@@ -17,6 +17,11 @@ describe("formatDictation", () => {
     ["PNPM um is up to date.", "PNPM is up to date."],
     ["えっと、2回押して", "2回押して"],
     ["えっと、今日は2回発表します", "今日は2回発表します"],
+    ["えっと、もう一度発表して", "もう一度発表して"],
+    ["Um, twice a week works.", "twice a week works."],
+    ["Uh, was the train on time?", "was the train on time?"],
+    ["We met uh, six times.", "We met six times."],
+    ["Please um, repeat it twice.", "Please repeat it twice."],
   ])("still removes an ordinary hesitation in %s", (text, expected) => {
     expect(formatDictation(text)).toBe(expected);
   });

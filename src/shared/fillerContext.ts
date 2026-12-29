@@ -8,26 +8,39 @@ export const fillerContextLength = 32;
 // such as "と、二、三回". Without a particle, "2回押す" is a new instruction.
 function japaneseMention(next: string) {
   const compact = next.replace(/[、，, \t　]+/gu, "");
-  const count = /^[とをがはも](?:もう|約|合計)?([^回度]+)[回度]/u.exec(compact)?.[1];
-  if (count && [...count].every(c => c === "何" || c === "数" || isSpeechDigit(c))) return true;
+  // Don't mistake もう in もう一度 for the particle も. Look for a counter
+  // even across modifiers ("と、合わせて三回"), within this sentence.
+  const count = /^(?:[とをがは]|も(?!\p{Script=Hiragana}))([^。.!?！？\r\n\0]+?)[回度]/u.exec(compact)?.[1];
+  if (count && [...count].some(c => c === "何" || c === "数" || isSpeechDigit(c))) return true;
   const reported = /^(?:って|と(?:い[ういっ]|言|呼|書|話|発音|答|述|聞))/u;
   const noun = /^(?:を|だけ(?!ど|れ)|とか(?!く)|だった|ばっ?かり|[はがので](?=[\p{Script=Han}\p{Script=Katakana}]))/u;
   return reported.test(compact) || noun.test(compact);
 }
 
 function englishMention(left: string, right: string, pause: boolean) {
-  // "Um, once we finish" introduces a clause, unlike "I heard um twice".
-  const count = /^(?:(?:at least|at most|about) )?(?:twice|thrice|(?:one|\p{Nd}+) time|[\p{L}\p{Nd}-]+ times)\b/iu;
-  if (count.test(right) || (/^once\b/i.test(right) && (!pause || /^once(?:[.!?]|$)/i.test(right)))) return true;
-  const name = /\b(?:word(?: (?:is|was))?|named|called|spell(?:ed)?|say|said|typed?|write|wrote|written|uttered|u[hm] (?:and|or))$/i;
-  const determiner = /\b(?:an|each|every|only|single|(?:this|that|the|my|your) (?:first|last)|count(?:ed)? \w+)$/i;
+  const name = /\b(?:word(?: (?:is|was))?|named|called|spell(?:ed)?|say|said|typed?|write|wrote|written|uttered|count(?:ed|ing)?|u[hm] (?:and|or))$/iu;
+  const determiner = /\b(?:an|each|every|only|single|(?:this|that|the|my|your) (?:first|last|final)|count(?:ed)? \w+)$/i;
   if (name.test(left) || determiner.test(left) ||
       /^(?:means?|stands for|sounds like|(?:and|or) u[hm])\b/i.test(right) ||
       (/\buse[ds]?$/i.test(left) && /^as\b/i.test(right))) return true;
-  // "Um is a word" has no other subject. Compare "PNPM um is up to date"
-  // and the inverted question "Um, is this OK?".
-  return /(?:^|[.!?。！？])$/u.test(left) && /^(?:is|was)\b/i.test(right) &&
-    !/^(?:is|was) (?:there|this|that|it|he|she|anyone)\b/i.test(right);
+
+  const clause = right.split(/[.!?。！？\r\n\0]/u, 1)[0] ?? "";
+  const count = /\b(?:once|twice|thrice|(?:one|\p{Nd}+) time|[\p{L}\p{Nd}-]+ times)\b/iu.exec(clause);
+  if (count) {
+    // A pause before a frequency or "once we finish" can start a new
+    // clause. With a reporting verb, allow modifiers before the count.
+    if (!pause && count.index === 0) return true;
+    if (/\b(?:hear|heard|hearing|repeat\w*|mention\w*|record\w*|us(?:e[ds]?|ing))$/i.test(left) ||
+        /\b(?:said|heard|spoken|counted|used|appears?|occur\w*)\b/i.test(clause)) return true;
+  }
+
+  // A cited subject has no other subject. Compare "Um is a word",
+  // "PNPM um is up to date" and "Um, is the shop open?".
+  if (!/^(?:is|was)\b/i.test(right)) return false;
+  if (/\b(?:one|a|the|1)$/i.test(left)) return true;
+  return /(?:^|[.!?。！？])$/u.test(left) &&
+    !/^(?:is|was) (?:there|this|that|it|he|she|anyone)\b/i.test(right) &&
+    !/^[^.!?。！？]*[?？]/u.test(right);
 }
 
 // Recognition can lose quotes. Exclude words being discussed from every

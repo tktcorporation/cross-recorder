@@ -175,6 +175,9 @@ describe("planFillerRemoval", () => {
   });
 
   it.each([
+    "えっと、と計2回言いました。", "えっと、とたったの一回言いました。", "えっと、と約二〜三度繰り返した。",
+    "I heard uh at least once.", "I heard um exactly twice.", "Count um in this recording.",
+    "One uh is enough for the demo.", "The final um marks the edit point.",
     "Um is counted twice.", "えっと、と、2回言いました。", "えーと、と二、三回つぶやいた。",
     "えー、と ２，３ 回言いました。", "I heard uh, twice.", "I heard uh, three times.",
     "I heard uh at least twice.", "The first word was um in this line.", "I typed uh into the search box.",
@@ -223,6 +226,25 @@ describe("planFillerRemoval", () => {
     expect(plan?.candidates.map(c => c.word)).toEqual(["えっと"]);
     expect(JSON.stringify(plan?.candidates)).not.toMatch(/社名|Example/);
     expect(plan?.apply([1])).toBe("えっと、と二回言いました。Exampleを表示。");
+  });
+
+  it("keeps count phrases across particles, punctuation and languages", () => {
+    for (const word of ["えーと", "Um"]) {
+      for (const link of ["と", "は", "を", "が"]) {
+        for (const rest of ["計3回", "二、三回", "、何度", " 合わせて ２ 回"]) {
+          const raw = word + "、" + link + rest + "言いました。";
+          expect(formatDictation(raw)).toBe(raw);
+          expect(planFillerRemoval(raw, preferences)).toBeNull();
+        }
+      }
+      for (const count of ["once", "twice", "three times"]) {
+        for (const modifier of ["", "at least ", "only ", "exactly "]) {
+          const raw = "I heard " + word + ", " + modifier + count + ".";
+          expect(formatDictation(raw)).toBe(raw);
+          expect(planFillerRemoval(raw, preferences)).toBeNull();
+        }
+      }
+    }
   });
 
   it("omits sensitive surrounding text and restores the exact original protected spans", () => {

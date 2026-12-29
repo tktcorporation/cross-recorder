@@ -30,16 +30,26 @@ struct SpeechTranscriberRequest {
         // when the inventory has nothing left to install.
         @available(macOS 10.15, *)
         func supportedAssets<Request>(
-            reserved: Bool, reserve: () async throws -> Void, request: () async throws -> Request?,
+            reserved: Bool, reserve: () async throws -> Bool, release: () async -> Void,
+            request: () async throws -> Request?,
             download: (Request) async throws -> SpeechAssetState
         ) async throws -> SpeechAssetState {
-            if !reserved {
+            guard reserved || self == .install else { return .download }
+            let acquired = reserved ? false : try await reserve()
+            let state: SpeechAssetState
+            do {
+                guard let pending = try await request() else { return .ready }
                 guard self == .install else { return .download }
-                try await reserve()
+                state = try await download(pending)
+            } catch {
+                state = .error
             }
-            guard let pending = try await request() else { return .ready }
-            guard self == .install else { return .download }
-            return try await download(pending)
+            // Reservation slots are limited. Only return a slot this operation
+            // acquired, and keep it while the system is still downloading.
+            if acquired && state != .ready && state != .downloading {
+                await release()
+            }
+            return state
         }
     }
 
@@ -837,6 +847,7 @@ func speechAssets(_ module: SpeechTranscriber, locale: Locale,
         return try await action.supportedAssets(
             reserved: reserved.contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) },
             reserve: { try await AssetInventory.reserve(locale: locale) },
+            release: { _ = await AssetInventory.release(reservedLocale: locale) },
             request: { try await AssetInventory.assetInstallationRequest(supporting: [module]) },
             download: { request in
                 try await request.downloadAndInstall()

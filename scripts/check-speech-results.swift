@@ -42,7 +42,8 @@ do {
                     var calls: [String] = []
                     let state = try await action.supportedAssets(
                         reserved: reserved,
-                        reserve: { calls.append("reserve") },
+                        reserve: { calls.append("reserve"); return true },
+                        release: { calls.append("release") },
                         request: { calls.append("check"); return pending ? "model" : nil },
                         download: { _ in calls.append("download"); return .ready }
                     )
@@ -54,6 +55,28 @@ do {
                         precondition(calls == (reserved ? ["check"] : []))
                     }
                 }
+            }
+        }
+
+        enum InstallFailure: Error { case request, transfer }
+        for (reserved, acquired) in [(true, false), (false, true), (false, false)] {
+            for failure in [InstallFailure.request, .transfer, nil] {
+                var releases = 0
+                let state = try await SpeechTranscriberRequest.Action.install.supportedAssets(
+                    reserved: reserved,
+                    reserve: { precondition(!reserved); return acquired },
+                    release: { releases += 1 },
+                    request: { () throws -> String? in
+                        if failure == .request { throw InstallFailure.request }
+                        return "model"
+                    },
+                    download: { _ in
+                        if failure == .transfer { throw InstallFailure.transfer }
+                        return .downloading
+                    }
+                )
+                precondition(state == (failure == nil ? .downloading : .error))
+                precondition(releases == (acquired && failure != nil ? 1 : 0))
             }
         }
     }

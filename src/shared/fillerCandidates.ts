@@ -9,6 +9,7 @@ export type FillerCandidate = { id: number; before: string; word: string; after:
 // and substrings out of the choices, even if the model selects every ID.
 const hesitation = /(?<=^|[ 　、，。！？,!?])([Uu]m|[Uu]h|えーと|ええと|えっと|えーっと|えー|あのー)(?:[,、，][ 　]*|[ 　]+|$)/gmu;
 const maxCandidates = 8;
+const excerptLength = 14; // 8 × (14 + up to 4 for the word + 14) = 256
 const contextBoundary = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
 
 // Several selected spans can together turn "15,えっと、えー、000" into
@@ -40,10 +41,10 @@ export function planFillerRemoval(
     const start = match.index;
     const end = start + word.length;
     // Stop at line breaks, placeholders for protected text and split surrogates.
-    const before = (source: string) => source.slice(Math.max(0, start - contextLength), start).split(contextBoundary).at(-1) ?? "";
-    const after = (source: string) => source.slice(end, end + contextLength).split(contextBoundary)[0] ?? "";
-    const preceding = before(text);
-    if (keepFiller(word, preceding, after(text), "review")) continue;
+    const before = (source: string, width: number) => source.slice(Math.max(0, start - width), start).split(contextBoundary).at(-1) ?? "";
+    const after = (source: string, width: number) => source.slice(end, end + width).split(contextBoundary)[0] ?? "";
+    const preceding = before(text, contextLength);
+    if (keepFiller(word, preceding, after(text, contextLength), "review")) continue;
     // A rule can expand a spoken number to a digit next to a unit (5 um).
     // Also check that spelling locally, without putting it in the prompt.
     if (maxPhrase) {
@@ -52,7 +53,7 @@ export function planFillerRemoval(
       const right = substitute(text.slice(end, end + width)).split(contextBoundary)[0] ?? "";
       if (keepFiller(word, left.slice(-contextLength), right.slice(0, contextLength), "review")) continue;
     }
-    candidates.push({ id: candidates.length + 1, before: before(review), word, after: after(review) });
+    candidates.push({ id: candidates.length + 1, before: before(review, excerptLength), word, after: after(review, excerptLength) });
     // At a line end the only separator precedes the word. Never claim a
     // space already belonging to the previous candidate.
     const trailing = match[0] === word && /[ 　]$/u.test(preceding) && start > (spans.at(-1)?.end ?? 0);

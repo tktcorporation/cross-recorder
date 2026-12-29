@@ -207,6 +207,18 @@ describe("planFillerRemoval", () => {
     expect(plan?.apply([1])).toBe("えっと、と二回言いました。Exampleを表示。");
   });
 
+  it.each([
+    "えっと、が2回出てきます。", "えっと、は2回、あのー、は3回です。", "um、と2回言いました。",
+    "えっと、ともう一度だけ言って。", "えー、が口癖だ。", "えっと、だけが抜けています。",
+    "えっと、を二つ消します。", "えー、とかの言葉を数える。", "あのー、という語を残す。",
+    "Count every um in the recording.", "An um was missing.", "They wrote uh on the board.",
+    "Each uh counts.", "Um means hesitation.", "えっと twice in a row.",
+    "I heard uh eleven times.", "I heard uh thirty-seven times.", "Count each uh in the sentence.",
+  ])("keeps the subject of a count or explanation in both paths in %s", raw => {
+    expect(formatDictation(raw)).toBe(raw);
+    expect(planFillerRemoval(raw, preferences)).toBeNull();
+  });
+
   it("omits sensitive surrounding text and restores the exact original protected spans", () => {
     const raw = "「秘密」 um, user@example.com uh `key` えー、example.org/x\nconst secret = 'um';\nUm, yes\0\u0001";
     const plan = planFillerRemoval(raw, preferences);

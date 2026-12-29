@@ -144,6 +144,8 @@ If your Mac stops receiving microphone audio during dictation, finish with your 
 
 Choose **Transcribe again** to retry just the marked audio with the same language and Apple Speech. For dictation, both models check the language on your Mac before filling a gap. If your Mac cannot recognize that language on-device or finds no new speech, the previous transcript remains available. The [Japanese recording and reference text](scripts/fixtures/README.md) let you check for missing sections.
 
+If you edit `mic-transcription.txt` outside the app, Cross Recorder keeps your changes when you retry a dictation. If the file differs from both Library and the new result, rename the file to keep a copy and try again.
+
 For **meetings**, Apple Speech handles the microphone and system audio separately. When it reports no speech in a section of at least 16 seconds, on-device recognition retries that section once in two shorter parts. If some speech was recognized, the transcript marks unresolved sections with approximate time ranges, such as `[00:40–01:20 Unrecognized]`. These ranges identify what to replay. They do not prove that the audio was silent. A partial result never replaces an existing transcript for that source. The original audio stays available for retry. If nothing was recognized on a track, the app still reports an error for that track.
 
 ## Personal dictionary

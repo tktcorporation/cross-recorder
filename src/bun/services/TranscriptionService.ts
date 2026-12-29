@@ -257,7 +257,6 @@ export function transcribe(
       !options.recoverInterruptedDictation;
     // Repairing a partial dictation in Standard must also stay on the Mac.
     const savedPartial = dictation && hasPartialMic(recording);
-    const protectTranscript = savedPartial || Boolean(saved);
     const requireAppHelper = speechTranscriber || (savedPartial && config.useNative === true);
     const wantsNative = config.useNative && process.platform === "darwin";
     const nativeReady = wantsNative && NativeTranscription.isAvailable(requireAppHelper);
@@ -279,8 +278,6 @@ export function transcribe(
     let segments: TranscriptSegment[] | undefined;
     let incomplete = false;
     let repaired = false;
-    // A model, language or source change can require full recognition.
-    // A retry must still protect edits to the partial transcript on disk.
     const transcripts = transcriptTexts(recording);
     const meetingRepairs = { ...recording.meetingRepairs };
     delete meetingRepairs[trackKind];
@@ -392,17 +389,24 @@ export function transcribe(
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);
     let textAlreadySaved = false;
+    // File replacement precedes the history write. A missing or stale history
+    // row cannot tell us whether the last dictation was partial or edited.
+    const protectTranscript = dictation || Boolean(saved);
     if (incomplete || protectTranscript) {
-      // The text file may have survived a failed metadata update.
       const previous = transcripts[trackKind];
       const onDisk = yield* Effect.try({
-        try: () => fs.existsSync(txtPath) ? fs.readFileSync(txtPath, "utf8") : undefined,
+        try: () => {
+          const stat = fs.lstatSync(txtPath, { throwIfNoEntry: false });
+          if (!stat) return undefined;
+          if (!stat.isFile()) throw new Error("Not a regular transcript file");
+          return fs.readFileSync(txtPath, "utf8");
+        },
         catch: (error) => new FileReadError({ path: txtPath, reason: String(error) }),
       });
       textAlreadySaved = onDisk === text;
       if (protectTranscript && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
         return yield* Effect.fail(new TranscriptionError({
-          reason: `保存済みの文字起こしと ${txtFileName} の内容が異なるため、上書きしませんでした。ファイルを確認してください。`,
+          reason: `履歴と内容が異なるため、以前の ${txtFileName} を上書きしませんでした。別名に変更してから再試行してください。`,
         }));
       }
       if (incomplete && !repaired && (previous?.trim() || (!textAlreadySaved && onDisk?.trim()))) {

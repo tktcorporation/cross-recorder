@@ -944,7 +944,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
     }
 
     guard recognizer.isAvailable else {
-        writeStatus(["error": "Speech recognizer is not available. Check system settings."])
+        writeStatus(["error": "Speech recognizer is not available. Check system settings.", "reason": "unavailable"])
         exit(1)
     }
 

@@ -911,6 +911,31 @@ it.for(["recognition", "recording"])("protects edits after an incomplete %s with
   expect((await run(getRecordings())).find(item => item.id === id)?.transcripts?.mic).toBe("前の原文");
 });
 
+it.for(["interrupted", "missing history", "stale history"])("checks the on-disk dictation even on a complete retry (%s)", async (source, context) => {
+  const id = "file-only-" + source;
+  const { txt } = await savedTranscript(id);
+  const saved = await run(updateRecording(id, {
+    ...(source === "interrupted" ? { incompleteAudio: true as const } : {}),
+    ...(source === "stale history" ? {} : { transcripts: undefined, transcription: undefined }),
+  }));
+  fs.writeFileSync(txt, "手で直した文");
+  const response = vi.fn(async () => new Response("新しい全文"));
+  vi.stubGlobal("fetch", response);
+  context.onTestFinished(() => { vi.unstubAllGlobals(); });
+  await expect(run(transcribe(saved, "mic"))).rejects.toThrow("上書きしませんでした");
+  expect(fs.readFileSync(txt, "utf8")).toBe("手で直した文");
+  const after = (await run(getRecordings())).find(item => item.id === id);
+  expect(after?.transcripts).toEqual(saved.transcripts);
+  expect(after?.pendingTranscripts?.mic).toBe(true);
+
+  // A match can repair history without replacing the surviving file.
+  response.mockResolvedValueOnce(new Response("手で直した文"));
+  const before = fileIdentity(txt);
+  await expect(run(transcribe(saved, "mic"))).resolves.toMatchObject({ text: "手で直した文" });
+  expect(fileIdentity(txt)).toEqual(before);
+  expect((await run(getRecordings())).find(item => item.id === id)?.transcripts?.mic).toBe("手で直した文");
+});
+
 it.for(["legacy metadata", "text file"])("protects the only previous dictation in %s on a partial retry", async (source, context) => {
   const id = "protected-" + source;
   const { txt } = await savedTranscript(id);

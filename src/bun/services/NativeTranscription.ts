@@ -506,10 +506,10 @@ async function recognizeFile(
     }
     if (typeof status.error === "string") {
       // 先行処理と録音後の認識では、端末内の認識だけが失敗したときに限り次の区間に進む。
-      // A missing Standard locale affects this fallback only. SpeechTranscriber
-      // may still recognize the rest of the recording in the selected language.
+      // Standard can be offline or lack the locale while SpeechTranscriber
+      // can still recognize the next section. Other setup errors stay fatal.
       const fallbackUnavailable = mode === "legacy-local" && helper.local === "speech-transcriber" &&
-        status.reason === "language";
+        (status.reason === "language" || status.reason === "unavailable");
       const sectionFailed = status.reason === "recognition" && status.onDevice === true;
       if (mode !== "file" && !signal?.aborted && (sectionFailed || fallbackUnavailable) &&
           proc.exitCode === 1 && !completed && !noSpeech && stdout === "" && status.status === undefined) {

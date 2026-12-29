@@ -357,11 +357,11 @@ esac`);
     expect(fs.readFileSync("calls", "utf8")).toBe("--speech-transcriber\n--strict-file-locale\nsplit\nsplit\n");
   });
 
-  it("keeps the words around a failed section when Standard lacks the language", async () => {
+  it.each(["language", "unavailable"])("keeps both sides when Standard cannot retry a section (%s)", async reason => {
     audio(120);
     modelStub(`test "$3" = "ja-JP"
 if [ "$4" = "--strict-file-locale" ]; then
-  echo '{"error":"Wrong language","reason":"language"}' >&2
+  echo '{"error":"Cannot retry","reason":"${reason}"}' >&2
   exit 1
 fi
 test "$4" = "--speech-transcriber"
@@ -376,7 +376,7 @@ echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWor
     expect(fs.existsSync("unsafe")).toBe(false);
   });
 
-  it("keeps the initial words if Standard cannot check a suspected omission", async () => {
+  it.each(["language", "unavailable"])("keeps the initial words if Standard cannot check a suspected omission (%s)", async reason => {
     audio(40);
     modelStub(`if [ "$1" = "--local-only=audio.wav" ]; then
   test "$4" = "--speech-transcriber"
@@ -386,7 +386,7 @@ echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWor
 fi
 if [ "$4" = "--strict-file-locale" ]; then
   touch retried
-  echo '{"error":"Wrong language","reason":"language"}' >&2
+  echo '{"error":"Cannot retry","reason":"${reason}"}' >&2
 fi
 exit 1`);
     await expect(dictation()).resolves.toMatchObject({ text: "前。[00:30–00:40 未認識]", incomplete: true });
@@ -435,7 +435,7 @@ echo 後`);
     expect(fs.existsSync("unsafe")).toBe(false);
   });
 
-  it("rejects Standard repair when the helper cannot confirm the saved language", async () => {
+  it.each(["language", "unavailable"])("rejects a Standard-only repair when the recognizer cannot run (%s)", async reason => {
     const repair = () => NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, {
       text: "[00:00–00:02 未認識]", segments: [{ atMs: 0, text: "[00:00–00:02 未認識]" }],
       plan: { rate: 16000, channels: 1, frames: 32000,
@@ -445,9 +445,9 @@ echo 後`);
     await expect(repair()).rejects.toThrow();
     expect(fs.existsSync("unsafe")).toBe(false);
     appStub(BINARY_NAME, `test "$4" = "--strict-file-locale"
-echo '{"error":"Wrong locale","reason":"language"}' >&2
+echo '{"error":"Cannot retry","reason":"${reason}"}' >&2
 exit 1`);
-    await expect(repair()).rejects.toThrow("Wrong locale");
+    await expect(repair()).rejects.toThrow("Cannot retry");
     expect(fs.existsSync("unsafe")).toBe(false);
   });
 });

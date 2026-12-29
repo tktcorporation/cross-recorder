@@ -4,8 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMeetingPreview } from "./MeetingPreview.js";
-import { pcmWaveHeader } from "./PcmWave.js";
-import { NoSpeechError, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
+import { inspectPcmWave, pcmWaveHeader } from "./PcmWave.js";
+import { NoSpeechError, SpeechSectionError, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
 
 it("reuses only the completed local prefix and still recognizes the end of a meeting", async context => {
   const dir = await mkdtemp(join(tmpdir(), "preview-test-"));
@@ -235,14 +235,17 @@ it("stops both inputs when local recognition is unavailable", async context => {
   expect(preview.has("hour")).toBe(false);
 });
 
-it("keeps up with the system track for an hour of listening and retries only missing speech and the tail", async context => {
+it.for([
+  { reason: "no-speech", error: new NoSpeechError("Gap around 520s", true) },
+  { reason: "recognition", error: new SpeechSectionError() },
+])("1時間の録音で停止後に認識するのは失敗した区間と末尾だけ（$reason）", { timeout: 30_000 }, async ({ error }, context) => {
   let systemParts = 0;
   const preview = createMeetingPreview({
     recognize: async file => {
       const channels = (await readFile(file)).readUInt16LE(22);
       if (channels === 1) throw new NoSpeechError("Listening", true);
       const part = systemParts++;
-      if (part === 13) throw new NoSpeechError("Gap around 520s", true);
+      if (part === 13) throw error;
       return "turn-" + part;
     },
     onRelease: vi.fn(),
@@ -254,11 +257,16 @@ it("keeps up with the system track for an hour of listening and retries only mis
   expect(preview.take("hour", "mic", "en")).toBeUndefined();
   const cache = preview.take("hour", "system", "en");
   expect(cache?.size).toBe(89);
-  const finish = vi.fn().mockResolvedValueOnce("recovered").mockResolvedValueOnce("closing");
+  const durationsMs: number[] = [];
+  const finish = async (part: string) => {
+    const { bytes, rate, frame } = await inspectPcmWave(part);
+    durationsMs.push(bytes * 1000 / (rate * frame));
+    return durationsMs.length === 1 ? "recovered" : "closing";
+  };
   const result = await transcribeMeetingWav(file, "en", finish, cache);
-  expect(finish).toHaveBeenCalledTimes(2);
-  expect(result.segments?.[13]).toEqual({ atMs: 518700, text: "recovered" });
-  expect(result.segments?.at(-1)).toEqual({ atMs: 3591000, text: "closing" });
-  const expected = Array.from({ length: 90 }, (_, i) => i === 13 ? "recovered" : "turn-" + i);
-  expect(result.text).toBe([...expected, "closing"].join(" "));
-}, 30000);
+  expect(durationsMs).toEqual([39_900, 9_000]);
+  const expected = [...Array.from({ length: 90 }, (_, i) => i === 13 ? "recovered" : "turn-" + i), "closing"];
+  expect(result.segments).toEqual(expected.map((text, i) => ({ atMs: i * 39_900, text })));
+  expect(result.text).toBe(expected.join(" "));
+  expect(result.incomplete).toBe(false);
+});

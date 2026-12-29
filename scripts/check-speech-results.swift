@@ -55,6 +55,19 @@ for (locale, supports, required) in [("ja_JP", false, true), ("ja_JP", true, fal
     precondition(terms.isEmpty)
 }
 
+#if canImport(Speech)
+if #available(macOS 10.15, *) {
+    for local in [false, true] {
+        for terms in [false, true] {
+            precondition(fileSpeechAccess(.authorized, localOnly: local, windowTerms: terms) == (false, terms))
+            precondition(fileSpeechAccess(.notDetermined, localOnly: local, windowTerms: terms) == (!local, false))
+            precondition(fileSpeechAccess(.denied, localOnly: local, windowTerms: terms) == (false, false))
+            precondition(fileSpeechAccess(.restricted, localOnly: local, windowTerms: terms) == (false, false))
+        }
+    }
+}
+#endif
+
 for local in [false, true] {
     for requested in [false, true] {
         for applied in [false, true] {

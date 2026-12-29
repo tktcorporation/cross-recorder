@@ -386,9 +386,8 @@ async function recognizeFile(
       throw new Error("Native transcription failed");
     }
     if (typeof status.error === "string") {
-      // Only an unambiguous on-device task error can preserve an earlier
-      // hypothesis. Setup, permission and protocol errors must still surface.
-      if (mode === "default" && status.reason === "recognition" && status.onDevice === true &&
+      // 先行処理と録音後の認識では、端末内の認識だけが失敗したときに限り次の区間に進む。
+      if (mode !== "file" && !signal?.aborted && status.reason === "recognition" && status.onDevice === true &&
           proc.exitCode === 1 && !completed && !noSpeech && stdout === "" && status.status === undefined) {
         taskFailure = new SpeechSectionError(stdin ? "Native transcription failed" : status.error);
         continue;

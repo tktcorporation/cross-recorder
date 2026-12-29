@@ -826,6 +826,24 @@ it.each([
   if (!copied) expect(job.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
 });
 
+it.each(["permission", "ready"])("Linux counts startup sleep even if the clock rolls back before %s", async (status) => {
+  const job = deliveryFixture("linux", "field");
+  const open = job.open.getMockImplementation()!;
+  job.open.mockImplementationOnce(() => {
+    vi.setSystemTime(Date.now() + 150);
+    return open();
+  });
+  job.insert.mockResolvedValueOnce("focus-changed");
+  job.done();
+  await vi.advanceTimersByTimeAsync(100);
+  vi.setSystemTime(Date.now() - 150);
+  job.ready(status);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).toHaveBeenCalledTimes(status === "ready" ? 1 : 0);
+  expect(job.copy).not.toHaveBeenCalled();
+  expect(job.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+});
+
 it("Linux keeps the clipboard intact if the clock rolls back during late rejection cleanup", async () => {
   const job = deliveryFixture("linux", "field");
   job.done();

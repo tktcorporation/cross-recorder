@@ -301,6 +301,11 @@ export class DictationService {
   }
 
   private async bind(session: Session, bindingStatus: Promise<string>): Promise<void> {
+    const copy = session.copyDeadline;
+    if (this.platform === "linux" && copy && copy !== "expired") {
+      // Keep time spent asleep during open() charged even if the wall clock rolls back.
+      copy.monotonic = Math.min(copy.monotonic, performance.now() + (copy.wall - Date.now()));
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<string>((resolve) => {
       timer = setTimeout(() => resolve("timeout"), Math.max(0, timeLeft(session.bindingDeadline)));

@@ -92,10 +92,13 @@ do {
 
     // Never publish a prefix when a later final has invalid timing or UTF-16 offsets.
     precondition(joinFinals([]) == nil && joinFinals([pause]) == nil)
-    for bad in [
+    let invalidSegments: [Segment] = [
         first, Segment(start: 1, end: 1, text: "話", words: []),
         Segment(start: 1, end: 2, text: "話", words: []),
         Segment(start: 1, end: 2, text: "📆", words: [.init(offset: 1, start: 1, end: 2)]),
+        Segment(start: 1, end: 2, text: "📆", words: [.init(offset: 0, start: 1, end: 2)]),
+        Segment(start: 1, end: 2, text: "話", words: [.init(offset: -1, start: 1, end: 2)]),
+        Segment(start: 1, end: 2, text: "話", words: [.init(offset: 0, start: 1, end: 2, length: Int.max)]),
         Segment(start: 1, end: 2, text: "話", words: [.init(offset: 0, start: 1, end: .nan)]),
         Segment(start: 1, end: 2, text: "話", words: [.init(offset: 0, start: 1, end: 1)]),
         Segment(start: 1, end: 2, text: "話", words: [.init(offset: 0, start: 1, end: 3)]),
@@ -103,8 +106,9 @@ do {
             .init(offset: 0, start: 1.5, end: 2), .init(offset: 1, start: 1, end: 1.5),
         ]),
         Segment(start: 44, end: 46, text: "話", words: [.init(offset: 0, start: 44, end: 46)]),
-    ] {
-        precondition(joinFinals([first, bad]) == nil)
+    ]
+    for (index, bad) in invalidSegments.enumerated() {
+        precondition(joinFinals([first, bad]) == nil, "Accepted invalid final segment at index \(index)")
     }
 }
 

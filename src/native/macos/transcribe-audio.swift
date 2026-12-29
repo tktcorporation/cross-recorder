@@ -604,9 +604,13 @@ final class FileTranscript {
                   let first = segment.words.first, let last = segment.words.last
             else { throw InvalidSpeechResult() }
             through = segment.end
+            // Foundation can represent a range inside a surrogate pair on
+            // some platforms. Neither end of a word may split a scalar.
+            let units = Array(segment.text.utf16)
             var offset = 0, time = segment.start
             for word in segment.words {
-                guard word.offset >= offset, word.length > 0, word.length <= segment.text.utf16.count - word.offset,
+                guard word.offset >= offset, word.length > 0, word.length <= units.count - word.offset,
+                      !UTF16.isTrailSurrogate(units[word.offset]), !UTF16.isLeadSurrogate(units[word.endOffset - 1]),
                       Range(NSRange(location: word.offset, length: word.length), in: segment.text) != nil,
                       word.start >= time, word.start < duration, word.start < word.end, word.end <= through
                 else { throw InvalidSpeechResult() }

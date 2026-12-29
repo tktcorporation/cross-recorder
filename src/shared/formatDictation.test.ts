@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDictation } from "./formatDictation.js";
+import { formatDictation, prepareFillerText } from "./formatDictation.js";
 
 describe("formatDictation", () => {
   it.each(["pt", "de-DE", ""])("preserves um and still cleans spacing with language %s", (language) => {
@@ -61,6 +61,50 @@ describe("personal dictionary", () => {
   it("preserves case, ASCII word boundaries and adjacent Japanese", () => {
     expect(formatDictation("声はAIです。AI_2 OpenAI 1AI AIs ai voiceovers voice Voice", { cleanup: true, replacements }))
       .toBe("voiceは人工知能です。AI_2 OpenAI 1AI AIs ai voiceovers speech Voice");
+  });
+
+  const initials = [
+    { from: "P M", to: "PM" },
+    { from: "P N", to: "PN" },
+    { from: "N P M", to: "npm" },
+    { from: "P N P M", to: "pnpm" },
+  ];
+
+  it.each([true, false])("only replaces whole runs of spelled-out initials with cleanup %s", (cleanup) => {
+    const preferences = { cleanup, replacements: initials };
+    expect(formatDictation("次はT N P MとM P M、N P M X、X P N P M Y。次はN P MとP N P MとP M。", preferences))
+      .toBe("次はT N P MとM P M、N P M X、X P N P M Y。次はnpmとpnpmとPM。");
+    expect(formatDictation("I use N P M now. OpenAI N P M API. N P M, P N P M.", preferences))
+      .toBe("I use npm now. OpenAI npm API. npm, pnpm.");
+    expect(formatDictation("TNP M、N P M_2、n p m、I N P M、N P M P M", preferences))
+      .toBe("TNP M、N P M_2、n p m、I N P M、N P M P M");
+  });
+
+  it("checks across horizontal spaces without widening a literal dictionary entry", () => {
+    const raw = "T\t　 N P MとN P M　 \tX、N　P M。\nT\nN P M\nX";
+    expect(formatDictation(raw, { cleanup: false, replacements: initials }))
+      .toBe("T\t　 N P MとN P M　 \tX、N　P M。\nT\nnpm\nX");
+    expect(formatDictation(raw, { cleanup: true, replacements: initials }))
+      .toBe("T N P MとN P M X、npm。\nT\nnpm\nX");
+  });
+
+  it("limits the extra boundary to single uppercase letters on both sides", () => {
+    const rules = [{ from: "A　B", to: "AB" }, { from: "API URL", to: "endpoint" }];
+    expect(formatDictation("Z A　B、A　B Z、API A　B Tool、X API URL Y", { cleanup: false, replacements: rules }))
+      .toBe("Z A　B、A　B Z、API AB Tool、X endpoint Y");
+  });
+
+  it("keeps code, quotes and URLs intact next to spelled-out initials", () => {
+    const protectedText = "`N P M` 「N P M」 https://example.org/T";
+    const code = "\n```\nP N P M\n```";
+    expect(formatDictation(protectedText + " N P M" + code, { cleanup: true, replacements: initials }))
+      .toBe(protectedText + " npm" + code);
+  });
+
+  it("still hides partial dictionary matches from the filler model", () => {
+    const prepared = prepareFillerText("T N P M um npm and P N P M", initials);
+    expect(prepared.review).toBe("T " + "\0".repeat(5) + " um " + "\0".repeat(3) + " and " + "\0".repeat(7));
+    expect(prepared.restore(prepared.text)).toBe("T N P M um npm and pnpm");
   });
 
   it("treats both patterns and replacement strings literally", () => {

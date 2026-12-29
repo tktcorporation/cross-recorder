@@ -11,17 +11,22 @@ const japaneseWords = new Intl.Segmenter("ja", { granularity: "word" });
 const countReading = /(?:0|い[ちっ]|に|さん|よん|し|ご|ろ[くっ]|なな|しち|は[ちっ]|きゅう|く|じゅ[うっ]|じっ|ひゃ[くっ]|せん|まん|なん|すう)(?:回|かい|度|ど)/u;
 
 function japaneseMention(next: string) {
-  const clause = (next.split(/[。.!?！？\r\n\0]/u, 1)[0] ?? "").replace(/[、，, \t　]+/gu, "");
+  const clause = next.split(/[。.!?！？\r\n\0]/u, 1)[0] ?? "";
+  const compact = clause.replace(/[、，, \t　]+/gu, "");
   const reported = /^(?:って|と(?:い[ういっ]|言|呼|書|話|発音|答|述|聞))/u;
-  const noun = /^(?:を|だけ(?!ど|れ)|とか(?!く)|だった|ばっ?かり|[はがので](?=[\p{Script=Han}\p{Script=Katakana}]))/u;
-  if (reported.test(clause) || noun.test(clause)) return true;
+  const noun = /^(?:を|だけ(?!ど|れ)|とか(?!く)|だった|ばっ?かり|[はがの](?=[\p{Script=Han}\p{Script=Katakana}]))/u;
+  if (reported.test(compact) || noun.test(compact)) return true;
+  // で、次… starts a new phrase. Respect the original separator.
+  if (/^で[\p{Script=Han}\p{Script=Katakana}]/u.test(clause)) return true;
 
-  // First require a separate particle. とりあえず2回入力 and もう一度
-  // begin with the same letters as the particles と and も.
-  if (!/^[とがはも]/u.test(clause) || japaneseWords.segment(clause).containing(0)?.segment.length !== 1) return false;
-  const reading = clause.slice(1).normalize("NFKC")
+  if (!/^[とがはも]/u.test(clause)) return false;
+  const reading = compact.slice(1).normalize("NFKC")
     .replace(/[ァ-ヶ]/gu, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
-  return countReading.test([...reading].map(c => c === "何" || c === "数" || isSpeechDigit(c) ? "0" : c).join(""));
+  const count = countReading.exec([...reading].map(c => c === "何" || c === "数" || isSpeechDigit(c) ? "0" : c).join(""));
+  if (!count) return false;
+  // Don't join "も、ろっかい" into a different word. For a count with a
+  // modifier, distinguish a particle from とりあえず or もう.
+  return count.index === 0 || japaneseWords.segment(clause).containing(0)?.segment.length === 1;
 }
 
 // For a compound such as "twenty-one" the final number word is enough.
@@ -33,10 +38,12 @@ const quantities = new Set([
   "million", "several", "many",
 ]);
 
-function englishMention(left: string, right: string, pause: boolean) {
+function englishMention(before: string, right: string, pause: boolean) {
+  // Unlike Japanese, this side of the match separates words with spaces.
+  const left = before.replace(/[、，, ]+/gu, " ").trimEnd();
   const name = /\b(?:word(?: (?:is|was))?|named|called|spell(?:ed)?|say|said|typed?|write|wrote|written|uttered|count(?:ed|ing)?|u[hm] (?:and|or))$/iu;
   const reporting = /\b(?:hear|heard|hearing|repeat\w*|mention\w*|record\w*|us(?:e[ds]?|ing)|u[hm],? (?:then|and|or))$/i;
-  const determiner = /\b(?:an|each|every|only|single|(?:this|that|the|my|your) (?:first|last|final)|count(?:ed)? \w+)$/i;
+  const determiner = /\b(?:an|each|every|(?:a|this|that|the|my|your|his|her|our|their) (?:only|single|first|last|final)|count(?:ed)? \w+)$/i;
   if (name.test(left) || determiner.test(left) ||
       /^(?:means?|stands for|sounds like|(?:and|or) u[hm])\b/i.test(right) ||
       (/\buse[ds]?$/i.test(left) && /^as\b/i.test(right))) return true;

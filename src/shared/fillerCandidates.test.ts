@@ -240,6 +240,27 @@ describe("planFillerRemoval", () => {
     expect(plan?.apply([1])).toBe("えっと、と二回言いました。Exampleを表示。");
   });
 
+  it("uses separators as evidence of word boundaries in the count, without losing the speaker's words", () => {
+    for (const separator of ["、", "，", ", ", " "]) {
+      for (const particle of ["も", "と", "は", "が"]) {
+        const example = "えっと、" + particle + separator + "ろっかい出てきました。";
+        expect(formatDictation(example), example).toBe(example);
+        expect(planFillerRemoval(example, preferences), example).toBeNull();
+      }
+    }
+    for (const example of ["I heard, uh, at least twice.", "I counted, um, twice.", "It is the only um here."]) {
+      expect(formatDictation(example), example).toBe(example);
+      expect(planFillerRemoval(example, preferences), example).toBeNull();
+    }
+    for (const [example, wanted] of [
+      ["えっと、で、次の画面を開いて。", "で、次の画面を開いて。"],
+      ["I only um, need two minutes.", "I only need two minutes."],
+    ] as const) {
+      expect(formatDictation(example)).toBe(wanted);
+      expect(planFillerRemoval(example, preferences)?.apply([1])).toBe(wanted);
+    }
+  });
+
   it("keeps counted words across readings, coordination and pauses", () => {
     for (const link of ["と", "が", "は", "を"]) {
       for (const count of ["2回", "にかい", "さんかい", "2かい", "三度", "いちど", "なんど", "ナンカイ", "一、二回"]) {

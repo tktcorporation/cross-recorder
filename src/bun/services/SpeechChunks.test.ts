@@ -1397,6 +1397,65 @@ it.each([
   expect(done).toEqual({ text: "はい。はい。はい。後。", repaired: true, incomplete: false });
 });
 
+it.each([
+  ["分割境界で前の語が短くなる", 40, 14.9, 22, 27, 15],
+  ["後半で後の語が遅く始まる", 32, 15, 17, 27.1, 20],
+  ["初回が発話なし", 40, 15, 22, 27, 15],
+] as const)("再認識で復旧した語を残し、元の範囲内だけを未認識とする（%s）", async (scenario, duration, end, middle, resume, start) => {
+  const second = rate * 2;
+  const pcm = Buffer.alloc(duration * second);
+  for (const at of [12, 17, 22, 27]) pcm.fill(7, at * second, (at + 3) * second);
+  writeRecording(pcm);
+  const recognize = vi.fn<(path: string) => Promise<SpeechResult>>();
+  if (scenario === "初回が発話なし") recognize.mockRejectedValueOnce(new NoSpeechError("No speech", true));
+  else recognize.mockResolvedValueOnce({ text: "前後", firstWord: 12, lastWordEnd: 30, words: [[0, 12, 15], [1, 27, 30]] });
+  recognize.mockResolvedValueOnce({ text: "前", firstWord: 12, lastWordEnd: end })
+    .mockImplementationOnce(async path => {
+      const cut = Number(basename(path, ".wav")) / second;
+      return { text: "中後", firstWord: middle - cut, lastWordEnd: 30 - cut,
+        words: [[0, middle - cut, middle + 3 - cut], [1, resume - cut, 30 - cut]] };
+    });
+  const partial = await transcribeDictationWav(file, "ja", recognize);
+  expect(recognize).toHaveBeenCalledTimes(3);
+  expect(partial).toMatchObject({
+    text: start === 15 ? "前[00:15–00:22 未認識]中後" : "前中[00:20–00:27 未認識]後", incomplete: true,
+    plan: { gaps: [{ startFrame: start * rate, endFrame: (start + 7) * rate }] },
+  });
+});
+
+it.each([
+  ["冒頭", false], ["末尾", false], ["冒頭", true], ["末尾", true],
+] as const)("分割と履歴の再認識で録音の%sに残る発話を連続音と区別する（連続音 %s）", async (edge, continuous) => {
+  const prefix = edge === "冒頭";
+  const second = 5 * 2;
+  const pcm = Buffer.alloc(20 * second, continuous ? 7 : 0);
+  for (const at of prefix ? [0, 7, 13] : [4, 10, 17]) pcm.fill(7, at * second, (at + 3) * second);
+  writeRecording(pcm, 1, 5);
+  const word = (text: string, firstWord: number) => ({ text, firstWord, lastWordEnd: firstWord + 3 });
+  const first = prefix ? word("後", 13) : word("前", 4);
+  const split = vi.fn(async (path: string) => {
+    const offset = Number(basename(path, ".wav")) / second;
+    if (offset === 0) return prefix ? word("中", 7) : first;
+    return prefix ? word("後", 13 - offset) : word("中", 10 - offset);
+  }).mockResolvedValueOnce(first);
+  const auto = await transcribeDictationWav(file, "ja", split);
+  expect(split).toHaveBeenCalledTimes(3);
+  const saved = await transcribeDictationWav(file, "ja", vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce(first).mockRejectedValue(new SpeechSectionError()));
+  ok(saved.plan && saved.segments);
+  expect(saved.plan.gaps).toMatchObject([{ startFrame: (prefix ? 0 : 7) * 5, endFrame: (prefix ? 13 : 20) * 5 }]);
+  const retry = vi.fn(async () => word("中", prefix ? 7 : 3));
+  const manual = await transcribeDictationWav(file, "ja", retry, undefined, {
+    text: saved.text, plan: saved.plan, segments: saved.segments,
+  });
+  expect(retry).toHaveBeenCalledOnce();
+  const expected = continuous ? { text: prefix ? "中後" : "前中", incomplete: false } : {
+    text: prefix ? "[00:00–00:07 未認識]中後" : "前中[00:13–00:20 未認識]", incomplete: true,
+    plan: { gaps: [{ startFrame: (prefix ? 0 : 13) * 5, endFrame: (prefix ? 7 : 20) * 5 }] },
+  };
+  expect([auto, manual]).toMatchObject([expected, { ...expected, repaired: true }]);
+});
+
 it("初回に未認識としなかった短い空白は別の区間の再認識でもそのままにする", async () => {
   const second = rate * 2;
   const pcm = Buffer.alloc(40 * second);

@@ -372,20 +372,12 @@ type SavedContext = { before: string; after: string };
 // Check a repair against the whole transcript. A recovered prefix can
 // turn the previous section's "15" into "150", even across a silent clip.
 // Revert both the text and its timing before examining adjacent sections.
-function checkJoins<T extends Section>(
-  choices: Choice<T>[], separator: string, separateNewTurns: boolean, dictationLanguage?: string, saved?: SavedContext,
-) {
-  // A new space can turn part of a word into a removable filler. Recheck
-  // the actual result. Each change either retires a candidate permanently
-  // or adds the only possible separator before a part. No audio is reread.
-  while (choices.some(choice => choice.original && choice.current !== choice.original)) {
-    if (!reconcileJoins(choices, separator, separateNewTurns, dictationLanguage, saved)) break;
-  }
-}
-
+// A new space can turn part of a word into a removable filler. Each pass
+// either retires a candidate or adds the only possible separator before a part.
 function reconcileJoins(
   choices: Choice[], separator: string, separateNewTurns: boolean, dictationLanguage?: string, saved?: SavedContext,
 ) {
+  if (!choices.some(choice => choice.original && choice.current !== choice.original)) return false;
   let changed = false;
   const candidate = transcriptText(separator, saved?.before);
   const checks = choices.map((choice, index) => {
@@ -403,7 +395,7 @@ function reconcileJoins(
   const projection = dictationLanguage ? dictationProjection(text, dictationLanguage) : undefined;
   if (projection === null) {
     for (const choice of choices) if (choice.original) choice.current = choice.original;
-    return false;
+    return true; // Refresh the boundaries at the restored word times.
   }
   const raw = speechBoundaries(text);
   const formatted = projection && speechBoundaries(projection.text);
@@ -703,7 +695,7 @@ async function transcribe(
 
     // Two short unmarked pauses can add up to eight seconds across a cut.
     // Reuse retry PCM, or reread just the adjacent requests for a candidate gap.
-    async function checkBoundary(
+    async function boundaryGap(
       left: TimedSection, right: TimedSection, offset: number, cut: number, end: number, pcm?: Buffer, original?: Section,
     ) {
       const tail = left.parts.at(-1);
@@ -735,16 +727,21 @@ async function transcribe(
       // beside it retryable without including a whole silent request.
       if (!tail) gap.start = Math.max(gap.start, cut);
       if (!head) gap.end = Math.min(gap.end, cut);
-      if (gap.end <= gap.start) return;
+      if (gap.end > gap.start) return gap;
+    }
+
+    function markBoundary(left: TimedSection, right: TimedSection, cut: number, gap: AudioRange) {
+      const tail = left.parts.at(-1);
+      const head = right.parts[0];
       // Each half owns only its side of a gap. If a numeric join later
       // rejects one half, the other still has its text and exact retry span.
       // appendParts rejoins adjacent markers after both decisions.
       if (gap.start < cut) {
-        if (trailing) trailing.start = Math.min(trailing.start, gap.start);
+        if (tail && "start" in tail) tail.start = Math.min(tail.start, gap.start);
         else left.parts.push({ start: gap.start, end: Math.min(cut, gap.end) });
       }
       if (gap.end > cut) {
-        if (leading) leading.end = Math.max(leading.end, gap.end);
+        if (head && "start" in head) head.end = Math.max(head.end, gap.end);
         else right.parts.unshift({ start: Math.max(cut, gap.start), end: gap.end });
       }
     }
@@ -758,7 +755,10 @@ async function transcribe(
       if (original && left.cannotReplaceOriginal) return original;
       const right = await processPart(pcm.subarray(cut), offset + cut, true, undefined, prior);
       if (original && right.cannotReplaceOriginal) return original;
-      if (prior) await checkBoundary(left, right, offset, offset + cut, offset + pcm.length, pcm, prior);
+      if (prior) {
+        const gap = await boundaryGap(left, right, offset, offset + cut, offset + pcm.length, pcm, prior);
+        if (gap) markBoundary(left, right, offset + cut, gap);
+      }
       // Two new phrases without earlier words are independent. Rejecting
       // an unsafe join can keep the first. A silent half still belongs to
       // its phrase for pause detection. Library checks the whole saved gap.
@@ -946,16 +946,30 @@ async function transcribe(
         if (silentTail && mode !== "dictation") break;
         offset += chunk.length;
       }
-      // A Library retry can recover part of a gap before splitting again.
-      // Fall back to that first response before testing the remaining
-      // repair against the saved marker. Never discard a safe partial gain.
-      checkJoins(requests, separator, !saved || mode === "meeting", dictationLanguage, saved);
-      if (inspectCuts) {
-        let previous: Request | undefined;
-        for (const request of requests) {
-          if (previous) await checkBoundary(previous.current, request.current, previous.start, request.start, request.end);
-          previous = request;
+      // A missing utterance between "15" and "0" prevents a numeric join.
+      // Check the same boundaries we'll save, but don't mutate either side
+      // until we know which words survive. A rollback changes only its two cuts.
+      const cuts = new Map<number, { left: TimedSection; right: TimedSection; gap?: AudioRange }>();
+      for (;;) {
+        const plan: Choice[] = [];
+        for (const [i, request] of requests.entries()) {
+          const previous = requests[i - 1];
+          if (inspectCuts && previous) {
+            const left = previous.current, right = request.current;
+            let cut = cuts.get(request.start);
+            if (cut?.left !== left || cut.right !== right) {
+              const gap = await boundaryGap(left, right, previous.start, request.start, request.end);
+              cut = { left, right, gap };
+              cuts.set(request.start, cut);
+            }
+            if (cut.gap) plan.push({ current: { parts: [cut.gap] } });
+          }
+          plan.push(request);
         }
+        if (!reconcileJoins(plan, separator, !saved || mode === "meeting", dictationLanguage, saved)) break;
+      }
+      for (const [cut, { left, right, gap }] of cuts) {
+        if (gap) markBoundary(left, right, cut, gap);
       }
       return joinSections(requests);
     }
@@ -978,7 +992,9 @@ async function transcribe(
       }
       const tail: TranscriptPart = { verbatim: true, text: repair.text.slice(position), segments: repair.segments.slice(index) };
       sections.push({ current: { parts: [tail] } });
-      checkJoins(sections, separator, mode === "meeting", dictationLanguage);
+      while (reconcileJoins(sections, separator, mode === "meeting", dictationLanguage)) {
+        // Recheck remaining edits in context after restoring a saved gap.
+      }
       results = joinSections(sections);
       if (!results.some(part => "text" in part && !part.verbatim)) {
         throw new Error("No additional speech recognized in the missing sections.");

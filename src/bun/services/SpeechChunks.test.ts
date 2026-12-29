@@ -1578,6 +1578,43 @@ it.each(["dictation", "meeting"])("履歴から再認識する範囲が長くて
     plan: { gaps: [{ startFrame: 77 * 5, endFrame: 84 * 5 }] } });
 });
 
+it.each([
+  ["dictation", true], ["dictation", false], ["meeting", true], ["meeting", false],
+] as const)("履歴の再分割で数字が並ぶとき、分割境界の未認識区間を残す（%s、発話 %s）", async (mode, audible) => {
+  const pcm = Buffer.alloc(120 * 10, 7).fill(0, 770, 840);
+  if (audible) pcm.fill(7, 790, 820);
+  writeRecording(pcm, 1, 5);
+  const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;
+  const first = await transcribe(file, "ja", vi.fn<() => Promise<SpeechResult>>()
+    .mockResolvedValueOnce("前").mockRejectedValue(new SpeechSectionError()));
+  ok(first.plan && first.segments);
+  const middle = { text: "中", firstWord: 0, lastWordEnd: 18 };
+  const retry = vi.fn<(path: string) => Promise<SpeechResult>>()
+    .mockResolvedValueOnce(middle).mockResolvedValueOnce(middle)
+    .mockResolvedValueOnce({ text: "15", firstWord: audible ? 1.6 : 1, lastWordEnd: audible ? 17.6 : 17 })
+    .mockResolvedValueOnce({ text: "0円", firstWord: audible ? 5.2 : 4, lastWordEnd: audible ? 41.2 : 40 });
+  const result = await transcribe(file, "ja", retry, undefined, {
+    text: first.text, plan: first.plan, segments: first.segments,
+  });
+  expect(retry.mock.calls.map(([path]) => Number(basename(path, ".wav")) / 10))
+    .toEqual(audible ? [40, 40, 59.4, 78.8] : [40, 40, 60, 80]);
+  expect(result).toMatchObject({
+    text: audible ? "前中15[01:17–01:24 未認識]0円" : "前中[00:58–01:24 未認識]0円", incomplete: true, repaired: true,
+    plan: { gaps: [{ startFrame: (audible ? 77 : 58) * 5, endFrame: 84 * 5 }] },
+  });
+  if (!audible) return;
+  ok(result.plan && result.segments);
+  const remaining = vi.fn(async (path: string) => {
+    expect(fs.readFileSync(path).subarray(44)).toEqual(pcm.subarray(770, 840));
+    return "と";
+  });
+  const done = await transcribe(file, "ja", remaining, undefined, {
+    text: result.text, plan: result.plan, segments: result.segments,
+  });
+  expect(remaining).toHaveBeenCalledOnce();
+  expect(done).toMatchObject({ text: "前中15と0円", incomplete: false, repaired: true });
+});
+
 it.each(["dictation", "meeting"])("履歴の再認識で冒頭、途中、末尾に残った発話を未認識とする（%s）", async mode => {
   const second = rate * 2;
   const pcm = Buffer.alloc(40 * second);

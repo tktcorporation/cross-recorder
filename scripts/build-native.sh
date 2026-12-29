@@ -147,6 +147,12 @@ case "$(uname -s)" in
       echo "Missing file language selector in transcribe-audio" >&2
       exit 1
     fi
+    for selector in --speech-transcriber --check-speech-transcriber --install-speech-transcriber; do
+      if ! LC_ALL=C grep -aFq -- "$selector" "$OUTPUT_DIR/transcribe-audio"; then
+        echo "Missing $selector in transcribe-audio" >&2
+        exit 1
+      fi
+    done
     ;;
 
   MINGW*|MSYS*|CYGWIN*)

@@ -13,3 +13,11 @@ export function transcriptTexts(recording: RecordingMetadata): Partial<Record<Tr
   }
   return texts;
 }
+
+/** A partial dictation may have no repair plan, or may have lost audio before recognition. */
+export function hasPartialMic(recording: RecordingMetadata, pendingIncomplete?: boolean) {
+  if (recording.meeting) return false;
+  if (recording.incompleteAudio && recording.tracks?.length === 1 &&
+      recording.tracks[0]?.trackKind === "mic" && transcriptTexts(recording).mic?.trim()) return true;
+  return pendingIncomplete ?? (recording.transcription?.incomplete === true || Boolean(recording.meetingRepairs?.mic));
+}

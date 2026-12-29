@@ -212,16 +212,21 @@ ${fallback}`);
     expect(fs.existsSync("unsafe")).toBe(false);
   });
 
-  it("never sends a recording to an older local helper without language verification", async () => {
-    appStub(BINARY_NAME, `# --local-only --window-terms-stdin
+  it.each(["", "--speech-transcriber"])("rejects an older local helper without language verification (%s)", async flag => {
+    appStub(BINARY_NAME, `# --local-only --window-terms-stdin ${flag}
 touch wrong-language
 ${fallback}`);
     await expect(dictation()).rejects.toThrow("On-device dictation unavailable");
     expect(fs.existsSync("wrong-language")).toBe(false);
   });
 
+  function modelStub(script: string) {
+    appStub(BINARY_NAME, `# --speech-transcriber --strict-file-locale
+${script}`);
+  }
+
   it("uses the same verified app helper for a timed preview and a final request with stdin-only hints", async () => {
-    appStub(BINARY_NAME, `test "$*" = "--local-only=audio.wav --language ja-JP --speech-transcriber --window-terms-stdin"
+    modelStub(`test "$*" = "--local-only=audio.wav --language ja-JP --speech-transcriber --window-terms-stdin"
 if env | grep -q PrivateHint; then exit 7; fi
 test "$(cat)" = '["PrivateHint"]'
 echo '{"status":"started"}' >&2
@@ -237,7 +242,7 @@ ${success}`);
   });
 
   it("normalizes the selected model locale and omits invalid hints", async () => {
-    appStub(BINARY_NAME, `test "$*" = "--local-only=audio.wav --language hi-IN --speech-transcriber"
+    modelStub(`test "$*" = "--local-only=audio.wav --language hi-IN --speech-transcriber"
 # --window-terms-stdin
 test -z "$(cat)"
 ${success}`);
@@ -260,8 +265,8 @@ ${success}`);
     ["out-of-range timing", `echo partial; echo '${JSON.stringify({ ...completed, words: [[0, 0.1, 9]], lastWordEnd: 9 })}' >&2`],
     ["contradictory status", `${success}\necho '{"error":"failed"}' >&2`],
     ["duplicate completion", `${success}\n${success}`],
-  ])("retries the same WAV locally once after %s and reads revocable hints again", async (_, failure) => {
-    appStub(BINARY_NAME, `test "$1 $2 $3" = "--local-only=audio.wav --language ja-JP"
+  ])("retries the same WAV locally once after %s with strict language matching and no private hints", async (_, failure) => {
+    modelStub(`test "$1 $2 $3" = "--local-only=audio.wav --language ja-JP"
 if [ "\${4:-}" = "--speech-transcriber" ]; then
   test "$5" = "--window-terms-stdin"
   test "$(cat)" = '["PrivateHint"]'
@@ -269,17 +274,18 @@ if [ "\${4:-}" = "--speech-transcriber" ]; then
   ${failure}
   exit 0
 fi
-test "$#" = 3
+test "$4" = "--strict-file-locale"
+test "$#" = 4
 test -z "$(cat)"
 ${fallback}`);
-    const terms = vi.fn<NativeTranscription.WindowTerms>().mockReturnValueOnce(["PrivateHint"]);
+    const terms = vi.fn<NativeTranscription.WindowTerms>().mockReturnValue(["PrivateHint"]);
     await expect(dictation(terms)).resolves.toEqual({ text: "従来の認識", incomplete: false });
-    expect(terms).toHaveBeenCalledTimes(2);
+    expect(terms).toHaveBeenCalledOnce();
     expect(fs.readFileSync("calls", "utf8")).toBe("new\nlegacy\n");
   });
 
   it("reports permission denial without retrying or exposing private diagnostics", async () => {
-    appStub(BINARY_NAME, `# --speech-transcriber --window-terms-stdin
+    modelStub(`# --speech-transcriber --window-terms-stdin
 echo launch >> calls
 echo '{"error":"PrivateHint","reason":"speech-permission"}' >&2
 exit 1`);
@@ -289,7 +295,7 @@ exit 1`);
   });
 
   it("skips both helpers when reading an expiring hint revokes the preview", async () => {
-    appStub(BINARY_NAME, `# --speech-transcriber --window-terms-stdin
+    modelStub(`# --speech-transcriber --window-terms-stdin
 touch launched
 ${success}`);
     const cancel = new AbortController();
@@ -300,7 +306,7 @@ ${success}`);
   });
 
   it("rejects unconfirmed text from both helpers", async () => {
-    appStub(BINARY_NAME, `# --speech-transcriber
+    modelStub(`# --speech-transcriber
 echo launch >> calls
 echo partial`);
     await expect(dictation()).rejects.toThrow("Incomplete on-device speech response");
@@ -308,7 +314,7 @@ echo partial`);
   });
 
   it.for(["cancel", "timeout"])("kills a stalled preview and discards even its completed output on %s", async (reason, context) => {
-    appStub(BINARY_NAME, `if [ "\${4:-}" = "--speech-transcriber" ]; then
+    modelStub(`if [ "\${4:-}" = "--speech-transcriber" ]; then
   ${success}
   echo $$ > pid
   exec sleep 8
@@ -335,7 +341,7 @@ ${fallback}`);
 
   it("keeps SpeechChunks local no-speech retries and selects the new recognizer for each split", async () => {
     audio(20);
-    appStub(BINARY_NAME, `case "$1" in
+    modelStub(`case "$1" in
   --local-only=audio.wav)
     echo "\${4:-legacy}" >> calls
     echo '{"error":"silent","reason":"no-speech","onDevice":true}' >&2
@@ -348,20 +354,57 @@ ${fallback}`);
   *) exit 9 ;;
 esac`);
     await expect(dictation()).resolves.toEqual({ text: "前後", incomplete: false });
-    expect(fs.readFileSync("calls", "utf8")).toBe("--speech-transcriber\nlegacy\nsplit\nsplit\n");
+    expect(fs.readFileSync("calls", "utf8")).toBe("--speech-transcriber\n--strict-file-locale\nsplit\nsplit\n");
+  });
+
+  it("keeps the words around a failed section when Standard lacks the language", async () => {
+    audio(120);
+    modelStub(`test "$3" = "ja-JP"
+if [ "$4" = "--strict-file-locale" ]; then
+  echo '{"error":"Wrong language","reason":"language"}' >&2
+  exit 1
+fi
+test "$4" = "--speech-transcriber"
+if [ ! -f first ]; then touch first; echo 前
+elif [ ! -f middle ]; then touch middle; exit 1
+else echo 後; fi
+echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":38,"words":[[0,0,38]]}' >&2`);
+    const result = await dictation();
+    expect(result.text).toMatch(/^前\[00:38–01:\d\d 未認識\]後$/);
+    expect(result.incomplete).toBe(true);
+    expect(result.plan?.gaps).toHaveLength(1);
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
+  it("keeps the initial words if Standard cannot check a suspected omission", async () => {
+    audio(40);
+    modelStub(`if [ "$1" = "--local-only=audio.wav" ]; then
+  test "$4" = "--speech-transcriber"
+  echo 前。
+  echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":30,"words":[[0,0,30]]}' >&2
+  exit 0
+fi
+if [ "$4" = "--strict-file-locale" ]; then
+  touch retried
+  echo '{"error":"Wrong language","reason":"language"}' >&2
+fi
+exit 1`);
+    await expect(dictation()).resolves.toMatchObject({ text: "前。[00:30–00:40 未認識]", incomplete: true });
+    expect(fs.existsSync("retried")).toBe(true);
   });
 
   it.each([true, false])("repairs an interrupted fallback locally without live hints (SpeechTranscriber %s)", async (speechTranscriber) => {
     audio(80);
     const confirmed = `test "$4" = "--speech-transcriber"
 echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":38,"words":[[0,0,38]]}' >&2`;
-    appStub(BINARY_NAME, `if [ ! -f first ]; then
+    modelStub(`if [ ! -f first ]; then
   touch first
   ${confirmed}
   echo 前
-elif [ "$#" = 4 ]; then
+elif [ "$4" = "--speech-transcriber" ]; then
   exit 1
 else
+  test "$4" = "--strict-file-locale"
   echo partial
   kill -KILL $$
 fi`);
@@ -370,7 +413,7 @@ fi`);
     expect(partial).toMatchObject({ text: "前[00:38–01:20 未認識]", incomplete: true });
     ok(partial.plan && partial.segments);
     const retry = { text: partial.text, segments: partial.segments, plan: partial.plan };
-    appStub(BINARY_NAME, `# --window-terms-stdin --speech-transcriber
+    modelStub(`# --window-terms-stdin --speech-transcriber
 case "$1" in --local-only=audio.wav) exit 2 ;; --local-only=*) ;; *) exit 3 ;; esac
 test "$2 $3" = "--language ja-JP"
 test "$#" = 4
@@ -386,7 +429,7 @@ echo 後`);
   });
 
   it("rejects a locale variant the SpeechTranscriber helper cannot represent before launching either model", async () => {
-    appStub(BINARY_NAME, "# --speech-transcriber\ntouch unsafe");
+    modelStub("# --speech-transcriber\ntouch unsafe");
     await expect(NativeTranscription.transcribeDictation("audio.wav", "ja-JP-hepburn", undefined, undefined, model))
       .rejects.toThrow("language");
     expect(fs.existsSync("unsafe")).toBe(false);

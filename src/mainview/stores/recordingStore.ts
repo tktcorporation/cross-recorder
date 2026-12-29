@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { FileTranscriptionState } from "@shared/fileTranscription.js";
-import { transcriptTexts } from "@shared/transcripts.js";
+import { hasPartialMic as savedPartialMic, transcriptTexts } from "@shared/transcripts.js";
 import type {
   AudioDevice,
   RecordingMetadata,
@@ -38,11 +38,7 @@ export type LibraryRecording = RecordingMetadata & {
 };
 
 export function hasPartialMic(recording: LibraryRecording) {
-  if (recording.meeting) return false;
-  // A retry can repair recognition gaps but cannot restore missing PCM.
-  if (recording.incompleteAudio && recording.tracks?.length === 1 &&
-      recording.tracks[0]?.trackKind === "mic" && transcriptTexts(recording).mic?.trim()) return true;
-  return recording.micIncomplete ?? (recording.transcription?.incomplete === true || Boolean(recording.meetingRepairs?.mic));
+  return savedPartialMic(recording, recording.micIncomplete);
 }
 
 type StorageUpdate = Pick<RecordingMetadata, "id" | "audioStorage" | "tracks" | "fileSizeBytes">;

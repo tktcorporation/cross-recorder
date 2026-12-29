@@ -20,7 +20,7 @@ import type {
   TranscriptionResult,
   TranscriptSegment,
 } from "../../shared/types.js";
-import { transcriptTexts } from "../../shared/transcripts.js";
+import { hasPartialMic, transcriptTexts } from "../../shared/transcripts.js";
 import { localSpeechLocale } from "../../shared/fileTranscription.js";
 import { fileIdentity, sameIdentity } from "./AudioStorage.js";
 import type { DictationTerms } from "./DictationService.js";
@@ -256,7 +256,8 @@ export function transcribe(
     const speechTranscriber = dictation && config.useNative === true && config.speechTranscriber === true &&
       !options.recoverInterruptedDictation;
     // Repairing a partial dictation in Standard must also stay on the Mac.
-    const savedPartial = dictation && Boolean(saved);
+    const savedPartial = dictation && hasPartialMic(recording);
+    const protectTranscript = savedPartial || Boolean(saved);
     const requireAppHelper = speechTranscriber || (savedPartial && config.useNative === true);
     const wantsNative = config.useNative && process.platform === "darwin";
     const nativeReady = wantsNative && NativeTranscription.isAvailable(requireAppHelper);
@@ -391,7 +392,7 @@ export function transcribe(
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);
     let textAlreadySaved = false;
-    if (incomplete || saved) {
+    if (incomplete || protectTranscript) {
       // The text file may have survived a failed metadata update.
       const previous = transcripts[trackKind];
       const onDisk = yield* Effect.try({
@@ -399,7 +400,7 @@ export function transcribe(
         catch: (error) => new FileReadError({ path: txtPath, reason: String(error) }),
       });
       textAlreadySaved = onDisk === text;
-      if (saved && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
+      if (protectTranscript && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
         return yield* Effect.fail(new TranscriptionError({
           reason: `保存済みの文字起こしと ${txtFileName} の内容が異なるため、上書きしませんでした。ファイルを確認してください。`,
         }));

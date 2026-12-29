@@ -124,7 +124,7 @@ If the spelling differs only in capitalization, add the exact result and your pr
 
 On macOS 13 or later, select Apple Speech in **Settings**, turn on **Use window title hints** and save. This option is off by default. With Accessibility access, Cross Recorder checks the active window title once when you start dictating. It picks up to three short terms, such as `pnpm` or `TypeScript`, for on-device recognition. A hint can influence spelling, including when the title is unrelated to what you say. Turn it off if names in the title distract the recognizer.
 
-For example, a window named `pnpm-lock.yaml` can suggest `pnpm` without a dictionary entry. Names containing digits or symbols must match a short list that includes `C++`, `C#`, `k8s` and `OAuth2`. Cross Recorder skips titles with recognizable paths, addresses or credential labels, but cannot tell whether every name is private. It takes no screenshot and reads no field text for hints. It never saves the title or the list of hints or sends them to a transcription API. If a hint is unavailable, dictation continues. Meetings and Library retries use no window hints.
+For example, a window named `pnpm-lock.yaml` can suggest `pnpm` without a dictionary entry. Names containing digits or symbols must match a short list that includes `C++`, `C#`, `k8s` and `OAuth2`. Cross Recorder skips titles with recognizable paths, addresses or credential labels, but cannot tell whether every name is private. It takes no screenshot and reads no field text for hints. It never saves the title or the list of hints or sends them to a transcription API. If a hint is unavailable, dictation continues. Meetings, Library retries and the fallback from SpeechTranscriber to Standard use no window hints.
 
 ### Longer dictations
 

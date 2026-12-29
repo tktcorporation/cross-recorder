@@ -89,12 +89,10 @@ async function localDictationHelper(signal?: AbortSignal, getTerms?: WindowTerms
   if (process.platform !== "darwin" || signal?.aborted) return;
   const binary = appHelper(BINARY_NAME);
   const data = await readFile(binary, { signal }).catch(() => undefined);
-  if (!data || signal?.aborted) return;
-  // Earlier versions can enforce the selected language only in file mode,
-  // which does not accept private hints.
-  if (!data.includes(speechTranscriberFlag)) {
-    return data.includes(fileLocaleFlag) ? { binary, local: "legacy" } : undefined;
-  }
+  // SpeechTranscriber support alone says nothing about Standard's language
+  // fallback. Require an explicit language check on every local retry.
+  if (!data || signal?.aborted || !data.includes(fileLocaleFlag)) return;
+  if (!data.includes(speechTranscriberFlag)) return { binary, local: "legacy" };
   return {
     binary, local: "speech-transcriber",
     getTerms: getTerms && data.includes(stdinFlag) ? getTerms : undefined,
@@ -417,7 +415,7 @@ async function recognizePart(
     } catch (error) {
       if (error instanceof SpeechPermissionError) throw error;
       // Unavailable model, timeout, or an unconfirmed result. Retry this exact
-      // WAV once with Apple's original on-device recognizer, reading hints anew.
+      // WAV once with Apple's original on-device recognizer.
     }
   }
   signal?.throwIfAborted();
@@ -452,9 +450,11 @@ async function recognizeFile(
   const localOnly = mode !== "default";
   const localDictation = mode === "speech-transcriber" || mode === "legacy-local";
   const args = [helper.binary, localOnly ? `--local-only=${file}` : file, "--language", language];
-  if (mode === "file" || helper.local === "legacy") args.push(fileLocaleFlag);
+  // The strict Standard protocol accepts only audio and language, never hints.
+  const strictStandard = mode === "file" || mode === "legacy-local";
+  if (strictStandard) args.push(fileLocaleFlag);
   if (mode === "speech-transcriber") args.push(speechTranscriberFlag);
-  const terms = mode === "file" ? undefined : helper.getTerms?.();
+  const terms = strictStandard ? undefined : helper.getTerms?.();
   const stdin = validWindowTerms(terms) ? Buffer.from(JSON.stringify(terms)) : undefined;
   if (stdin) args.push(stdinFlag);
   signal?.throwIfAborted();
@@ -506,7 +506,12 @@ async function recognizeFile(
     }
     if (typeof status.error === "string") {
       // 先行処理と録音後の認識では、端末内の認識だけが失敗したときに限り次の区間に進む。
-      if (mode !== "file" && !signal?.aborted && status.reason === "recognition" && status.onDevice === true &&
+      // A missing Standard locale affects this fallback only. SpeechTranscriber
+      // may still recognize the rest of the recording in the selected language.
+      const fallbackUnavailable = mode === "legacy-local" && helper.local === "speech-transcriber" &&
+        status.reason === "language";
+      const sectionFailed = status.reason === "recognition" && status.onDevice === true;
+      if (mode !== "file" && !signal?.aborted && (sectionFailed || fallbackUnavailable) &&
           proc.exitCode === 1 && !completed && !noSpeech && stdout === "" && status.status === undefined) {
         taskFailure = new SpeechSectionError(stdin ? "Native transcription failed" : status.error);
         continue;

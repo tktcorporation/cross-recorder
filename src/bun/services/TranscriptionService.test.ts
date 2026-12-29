@@ -884,6 +884,33 @@ async function savedTranscript(id: string) {
   return { recording, txt };
 }
 
+it.for(["recognition", "recording"])("protects edits after an incomplete %s with no repair plan", async (source, context) => {
+  const id = "partial-no-plan-" + source;
+  const { txt } = await savedTranscript(id);
+  const platform = pinPlatform("darwin");
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const recognize = vi.spyOn(native, "transcribeDictation").mockResolvedValue({ text: "全文", incomplete: false });
+  context.onTestFinished(() => {
+    restorePlatform(platform);
+    available.mockRestore();
+    recognize.mockRestore();
+  });
+  await run(saveConfig({ ...await run(loadConfig()), useNative: true }));
+  const saved = await run(updateRecording(id, {
+    ...(source === "recording" ? { incompleteAudio: true as const } : {}),
+    transcription: { status: "done", trackKind: "mic", text: "前の原文",
+      ...(source === "recognition" ? { incomplete: true as const } : {}) },
+  }));
+  expect(saved.meetingRepairs).toBeUndefined();
+  fs.writeFileSync(txt, "手で直した文");
+  await expect(run(transcribe(saved, "mic"))).rejects.toThrow("上書きしませんでした");
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(saved.tracks[0]?.filePath, "ja-JP", undefined, undefined,
+    { speechTranscriber: false, savedPartial: true });
+  expect(fs.readFileSync(txt, "utf8")).toBe("手で直した文");
+  expect((await run(getRecordings())).find(item => item.id === id)?.transcripts?.mic).toBe("前の原文");
+});
+
 it.for(["legacy metadata", "text file"])("protects the only previous dictation in %s on a partial retry", async (source, context) => {
   const id = "protected-" + source;
   const { txt } = await savedTranscript(id);

@@ -573,9 +573,18 @@ func recognitionFailure(_ error: NSError, onDevice: Bool, redact: Bool = false) 
     return recognitionTaskFailure(message, onDevice: onDevice)
 }
 
-#if !SPEECH_TEST
+#if canImport(Speech)
 import Speech
 
+// A first-use permission request covers the audio only. Decide about terms before asking.
+@available(macOS 10.15, *)
+func fileSpeechAccess(_ status: SFSpeechRecognizerAuthorizationStatus, localOnly: Bool,
+                      windowTerms: Bool) -> (request: Bool, useTerms: Bool) {
+    (!localOnly && status == .notDetermined, windowTerms && status == .authorized)
+}
+#endif
+
+#if !SPEECH_TEST
 // Report only this process’s speech authorization, without prompting.
 @available(macOS 10.15, *)
 func printPermissionStatus() {
@@ -689,9 +698,8 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
     }
 
     var authStatus = SFSpeechRecognizer.authorizationStatus()
-    // A first-use permission request is for ordinary audio only.
-    let authorizedForTerms = windowTerms && authStatus == .authorized
-    if !localOnly && authStatus == .notDetermined {
+    let access = fileSpeechAccess(authStatus, localOnly: localOnly, windowTerms: windowTerms)
+    if access.request {
         let semaphore = DispatchSemaphore(value: 0)
         SFSpeechRecognizer.requestAuthorization { status in
             authStatus = status
@@ -723,7 +731,7 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
     if #available(macOS 13, *) {
         request.requiresOnDeviceRecognition = true
         request.addsPunctuation = true
-        if authorizedForTerms {
+        if access.useTerms {
             request.contextualStrings = speechWindowTerms(
                 requested: language, actual: recognizer.locale.identifier,
                 supportsOnDevice: recognizer.supportsOnDeviceRecognition,

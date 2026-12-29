@@ -437,7 +437,7 @@ exit 1`);
     const result = withPlatform("darwin", () =>
       NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, () => ["PrivateHint"]));
     await expect(result).rejects.toBeInstanceOf(SpeechSectionError);
-    await expect(result).rejects.toThrow("Native transcription failed");
+    await expect(result).rejects.toHaveProperty("message", "Native transcription failed");
   });
 
   it.each([

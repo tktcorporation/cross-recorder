@@ -231,7 +231,6 @@ export function transcribe(
       yield* updateHistory(recording.id, { pendingTranscripts }, true);
     }
     const config = yield* loadConfig();
-    options.onLanguage?.(config.language);
 
     const track = recording.tracks.find((t) => t.trackKind === trackKind);
     if (!track) {
@@ -252,8 +251,9 @@ export function transcribe(
 
     // Keep an explicit on-device choice local even if this settings file
     // moves to another computer or the app's helper goes missing.
-    const speechTranscriber = config.useNative === true && config.speechTranscriber === true &&
-      !recording.meeting && trackKind === "mic" && recording.tracks.length === 1 && !options.recoverInterruptedDictation;
+    const dictation = !recording.meeting && trackKind === "mic" && recording.tracks.length === 1;
+    const speechTranscriber = dictation && config.useNative === true && config.speechTranscriber === true &&
+      !options.recoverInterruptedDictation;
     const wantsNative = config.useNative && process.platform === "darwin";
     const nativeReady = wantsNative && NativeTranscription.isAvailable(speechTranscriber);
     const apiReady = Boolean(config.apiKey);
@@ -261,9 +261,10 @@ export function transcribe(
     // alone does not cover an API that has just become the selected provider.
     // Speech, gap markers, history and a subsequent manual retry must agree
     // on one locale even for a custom setting such as " ja-JP" or "es_MX".
-    const interruptedLocale = recording.incompleteAudio && !recording.meeting && trackKind === "mic" &&
-      recording.tracks.length === 1 ? localSpeechLocale(config.language) : undefined;
-    const recoveryLocale = options.recoverInterruptedDictation && interruptedLocale;
+    const localLocale = dictation && (recording.incompleteAudio || speechTranscriber)
+      ? localSpeechLocale(config.language) : undefined;
+    const recoveryLocale = options.recoverInterruptedDictation && recording.incompleteAudio && localLocale;
+    options.onLanguage?.(speechTranscriber && localLocale ? localLocale : config.language);
     if (options.recoverInterruptedDictation && (!recoveryLocale || !nativeReady || config.useNative !== true)) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "On-device dictation recovery unavailable. Review the audio in Library.",
@@ -280,7 +281,7 @@ export function transcribe(
     delete meetingRepairs[trackKind];
 
     if (nativeReady) {
-      const language = interruptedLocale ?? config.language;
+      const language = localLocale ?? config.language;
       // macOS ネイティブ (Speech.framework) で文字起こし
       const identity = () => Effect.try({
         try: () => fileIdentity(track.filePath),
@@ -295,7 +296,7 @@ export function transcribe(
       const turns = recording.transcriptSegments?.[trackKind];
       // Pre-upgrade interruptions saved the setting (e.g. "ja") even though
       // ordinary recognition expanded it to "ja-JP". Compare the actual model.
-      const sameLanguage = saved?.language === language || (interruptedLocale &&
+      const sameLanguage = saved?.language === language || (localLocale &&
         typeof saved?.language === "string" && fileSpeechLanguage(NativeTranscription.toBcp47(saved.language)) === language);
       // A validated WAV → M4A conversion may have run since the first attempt.
       const retry = saved && sameLanguage && previous && turns &&

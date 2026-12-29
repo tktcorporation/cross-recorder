@@ -190,7 +190,7 @@ it.for(["reuse", "off", "on", "language", "promote", "revoke"])(
     const run = timer.mock.calls.at(-1)?.[0];
     if (typeof run !== "function") throw new Error("Missing preview timer");
     await run();
-    expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), "ja", expect.any(AbortSignal),
+    expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), change === "on" ? "ja" : "ja-JP", expect.any(AbortSignal),
       change === "on" ? undefined : model);
     if (change === "promote") {
       preview.promote("mic");
@@ -203,11 +203,11 @@ it.for(["reuse", "off", "on", "language", "promote", "revoke"])(
       return;
     }
     preview.finish("mic");
-    if (terms) expect(preview.take("mic", "mic", "ja", { speechTranscriber: true })).toBeUndefined();
+    if (terms) expect(preview.take("mic", "mic", "ja-JP", { speechTranscriber: true })).toBeUndefined();
     if (change === "reuse") {
-      expect(preview.take("mic", "mic", "ja", { ...model, getTerms: () => ["SyntheticTerm"] })).toBeUndefined();
+      expect(preview.take("mic", "mic", "ja-JP", { ...model, getTerms: () => ["SyntheticTerm"] })).toBeUndefined();
     }
-    const cache = preview.take("mic", "mic", change === "language" ? "en" : "ja", change === "off" ? undefined : model);
+    const cache = preview.take("mic", "mic", change === "language" ? "en-US" : "ja-JP", change === "off" ? undefined : model);
     if (change === "reuse" || terms) expect(cache?.get(0)?.result).toBe("dictation");
     else expect(cache).toBeUndefined();
     if (terms) {

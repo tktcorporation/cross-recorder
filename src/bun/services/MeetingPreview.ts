@@ -3,6 +3,7 @@ import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WAV_HEADER_SIZE } from "../../shared/constants.js";
+import { localSpeechLocale } from "../../shared/fileTranscription.js";
 import type { RecordingConfig, TrackKind } from "../../shared/types.js";
 import type { DictationTerms } from "./DictationService.js";
 import type { DictationContext } from "./NativeTranscription.js";
@@ -47,6 +48,11 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     discard(id);
     const terms = dictation?.terms;
     if (terms?.signal.aborted) return;
+    const speechTranscriber = dictation?.speechTranscriber === true && tracks.length === 1 && tracks[0]?.trackKind === "mic";
+    // Match the locale used for gap repair. A promoted meeting starts over
+    // with the user's original language setting and its own recognizer.
+    const previewLanguage = speechTranscriber ? localSpeechLocale(language) ?? "" : language;
+    if (speechTranscriber && !previewLanguage) return;
     const rate = config.sampleRate;
     const inputs = tracks.map(({ trackKind, channels }) => ({
       path: join(directory, trackKind + ".wav"), channels, trackKind,
@@ -62,14 +68,13 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     const quiesce = () => { accepting = false; clearInterval(timer); };
     const stop = () => { quiesce(); controller.abort(); };
     const getTerms = terms?.get;
-    const speechTranscriber = dictation?.speechTranscriber === true && tracks.length === 1 && tracks[0]?.trackKind === "mic";
     const context = speechTranscriber || getTerms ? { speechTranscriber, getTerms } : undefined;
     // A promoted meeting can still be hours long. Rebuild its prefix from
     // the original WAV without any dictation context or previously cached text.
     const promote = context ? () => {
       if (accepting) start(id, directory, config, tracks, language);
     } : undefined;
-    sessions.set(id, { quiesce, stop, promote, language, context,
+    sessions.set(id, { quiesce, stop, promote, language: previewLanguage, context,
       caches: new Map(inputs.map(t => [t.trackKind, t.cache])) });
     // Revocation can also arrive after take(), between two reads of the WAV.
     terms?.signal.addEventListener("abort", () => {
@@ -112,7 +117,7 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
             const part = join(dir, "part.wav");
             await writeFile(part, Buffer.concat([pcmWaveHeader(channels, rate, bytes), chunk]), { mode: 0o600 });
             if (!accepting) break;
-            const result = await recognize(part, language, signal, context);
+            const result = await recognize(part, previewLanguage, signal, context);
             if (!signal.aborted && (typeof result === "string" ? result : result.text).trim()) {
               input.cache.set(offset, { bytes, result, digest: createHash("sha256").update(chunk).digest("hex") });
             }

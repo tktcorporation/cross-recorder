@@ -11,7 +11,7 @@ import { fileIdentity } from "./AudioStorage.js";
 import { addRecording, deleteRecording, getRecordings, updateRecording } from "./RecordingManager.js";
 import { isTranscribing, loadConfig, saveConfig, startTranscription, transcribe } from "./TranscriptionService.js";
 import { pinPlatform, restorePlatform } from "./testHelpers/platformMock.js";
-import { NoSpeechError } from "./SpeechChunks.js";
+import { NoSpeechError, transcribeDictationWav } from "./SpeechChunks.js";
 import { readPartialTranscript } from "../../shared/transcriptGaps.js";
 
 const home = await vi.hoisted(async () => {
@@ -122,15 +122,53 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   const cache = new Map();
   takePreview.mockReturnValueOnce(cache);
   await run(transcribe(recording, "mic", { terms, takePreview }));
-  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja", live);
-  expect(recognize).toHaveBeenLastCalledWith(file, "ja", cache, undefined, live);
+  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja-JP", live);
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja-JP", cache, undefined, live);
   const saved = (await run(getRecordings())).find(item => item.id === id);
   if (!saved?.transcripts?.mic) throw new Error("Missing dictation");
   await run(transcribe(saved, "mic", { terms, takePreview }));
   const history = { speechTranscriber: true, getTerms: undefined };
-  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja", history);
-  expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined, history);
+  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja-JP", history);
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja-JP", undefined, undefined, history);
   expect(capture).toHaveBeenCalledOnce();
+});
+
+it.for([" ja-JP", "jpn"])("keeps the SpeechTranscriber locale through Library gap repair (%s)", async (language, context) => {
+  const platform = pinPlatform("darwin");
+  const native = await import("./NativeTranscription.js");
+  const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
+  const recognize = vi.spyOn(native, "transcribeDictation")
+    .mockImplementationOnce((file, locale) => transcribeDictationWav(file, locale,
+      vi.fn(async () => "。").mockRejectedValueOnce(new NoSpeechError("No speech", true)).mockResolvedValueOnce("前。")))
+    .mockResolvedValueOnce({ text: "前。後。", incomplete: false, repaired: true });
+  context.onTestFinished(() => {
+    recognize.mockRestore();
+    available.mockRestore();
+    restorePlatform(platform);
+  });
+  const id = "dictation-partial";
+  const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
+  const settings = { apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true, speechTranscriber: true };
+  await run(saveConfig(settings));
+  await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
+  await run(writeChunk(id, "mic", Buffer.alloc(20 * 48000 * 2, 7)));
+  const recording = await run(finalizeRecording(id, config, { mic: 1, system: 0 }));
+  await run(addRecording(recording));
+  const onLanguage = vi.fn();
+  await run(transcribe(recording, "mic", { onLanguage }));
+  const row = (await run(getRecordings())).find(item => item.id === id);
+  const saved = row?.meetingRepairs?.mic;
+  if (!row?.transcripts?.mic || !saved) throw new Error("Missing partial transcript");
+  expect(saved.language).toBe("ja-JP");
+  expect(onLanguage).toHaveBeenCalledExactlyOnceWith(saved.language);
+  expect(readPartialTranscript(row.transcripts.mic, row.transcriptSegments?.mic, saved.plan, saved.language))
+    .toEqual({ text: "前。", ranges: ["00:10–00:20"], label: "未認識" });
+  await run(saveConfig({ ...settings, language: "ja-JP" }));
+  await run(transcribe(row, "mic"));
+  expect(recognize).toHaveBeenLastCalledWith(row.tracks[0]?.filePath, "ja-JP", undefined, {
+    text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan,
+  }, { speechTranscriber: true, getTerms: undefined });
+  await run(deleteRecording(id));
 });
 
 it.for([

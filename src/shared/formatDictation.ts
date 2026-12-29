@@ -24,7 +24,7 @@ function dictionaryAlternatives(phrases: Iterable<string>) {
 // first of "API" belong to words, so neither extends a run of initials.
 function hasAdjacentInitial(text: string, edge: number, step: -1 | 1) {
   let index = edge;
-  while (/[ \t　]/.test(text.charAt(index))) index += step;
+  while (/[\p{Zs}\t]/u.test(text.charAt(index))) index += step;
   return index !== edge && /[A-Z]/.test(text.charAt(index)) && !/\w/.test(text.charAt(index + step));
 }
 
@@ -34,7 +34,7 @@ function dictionary(rules: DictationPreferences["replacements"]) {
   const pattern = new RegExp(dictionaryAlternatives(entries.keys()), "gu");
   return (text: string) => text.replace(pattern, (match, offset: number) => {
     // Skip partial replacements, but still mask these matches in hideDictionary.
-    if (/^[A-Z](?:[ \t　]+[A-Z])+$/.test(match) &&
+    if (/^[A-Z](?:[\p{Zs}\t]+[A-Z])*$/u.test(match) &&
         (hasAdjacentInitial(text, offset - 1, -1) || hasAdjacentInitial(text, offset + match.length, 1))) return match;
     return entries.get(match) ?? match;
   });

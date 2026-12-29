@@ -88,6 +88,22 @@ describe("personal dictionary", () => {
       .toBe("T N P MとN P M X、npm。\nT\nnpm\nX");
   });
 
+  it("masks a single initial but only replaces it outside a longer run", () => {
+    const rules = [{ from: "P", to: "PM" }];
+    expect(formatDictation("P M、N P M、N P、n P m、API P URL、P_2、Pです", { cleanup: true, replacements: rules }))
+      .toBe("P M、N P M、N P、n PM m、API PM URL、P_2、PMです");
+    const prepared = prepareFillerText("N P M\nP\nX", rules);
+    expect(prepared.review).toBe("N \0 M\n\0\nX");
+    expect(prepared.restore(prepared.text)).toBe("N P M\nPM\nX");
+  });
+
+  it("checks Unicode spaces around initials while matching the registered spacing exactly", () => {
+    const rules = [...initials, { from: "A\u00a0B", to: "AB" }];
+    const raw = "T\u00a0N P M、N P M\u202fX、N\u202fP M、Z A\u00a0B、A BとA\u00a0B";
+    expect(formatDictation(raw, { cleanup: false, replacements: rules }))
+      .toBe("T\u00a0N P M、N P M\u202fX、N\u202fP M、Z A\u00a0B、A BとAB");
+  });
+
   it("limits the extra boundary to single uppercase letters on both sides", () => {
     const rules = [{ from: "A　B", to: "AB" }, { from: "API URL", to: "endpoint" }];
     expect(formatDictation("Z A　B、A　B Z、API A　B Tool、X API URL Y", { cleanup: false, replacements: rules }))

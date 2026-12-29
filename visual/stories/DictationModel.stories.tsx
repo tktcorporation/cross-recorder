@@ -245,6 +245,55 @@ export const SavedApiKey: Story = {
   },
 };
 
+function apiOnly(platform: "linux" | "win32", apiKey: string) {
+  resetRpc([], "desktop", "ready", {
+    async getPlatform() { return { platform, nativeSystemAudioAvailable: true }; },
+    async getTranscriptionConfig() {
+      return { ...savedSpeech, nativeAvailable: false, apiKey, apiBaseUrl: "https://speech.example/v1", model: "sample" };
+    },
+  });
+}
+
+export const FirstApiKey: Story = {
+  tags: ["!visual"],
+  beforeEach() { apiOnly("win32", ""); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await canvas.findByText("Speech recognition"));
+    await userEvent.type(await canvas.findByLabelText("API key"), "fixture");
+    await expect(canvas.getByText("Transcription sends audio to speech.example.")).toBeVisible();
+    await expect(savedSpeech.useNative).toBe(true);
+    await userEvent.click(canvas.getByRole("button", { name: "Save" }));
+    await expect(await canvas.findByText("Saved")).toBeVisible();
+    await expect(savedSpeech).toMatchObject({ useNative: false, apiKey: "fixture" });
+  },
+};
+
+export const ConfirmApi: Story = {
+  beforeEach() { apiOnly("linux", "fixture"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await canvas.findByText("Speech recognition"));
+    const confirm = await canvas.findByRole("button", { name: "Use Whisper API" });
+    confirm.scrollIntoView({ block: "center" });
+    await expect(canvas.getByText("Transcription sends audio to speech.example.")).toBeVisible();
+    await expect(savedSpeech.useNative).toBe(true);
+  },
+};
+
+export const SaveExistingApi: Story = {
+  ...ConfirmApi,
+  tags: ["!visual"],
+  play: async (context) => {
+    await ConfirmApi.play?.(context);
+    const { canvas, userEvent } = context;
+    await userEvent.click(canvas.getByRole("button", { name: "Use Whisper API" }));
+    await expect(await canvas.findByText("Saved")).toBeVisible();
+    await expect(savedSpeech).toMatchObject({ useNative: false, apiKey: "fixture" });
+    await expect(canvas.getByRole("button", { name: "Save" })).toBeDisabled();
+  },
+};
+
 export const MovedFromMac: Story = {
   beforeEach() {
     resetRpc([], "desktop", "ready", {

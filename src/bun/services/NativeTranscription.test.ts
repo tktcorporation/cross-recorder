@@ -357,6 +357,45 @@ esac`);
     expect(fs.readFileSync("calls", "utf8")).toBe("--speech-transcriber\n--strict-file-locale\nsplit\nsplit\n");
   });
 
+  it("keeps overlapping words on first recognition but checks a Library gap with Standard", async () => {
+    const overlap = { ...completed, firstWord: 0, lastWordEnd: 2, words: [[0, 0, 1.1], [1, 1, 2]] };
+    modelStub(`test "$1" = "--local-only=audio.wav"
+if [ "$4" = "--speech-transcriber" ]; then
+  echo 甲乙
+  echo '${JSON.stringify(overlap)}' >&2
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+${fallback}`);
+    await expect(dictation()).resolves.toEqual({ text: "甲乙", incomplete: false });
+    expect(fs.existsSync("calls")).toBe(false);
+    const retry = {
+      text: "[00:00–00:02 未認識]", segments: [{ atMs: 0, text: "[00:00–00:02 未認識]" }],
+      plan: { rate: 16000, channels: 1, frames: 32000,
+        gaps: [{ startFrame: 0, endFrame: 32000, textOffset: 0, segmentIndex: 0 }] },
+    };
+    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, retry, model))
+      .resolves.toMatchObject({ text: "従来の認識", incomplete: false, repaired: true });
+    expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+  });
+
+  it("checks overlapping times on each automatic split with Standard", async () => {
+    audio(40);
+    modelStub(`if [ "$1" = "--local-only=audio.wav" ]; then
+  echo '{"error":"silent","reason":"no-speech","onDevice":true}' >&2
+  exit 1
+fi
+if [ "$4" = "--speech-transcriber" ]; then
+  echo 甲乙丙
+  echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":20,"words":[[0,0,1],[1,18,19.1],[2,19,20]]}' >&2
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+if [ ! -f first ]; then touch first; echo 前; else echo 後; fi
+echo '{"status":"completed"}' >&2`);
+    await expect(dictation()).resolves.toEqual({ text: "前後", incomplete: false });
+  });
+
   it.each(["language", "unavailable"])("keeps both sides when Standard cannot retry a section (%s)", async reason => {
     audio(120);
     modelStub(`test "$3" = "ja-JP"

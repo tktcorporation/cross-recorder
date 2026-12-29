@@ -15,8 +15,8 @@ import { dictationModelLocale } from "../../shared/fileTranscription.js";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
 import { inspectPcmWave } from "./PcmWave.js";
 import {
-  NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
-  type SpeechResult, type MeetingSpeechCache, type MeetingRetry,
+  acceptsTimedDictation, NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
+  type Recognize, type SpeechClip, type SpeechResult, type MeetingSpeechCache, type MeetingRetry,
 } from "./SpeechChunks.js";
 
 /** ネイティブ文字起こしバイナリの名前 */
@@ -372,15 +372,15 @@ export async function localFileRecognizer(language: string) {
 async function transcribeAudio<T>(
   audioFilePath: string,
   language: string,
-  processWave: (wave: string, locale: string, recognize: (file: string) => Promise<SpeechResult>) => Promise<T>,
+  processWave: (wave: string, locale: string, recognize: Recognize) => Promise<T>,
   selected?: SpeechHelper,
 ): Promise<T> {
   const helper = selected ?? await speechHelper(true);
 
   const bcp47Language = speechLocale(language, helper);
 
-  const recognizeWave = (wave: string) => processWave(wave, bcp47Language, (file) =>
-    recognizePart(helper, file, bcp47Language, "default"),
+  const recognizeWave = (wave: string) => processWave(wave, bcp47Language, (file, clip) =>
+    recognizePart(helper, file, bcp47Language, "default", undefined, clip),
   );
   return path.extname(audioFilePath) === COMPACT_AUDIO_EXT
     ? decodeCompactAudio(audioFilePath, recognizeWave)
@@ -401,7 +401,7 @@ class SpeechPermissionError extends Error {
 }
 
 async function recognizePart(
-  helper: SpeechHelper, file: string, language: string, mode: "default" | "preview", signal?: AbortSignal,
+  helper: SpeechHelper, file: string, language: string, mode: "default" | "preview", signal?: AbortSignal, clip?: SpeechClip,
 ): Promise<SpeechResult> {
   if (!helper.local) return recognizeFile(helper, file, language, mode, signal);
   if (helper.local === "speech-transcriber") {
@@ -410,8 +410,10 @@ async function recognizePart(
     const expires = Date.now() + speechTranscriberTimeoutMs;
     try {
       const result = await recognizeFile(helper, file, language, "speech-transcriber", deadline);
+      // Only previews run before the chunk reader has inspected the PCM.
+      const valid = acceptsTimedDictation(result, clip ?? await inspectPcmWave(file));
       // A reply on wake may beat an overdue timer. Never publish a late prefix.
-      if (!deadline.aborted && Date.now() < expires) return result;
+      if (valid && !deadline.aborted && Date.now() < expires) return result;
     } catch (error) {
       if (error instanceof SpeechPermissionError) throw error;
       // Unavailable model, timeout, or an unconfirmed result. Retry this exact
@@ -420,26 +422,6 @@ async function recognizePart(
   }
   signal?.throwIfAborted();
   return recognizeFile(helper, file, language, "legacy-local", signal);
-}
-
-// SpeechChunks can accept legacy text-only results. The new helper always
-// supplies file-relative word times, so a truncated list must never pass as one.
-async function completeTiming(file: string, result: SpeechResult): Promise<boolean> {
-  if (typeof result === "string" || !Array.isArray(result.words) || !result.words.length) return false;
-  const { frames, rate } = await inspectPcmWave(file);
-  const duration = frames / rate;
-  let previousOffset = -1;
-  let previousStart = 0;
-  for (const word of result.words) {
-    if (!Array.isArray(word) || word.length !== 3 || !word.every(Number.isFinite)) return false;
-    const [offset, start, end] = word;
-    if (!Number.isInteger(offset) || offset <= previousOffset || offset >= result.text.length ||
-        (result.text.charCodeAt(offset) & 0xfc00) === 0xdc00 ||
-        start < previousStart || start >= duration || end <= start || end > duration + 0.5) return false;
-    previousOffset = offset;
-    previousStart = start;
-  }
-  return result.words[0][1] === result.firstWord && result.words.at(-1)[2] === result.lastWordEnd;
 }
 
 async function recognizeFile(
@@ -554,8 +536,7 @@ async function recognizeFile(
       `Native transcription failed (exit code: ${proc.exitCode})`,
     );
   }
-  if (localDictation && (!completed || !stdout.trim() || proc.signalCode ||
-      (mode === "speech-transcriber" && !await completeTiming(file, result)))) {
+  if (localDictation && (!completed || !stdout.trim() || proc.signalCode)) {
     throw new Error("Incomplete on-device speech response");
   }
 

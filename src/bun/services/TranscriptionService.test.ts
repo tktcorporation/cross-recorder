@@ -277,7 +277,9 @@ it.for([
   expect(local).not.toHaveBeenCalled();
   await attempt("done");
   expect(local).toHaveBeenCalledExactlyOnceWith(locale);
-  expect(recognize).toHaveBeenCalledExactlyOnceWith(recording.tracks[0]?.filePath);
+  expect(recognize.mock.calls).toEqual([[recording.tracks[0]?.filePath, {
+    frames: 96000, rate: 48000, recovering: false,
+  }]]);
   expect(events[1]?.text).toBe("Before after.");
   const history = (await run(getRecordings())).filter(item => item.id === id);
   expect(history).toEqual([{ ...recording, transcription: events[1], transcripts: { mic: "Before after." } }]);
@@ -498,7 +500,7 @@ it("does not upload dictation when selected Mac recognition is unavailable", asy
   const native = await import("./NativeTranscription.js");
   const available = vi.spyOn(native, "isAvailable").mockReturnValue(false);
   context.onTestFinished(() => { available.mockRestore(); });
-  const uploads = vi.fn(() => new Response("unexpected"));
+  const uploads = vi.fn(() => new Response("API result"));
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: uploads });
   context.onTestFinished(() => server.stop(true));
   await run(saveConfig({
@@ -534,6 +536,12 @@ it("does not upload dictation when selected Mac recognition is unavailable", asy
     await expect(run(transcribe(partial, "mic"))).rejects.toThrow("音声は送信していません");
   }
   expect(uploads).not.toHaveBeenCalled();
+  const interrupted = { ...saved, incompleteAudio: true as const, transcripts: { mic: "以前の文" } };
+  await expect(run(transcribe(interrupted, "mic"))).rejects.toThrow("音声は送信していません");
+  expect(uploads).not.toHaveBeenCalled();
+  await run(saveConfig({ ...await run(loadConfig()), useNative: false }));
+  await expect(run(transcribe(interrupted, "mic"))).resolves.toMatchObject({ text: "API result" });
+  expect(uploads).toHaveBeenCalledTimes(1);
 });
 
 const meetingInputs: Array<{ name: string; sources: [TrackKind, ...TrackKind[]] }> = [

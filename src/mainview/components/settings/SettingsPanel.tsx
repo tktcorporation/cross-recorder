@@ -172,6 +172,9 @@ export function SettingsPanel({
   const speechTranscriber = config.speechTranscriber === true;
   const modelChanged = (saved?.speechTranscriber === true) !== speechTranscriber;
   const checkModel = speechTranscriber && !languageError && (setup || speechOpen);
+  // Older API settings on Windows/Linux kept the hidden Apple default. Let
+  // the user confirm the displayed service even without changing the key.
+  const confirmApi = !nativeAvailable && config.useNative && apiReady(config);
   const dirty = saved !== null && (
     windowTermsChanged || modelChanged || saved.useNative !== config.useNative ||
     saved.language !== config.language || saved.apiKey !== config.apiKey ||
@@ -256,12 +259,14 @@ export function SettingsPanel({
   async function save() {
     setSaving(true);
     setError(null);
+    const selection = confirmApi ? { ...config, useNative: false } : config;
     const result = await request
-      .setTranscriptionConfig(config)
+      .setTranscriptionConfig(selection)
       .catch(() => null);
     if (result?.success) {
-      if (enabled && api && !apiReady(config)) setEnabled(false);
-      setSaved(config);
+      if (enabled && api && !apiReady(selection)) setEnabled(false);
+      setConfig(selection);
+      setSaved(selection);
       setSavedNotice(true);
     } else {
       setError("Couldn’t save speech settings. Try again.");
@@ -607,10 +612,10 @@ export function SettingsPanel({
           </Button>
           <Button
             size="sm"
-            disabled={!dirty || invalid || saving || busy}
+            disabled={(!dirty && !confirmApi) || invalid || saving || busy}
             onClick={() => void save()}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Saving…" : confirmApi && !dirty ? "Use Whisper API" : "Save"}
           </Button>
         </div>
       )}
@@ -626,7 +631,7 @@ export function SettingsPanel({
       step === 0
         ? !languageError && (preview || (saved && (!api || apiReady(config))))
         : preview || (step === 1 ? status.completed[1] : enabled && !setupHint);
-    const needsSave = !preview && step === 0 && dirty;
+    const needsSave = !preview && step === 0 && (dirty || confirmApi);
     const hold = Boolean(desktop.globeEnabled && !desktop.shortcutEnabled);
     const chord = formatShortcut(hold ? holdKey : desktop.accelerator, mac);
     async function advance() {

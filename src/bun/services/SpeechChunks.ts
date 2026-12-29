@@ -96,7 +96,8 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
   // A phrase-only helper can supply a usable range. If it supplied a word
   // list that failed validation, keep the phrase bounds for edge detection
   // but never use them to prove that a retry filled a known gap.
-  const fallback = { result, ranges: [range(firstWord, lastWordEnd)], gaps: [], usableForRepair: words === undefined };
+  const fallback = { result, ranges: [range(firstWord, lastWordEnd)], gaps: [],
+    completeWords: false, usableForRepair: words === undefined };
   if (!Array.isArray(words) || !words.length) return fallback;
   const gaps: WordGap[] = [];
   const ranges: WordRange[] = [];
@@ -137,7 +138,17 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
   // and turn boundaries. Do not mutate a cached recognition result.
   if (words.at(-1)?.[2] !== lastWordEnd) return fallback;
   const covered = previousEnd === lastWordEnd ? result : { ...result, lastWordEnd: previousEnd };
-  return { result: covered, ranges, gaps, usableForRepair };
+  return { result: covered, ranges, gaps, completeWords: true, usableForRepair };
+}
+
+export type SpeechClip = { frames: number; rate: number; recovering?: boolean };
+
+/** The new recognizer promises a word list. Apply the same stricter test
+ * as processPart before accepting a split or a Library repair. */
+export function acceptsTimedDictation(result: SpeechResult, clip: SpeechClip): boolean {
+  const timing = speechTiming(result, clip.frames, 0, clip.rate, 1);
+  return !!timing?.completeWords &&
+    (!clip.recovering || (timing.usableForRepair && wordCharacter.test(timing.result.text)));
 }
 
 // Apple can return a final result for only some phrases. A long gap alone
@@ -252,7 +263,7 @@ export class NoSpeechError extends Error {
 /** One local file request failed. Keep other sections, but never infer silence or retry the failed task. */
 export class SpeechSectionError extends Error {}
 
-type Recognize = (part: string) => Promise<SpeechResult>;
+export type Recognize = (part: string, clip: SpeechClip) => Promise<SpeechResult>;
 type TranscriptPart = {
   text: string;
   segments: Segment[];
@@ -605,14 +616,15 @@ async function transcribe(
     const dictationLanguage = mode === "dictation" ? language : undefined;
     let firstGap: NoSpeechError | SpeechSectionError | undefined;
 
-    async function recognizePart(pcm: Buffer, offset: number) {
-      if (pcm.length === bytes) return recognize(file);
+    async function recognizePart(pcm: Buffer, offset: number, recovering: boolean) {
+      const clip = { frames: pcm.length / frame, rate, recovering };
+      if (pcm.length === bytes) return recognize(file, clip);
       dir ??= await mkdtemp(join(tmpdir(), "cross-recorder-speech-"));
       const header = pcmWaveHeader(channels, rate, pcm.length);
       const part = join(dir, `${offset}.wav`);
       await writeFile(part, Buffer.concat([header, pcm]), { mode: 0o600 });
       try {
-        return await recognize(part);
+        return await recognize(part, clip);
       } finally {
         await unlink(part);
       }
@@ -691,9 +703,10 @@ async function transcribe(
     async function processPart(pcm: Buffer, offset: number, retry: boolean, reused?: SpeechResult): Promise<Chunk> {
       const gap = { start: offset, end: offset + pcm.length };
       if (nearSilence(pcm)) return { parts: repair ? [gap] : [], ranges: [], tokens: [] };
+      const recovering = mode !== "strict" && (retry || repair !== undefined);
       let result: SpeechResult;
       try {
-        result = reused ?? await recognizePart(pcm, offset);
+        result = reused ?? await recognizePart(pcm, offset, recovering);
       } catch (error) {
         if (mode !== "strict" && error instanceof SpeechSectionError) {
           // If nothing is recovered, report recognition failure even if a different section was silent.
@@ -712,7 +725,6 @@ async function transcribe(
       const text = raw.trim();
       // Both automatic splits and Library retries must recover speech in each
       // request. A punctuation mark alone cannot resolve a missing interval.
-      const recovering = mode !== "strict" && (retry || repair !== undefined);
       const at = Math.floor(offset / (rate * frame));
       if (!text && (!recovering || mode === "meeting")) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
       if (recovering && !wordCharacter.test(text)) return { parts: [gap], ranges: [], tokens: [] };

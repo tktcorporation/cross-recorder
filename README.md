@@ -118,6 +118,8 @@ SpeechTranscriber requires macOS 26 or later, a supported Mac and a model for th
 
 The choice applies to microphone dictation and its retries in Library. Meetings and **File → Transcribe Audio File…** keep their existing recognition methods.
 
+On Windows and Linux, save your API settings to select the transcription service. If you already have a key and see **Use Whisper API**, check the destination and click the button to use it for retries. If you moved a SpeechTranscriber configuration from a Mac, choose **Set up Whisper API** first.
+
 ### Technical names in dictation
 
 If the spelling differs only in capitalization, add the exact result and your preferred spelling to the [personal dictionary](#personal-dictionary). For example, use `PNPM` → `pnpm` and `NPM` → `npm`. These rules leave `PM` and `TNPM` intact.

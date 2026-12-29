@@ -374,17 +374,26 @@ it.each([
   });
 });
 
-it.each([true, false])("分割後に別の位置にできた八秒の空白は音声がある場合だけ未認識とする（音声 %s）", async audible => {
+it.each([
+  [0, 10, 16, 24, true], [0, 10, 16, 24, false],
+  [0, 16.2, 16, 25, true], [0, 16.2, 16, 25, false],
+  [0, 16.2, 16, 24, true], [0, 16.2, 16, 24, false],
+  [23.8, 40, 16, 24, true], [23.8, 40, 16, 24, false],
+  [23.8, 40, 15, 24, true], [23.8, 40, 15, 24, false],
+] as const)("分割後に別の位置にできた空白に音声があれば元の範囲を保つ（%s–%s 秒から %s–%s 秒、音声 %s）", async (start, end, left, right, audible) => {
   const pcm = Buffer.alloc(40 * 5 * 2, 7);
-  if (!audible) pcm.fill(0, 16 * 10, 24 * 10);
+  if (!audible) pcm.fill(0, left * 10, right * 10);
   writeRecording(pcm, 1, 5);
-  const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "後", firstWord: 4, lastWordEnd: 20 }))
-    .mockResolvedValueOnce({ text: "後", firstWord: 10, lastWordEnd: 40 })
-    .mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: 16 });
+  const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "後", firstWord: right - 20, lastWordEnd: 20 }))
+    .mockResolvedValueOnce(start === 0 ? { text: "後", firstWord: end, lastWordEnd: 40 }
+      : { text: "前", firstWord: 0, lastWordEnd: start })
+    .mockResolvedValueOnce({ text: "前", firstWord: 0, lastWordEnd: left });
   const result = await transcribeDictationWav(file, "ja", recognize);
-  expect(result).toMatchObject(audible
-    ? { text: "[00:00–00:10 未認識]後", incomplete: true }
-    : { text: "前後", incomplete: false });
+  expect(recognize).toHaveBeenCalledTimes(3);
+  expect(result).toMatchObject(audible ? {
+    text: start === 0 ? `[00:00–00:${Math.round(end)} 未認識]後` : "前[00:24–00:40 未認識]", incomplete: true,
+    plan: { gaps: [{ startFrame: start * 5, endFrame: end * 5 }] },
+  } : { text: "前後", incomplete: false });
 });
 
 it.each([true, false])("音声なしの応答後も分割境界の十秒を音声がある場合だけ未認識とする（音声 %s）", async audible => {

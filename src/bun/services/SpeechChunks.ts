@@ -254,18 +254,25 @@ function missingSpeech(
     return sustained(left, right, threshold);
   }
 
-  // Retimed words can move a pause across the eight-second threshold.
-  // Measure and mark only the intersection with a known omission. Keep
-  // the original (unrounded) duration test for all other long pauses.
+  // Keep the ordinary long-pause check on its full audio window. Only
+  // timestamp drift within the existing word margins may be clipped to an
+  // old gap. A different long omission must still veto the replacement.
   function missing(start: number, end: number, short: boolean) {
     const range = confirmed.find(gap => gap.end > start && gap.start < end);
     const from = range ? Math.max(start, range.start) : start;
     const to = range ? Math.min(end, range.end) : end;
-    if (from !== start || to !== end) short = to - from < MIN_GAP_SECONDS * second;
-    if (short) {
-      if (range && to - from >= MIN_LOUD_SECONDS * second && isolated(from, to, range)) return { from, to, short };
-    } else if (sustained(from === 0 ? 0 : from + 2 * window, to === pcm.length ? to : to - 2 * window)) {
-      return { from, to, short };
+    const clipped = from !== start || to !== end;
+    const remainder = short || (clipped && to - from < MIN_GAP_SECONDS * second);
+    if (!short) {
+      const left = start === 0 ? 0 : start + 2 * window;
+      const right = end === pcm.length ? end : end - 2 * window;
+      if (sustained(left, right)) {
+        if (left < from || right > to) return { from: start, to: end, short: false };
+        if (!remainder) return { from, to, short: false };
+      }
+    }
+    if (range && remainder && to - from >= MIN_LOUD_SECONDS * second && isolated(from, to, range)) {
+      return { from, to, short: true };
     }
   }
   const prefix = missing(0, start, !checkPrefix);

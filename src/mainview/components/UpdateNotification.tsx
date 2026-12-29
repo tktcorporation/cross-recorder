@@ -1,5 +1,4 @@
-import { useEffect, useCallback, useRef, useState, useSyncExternalStore } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useEffect, useCallback, useRef, useState } from "react";
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { recordingBusy, useRecordingStore } from "../stores/recordingStore.js";
@@ -9,31 +8,12 @@ import { useUpdateStore } from "../stores/updateStore.js";
  * アプリのアップデート状態を表示・操作するコンポーネント。
  *
  * 背景: Electrobun のアップデート機能と連携し、バージョン表示・確認・
- * ダウンロード・適用の UI を提供する。状態遷移時にフェードアニメーションを適用。
+ * ダウンロード・適用の UI を提供する。
  *
  * 呼び出し元: App.tsx (フッター領域)
  */
 
-/** 状態遷移時のフェードアニメーション設定 */
-const statusFade = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1 },
-  exit: { opacity: 0 },
-  transition: { duration: 0.15 },
-};
-
-// MotionConfig は opacity の変化を止めないため、起動後の設定変更も監視する。
-function useReducedMotion() {
-  const [query] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)"));
-  const subscribe = useCallback((notify: () => void) => {
-    query.addEventListener("change", notify);
-    return () => query.removeEventListener("change", notify);
-  }, [query]);
-  return useSyncExternalStore(subscribe, () => query.matches);
-}
-
 export function UpdateNotification() {
-  const fadeVariants = useReducedMotion() ? {} : statusFade;
   const {
     updateStatus,
     progress,
@@ -130,24 +110,22 @@ export function UpdateNotification() {
   const renderContent = () => {
     if (updateStatus === "idle") {
       return currentVersion ? (
-        <motion.button
+        <button
           key="idle"
           onClick={handleCheckForUpdate}
           className="text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded-sm"
           title="Check for updates"
-          {...fadeVariants}
         >
           v{currentVersion}
-        </motion.button>
+        </button>
       ) : null;
     }
 
     if (updateStatus === "checking") {
       return (
-        <motion.span
+        <span
           key="checking"
           className="flex items-center gap-1.5 text-xs text-muted-foreground"
-          {...fadeVariants}
         >
           <svg
             className="h-3 w-3 animate-spin"
@@ -169,41 +147,38 @@ export function UpdateNotification() {
             />
           </svg>
           Checking…
-        </motion.span>
+        </span>
       );
     }
 
     if (updateStatus === "up-to-date") {
       return (
-        <motion.span
+        <span
           key="up-to-date"
           className="text-xs text-green-400"
-          {...fadeVariants}
         >
           Up to date (v{currentVersion})
-        </motion.span>
+        </span>
       );
     }
 
     if (updateStatus === "available") {
       return (
-        <motion.button
+        <button
           key="available"
           onClick={handleDownload}
           className="rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground hover:bg-playback/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          {...fadeVariants}
         >
           Update available
-        </motion.button>
+        </button>
       );
     }
 
     if (updateStatus === "downloading") {
       return (
-        <motion.div
+        <div
           key="downloading"
           className="flex items-center gap-2"
-          {...fadeVariants}
         >
           <div className="h-1.5 w-20 overflow-hidden rounded-full bg-secondary">
             <div
@@ -214,16 +189,13 @@ export function UpdateNotification() {
           <span className="text-xs text-muted-foreground">
             {progress > 0 ? `${progress}%` : "Downloading…"}
           </span>
-        </motion.div>
+        </div>
       );
     }
 
     if (updateStatus === "ready") {
       return (
-        <motion.span
-          key="ready"
-          {...fadeVariants}
-        >
+        <span key="ready">
           <button
             disabled={busy}
             onClick={handleApply}
@@ -236,28 +208,26 @@ export function UpdateNotification() {
               {busy ? "Finish recording or transcription first." : "Recorder was busy. Try again."}
             </span>
           )}
-        </motion.span>
+        </span>
       );
     }
 
     if (updateStatus === "applying") {
       return (
-        <motion.span
+        <span
           key="applying"
           className="text-xs text-yellow-400"
-          {...fadeVariants}
         >
           Updating…
-        </motion.span>
+        </span>
       );
     }
 
     if (updateStatus === "error") {
       return (
-        <motion.div
+        <div
           key="error"
           className="flex items-center gap-1"
-          {...fadeVariants}
         >
           <span className="max-w-32 truncate text-xs text-destructive" title={errorMessage}>
             Update failed
@@ -268,16 +238,12 @@ export function UpdateNotification() {
           >
             Retry
           </button>
-        </motion.div>
+        </div>
       );
     }
 
     return null;
   };
 
-  return (
-    <AnimatePresence mode="wait">
-      {renderContent()}
-    </AnimatePresence>
-  );
+  return renderContent();
 }

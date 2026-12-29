@@ -256,7 +256,8 @@ export function transcribe(
     const speechTranscriber = dictation && config.useNative === true && config.speechTranscriber === true &&
       !options.recoverInterruptedDictation;
     // Repairing a partial dictation in Standard must also stay on the Mac.
-    const requireAppHelper = speechTranscriber || (dictation && config.useNative === true && Boolean(saved));
+    const savedPartial = dictation && Boolean(saved);
+    const requireAppHelper = speechTranscriber || (savedPartial && config.useNative === true);
     const wantsNative = config.useNative && process.platform === "darwin";
     const nativeReady = wantsNative && NativeTranscription.isAvailable(requireAppHelper);
     const apiReady = Boolean(config.apiKey);
@@ -310,6 +311,10 @@ export function transcribe(
             // even on Macs where ordinary Speech requests can use a server.
             const local = await NativeTranscription.localFileRecognizer(recoveryLocale);
             return transcribeDictationWav(track.filePath, recoveryLocale, local);
+          }
+          if (savedPartial) {
+            return NativeTranscription.transcribeDictation(track.filePath, language, undefined, retry,
+              { speechTranscriber, savedPartial });
           }
           const getTerms = premarked && !retry && !recording.incompleteAudio && options.terms?.matches(recording.id, config)
             ? options.terms.get : undefined;

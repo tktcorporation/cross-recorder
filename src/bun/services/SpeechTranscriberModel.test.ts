@@ -48,6 +48,8 @@ ${script}
   it("skips invalid languages and handles a missing or stale binary", async () => {
     expect(await model.status(null)).toBe("unsupported");
     expect(await model.install("--en")).toBe("unsupported");
+    expect(await model.status("de-DE-1996")).toBe("unsupported");
+    expect(await model.install("ja-JP-hepburn")).toBe("unsupported");
     expect(helper).not.toHaveBeenCalled();
     expect(await model.status("ja")).toBe("unsupported");
     stub("echo ready; exit 1");

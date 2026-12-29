@@ -30,3 +30,9 @@ export function localSpeechLocale(language: unknown): string | undefined {
   const region = !choice.includes("-") && new Intl.Locale(choice).maximize().region;
   return region ? `${choice}-${region}` : choice;
 }
+
+/** The Mac helper selects a model by language, script and region. Never silently drop a variant. */
+export function dictationModelLocale(language: unknown): string | undefined {
+  const locale = localSpeechLocale(language);
+  if (locale && /^[a-z]{2,3}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?$/i.test(locale)) return locale;
+}

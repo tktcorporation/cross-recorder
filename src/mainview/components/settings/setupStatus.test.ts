@@ -112,10 +112,12 @@ describe("dictation setup", () => {
     expect(speechAction(local, false)).toMatch(/speech service/);
     expect(speechAction({ ...local, useNative: false }, false)).toBeNull();
     expect(speechAction(local, true)).toBeNull();
-    for (const language of ["auto", "und", "ja JP"]) {
+    for (const language of ["auto", "und", "ja JP", "ja-JP-hepburn", "de-DE-1996", "abcdef"]) {
       expect(speechAction({ ...local, language }, true)).toMatch(/language/);
     }
     expect(speechAction({ ...local, language: "es_MX" }, true)).toBeNull();
+    expect(speechAction({ ...local, language: "es-419" }, true)).toBeNull();
+    expect(speechAction({ ...local, language: "zh-Hant-TW" }, true)).toBeNull();
   });
 
   it("distinguishes unregistered and conflicting global keys from enabled preferences", () => {

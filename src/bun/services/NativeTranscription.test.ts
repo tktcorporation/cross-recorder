@@ -385,6 +385,13 @@ echo 後`);
     expect(fs.existsSync("unsafe")).toBe(false);
   });
 
+  it("rejects a locale variant the SpeechTranscriber helper cannot represent before launching either model", async () => {
+    appStub(BINARY_NAME, "# --speech-transcriber\ntouch unsafe");
+    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja-JP-hepburn", undefined, undefined, model))
+      .rejects.toThrow("language");
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
   it("rejects Standard repair when the helper cannot confirm the saved language", async () => {
     const repair = () => NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, {
       text: "[00:00–00:02 未認識]", segments: [{ atMs: 0, text: "[00:00–00:02 未認識]" }],

@@ -11,7 +11,7 @@
 import * as fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
-import { localSpeechLocale } from "../../shared/fileTranscription.js";
+import { dictationModelLocale } from "../../shared/fileTranscription.js";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
 import { inspectPcmWave } from "./PcmWave.js";
 import {
@@ -313,15 +313,16 @@ export async function transcribeDictation(
   language: string,
   cached?: MeetingSpeechCache,
   retry?: MeetingRetry,
-  context?: DictationContext,
+  context?: DictationContext & { savedPartial?: true },
 ) {
-  // Repairs splice new words into saved text. Require the same language on
-  // device even after switching back to Standard, and never reuse live hints.
-  const helper = retry && !context?.speechTranscriber
+  // A partial transcript can outlive its timings. Keep a full pass on the
+  // same local path as a gap repair, without live hints or cached speech.
+  const repair = context?.savedPartial || retry !== undefined;
+  const helper = repair && !context?.speechTranscriber
     ? await strictLocalStandard()
-    : await speechHelper(true, retry ? { speechTranscriber: true } : context);
+    : await speechHelper(true, repair ? { speechTranscriber: true } : context);
   return transcribeAudio(audioFilePath, language, (file, locale, recognize) =>
-    transcribeDictationWav(file, locale, recognize, cached, retry), helper);
+    transcribeDictationWav(file, locale, recognize, repair ? undefined : cached, retry), helper);
 }
 
 export async function transcribeMeeting(
@@ -390,7 +391,7 @@ async function transcribeAudio<T>(
 
 function speechLocale(language: string, helper: SpeechHelper): string {
   if (!helper.local) return toBcp47(language);
-  const locale = localSpeechLocale(language);
+  const locale = dictationModelLocale(language);
   if (!locale) throw new Error("On-device speech language unavailable");
   return locale;
 }

@@ -218,7 +218,7 @@ it.for([
   await run(transcribe(legacy, "mic"));
   expect(retry).toHaveBeenCalledWith(row.tracks[0]?.filePath, "ja-JP", undefined, canRetry ? {
     text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan,
-  } : undefined);
+  } : undefined, { speechTranscriber: false, savedPartial: true });
   await run(deleteRecording(id));
 });
 
@@ -808,6 +808,9 @@ it.for(["meeting", "dictation", "switch-to-standard", "switch-to-transcriber"])(
   recognize.mockResolvedValueOnce({ text: "full replacement", incomplete: false });
   const complete = await attempt("ja", "done");
   expect(recognize.mock.calls.at(-1)?.[3]).toBeUndefined();
+  if (mode !== "meeting") {
+    expect(recognize.mock.calls.at(-1)?.[4]).toEqual({ speechTranscriber, savedPartial: true });
+  }
   expect(complete?.transcription?.incomplete).toBeUndefined();
   expect(complete?.transcriptSegments?.mic).toBeUndefined();
   expect(complete?.meetingRepairs?.mic).toBeUndefined();

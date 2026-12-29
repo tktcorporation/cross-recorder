@@ -1,4 +1,4 @@
-import { localSpeechLocale } from "../../shared/fileTranscription.js";
+import { dictationModelLocale } from "../../shared/fileTranscription.js";
 import type { SpeechTranscriberStatus } from "../../shared/types.js";
 import { speechTranscriberHelper } from "./NativeTranscription.js";
 
@@ -31,7 +31,7 @@ let installation: { locale: string; status: "downloading" | "error" } | undefine
 
 export const speechTranscriberModel = {
   async status(language: unknown): Promise<SpeechTranscriberStatus> {
-    const locale = localSpeechLocale(language);
+    const locale = dictationModelLocale(language);
     if (!locale) return "unsupported";
     if (installation?.locale === locale) {
       const { status } = installation;
@@ -42,7 +42,7 @@ export const speechTranscriberModel = {
     return modelCommand("status", locale).catch(() => "error" as const);
   },
   async install(language: unknown): Promise<SpeechTranscriberStatus> {
-    const locale = localSpeechLocale(language);
+    const locale = dictationModelLocale(language);
     if (!locale || process.platform !== "darwin") return "unsupported";
     if (installation?.status === "downloading") return installation.locale === locale ? "downloading" : "error";
     installation = { locale, status: "downloading" };

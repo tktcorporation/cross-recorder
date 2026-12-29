@@ -88,6 +88,20 @@ describe("personal dictionary", () => {
     expect(formatDictation(words + "、カ･ｶ", { cleanup: false, replacements: rules })).toBe(words + "、K･k");
   });
 
+  it("uses the preceding kana to distinguish shared marks on hiragana and katakana", () => {
+    const rules = [{ from: "スラック", to: "Slack" }];
+    const compounds = "ハ\u3099スラック、ハースラック、ﾊﾞｰスラック、ハーーースラック";
+    const text = "私がスラックを使う。私か\u3099スラックを使う。あのースラックを使う。";
+    expect(formatDictation(text + compounds, { cleanup: true, replacements: rules }))
+      .toBe("私がSlackを使う。私か\u3099Slackを使う。あのーSlackを使う。" + compounds);
+  });
+
+  it("keeps marks in katakana words when the registered term ends in a mark", () => {
+    const rules = [{ from: "ハー", to: "H" }, { from: "あのー", to: "あの" }, { from: "ー", to: "-" }];
+    expect(formatDictation("ハースラック、あのースラック、カー、ーラ、ハー", { cleanup: false, replacements: rules }))
+      .toBe("ハースラック、あのスラック、カー、ーラ、H");
+  });
+
   it("checks each edge of a mixed-script registration independently", () => {
     const rules = [{ from: "スラックAPI", to: "A" }, { from: "新スラック", to: "B" }];
     const text = "マイスラックAPI、スラックAPI用、スラックAPIキー、新スラックス、マイ新スラック";

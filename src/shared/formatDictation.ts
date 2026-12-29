@@ -11,23 +11,29 @@ const literal = /(`+[^`]*`+|(?:\b[a-z]{2,16}:\/\/|www\.)\S+|\S{1,64}@\S+|(?<![\w
 
 const unchanged = (text: string) => text;
 
-// Include shared vowel and voicing marks, but keep punctuation such as ・ and 、 as separators.
-const katakana = /[\u3099-\u309c\p{sc=Katakana}ーｰﾞﾟ]/u;
+// Vowel and voicing marks belong to the preceding kana. Keep ・ and 、 as separators.
+const katakana = /\p{sc=Katakana}/u;
+const kanaMark = /[\u3099-\u309cーｰﾞﾟ]/u;
+const katakanaPart = `${katakana.source}|${kanaMark.source}`;
+const katakanaWithMarks = `${katakana.source}${kanaMark.source}*`;
+// An entry made entirely of marks must not split a word either.
+const endsInKatakana = new RegExp(`(?:${katakanaWithMarks}|^${kanaMark.source}+)$`, "u");
 
 function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | "mask") {
-  function continuation(letter = "") {
-    // "API" matches "新APIを" but not "APIs" or "my_API".
-    if (/\w/.test(letter)) return "\\w";
-    // Keep partial katakana matches private even when substitution skips them.
-    if (purpose === "replace" && katakana.test(letter)) return katakana.source;
-    return "";
-  }
   return [...phrases].sort((a, b) => b.length - a.length).map((phrase) => {
-    const letters = [...phrase];
-    const left = continuation(letters[0]);
-    const right = continuation(letters.at(-1));
+    // "API" matches "新APIを" but not "APIs" or "my_API".
+    let left = /^\w/.test(phrase) ? "(?<!\\w)" : "";
+    let right = /\w$/.test(phrase) ? "(?!\\w)" : "";
+    // Keep partial katakana matches private even when substitution skips them.
+    if (purpose === "replace") {
+      const [first = ""] = phrase;
+      // Only scan back across marks at a matching letter, never at every mark in a run.
+      if (katakana.test(first)) left = `(?=${first})(?<!${katakanaWithMarks})`;
+      else if (kanaMark.test(first)) left = `(?<!${katakanaPart})`;
+      if (endsInKatakana.test(phrase)) right = `(?!${katakanaPart})`;
+    }
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return (left ? "(?<!" + left + ")" : "") + escaped + (right ? "(?!" + right + ")" : "");
+    return left + escaped + right;
   }).join("|");
 }
 

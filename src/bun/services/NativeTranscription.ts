@@ -1,6 +1,6 @@
 // src/bun/services/NativeTranscription.ts
 //
-// macOS の Speech.framework (SFSpeechRecognizer) を使用したネイティブ文字起こし。
+// macOS の Speech.framework (SFSpeechRecognizer / SpeechTranscriber) を使用したネイティブ文字起こし。
 // API キー不要・オフライン動作可能（macOS 13+ のオンデバイスモデル使用時）。
 //
 // NativeSystemAudioCapture と同じパターンで、Swift バイナリをサブプロセスとして起動し、
@@ -11,7 +11,9 @@
 import * as fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
+import { localSpeechLocale } from "../../shared/fileTranscription.js";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
+import { inspectPcmWave } from "./PcmWave.js";
 import {
   NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
   type SpeechResult, type MeetingSpeechCache, type MeetingRetry,
@@ -22,9 +24,15 @@ const BINARY_NAME = "transcribe-audio";
 const windowTermsFlag = "--window-terms";
 const stdinFlag = "--window-terms-stdin";
 const fileLocaleFlag = "--strict-file-locale";
+const speechTranscriberFlag = "--speech-transcriber";
+// Leave time for a local retry within the live dictation delivery window.
+const speechTranscriberTimeoutMs = 10_000;
 
 /** Read at each recognizer launch so cancellation can revoke later chunks. */
 export type WindowTerms = () => readonly string[] | undefined;
+
+/** Shared by speculative and final recognition. Hints stay revocable until each launch. */
+export type DictationContext = { speechTranscriber?: boolean; getTerms?: WindowTerms };
 
 // Private input is only for the app's own helpers, including in development.
 function appHelper(name: string): string {
@@ -74,12 +82,36 @@ export async function captureWindowTerms(signal: AbortSignal): Promise<readonly 
   }
 }
 
-type SpeechHelper = { binary: string; getTerms?: WindowTerms };
+type SpeechHelper = { binary: string; getTerms?: WindowTerms; local?: "speech-transcriber" | "legacy" };
 
-async function speechHelper(allowBuild: boolean, getTerms?: WindowTerms): Promise<SpeechHelper> {
-  if (getTerms && process.platform === "darwin") {
+// Read the app binary only once, even when live hints are enabled.
+async function localDictationHelper(signal?: AbortSignal, getTerms?: WindowTerms): Promise<SpeechHelper | undefined> {
+  if (process.platform !== "darwin" || signal?.aborted) return;
+  const binary = appHelper(BINARY_NAME);
+  const data = await readFile(binary, { signal }).catch(() => undefined);
+  if (!data || signal?.aborted) return;
+  return {
+    binary, local: data.includes(speechTranscriberFlag) ? "speech-transcriber" : "legacy",
+    getTerms: getTerms && data.includes(stdinFlag) ? getTerms : undefined,
+  };
+}
+
+/** Use the same app-owned binary for model management and recognition. */
+export async function speechTranscriberHelper(signal?: AbortSignal): Promise<string | undefined> {
+  const helper = await localDictationHelper(signal);
+  return helper?.local === "speech-transcriber" ? helper.binary : undefined;
+}
+
+async function speechHelper(allowBuild: boolean, context?: DictationContext, signal?: AbortSignal): Promise<SpeechHelper> {
+  if (context?.speechTranscriber) {
+    const helper = await localDictationHelper(signal, context.getTerms);
+    signal?.throwIfAborted();
+    if (!helper) throw new Error("On-device dictation unavailable");
+    return helper;
+  }
+  if (context?.getTerms && process.platform === "darwin") {
     const binary = appHelper(BINARY_NAME);
-    if (await supportsFlag(binary, stdinFlag)) return { binary, getTerms };
+    if (await supportsFlag(binary, stdinFlag, signal)) return { binary, getTerms: context.getTerms };
   }
   const binary = findBinaryPath(allowBuild);
   if (!binary) throw new Error("Native transcription binary not found");
@@ -184,15 +216,16 @@ function tryBuildFromSource(): string | null {
 
 /**
  * macOS ネイティブ文字起こしがこのプラットフォームで利用可能か。
- * macOS + バイナリが存在する（または自動ビルドできる）場合に true。
+ * 端末内限定の音声入力はアプリ同梱のヘルパーだけを使用する。
+ * それ以外は開発時の自動ビルドも試す。
  */
-export function isAvailable(): boolean {
-  return process.platform === "darwin" && findBinaryPath() !== null;
+export function isAvailable(requireAppHelper = false): boolean {
+  return process.platform === "darwin" && (requireAppHelper ? fs.existsSync(appHelper(BINARY_NAME)) : findBinaryPath() !== null);
 }
 
 /**
  * ネイティブ文字起こしの権限チェック。
- * SFSpeechRecognizer の認可状態を確認する。
+ * SFSpeechRecognizer の初回利用時はユーザーに許可を求める。
  */
 export async function checkPermission(): Promise<{
   ok: boolean;
@@ -275,10 +308,12 @@ export async function transcribeDictation(
   language: string,
   cached?: MeetingSpeechCache,
   retry?: MeetingRetry,
-  getTerms?: WindowTerms,
+  context?: DictationContext,
 ) {
+  // Repair the original gaps using the selected model, without live hints.
+  const recognition = retry ? { speechTranscriber: context?.speechTranscriber } : context;
   return transcribeAudio(audioFilePath, language, (file, locale, recognize) =>
-    transcribeDictationWav(file, locale, recognize, cached, retry), retry ? undefined : getTerms);
+    transcribeDictationWav(file, locale, recognize, cached, retry), recognition);
 }
 
 export async function transcribeMeeting(
@@ -291,11 +326,12 @@ export async function transcribeMeeting(
     transcribeMeetingWav(file, locale, recognize, cached, retry));
 }
 
-/** A legacy helper ignores the whole flag and gets no positional filename. */
+/** Preview a meeting or dictation without prompting or sending audio off the device. */
 export async function pretranscribeMeetingPart(
-  file: string, language: string, signal?: AbortSignal, getTerms?: WindowTerms,
+  file: string, language: string, signal?: AbortSignal, context?: DictationContext,
 ): Promise<SpeechResult> {
-  return recognizeFile(await speechHelper(false, getTerms), file, toBcp47(language), "preview", signal);
+  const helper = await speechHelper(false, context, signal);
+  return recognizePart(helper, file, speechLocale(language, helper), "preview", signal);
 }
 
 export class FileSpeechError extends Error {
@@ -325,32 +361,89 @@ async function transcribeAudio<T>(
   audioFilePath: string,
   language: string,
   processWave: (wave: string, locale: string, recognize: (file: string) => Promise<SpeechResult>) => Promise<T>,
-  getTerms?: WindowTerms,
+  context?: DictationContext,
 ): Promise<T> {
-  const helper = await speechHelper(true, getTerms);
+  const helper = await speechHelper(true, context);
 
-  // ISO 639-1 (例: "ja") → BCP 47 (例: "ja-JP") に変換
-  // SFSpeechRecognizer は BCP 47 ロケールを期待する
-  const bcp47Language = toBcp47(language);
+  const bcp47Language = speechLocale(language, helper);
 
   const recognizeWave = (wave: string) => processWave(wave, bcp47Language, (file) =>
-    recognizeFile(helper, file, bcp47Language),
+    recognizePart(helper, file, bcp47Language, "default"),
   );
   return path.extname(audioFilePath) === COMPACT_AUDIO_EXT
     ? decodeCompactAudio(audioFilePath, recognizeWave)
     : recognizeWave(audioFilePath);
 }
 
+function speechLocale(language: string, helper: SpeechHelper): string {
+  if (!helper.local) return toBcp47(language);
+  const locale = localSpeechLocale(language);
+  if (!locale) throw new Error("On-device speech language unavailable");
+  return locale;
+}
+
+class SpeechPermissionError extends Error {
+  constructor() {
+    super("Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.");
+  }
+}
+
+async function recognizePart(
+  helper: SpeechHelper, file: string, language: string, mode: "default" | "preview", signal?: AbortSignal,
+): Promise<SpeechResult> {
+  if (!helper.local) return recognizeFile(helper, file, language, mode, signal);
+  if (helper.local === "speech-transcriber") {
+    const timeout = AbortSignal.timeout(speechTranscriberTimeoutMs);
+    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const expires = Date.now() + speechTranscriberTimeoutMs;
+    try {
+      const result = await recognizeFile(helper, file, language, "speech-transcriber", deadline);
+      // A reply on wake may beat an overdue timer. Never publish a late prefix.
+      if (!deadline.aborted && Date.now() < expires) return result;
+    } catch (error) {
+      if (error instanceof SpeechPermissionError) throw error;
+      // Unavailable model, timeout, or an unconfirmed result. Retry this exact
+      // WAV once with Apple's original on-device recognizer, reading hints anew.
+    }
+  }
+  signal?.throwIfAborted();
+  return recognizeFile(helper, file, language, "legacy-local", signal);
+}
+
+// SpeechChunks can accept legacy text-only results. The new helper always
+// supplies file-relative word times, so a truncated list must never pass as one.
+async function completeTiming(file: string, result: SpeechResult): Promise<boolean> {
+  if (typeof result === "string" || !Array.isArray(result.words) || !result.words.length) return false;
+  const { frames, rate } = await inspectPcmWave(file);
+  const duration = frames / rate;
+  let previousOffset = -1;
+  let previousStart = 0;
+  for (const word of result.words) {
+    if (!Array.isArray(word) || word.length !== 3 || !word.every(Number.isFinite)) return false;
+    const [offset, start, end] = word;
+    if (!Number.isInteger(offset) || offset <= previousOffset || offset >= result.text.length ||
+        (result.text.charCodeAt(offset) & 0xfc00) === 0xdc00 ||
+        start < previousStart || start >= duration || end <= start || end > duration + 0.5) return false;
+    previousOffset = offset;
+    previousStart = start;
+  }
+  return result.words[0][1] === result.firstWord && result.words.at(-1)[2] === result.lastWordEnd;
+}
+
 async function recognizeFile(
   helper: SpeechHelper, file: string, language: string,
-  mode: "default" | "preview" | "file" = "default", signal?: AbortSignal,
+  mode: "default" | "preview" | "file" | "speech-transcriber" | "legacy-local", signal?: AbortSignal,
 ): Promise<SpeechResult> {
+  signal?.throwIfAborted();
   const localOnly = mode !== "default";
+  const localDictation = mode === "speech-transcriber" || mode === "legacy-local";
   const args = [helper.binary, localOnly ? `--local-only=${file}` : file, "--language", language];
   if (mode === "file") args.push(fileLocaleFlag);
+  if (mode === "speech-transcriber") args.push(speechTranscriberFlag);
   const terms = mode === "file" ? undefined : helper.getTerms?.();
   const stdin = validWindowTerms(terms) ? Buffer.from(JSON.stringify(terms)) : undefined;
   if (stdin) args.push(stdinFlag);
+  signal?.throwIfAborted();
   const proc = Bun.spawn(args, {
     stdin, stdout: "pipe", stderr: "pipe",
     ...(localOnly ? { signal, timeout: 30_000, killSignal: "SIGKILL" as const } : {}),
@@ -363,6 +456,7 @@ async function recognizeFile(
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
   ]);
+  signal?.throwIfAborted();
 
   // stderr からエラーを確認。ネイティブバイナリは非 JSON の情報ログも
   // stderr に書きうるため、パース失敗行は無条件でスキップする。
@@ -382,6 +476,17 @@ async function recognizeFile(
     }
     if (!msg || typeof msg !== "object") continue;
     const status = msg as Record<string, unknown>;
+    if (localDictation) {
+      if (status.reason === "speech-permission") throw new SpeechPermissionError();
+      const failure = typeof status.error === "string" && status.status === undefined;
+      const success = status.status === "completed" &&
+        (mode === "speech-transcriber" ? status.engine === "speech-transcriber" : status.engine === undefined);
+      const progress = status.status === "started" || success;
+      if (completed || (status.onDevice !== undefined && status.onDevice !== true) ||
+          !(failure || (progress && status.error === undefined && status.reason === undefined))) {
+        throw new Error("Invalid on-device speech response");
+      }
+    }
     if (taskFailure && (status.error !== undefined || status.status === "completed")) {
       throw new Error("Native transcription failed");
     }
@@ -401,7 +506,7 @@ async function recognizeFile(
         }
       }
       if (stdin && status.reason === "speech-permission") {
-        throw new Error("Speech recognition permission is required. Check System Settings > Privacy & Security > Speech Recognition.");
+        throw new SpeechPermissionError();
       }
       if (status.reason !== "no-speech" || typeof status.onDevice !== "boolean" ||
           proc.exitCode !== 1 || stdout !== "" || noSpeech) {
@@ -421,7 +526,7 @@ async function recognizeFile(
   }
 
   // The per-request deadline can kill the helper between writing text and reporting completion.
-  if (mode === "file" && proc.signalCode === "SIGKILL") throw new SpeechSectionError();
+  if ((mode === "file" || mode === "legacy-local") && proc.signalCode === "SIGKILL") throw new SpeechSectionError();
   if (taskFailure) throw taskFailure;
   if (noSpeech && !completed) throw noSpeech;
   if (mode === "file" && (!completed || !stdout.trim())) throw new FileSpeechError("recognition");
@@ -429,6 +534,10 @@ async function recognizeFile(
     throw new Error(
       `Native transcription failed (exit code: ${proc.exitCode})`,
     );
+  }
+  if (localDictation && (!completed || !stdout.trim() || proc.signalCode ||
+      (mode === "speech-transcriber" && !await completeTiming(file, result)))) {
+    throw new Error("Incomplete on-device speech response");
   }
 
   return result;

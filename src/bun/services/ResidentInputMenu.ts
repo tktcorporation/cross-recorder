@@ -25,6 +25,7 @@ const decode = Schema.decodeUnknownOption(editableInputs, { onExcessProperty: "e
 const isConfig = Schema.is(Schema.Struct({
   apiKey: Schema.String, apiBaseUrl: Schema.String, model: Schema.String, language: Schema.String,
   useNative: Schema.Boolean, windowTerms: Schema.optionalKey(Schema.Boolean),
+  speechTranscriber: Schema.optionalKey(Schema.Boolean),
 }));
 const apiLanguages = [...languages, ["", "Detect automatically"]] as const;
 

@@ -110,7 +110,17 @@ Windows supports standard Edit and RichEdit controls. Linux requires an AT-SPI a
 
 For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_dictation_gtk.py --run` with the AT-SPI bindings above, `xvfb`, `xauth`, `dbus-run-session`, `at-spi2-core` and `gir1.2-gtk-3.0`. The test uses an isolated display and session bus.
 
+### Choose a dictation model on Mac
+
+In **Settings → Speech recognition**, enable **Use Apple speech recognition**. Choose a language, select **SpeechTranscriber** under **Dictation model** and click **Save**. **Standard** remains the default. You can switch back at any time.
+
+SpeechTranscriber requires macOS 26 or later, a supported Mac and a model for the chosen language. Click **Download** if prompted to get the model from Apple. Changing the setting alone does not start a download. If the model is unavailable or cannot finish a section, Cross Recorder tries Standard on the Mac. This choice never sends your dictation to an API.
+
+The choice applies to microphone dictation and its retries in Library. Meetings and **File → Transcribe Audio File…** keep their existing recognition methods.
+
 ### Technical names in dictation
+
+If the spelling differs only in capitalization, add the exact result and your preferred spelling to the [personal dictionary](#personal-dictionary). For example, use `PNPM` → `pnpm` and `NPM` → `npm`. These rules leave `PM` and `TNPM` intact.
 
 On macOS 13 or later, select Apple Speech in **Settings**, turn on **Use window title hints** and save. This option is off by default. With Accessibility access, Cross Recorder checks the active window title once when you start dictating. It picks up to three short terms, such as `pnpm` or `TypeScript`, for on-device recognition. A hint can influence spelling, including when the title is unrelated to what you say. Turn it off if names in the title distract the recognizer.
 

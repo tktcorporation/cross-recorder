@@ -18,6 +18,7 @@ import type {
   RecordingMetadata,
   RecordingState,
   RecordingTrackLimit,
+  SpeechTranscriberStatus,
   TrackKind,
   TranscriptionConfig,
   TranscriptionResult,
@@ -247,6 +248,14 @@ export type CrossRecorderRPC = {
       transcribeRecording: {
         params: { recordingId: string; trackKind: TrackKind };
         response: TranscriptionResult;
+      };
+      getSpeechTranscriberStatus: {
+        params: { language: string };
+        response: SpeechTranscriberStatus;
+      };
+      installSpeechTranscriber: {
+        params: { language: string };
+        response: SpeechTranscriberStatus;
       };
       getTranscriptionConfig: {
         params: Record<string, never>;

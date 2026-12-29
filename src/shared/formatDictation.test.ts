@@ -43,6 +43,14 @@ describe("formatDictation", () => {
 });
 
 describe("personal dictionary", () => {
+  it.each([true, false])("preserves adjacent initials when normalizing dictated package names (cleanup %s)", cleanup => {
+    const replacements = [{ from: "PNPM", to: "pnpm" }, { from: "NPM", to: "npm" }];
+    const text = "PNPMのバージョンを調べます。NPMとPM、TNPM、TNP Mは別の名前です。";
+    expect(formatDictation(text, { cleanup, replacements }, "ja-JP"))
+      .toBe("pnpmのバージョンを調べます。npmとPM、TNPM、TNP Mは別の名前です。");
+    expect(formatDictation(text, { cleanup, replacements: [] }, "ja-JP")).toBe(text);
+  });
+
   const replacements = [
     { from: "voice", to: "speech" },
     { from: "aqua", to: "Aqua" },

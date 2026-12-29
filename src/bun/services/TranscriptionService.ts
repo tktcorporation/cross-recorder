@@ -32,11 +32,12 @@ import { transcribeDictationWav, type MeetingSpeechCache } from "./SpeechChunks.
 export type TranscriptionOptions = {
   /** A fresh, interrupted dictation may only use the on-device helper. */
   recoverInterruptedDictation?: true;
+  /** Allow Whisper API when the Mac helper is missing. On-device dictation always stays local. */
   allowNativeFallback?: boolean;
   /** The job's own settings, not a later selection while recognition is in flight. */
   onLanguage?: (language: string) => void;
   terms?: Pick<DictationTerms, "get" | "matches">;
-  takePreview?: (id: string, kind: TrackKind, language: string, getTerms?: NativeTranscription.WindowTerms) => MeetingSpeechCache | undefined;
+  takePreview?: (id: string, kind: TrackKind, language: string, context?: NativeTranscription.DictationContext) => MeetingSpeechCache | undefined;
 };
 
 const configPath = path.join(
@@ -58,9 +59,11 @@ const defaultConfig: TranscriptionConfig = {
 // crosses the settings boundary, including for old or malformed config files.
 function speechSettings(saved: Partial<TranscriptionConfig>): TranscriptionConfig {
   const { apiKey, apiBaseUrl, model, language, useNative } = { ...defaultConfig, ...saved };
+  const explicit = typeof saved.useNative === "boolean" && typeof saved.language === "string";
   return {
     apiKey, apiBaseUrl, model, language, useNative,
-    windowTerms: saved.windowTerms === true && typeof saved.useNative === "boolean" && typeof saved.language === "string",
+    windowTerms: explicit && saved.windowTerms === true,
+    ...(explicit && saved.speechTranscriber === true ? { speechTranscriber: true } : {}),
   };
 }
 
@@ -204,7 +207,7 @@ function updateHistory(id: string, patch: Partial<RecordingMetadata>, durable: b
  *
  * 背景: 録音完了後にユーザーが手動で実行する。
  * macOS でネイティブが利用可能かつ useNative=true の場合は Speech.framework を使用し、
- * それ以外の場合は OpenAI Whisper API にフォールバックする。
+ * API への自動切り替えは呼び出し元が許可し、端末内限定の指定がない場合に限る。
  * 結果は録音ディレクトリ内の .txt ファイルに保存し、メタデータにも記録する。
  *
  * @param recording - 対象の録音メタデータ
@@ -247,14 +250,13 @@ export function transcribe(
       );
     }
 
-    // ネイティブ文字起こしを試みるか判定
-    // macOS でユーザーがネイティブを希望している場合はネイティブを優先する。
-    // バイナリが見つからない場合は API キーがあれば自動フォールバックする。
-    // どちらも利用不可の場合のみエラーを出す。
-    const wantsNative =
-      config.useNative && process.platform === "darwin";
-    const nativeReady = wantsNative && NativeTranscription.isAvailable();
-    const apiReady = !!config.apiKey;
+    // Keep an explicit on-device choice local even if this settings file
+    // moves to another computer or the app's helper goes missing.
+    const speechTranscriber = config.useNative === true && config.speechTranscriber === true &&
+      !recording.meeting && trackKind === "mic" && recording.tracks.length === 1 && !options.recoverInterruptedDictation;
+    const wantsNative = config.useNative && process.platform === "darwin";
+    const nativeReady = wantsNative && NativeTranscription.isAvailable(speechTranscriber);
+    const apiReady = Boolean(config.apiKey);
     // Settings can change while the saved row is loading. A fallback ban
     // alone does not cover an API that has just become the selected provider.
     // Speech, gap markers, history and a subsequent manual retry must agree
@@ -313,11 +315,12 @@ export function transcribe(
           }
           const getTerms = premarked && !retry && !recording.incompleteAudio && options.terms?.matches(recording.id, config)
             ? options.terms.get : undefined;
-          const preview = getTerms
-            ? options.takePreview?.(recording.id, trackKind, language, getTerms)
+          const context = speechTranscriber || getTerms ? { speechTranscriber, getTerms } : undefined;
+          const preview = context
+            ? options.takePreview?.(recording.id, trackKind, language, context)
             : options.takePreview?.(recording.id, trackKind, language);
-          if (getTerms) {
-            return NativeTranscription.transcribeDictation(track.filePath, language, preview, retry, getTerms);
+          if (context) {
+            return NativeTranscription.transcribeDictation(track.filePath, language, preview, retry, context);
           }
           return recognize
             ? recognize(track.filePath, language, preview, retry)
@@ -343,7 +346,7 @@ export function transcribe(
       if (source && incomplete && "plan" in recognition && recognition.plan) {
         meetingRepairs[trackKind] = { source, language, plan: recognition.plan };
       }
-    } else if (wantsNative && options.allowNativeFallback === false) {
+    } else if (speechTranscriber || (wantsNative && options.allowNativeFallback === false)) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "Macの音声認識を利用できません。アプリを再インストールするか、設定でWhisper APIを選択してください。音声は送信していません。",
       }));

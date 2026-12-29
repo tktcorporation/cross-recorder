@@ -268,7 +268,7 @@ describe("resident actions", () => {
   describe("input choices", () => {
     const config = {
       apiKey: "synthetic-key", apiBaseUrl: "https://example.invalid", model: "private",
-      windowTerms: true, useNative: true, language: "en-GB",
+      windowTerms: true, speechTranscriber: true, useNative: true, language: "en-GB",
     };
     const microphone = { action: "select-microphone", id: 1, index: 1 } as const;
     const language = { action: "select-language", id: 1, index: 1 } as const;
@@ -1338,7 +1338,7 @@ describe("RPC WAV track limit notifications", () => {
       expect(mocks.loadConfig).not.toHaveBeenCalled();
       expect(mocks.captureWindowTerms).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
       await vi.advanceTimersByTimeAsync(30_000);
-      const scope = mocks.preview.start.mock.calls[0]?.[5];
+      const scope = mocks.preview.start.mock.calls[0]?.[5]?.terms;
       expect(scope?.get()).toEqual(["SyntheticTerm"]);
       await requests.finalizeRecording(save);
       await requests.finishDictation({ token, recordingId: mic.sessionId });
@@ -1415,7 +1415,7 @@ describe("RPC WAV track limit notifications", () => {
     );
   });
 
-  it.for(["insert", "promote", "cancel", "manual", "whisper", "short", "save failure", "revoked"])(
+  it.for(["insert", "SpeechTranscriber", "promote", "cancel", "manual", "whisper", "short", "save failure", "revoked"])(
     "defers local shortcut recognition and scopes it to capture (%s)", async (scenario, { onTestFinished }) => {
       vi.useFakeTimers();
       const platform = pinPlatform("darwin");
@@ -1437,7 +1437,7 @@ describe("RPC WAV track limit notifications", () => {
       const gate = Promise.withResolvers<void>();
       mocks.loadConfig.mockReturnValue(Effect.promise(async () => {
         await gate.promise;
-        return { useNative: scenario !== "whisper", language: "ja" };
+        return { useNative: scenario !== "whisper", language: "ja", speechTranscriber: scenario === "SpeechTranscriber" };
       }));
       onRecordingShortcut();
       await requests.beginDictation({ nativeMic: true });
@@ -1463,7 +1463,9 @@ describe("RPC WAV track limit notifications", () => {
         expect(mocks.loadConfig).toHaveBeenCalledTimes(scenario === "cancel" || scenario === "whisper" ? 1 : 0);
         return;
       }
-      expect(mocks.preview.start).toHaveBeenCalledExactlyOnceWith(sessionId, "/tmp/fake-session", config, tracks, "ja");
+      expect(mocks.preview.start).toHaveBeenCalledExactlyOnceWith(
+        sessionId, "/tmp/fake-session", config, tracks, "ja", { terms: undefined, speechTranscriber: scenario === "SpeechTranscriber" },
+      );
       mocks.finalizeRecording.mockReturnValueOnce(scenario === "save failure"
         ? Effect.fail(new Error("disk full")) : Effect.succeed({ id: sessionId }));
       const saving = Promise.withResolvers<void>();

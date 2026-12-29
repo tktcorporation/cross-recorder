@@ -133,11 +133,12 @@ it.for(["promotion", "revocation", "take"])("scopes a hinted preview through %s"
   await writeFile(join(dir, "mic.wav"), Buffer.alloc(46 * 100 * 2, 8));
   preview.start("clip", dir, { sampleRate: 100, channels: 1, bitDepth: 16, micEnabled: true,
     systemAudioEnabled: false, micDeviceId: null }, [{ trackKind: "mic", channels: 1 }], "en",
-    { get, signal: scope.signal });
+    { terms: { get, signal: scope.signal } });
   const run = timer.mock.calls.at(-1)?.[0];
   if (typeof run !== "function") throw new Error("Missing preview timer");
   await run();
-  expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), "en", expect.any(AbortSignal), get);
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), "en", expect.any(AbortSignal),
+    { speechTranscriber: false, getTerms: get });
   if (outcome === "promotion") {
     preview.promote("clip");
     scope.abort();
@@ -160,13 +161,61 @@ it.for(["promotion", "revocation", "take"])("scopes a hinted preview through %s"
     return;
   }
   expect(preview.take("clip", "mic", "en")).toBeUndefined();
-  expect(preview.take("clip", "mic", "en", () => get())).toBeUndefined();
-  const cache = preview.take("clip", "mic", "en", get);
+  expect(preview.take("clip", "mic", "en", { getTerms: () => get() })).toBeUndefined();
+  const cache = preview.take("clip", "mic", "en", { getTerms: get });
   expect(cache?.get(0)?.result).toBe("opening");
   scope.abort();
   expect(cache?.size).toBe(0);
   expect(onRelease).not.toHaveBeenCalled();
 });
+
+it.for(["reuse", "off", "on", "language", "promote", "revoke"])(
+  "uses a SpeechTranscriber prefix only for the same dictation settings (%s)", async (change, context) => {
+    const dir = await mkdtemp(join(tmpdir(), "preview-model-"));
+    const timer = vi.spyOn(globalThis, "setInterval");
+    const recognize = vi.fn().mockResolvedValueOnce("dictation").mockResolvedValueOnce("meeting");
+    const preview = createMeetingPreview({ recognize, onRelease: vi.fn() });
+    context.onTestFinished(async () => {
+      timer.mockRestore();
+      preview.discard("mic");
+      await rm(dir, { recursive: true, force: true });
+    });
+    const scope = new AbortController();
+    const terms = change === "revoke" ? { get: () => ["SyntheticTerm"], signal: scope.signal } : undefined;
+    const model = { speechTranscriber: true as const, getTerms: terms?.get };
+    await writeFile(join(dir, "mic.wav"), Buffer.alloc(46 * 100 * 2, 8));
+    preview.start("mic", dir, { sampleRate: 100, channels: 1, bitDepth: 16, micEnabled: true,
+      systemAudioEnabled: false, micDeviceId: null }, [{ trackKind: "mic", channels: 1 }], "ja",
+      { terms, speechTranscriber: change !== "on" });
+    const run = timer.mock.calls.at(-1)?.[0];
+    if (typeof run !== "function") throw new Error("Missing preview timer");
+    await run();
+    expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), "ja", expect.any(AbortSignal),
+      change === "on" ? undefined : model);
+    if (change === "promote") {
+      preview.promote("mic");
+      const next = timer.mock.calls.at(-1)?.[0];
+      if (typeof next !== "function" || next === run) throw new Error("Missing meeting timer");
+      await next();
+      expect(recognize).toHaveBeenLastCalledWith(expect.any(String), "ja", expect.any(AbortSignal), undefined);
+      preview.finish("mic");
+      expect(preview.take("mic", "mic", "ja")?.get(0)?.result).toBe("meeting");
+      return;
+    }
+    preview.finish("mic");
+    if (terms) expect(preview.take("mic", "mic", "ja", { speechTranscriber: true })).toBeUndefined();
+    if (change === "reuse") {
+      expect(preview.take("mic", "mic", "ja", { ...model, getTerms: () => ["SyntheticTerm"] })).toBeUndefined();
+    }
+    const cache = preview.take("mic", "mic", change === "language" ? "en" : "ja", change === "off" ? undefined : model);
+    if (change === "reuse" || terms) expect(cache?.get(0)?.result).toBe("dictation");
+    else expect(cache).toBeUndefined();
+    if (terms) {
+      scope.abort();
+      expect(cache?.size).toBe(0);
+    }
+  },
+);
 
 async function startHour(context: TestContext, preview: ReturnType<typeof createMeetingPreview>) {
   const dir = await mkdtemp(join(tmpdir(), "preview-listening-"));

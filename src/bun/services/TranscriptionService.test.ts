@@ -51,6 +51,21 @@ it("persists only a boolean opt-in and never enables it through missing settings
   expect((await run(loadConfig())).windowTerms).toBe(true);
 });
 
+it("keeps the existing settings format unless SpeechTranscriber is explicitly enabled", async () => {
+  const file = path.join(home, APP_DATA_DIR, TRANSCRIPTION_CONFIG_FILE);
+  const settings = await run(loadConfig());
+  expect(settings).not.toHaveProperty("speechTranscriber");
+  await run(saveConfig(settings));
+  for (const saved of [{ language: "ja" }, { useNative: true }, { ...settings, speechTranscriber: "true" }]) {
+    fs.writeFileSync(file, JSON.stringify({ speechTranscriber: true, ...saved }));
+    expect(await run(loadConfig())).not.toHaveProperty("speechTranscriber");
+  }
+  await run(saveConfig({ ...settings, speechTranscriber: true }));
+  expect(await run(loadConfig())).toEqual({ ...settings, speechTranscriber: true });
+  await run(saveConfig({ ...settings, speechTranscriber: false }));
+  expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(settings);
+});
+
 it("passes the live getter only to the matching fresh local microphone job", async context => {
   const platform = pinPlatform("darwin");
   const native = await import("./NativeTranscription.js");
@@ -87,9 +102,10 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   const onLanguage = vi.fn();
   await run(transcribe(recording, "mic", { terms, takePreview, onLanguage }));
   expect(onLanguage).toHaveBeenCalledExactlyOnceWith("ja");
-  expect(takePreview).toHaveBeenCalledExactlyOnceWith(id, "mic", "ja", terms?.get);
-  expect(recognize).toHaveBeenCalledExactlyOnceWith(file, "ja", undefined, undefined, terms?.get);
-  expect(recognize.mock.calls[0]?.[4]?.()).toEqual(["SyntheticTerm"]);
+  const standard = { speechTranscriber: false, getTerms: terms?.get };
+  expect(takePreview).toHaveBeenCalledExactlyOnceWith(id, "mic", "ja", standard);
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(file, "ja", undefined, undefined, standard);
+  expect(recognize.mock.calls[0]?.[4]?.getTerms?.()).toEqual(["SyntheticTerm"]);
   expect(fs.readFileSync(path.join(recording.filePath, "mic-transcription.txt"), "utf8")).toBe("hello");
   expect(JSON.stringify(await run(getRecordings()))).not.toContain("SyntheticTerm");
   await run(transcribe(recording, "mic", { takePreview }));
@@ -101,6 +117,19 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   await run(saveConfig({ ...settings, windowTerms: false }));
   await run(transcribe(recording, "mic", { terms, takePreview }));
   expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined);
+  await run(saveConfig({ ...settings, speechTranscriber: true }));
+  const live = { speechTranscriber: true, getTerms: terms?.get };
+  const cache = new Map();
+  takePreview.mockReturnValueOnce(cache);
+  await run(transcribe(recording, "mic", { terms, takePreview }));
+  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja", live);
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja", cache, undefined, live);
+  const saved = (await run(getRecordings())).find(item => item.id === id);
+  if (!saved?.transcripts?.mic) throw new Error("Missing dictation");
+  await run(transcribe(saved, "mic", { terms, takePreview }));
+  const history = { speechTranscriber: true, getTerms: undefined };
+  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja", history);
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined, history);
   expect(capture).toHaveBeenCalledOnce();
 });
 
@@ -172,7 +201,8 @@ it.for([
   });
 
   const id = "interrupted";
-  const settings = { apiKey: "unused", apiBaseUrl: "https://example.invalid", model: "whisper-1", language, useNative: true };
+  const settings = { apiKey: "unused", apiBaseUrl: "https://example.invalid", model: "whisper-1", language, useNative: true,
+    speechTranscriber: true };
   const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
   await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
   const before = Buffer.alloc(96000, 11);
@@ -237,6 +267,7 @@ it("acknowledges once, sends the WAV with its basename and persists a retry afte
     language: "ja",
     useNative: false,
     windowTerms: true,
+    speechTranscriber: true,
   }));
 
   const config = {
@@ -442,6 +473,14 @@ it("does not upload dictation when selected Mac recognition is unavailable", asy
   startTranscription(id, "mic", (status) => updates.push(status), { allowNativeFallback: false });
   await vi.waitFor(() => expect(updates.at(-1)?.status).toBe("error"));
   expect(updates.at(-1)?.error).toContain("音声は送信していません");
+  // A direct Library retry cannot bypass an explicit on-device choice.
+  await run(saveConfig({ ...await run(loadConfig()), speechTranscriber: true }));
+  for (const host of ["darwin", "linux"] as const) {
+    pinPlatform(host);
+    const saved = (await run(getRecordings())).find(item => item.id === id);
+    if (!saved) throw new Error("Missing recording");
+    await expect(run(transcribe(saved, "mic"))).rejects.toThrow("音声は送信していません");
+  }
   expect(uploads).not.toHaveBeenCalled();
 });
 
@@ -530,7 +569,7 @@ it("keeps partial meetings pending and routes non-meeting mic and system tracks 
     strict.mockRestore();
   });
   await run(saveConfig({
-    apiKey: "", apiBaseUrl: "", model: "whisper-1", language: "ja", useNative: true,
+    apiKey: "", apiBaseUrl: "", model: "whisper-1", language: "ja", useNative: true, speechTranscriber: true,
   }));
   const config = {
     sampleRate: 48000, channels: 2, bitDepth: 16, micEnabled: true,

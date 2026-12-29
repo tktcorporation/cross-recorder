@@ -43,6 +43,7 @@ import { exportLibraryMp3 } from "./services/LibraryMp3.js";
 
 import { createMeetingPreview } from "./services/MeetingPreview.js";
 import { pretranscribeMeetingPart } from "./services/NativeTranscription.js";
+import { speechTranscriberModel } from "./services/SpeechTranscriberModel.js";
 
 const library = new LibrarySessions(openLibraryAudio, exportLibraryMp3);
 const playbackLeases = new Map<string, number>();
@@ -393,11 +394,10 @@ function scheduleDictationPreview({ sessionId, config, tracks }: StartRequest, d
     void Effect.runPromise(TranscriptionService.loadConfig().pipe(
       Effect.tap(settings => Effect.sync(() => {
         if (settings.useNative && previewStarts.get(sessionId) === timer) {
-          if (terms?.matches(sessionId, settings)) {
-            preview.start(sessionId, directory, config, tracks, settings.language, terms);
-          } else {
-            preview.start(sessionId, directory, config, tracks, settings.language);
-          }
+          preview.start(sessionId, directory, config, tracks, settings.language, {
+            terms: terms?.matches(sessionId, settings) ? terms : undefined,
+            speechTranscriber: settings.speechTranscriber === true,
+          });
         }
       })),
       Effect.ignore,
@@ -1003,6 +1003,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         });
       },
 
+      getSpeechTranscriberStatus: async (params) => speechTranscriberModel.status(params?.language),
+      installSpeechTranscriber: async (params) => speechTranscriberModel.install(params?.language),
       getTranscriptionConfig: async () => {
         const config = await runRequest(
           TranscriptionService.loadConfig(),

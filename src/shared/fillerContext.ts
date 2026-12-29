@@ -8,10 +8,18 @@ export const fillerContextLength = 32;
 // such as "と、二、三回". Without a particle, "2回押す" is a new instruction.
 function japaneseMention(next: string) {
   const compact = next.replace(/[、，, \t　]+/gu, "");
-  // Don't mistake もう in もう一度 for the particle も. Look for a counter
-  // even across modifiers ("と、合わせて三回"), within this sentence.
-  const count = /^(?:[とをがは]|も(?!\p{Script=Hiragana}))([^。.!?！？\r\n\0]+?)[回度]/u.exec(compact)?.[1];
-  if (count && [...count].some(c => c === "何" || c === "数" || isSpeechDigit(c))) return true;
+  // With a modifier before the number require a speech predicate or a
+  // standalone count. The first kana of an adverb can look like a particle
+  // ("とりあえず2回押す", "はじめに二回試す").
+  const clause = compact.split(/[。.!?！？\r\n\0]/u, 1)[0] ?? "";
+  const count = /^(?:[とをがは]|も(?!\p{Script=Hiragana}))(.+?)[回度](.*)$/u.exec(clause);
+  if (count?.[1]) {
+    const number = [...count[1]].findIndex(c => c === "何" || c === "数" || isSpeechDigit(c));
+    const rest = count[2] ?? "";
+    if (number === 0) return true;
+    const aboutSpeech = /い[ういっ]|言|呼|書|話|発音|答|述|聞|繰り返|つぶや|口|出|数え|使|入力/u;
+    if (number > 0 && (aboutSpeech.test(rest) || /^(?:$|です|だった)/u.test(rest))) return true;
+  }
   const reported = /^(?:って|と(?:い[ういっ]|言|呼|書|話|発音|答|述|聞))/u;
   const noun = /^(?:を|だけ(?!ど|れ)|とか(?!く)|だった|ばっ?かり|[はがので](?=[\p{Script=Han}\p{Script=Katakana}]))/u;
   return reported.test(compact) || noun.test(compact);
@@ -29,7 +37,8 @@ function englishMention(left: string, right: string, pause: boolean) {
   if (count) {
     // A pause before a frequency or "once we finish" can start a new
     // clause. With a reporting verb, allow modifiers before the count.
-    if (!pause && count.index === 0) return true;
+    const rest = clause.slice(count.index + count[0].length);
+    if (!pause && count.index === 0 && /^(?:$|[,、，]| in\b)/iu.test(rest)) return true;
     if (/\b(?:hear|heard|hearing|repeat\w*|mention\w*|record\w*|us(?:e[ds]?|ing))$/i.test(left) ||
         /\b(?:said|heard|spoken|counted|used|appears?|occur\w*)\b/i.test(clause)) return true;
   }

@@ -213,7 +213,12 @@ describe("planFillerRemoval", () => {
     expect(planFillerRemoval(raw, preferences)).toBeNull();
   });
 
-  it.each(["えっと、GitHubを開いて", "えーと、とりあえず", "えっと、とても", "Um, open GitHub", "Um, once we finish, go."])(
+  it.each([
+    "えっと、GitHubを開いて", "えーと、とりあえず", "えっと、とても", "Um, open GitHub",
+    "えっと、とりあえず2回押して。", "えっと、とにかく2回押して。", "えっと、はじめに二回押してください。",
+    "えっと、ところが一回も届かないんです。",
+    "Um, once we finish, go.", "Um once we finish, go.", "I uh once had a dog.", "Um twice a week works.",
+  ])(
     "still offers ordinary hesitation in %s", raw => {
       expect(planFillerRemoval(raw, preferences)?.candidates).toHaveLength(1);
     },

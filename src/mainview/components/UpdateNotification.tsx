@@ -1,5 +1,5 @@
-import { useEffect, useCallback, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useEffect, useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { recordingBusy, useRecordingStore } from "../stores/recordingStore.js";
@@ -22,8 +22,17 @@ const statusFade = {
   transition: { duration: 0.15 },
 };
 
+// MotionConfig は opacity の変化を止めないため、起動後の設定変更も監視する。
+function useReducedMotion() {
+  const [query] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)"));
+  const subscribe = useCallback((notify: () => void) => {
+    query.addEventListener("change", notify);
+    return () => query.removeEventListener("change", notify);
+  }, [query]);
+  return useSyncExternalStore(subscribe, () => query.matches);
+}
+
 export function UpdateNotification() {
-  // MotionConfig の reducedMotion="user" でも opacity はアニメーションする。
   const fadeVariants = useReducedMotion() ? {} : statusFade;
   const {
     updateStatus,

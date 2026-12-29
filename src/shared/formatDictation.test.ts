@@ -7,28 +7,16 @@ describe("formatDictation", () => {
   });
 
   it.each([
-    "えっと、と2回言いました。", "えーと、と二回言いました。", "えっと、と 2 回言いました。",
-    "あのー、と何度も言いました。", "えー、という言葉です。", "えっと、って何ですか。",
-    "えーと、と書きます。", "えっと、えー、と３度繰り返した。", "えっと、を壱回数えました。",
-  ])("keeps a Japanese hesitation mentioned without quotes in %s", (text) => {
-    expect(formatDictation(text, undefined, "ja-JP")).toBe(text);
-  });
-
-  it.each([
-    "I said um twice.", "Use the word uh here.", "I heard uh three times.", "Compare uh and um in the recording.",
-  ])(
-    "keeps an English hesitation mentioned without quotes in %s", (text) => {
-      expect(formatDictation(text, undefined, "en-US")).toBe(text);
-    },
-  );
-
-  it.each([
     ["えっと、GitHubを開いて", "GitHubを開いて"],
     ["えーと、とりあえず", "とりあえず"],
     ["えっと、とても", "とても"],
     ["Um, open GitHub", "open GitHub"],
     ["Um, once we finish, go.", "once we finish, go."],
     ["that is um fine", "that is fine"],
+    ["Um, is this OK?", "is this OK?"],
+    ["PNPM um is up to date.", "PNPM is up to date."],
+    ["えっと、2回押して", "2回押して"],
+    ["えっと、今日は2回発表します", "今日は2回発表します"],
   ])("still removes an ordinary hesitation in %s", (text, expected) => {
     expect(formatDictation(text)).toBe(expected);
   });

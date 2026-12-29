@@ -175,6 +175,17 @@ describe("planFillerRemoval", () => {
   });
 
   it.each([
+    "Um is counted twice.", "えっと、と、2回言いました。", "えーと、と二、三回つぶやいた。",
+    "えー、と ２，３ 回言いました。", "I heard uh, twice.", "I heard uh, three times.",
+    "I heard uh at least twice.", "The first word was um in this line.", "I typed uh into the search box.",
+    "We heard an um before she spoke.", "They marked a single uh in red.", "Count one um and two pauses.",
+    "あのー と聞こえたんだけど、違う？", "えっと、ばかりと言ってしまう。",
+    "えっと、が2回出てきます。", "えっと、は2回、あのー、は3回です。", "um、と2回言いました。",
+    "えっと、ともう一度だけ言って。", "えー、が口癖だ。", "えっと、だけが抜けています。",
+    "えっと、を二つ消します。", "えー、とかの言葉を数える。", "あのー、という語を残す。",
+    "Count every um in the recording.", "An um was missing.", "They wrote uh on the board.",
+    "Each uh counts.", "Um means hesitation.", "えっと twice in a row.",
+    "I heard uh eleven times.", "I heard uh thirty-seven times.",
     "えっと、と2回言いました。", "えーと、と二回言いました。", "えっと、と 2 回言いました。",
     "あのー、と何度も言いました。", "えっと、えー、と３度繰り返した。", "えっと、を壱回数えました。",
     "I said um twice.", "I heard uh three times.",
@@ -186,9 +197,16 @@ describe("planFillerRemoval", () => {
     "The text includes an um from the introduction.", "Count each uh in the sentence.",
     "Use um as the column label.", "She said uh and waited.", "That was the only um here.",
     "えー、とかのフィラー除去", "えー、だけ残す。", "先ほどの一言は、えっと、だった。",
-    "えー、えっと、とかの言葉を数える。", "えー、本当に？", "えー、すごい！",
+    "えー、えっと、とかの言葉を数える。",
+  ])("protects a word being discussed on both paths without quotes in %s", raw => {
+    expect(formatDictation(raw)).toBe(raw);
+    expect(planFillerRemoval(raw, preferences)).toBeNull();
+  });
+
+  it.each([
+    "えー、本当に？", "えー、すごい！",
     "ええと、答えた。", "ええと、うなずきました。", "ええと、えー、とかの音です。", "ええと、だけ言いました。",
-  ])("keeps a word being discussed even without quotes in %s", (raw) => {
+  ])("also keeps reactions out of review in %s", (raw) => {
     expect(planFillerRemoval(raw, preferences)).toBeNull();
   });
 
@@ -205,18 +223,6 @@ describe("planFillerRemoval", () => {
     expect(plan?.candidates.map(c => c.word)).toEqual(["えっと"]);
     expect(JSON.stringify(plan?.candidates)).not.toMatch(/社名|Example/);
     expect(plan?.apply([1])).toBe("えっと、と二回言いました。Exampleを表示。");
-  });
-
-  it.each([
-    "えっと、が2回出てきます。", "えっと、は2回、あのー、は3回です。", "um、と2回言いました。",
-    "えっと、ともう一度だけ言って。", "えー、が口癖だ。", "えっと、だけが抜けています。",
-    "えっと、を二つ消します。", "えー、とかの言葉を数える。", "あのー、という語を残す。",
-    "Count every um in the recording.", "An um was missing.", "They wrote uh on the board.",
-    "Each uh counts.", "Um means hesitation.", "えっと twice in a row.",
-    "I heard uh eleven times.", "I heard uh thirty-seven times.", "Count each uh in the sentence.",
-  ])("keeps the subject of a count or explanation in both paths in %s", raw => {
-    expect(formatDictation(raw)).toBe(raw);
-    expect(planFillerRemoval(raw, preferences)).toBeNull();
   });
 
   it("omits sensitive surrounding text and restores the exact original protected spans", () => {

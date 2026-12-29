@@ -137,7 +137,7 @@ it.for(["promotion", "revocation", "take"])("scopes a hinted preview through %s"
   const run = timer.mock.calls.at(-1)?.[0];
   if (typeof run !== "function") throw new Error("Missing preview timer");
   await run();
-  expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), "en", expect.any(AbortSignal),
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), "en-US", expect.any(AbortSignal),
     { speechTranscriber: false, getTerms: get });
   if (outcome === "promotion") {
     preview.promote("clip");
@@ -160,9 +160,9 @@ it.for(["promotion", "revocation", "take"])("scopes a hinted preview through %s"
     expect(onRelease).toHaveBeenCalledOnce();
     return;
   }
-  expect(preview.take("clip", "mic", "en")).toBeUndefined();
-  expect(preview.take("clip", "mic", "en", { getTerms: () => get() })).toBeUndefined();
-  const cache = preview.take("clip", "mic", "en", { getTerms: get });
+  expect(preview.take("clip", "mic", "en-US")).toBeUndefined();
+  expect(preview.take("clip", "mic", "en-US", { getTerms: () => get() })).toBeUndefined();
+  const cache = preview.take("clip", "mic", "en-US", { getTerms: get });
   expect(cache?.get(0)?.result).toBe("opening");
   scope.abort();
   expect(cache?.size).toBe(0);
@@ -190,7 +190,7 @@ it.for(["reuse", "off", "on", "language", "promote", "revoke"])(
     const run = timer.mock.calls.at(-1)?.[0];
     if (typeof run !== "function") throw new Error("Missing preview timer");
     await run();
-    expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), change === "on" ? "ja" : "ja-JP", expect.any(AbortSignal),
+    expect(recognize).toHaveBeenCalledExactlyOnceWith(expect.any(String), "ja-JP", expect.any(AbortSignal),
       change === "on" ? undefined : model);
     if (change === "promote") {
       preview.promote("mic");

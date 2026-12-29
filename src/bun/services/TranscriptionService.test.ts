@@ -101,22 +101,22 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   const file = path.join(recording.filePath, "mic.wav");
   const onLanguage = vi.fn();
   await run(transcribe(recording, "mic", { terms, takePreview, onLanguage }));
-  expect(onLanguage).toHaveBeenCalledExactlyOnceWith("ja");
+  expect(onLanguage).toHaveBeenCalledExactlyOnceWith("ja-JP");
   const standard = { speechTranscriber: false, getTerms: terms?.get };
-  expect(takePreview).toHaveBeenCalledExactlyOnceWith(id, "mic", "ja", standard);
-  expect(recognize).toHaveBeenCalledExactlyOnceWith(file, "ja", undefined, undefined, standard);
+  expect(takePreview).toHaveBeenCalledExactlyOnceWith(id, "mic", "ja-JP", standard);
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(file, "ja-JP", undefined, undefined, standard);
   expect(recognize.mock.calls[0]?.[4]?.getTerms?.()).toEqual(["SyntheticTerm"]);
   expect(fs.readFileSync(path.join(recording.filePath, "mic-transcription.txt"), "utf8")).toBe("hello");
   expect(JSON.stringify(await run(getRecordings()))).not.toContain("SyntheticTerm");
   await run(transcribe(recording, "mic", { takePreview }));
-  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja");
-  expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined);
+  expect(takePreview).toHaveBeenLastCalledWith(id, "mic", "ja-JP");
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja-JP", undefined, undefined);
   await run(saveConfig({ ...settings, language: "en" }));
   await run(transcribe(recording, "mic", { terms, takePreview }));
-  expect(recognize).toHaveBeenLastCalledWith(file, "en", undefined, undefined);
+  expect(recognize).toHaveBeenLastCalledWith(file, "en-US", undefined, undefined);
   await run(saveConfig({ ...settings, windowTerms: false }));
   await run(transcribe(recording, "mic", { terms, takePreview }));
-  expect(recognize).toHaveBeenLastCalledWith(file, "ja", undefined, undefined);
+  expect(recognize).toHaveBeenLastCalledWith(file, "ja-JP", undefined, undefined);
   await run(saveConfig({ ...settings, speechTranscriber: true }));
   const live = { speechTranscriber: true, getTerms: terms?.get };
   const cache = new Map();
@@ -133,7 +133,12 @@ it("passes the live getter only to the matching fresh local microphone job", asy
   expect(capture).toHaveBeenCalledOnce();
 });
 
-it.for([" ja-JP", "jpn"])("keeps the SpeechTranscriber locale through Library gap repair (%s)", async (language, context) => {
+it.for([
+  [" ja-JP", true, true],
+  ["jpn", true, true],
+  ["jpn", true, false],
+  ["jpn", false, true],
+] as const)("keeps %s through Library gap repair (SpeechTranscriber %s → %s)", async ([language, first, second], context) => {
   const platform = pinPlatform("darwin");
   const native = await import("./NativeTranscription.js");
   const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
@@ -148,7 +153,7 @@ it.for([" ja-JP", "jpn"])("keeps the SpeechTranscriber locale through Library ga
   });
   const id = "dictation-partial";
   const config = { sampleRate: 48000, channels: 1, bitDepth: 16, micEnabled: true, systemAudioEnabled: false, micDeviceId: null };
-  const settings = { apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true, speechTranscriber: true };
+  const settings = { apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true, speechTranscriber: first };
   await run(saveConfig(settings));
   await run(startSession(id, config, [{ trackKind: "mic", channels: 1 }]));
   await run(writeChunk(id, "mic", Buffer.alloc(20 * 48000 * 2, 7)));
@@ -163,11 +168,12 @@ it.for([" ja-JP", "jpn"])("keeps the SpeechTranscriber locale through Library ga
   expect(onLanguage).toHaveBeenCalledExactlyOnceWith(saved.language);
   expect(readPartialTranscript(row.transcripts.mic, row.transcriptSegments?.mic, saved.plan, saved.language))
     .toEqual({ text: "前。", ranges: ["00:10–00:20"], label: "未認識" });
-  await run(saveConfig({ ...settings, language: "ja-JP" }));
+  await run(saveConfig({ ...settings, language: first === second ? "ja-JP" : language, speechTranscriber: second }));
   await run(transcribe(row, "mic"));
-  expect(recognize).toHaveBeenLastCalledWith(row.tracks[0]?.filePath, "ja-JP", undefined, {
-    text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan,
-  }, { speechTranscriber: true, getTerms: undefined });
+  const attempt = recognize.mock.calls.at(-1);
+  expect(attempt?.[1]).toBe("ja-JP");
+  expect(attempt?.[3]).toEqual({ text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan });
+  expect(attempt?.[4]?.speechTranscriber === true).toBe(second);
   await run(deleteRecording(id));
 });
 
@@ -772,6 +778,11 @@ it.for(["meeting", "dictation", "switch-to-standard", "switch-to-transcriber"])(
   expect(fs.readFileSync(txt, "utf8")).toBe(improved.text);
 
   fs.writeFileSync(txt, "newer transcript");
+  // A new language rules out gap repair, but never discards manual edits.
+  recognize.mockResolvedValueOnce({ text: "another language", incomplete: false });
+  await attempt("en", "error");
+  expect(recognize.mock.calls.at(-1)?.[3]).toBeUndefined();
+  expect(fs.readFileSync(txt, "utf8")).toBe("newer transcript");
   // Only the model changes. Both recognizers use ja-JP for the "ja" setting.
   speechTranscriber = mode === "switch-to-transcriber";
   // A stale position can turn a gap repair into a full recognition.
@@ -907,6 +918,12 @@ it("clears dictation gaps and timings when a full API retry succeeds", async (co
   }));
   vi.stubGlobal("fetch", vi.fn(async () => new Response("complete")));
   context.onTestFinished(() => { vi.unstubAllGlobals(); });
+  fs.writeFileSync(txt, "edited after recognition");
+  const blocked: TranscriptionResult[] = [];
+  startTranscription(id, "mic", result => blocked.push(result));
+  await vi.waitFor(() => expect(blocked[1]?.error).toContain("上書きしませんでした"));
+  expect(fs.readFileSync(txt, "utf8")).toBe("edited after recognition");
+  fs.writeFileSync(txt, text);
   const updates: TranscriptionResult[] = [];
   startTranscription(id, "mic", result => updates.push(result));
   await vi.waitFor(() => expect(updates[1]).toEqual({ status: "done", text: "complete", trackKind: "mic" }));

@@ -21,7 +21,7 @@ import type {
   TranscriptSegment,
 } from "../../shared/types.js";
 import { transcriptTexts } from "../../shared/transcripts.js";
-import { fileSpeechLanguage, localSpeechLocale } from "../../shared/fileTranscription.js";
+import { localSpeechLocale } from "../../shared/fileTranscription.js";
 import { fileIdentity, sameIdentity } from "./AudioStorage.js";
 import type { DictationTerms } from "./DictationService.js";
 import * as NativeTranscription from "./NativeTranscription.js";
@@ -171,14 +171,6 @@ export function startTranscription(
   return progress;
 }
 
-// Standard may have stored a bare code where on-device recognition stored
-// the resolved locale. Expand either side as Standard would, keeping regions.
-function sameDictationLocale(saved: string | undefined, current: string) {
-  if (typeof saved !== "string" || typeof current !== "string") return false;
-  const previous = fileSpeechLanguage(NativeTranscription.toBcp47(saved));
-  return previous !== undefined && previous === fileSpeechLanguage(NativeTranscription.toBcp47(current));
-}
-
 // A failed retry must not truncate the last readable transcript.
 function replaceTranscript(destination: string, text: string) {
   const temporary = destination + "." + crypto.randomUUID() + ".tmp";
@@ -267,10 +259,9 @@ export function transcribe(
     const apiReady = Boolean(config.apiKey);
     // Speech, gap markers, history and a subsequent manual retry must agree
     // on one locale even for a custom setting such as " ja-JP" or "es_MX".
-    const localLocale = dictation && (recording.incompleteAudio || speechTranscriber)
-      ? localSpeechLocale(config.language) : undefined;
+    const localLocale = dictation && nativeReady ? localSpeechLocale(config.language) : undefined;
     const recoveryLocale = options.recoverInterruptedDictation && recording.incompleteAudio && localLocale;
-    options.onLanguage?.(speechTranscriber && localLocale ? localLocale : config.language);
+    options.onLanguage?.(localLocale ?? config.language);
     // Settings can change while the saved row is loading. A fallback ban
     // alone does not cover an API that has just become the selected provider.
     if (options.recoverInterruptedDictation && (!recoveryLocale || !nativeReady || config.useNative !== true)) {
@@ -283,7 +274,9 @@ export function transcribe(
     let segments: TranscriptSegment[] | undefined;
     let incomplete = false;
     let repaired = false;
-    let repairRequested = false;
+    // A model, language or source change can require full recognition.
+    // A retry must still protect edits to the partial transcript on disk.
+    const saved = recording.meetingRepairs?.[trackKind];
     const transcripts = transcriptTexts(recording);
     const meetingRepairs = { ...recording.meetingRepairs };
     delete meetingRepairs[trackKind];
@@ -298,19 +291,16 @@ export function transcribe(
       const recognize = recording.meeting ? NativeTranscription.transcribeMeeting
         : trackKind === "mic" ? NativeTranscription.transcribeDictation : undefined;
       const source = recognize ? yield* identity() : undefined;
-      const saved = recording.meetingRepairs?.[trackKind];
       const conversion = recording.audioCompaction?.[trackKind];
       const previous = transcripts[trackKind];
       const turns = recording.transcriptSegments?.[trackKind];
-      const sameLanguage = saved?.language === language || (dictation && sameDictationLocale(saved?.language, language));
+      // Older entries may store the selected language instead of its locale.
+      const sameLanguage = saved?.language === language || (localLocale && localSpeechLocale(saved?.language) === localLocale);
       // A validated WAV → M4A conversion may have run since the first attempt.
       const retry = saved && sameLanguage && previous && turns &&
         (sameIdentity(source, saved.source) ||
           (sameIdentity(source, conversion?.compact) && sameIdentity(saved.source, conversion?.source)))
         ? { text: previous, segments: turns, plan: saved.plan } : undefined;
-      // Rejected gap positions can turn a repair into a full transcription.
-      // The user's edited file still needs protection in either case.
-      repairRequested = Boolean(retry && !recoveryLocale);
       const recognition = yield* Effect.tryPromise({
         try: async () => {
           if (recoveryLocale) {
@@ -394,7 +384,7 @@ export function transcribe(
     const txtFileName = `${trackKind}-transcription.txt`;
     const txtPath = path.join(recording.filePath, txtFileName);
     let textAlreadySaved = false;
-    if (incomplete || repairRequested) {
+    if (incomplete || saved) {
       // The text file may have survived a failed metadata update.
       const previous = transcripts[trackKind];
       const onDisk = yield* Effect.try({
@@ -402,7 +392,7 @@ export function transcribe(
         catch: (error) => new FileReadError({ path: txtPath, reason: String(error) }),
       });
       textAlreadySaved = onDisk === text;
-      if (repairRequested && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
+      if (saved && !textAlreadySaved && onDisk !== undefined && onDisk !== previous) {
         return yield* Effect.fail(new TranscriptionError({
           reason: `保存済みの文字起こしと ${txtFileName} の内容が異なるため、上書きしませんでした。ファイルを確認してください。`,
         }));

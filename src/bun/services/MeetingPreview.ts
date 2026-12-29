@@ -46,13 +46,14 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     if (config.bitDepth !== 16 || !Number.isInteger(config.sampleRate) ||
         config.sampleRate <= 0 || config.sampleRate > 192000) return;
     discard(id);
-    const terms = dictation?.terms;
+    const micDictation = tracks.length === 1 && tracks[0]?.trackKind === "mic" ? dictation : undefined;
+    const terms = micDictation?.terms;
     if (terms?.signal.aborted) return;
-    const speechTranscriber = dictation?.speechTranscriber === true && tracks.length === 1 && tracks[0]?.trackKind === "mic";
+    const speechTranscriber = micDictation?.speechTranscriber === true;
     // Match the locale used for gap repair. A promoted meeting starts over
     // with the user's original language setting and its own recognizer.
-    const previewLanguage = speechTranscriber ? localSpeechLocale(language) ?? "" : language;
-    if (speechTranscriber && !previewLanguage) return;
+    const previewLanguage = micDictation ? localSpeechLocale(language) ?? "" : language;
+    if (!previewLanguage) return;
     const rate = config.sampleRate;
     const inputs = tracks.map(({ trackKind, channels }) => ({
       path: join(directory, trackKind + ".wav"), channels, trackKind,
@@ -71,7 +72,7 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     const context = speechTranscriber || getTerms ? { speechTranscriber, getTerms } : undefined;
     // A promoted meeting can still be hours long. Rebuild its prefix from
     // the original WAV without any dictation context or previously cached text.
-    const promote = context ? () => {
+    const promote = context || previewLanguage !== language ? () => {
       if (accepting) start(id, directory, config, tracks, language);
     } : undefined;
     sessions.set(id, { quiesce, stop, promote, language: previewLanguage, context,

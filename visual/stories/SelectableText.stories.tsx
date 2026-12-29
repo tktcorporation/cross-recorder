@@ -3,7 +3,7 @@ import { expect, fn, waitFor } from "storybook/test";
 import { defaultPreferences } from "@shared/dictationPreferences.js";
 import App from "../../src/mainview/App";
 import { SelectableText } from "../../src/mainview/components/SelectableText";
-import { readPreferences, savePreferences } from "../../src/mainview/lib/dictationPreferences";
+import { notifyCorrectionSettings, readPreferences, savePreferences } from "../../src/mainview/lib/dictationPreferences";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { resetRpc, savedSpeech } from "./electrobun-view";
@@ -104,7 +104,7 @@ export const ExistingRule: Story = {
   args: { text: "PNPM" },
   beforeEach() {
     resetRpc([], "desktop", "ready", {
-      getTranscriptionConfig: async () => ({ ...savedSpeech, language: "ja-JP", nativeAvailable: true }),
+      getTranscriptionConfig: async () => ({ ...savedSpeech, language: " JpN_jP ", nativeAvailable: true }),
     });
     savePreferences({ cleanup: false, replacements: [{ from: "PNPM", to: "pnpm" }, { from: spaced.name, to: "other" }] });
   },
@@ -226,6 +226,27 @@ export const ChangeLanguageInSettings: Story = {
     await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
     await userEvent.click(canvas.getByRole("button", save));
     await expect(readPreferences().replacements).toEqual([{ from: "PNPM", to: "pnpm" }, { from: spaced.name, to: "pnpm" }]);
+  },
+};
+
+export const CustomLanguageCode: Story = {
+  args: { text: "PNPM um is up to date." },
+  beforeEach() {
+    resetRpc([], "desktop", "ready", {
+      getTranscriptionConfig: async () => ({ ...savedSpeech, language: "ja__JP", nativeAvailable: true }),
+    });
+  },
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    await userEvent.type(await openCorrection(context), "pnpm");
+    await expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument();
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("pnpm um is up to date.");
+    notifyCorrectionSettings({ language: " ja-JP " });
+    await userEvent.click(await canvas.findByRole("checkbox", kana));
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("pnpm is up to date.");
+    notifyCorrectionSettings({ language: " Ja_jP " });
+    await userEvent.click(canvas.getByRole("button", save));
+    await expect(readPreferences().replacements).toEqual([{ from: "PNPM", to: "pnpm" }, { from: kana.name, to: "pnpm" }]);
   },
 };
 

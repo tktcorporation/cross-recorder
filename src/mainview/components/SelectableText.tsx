@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { normalizePreferences } from "@shared/dictationPreferences.js";
+import { fileSpeechLanguage } from "@shared/fileTranscription.js";
 import { useRpc } from "../hooks/useRpc.js";
 import { useWindowEvent } from "../hooks/useWindowEvent.js";
 import { checkCorrection, loadPreferences, previewCorrection, saveCorrection, spellingChoices, watchCorrectionSettings } from "../lib/dictationPreferences.js";
 import { Button } from "./ui/button.js";
 
 const kana = /[\p{sc=Hiragana}\p{sc=Katakana}]/u;
-const japaneseLanguage = /^(?:ja|jpn)(?:[-_]|$)/i;
+const japaneseLanguage = /^ja(?:-|$)/;
 
 function CorrectionForm({ from, text, close }: { from: string; text: string; close: (saved: boolean) => void }) {
   const [{ preferences, error: loadError }, setPreferences] = useState(loadPreferences);
@@ -21,8 +22,9 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
   const { request } = useRpc();
   const [language = "", setLanguage] = useState<string>();
   const applyLanguage = useCallback(({ language }: { language: string }) => {
-    setLanguage(language);
-    if (!hasKana && !japaneseLanguage.test(language)) {
+    const next = fileSpeechLanguage(language) ?? "";
+    setLanguage(next);
+    if (!hasKana && !japaneseLanguage.test(next)) {
       setChecked((values) => values.filter((value) => !kana.test(value)));
     }
   }, [hasKana]);
@@ -36,7 +38,7 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
     if (!needsLanguage) return;
     let active = true;
     request.getTranscriptionConfig({}).catch(() => null).then((config) => {
-      const initial = config?.language ?? "";
+      const initial = fileSpeechLanguage(config?.language) ?? "";
       // A newer menu or Settings choice wins, including automatic detection ("").
       if (active) setLanguage((saved) => saved ?? initial);
     });

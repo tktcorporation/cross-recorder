@@ -4,29 +4,34 @@ import { isSpeechDigit } from "./transcriptGaps.js";
 // The model receives shorter, masked excerpts.
 export const fillerContextLength = 32;
 
-// Inspect a copy only. A comma may mark a pause anywhere in an expression
-// such as "と、二、三回". Without a particle, "2回押す" is a new instruction.
+// Inspect a copy only. The speech recognizer may return ２回, 二かい
+// or ニカイ. Look for a number paired with its counter, not a digit
+// somewhere else in the sentence.
+const japaneseWords = new Intl.Segmenter("ja", { granularity: "word" });
+const countReading = /(?:0|い[ちっ]|に|さん|よん|し|ご|ろ[くっ]|なな|しち|は[ちっ]|きゅう|く|じゅ[うっ]|じっ|ひゃ[くっ]|せん|まん|なん|すう)(?:回|かい|度|ど)/u;
+
 function japaneseMention(next: string) {
-  const compact = next.replace(/[、，, \t　]+/gu, "");
-  // With a modifier before the number require a speech predicate or a
-  // standalone count. The first kana of an adverb can look like a particle
-  // ("とりあえず2回押す", "はじめに二回試す").
-  const clause = compact.split(/[。.!?！？\r\n\0]/u, 1)[0] ?? "";
-  // Keep the kanji counter when available ("ちょうど2回"). Kana counts
-  // like にかい may have neither a digit nor a kanji numeral.
-  const attached = /^(?:[とをがは]|も(?!\p{Script=Hiragana}))(.+)$/u.exec(clause)?.[1];
-  const count = attached?.match(/^(.+?)[回度](.*)$/u) ?? attached?.match(/^(.+?)(?:かい|カイ|[どド])(.*)$/u);
-  if (count?.[1]) {
-    const number = [...count[1]].findIndex(c => c === "何" || c === "数" || isSpeechDigit(c));
-    const rest = count[2] ?? "";
-    if (number === 0) return true;
-    const aboutSpeech = /い[ういっ]|言|呼|書|話|発音|答|述|聞|繰り返|つぶや|口|出|数え|使|入力/u;
-    if (aboutSpeech.test(rest) || (number > 0 && /^(?:$|です|だった)/u.test(rest))) return true;
-  }
+  const clause = (next.split(/[。.!?！？\r\n\0]/u, 1)[0] ?? "").replace(/[、，, \t　]+/gu, "");
   const reported = /^(?:って|と(?:い[ういっ]|言|呼|書|話|発音|答|述|聞))/u;
   const noun = /^(?:を|だけ(?!ど|れ)|とか(?!く)|だった|ばっ?かり|[はがので](?=[\p{Script=Han}\p{Script=Katakana}]))/u;
-  return reported.test(compact) || noun.test(compact);
+  if (reported.test(clause) || noun.test(clause)) return true;
+
+  // First require a separate particle. とりあえず2回入力 and もう一度
+  // begin with the same letters as the particles と and も.
+  if (!/^[とがはも]/u.test(clause) || japaneseWords.segment(clause).containing(0)?.segment.length !== 1) return false;
+  const reading = clause.slice(1).normalize("NFKC")
+    .replace(/[ァ-ヶ]/gu, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  return countReading.test([...reading].map(c => c === "何" || c === "数" || isSpeechDigit(c) ? "0" : c).join(""));
 }
+
+// For a compound such as "twenty-one" the final number word is enough.
+// A quantity alone need not refer to the filler ("just one uh, small correction").
+const quantities = new Set([
+  "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+  "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand",
+  "million", "several", "many",
+]);
 
 function englishMention(left: string, right: string, pause: boolean) {
   const name = /\b(?:word(?: (?:is|was))?|named|called|spell(?:ed)?|say|said|typed?|write|wrote|written|uttered|count(?:ed|ing)?|u[hm] (?:and|or))$/iu;
@@ -42,8 +47,9 @@ function englishMention(left: string, right: string, pause: boolean) {
   const modifier = /(?:^| )([\p{L}\p{Nd}-]+)$/u.exec(left);
   if (modifier?.[1]) {
     const prefix = left.slice(0, modifier.index);
-    const quantified = /^(?:one|many|several|\p{Nd}+)$/iu.test(modifier[1]);
-    const nounEnd = !pause && /^(?:$|[.!?。！？]|(?:in|and|or|from|on|before|after)\b)/iu.test(right);
+    const unit = modifier[1].split("-").at(-1)?.toLowerCase() ?? "";
+    const quantified = quantities.has(unit) || /^\p{Nd}+$/u.test(unit);
+    const nounEnd = /^(?:$|[.!?。！？]|(?:in|and|or|then|from|on|before|after)\b)/iu.test(right);
     if (quantified && nounEnd) return true;
     if ((quantified || nounEnd) && (name.test(prefix) || reporting.test(prefix))) return true;
   }

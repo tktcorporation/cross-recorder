@@ -179,6 +179,7 @@ describe("planFillerRemoval", () => {
     "えっと、とちょうど2回言いました。", "えっと、と何ども言った。", "えっと、とにど書いた。",
     "I counted one um and one uh in the recording.", "I heard one um in the recording.",
     "I heard two um in this clip.", "She counted one um and two uh in the recording.",
+    "We noticed two um, then two uh in the recording.",
     "She repeated one uh twice.", "I heard one um, then one uh.", "I counted 1 um and 1 uh.",
     "えっと、と計2回言いました。", "えっと、とたったの一回言いました。", "えっと、と約二〜三度繰り返した。",
     "I heard uh at least once.", "I heard um exactly twice.", "Count um in this recording.",
@@ -237,6 +238,34 @@ describe("planFillerRemoval", () => {
     expect(plan?.candidates.map(c => c.word)).toEqual(["えっと"]);
     expect(JSON.stringify(plan?.candidates)).not.toMatch(/社名|Example/);
     expect(plan?.apply([1])).toBe("えっと、と二回言いました。Exampleを表示。");
+  });
+
+  it("keeps counted words across readings, coordination and pauses", () => {
+    for (const link of ["と", "が", "は", "を"]) {
+      for (const count of ["2回", "にかい", "さんかい", "2かい", "三度", "いちど", "なんど", "ナンカイ", "一、二回"]) {
+        const text = "えっと、" + link + count + "です。";
+        expect(formatDictation(text), text).toBe(text);
+        expect(planFillerRemoval(text, preferences), text).toBeNull();
+      }
+    }
+    for (const count of ["one", "two", "three", "seven", "twelve", "seventeen", "twenty-one", "34"]) {
+      const text = "I heard " + count + " um, then " + count + " uh in the recording.";
+      expect(formatDictation(text), text).toBe(text);
+      expect(planFillerRemoval(text, preferences), text).toBeNull();
+    }
+    const list = "えっと、はにかい、あのー、はさんかいです。";
+    expect(formatDictation(list)).toBe(list);
+    expect(planFillerRemoval(list, preferences)).toBeNull();
+  });
+
+  it("distinguishes a particle from the first letter of an instruction", () => {
+    for (const intro of ["とりあえず", "とにかく", "はじめに", "ところが"]) {
+      for (const command of ["2回入力してください。", "2回発音しました。", "三回押して。"]) {
+        const raw = "えっと、" + intro + command;
+        expect(formatDictation(raw), raw).toBe(intro + command);
+        expect(planFillerRemoval(raw, preferences)?.apply([1]), raw).toBe(intro + command);
+      }
+    }
   });
 
   it("keeps count phrases across particles, punctuation and languages", () => {

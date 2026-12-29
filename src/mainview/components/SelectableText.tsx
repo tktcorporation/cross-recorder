@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { normalizePreferences } from "@shared/dictationPreferences.js";
 import { useRpc } from "../hooks/useRpc.js";
 import { useWindowEvent } from "../hooks/useWindowEvent.js";
@@ -19,36 +19,29 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
   const hasKana = useMemo(() => kana.test(text), [text]);
   const needsLanguage = !hasKana || (preferences.cleanup && !preferences.fillerModel);
   const { request } = useRpc();
-  const [language, setLanguage] = useState("");
-  const [revision, setRevision] = useState(0);
-  useWindowEvent("resident-language-changed", () => {
-    // Hide language-dependent choices until the menu's new language is known.
-    setLanguage("");
-    setRevision((value) => value + 1);
-  }, []);
-  useEffect(() => {
-    let active = true;
-    function applyLanguage(next: string) {
-      setLanguage(next);
-      if (!hasKana && !japaneseLanguage.test(next)) {
-        setChecked((values) => values.filter((value) => !kana.test(value)));
-      }
+  const [language = "", setLanguage] = useState<string>();
+  const applyLanguage = useCallback(({ language }: { language: string }) => {
+    setLanguage(language);
+    if (!hasKana && !japaneseLanguage.test(language)) {
+      setChecked((values) => values.filter((value) => !kana.test(value)));
     }
-    const stop = watchCorrectionSettings((change) => {
-      setError(null);
-      if ("preferences" in change) {
-        setPreferences({ preferences: change.preferences, error: null });
-        return;
-      }
-      // An earlier config read must not undo the successful language save.
-      active = false;
-      applyLanguage(change.language);
+  }, [hasKana]);
+  useWindowEvent("resident-language-changed", applyLanguage, [applyLanguage]);
+  useEffect(() => watchCorrectionSettings((change) => {
+    setError(null);
+    if ("preferences" in change) setPreferences({ preferences: change.preferences, error: null });
+    else applyLanguage(change);
+  }), [applyLanguage]);
+  useEffect(() => {
+    if (!needsLanguage) return;
+    let active = true;
+    request.getTranscriptionConfig({}).catch(() => null).then((config) => {
+      const initial = config?.language ?? "";
+      // A newer menu or Settings choice wins, including automatic detection ("").
+      if (active) setLanguage((saved) => saved ?? initial);
     });
-    if (needsLanguage) request.getTranscriptionConfig({}).catch(() => null).then((config) => {
-      if (active) applyLanguage(config?.language ?? "");
-    });
-    return () => { active = false; stop(); };
-  }, [hasKana, needsLanguage, request, revision]);
+    return () => { active = false; };
+  }, [needsLanguage, request]);
 
   const japanese = hasKana || japaneseLanguage.test(language);
   const choices = loadError ? [] : spellingChoices(from, to, japanese)

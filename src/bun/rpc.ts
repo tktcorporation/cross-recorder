@@ -264,7 +264,7 @@ export async function chooseResidentInput(selection: StatusSelection): Promise<v
     return;
   }
   await setTranscriptionConfig(choice.settings);
-  return rpc.send.residentLanguageChanged({});
+  return rpc.send.residentLanguageChanged({ language: choice.settings.language });
 }
 
 // Electrobun also asks for native approval *during* an accepted update. Only

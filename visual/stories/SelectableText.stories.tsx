@@ -229,28 +229,49 @@ export const ChangeLanguageInSettings: Story = {
   },
 };
 
+function chooseMenuLanguage(language: string) {
+  window.dispatchEvent(new CustomEvent("resident-language-changed", { detail: { language } }));
+}
+
+export const SaveAfterMenuChange: Story = {
+  args: { text: "PNPM is up to date." },
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    const config = { ...savedSpeech, language: "ja-JP", nativeAvailable: true };
+    // Any second read would still be pending when Save is clicked.
+    const read = fn(() => new Promise<typeof config>(() => {})).mockResolvedValueOnce(config);
+    resetRpc([], "desktop", "ready", { getTranscriptionConfig: read });
+    await userEvent.type(await openCorrection(context), "pnpm");
+    await userEvent.click(await canvas.findByRole("checkbox", kana));
+    chooseMenuLanguage("ja");
+    await userEvent.click(canvas.getByRole("button", save));
+    await expect(readPreferences().replacements).toEqual([{ from: "PNPM", to: "pnpm" }, { from: kana.name, to: "pnpm" }]);
+    await expect(read).toHaveBeenCalledTimes(1);
+  },
+};
+
 export const ChangeLanguageFromMenu: Story = {
   args: { text: "PNPM is up to date." },
   play: async (context) => {
     const { canvas, userEvent } = context;
-    async function chooseLanguage(language: string) {
-      const read = fn(async () => ({ ...savedSpeech, language, nativeAvailable: true }));
-      resetRpc([], "desktop", "ready", { getTranscriptionConfig: read });
-      window.dispatchEvent(new CustomEvent("resident-language-changed", { detail: {} }));
-      await waitFor(() => expect(read).toHaveBeenCalled());
-    }
+    const config = { ...savedSpeech, language: "en", nativeAvailable: true };
+    let finishInitial: (() => void) | undefined;
+    const read = fn(() => new Promise<typeof config>((resolve) => {
+      finishInitial = () => resolve(config);
+    }));
+    resetRpc([], "desktop", "ready", { getTranscriptionConfig: read });
     await userEvent.type(await openCorrection(context), "pnpm");
-    await chooseLanguage("ja-JP");
+    chooseMenuLanguage("ja-JP");
     await userEvent.click(await canvas.findByRole("checkbox", kana));
+    finishInitial?.();
     await userEvent.click(canvas.getByRole("checkbox", spaced));
-    await chooseLanguage("ja");
+    await expect(canvas.getByRole("checkbox", kana)).toBeChecked();
+    chooseMenuLanguage("en");
+    await waitFor(() => expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument());
     await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
-    await expect(await canvas.findByRole("checkbox", kana)).toBeChecked();
-    await chooseLanguage("en");
-    await expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument();
-    await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
-    await chooseLanguage("ja");
+    chooseMenuLanguage("ja");
     await expect(await canvas.findByRole("checkbox", kana)).not.toBeChecked();
+    await expect(read).toHaveBeenCalledTimes(1);
     await userEvent.click(canvas.getByRole("button", save));
     await expect(readPreferences().replacements).toEqual([{ from: "PNPM", to: "pnpm" }, { from: spaced.name, to: "pnpm" }]);
   },

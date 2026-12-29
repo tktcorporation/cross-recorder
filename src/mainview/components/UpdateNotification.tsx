@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { recordingBusy, useRecordingStore } from "../stores/recordingStore.js";
@@ -15,15 +15,16 @@ import { useUpdateStore } from "../stores/updateStore.js";
  */
 
 /** 状態遷移時のフェードアニメーション設定 */
-const fadeVariants = {
+const statusFade = {
   initial: { opacity: 0 },
   animate: { opacity: 1 },
   exit: { opacity: 0 },
+  transition: { duration: 0.15 },
 };
 
-const fadeTransition = { duration: 0.15 };
-
 export function UpdateNotification() {
+  // MotionConfig の reducedMotion="user" でも opacity はアニメーションする。
+  const fadeVariants = useReducedMotion() ? {} : statusFade;
   const {
     updateStatus,
     progress,
@@ -126,7 +127,6 @@ export function UpdateNotification() {
           className="text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded-sm"
           title="Check for updates"
           {...fadeVariants}
-          transition={fadeTransition}
         >
           v{currentVersion}
         </motion.button>
@@ -139,7 +139,6 @@ export function UpdateNotification() {
           key="checking"
           className="flex items-center gap-1.5 text-xs text-muted-foreground"
           {...fadeVariants}
-          transition={fadeTransition}
         >
           <svg
             className="h-3 w-3 animate-spin"
@@ -171,7 +170,6 @@ export function UpdateNotification() {
           key="up-to-date"
           className="text-xs text-green-400"
           {...fadeVariants}
-          transition={fadeTransition}
         >
           Up to date (v{currentVersion})
         </motion.span>
@@ -185,7 +183,6 @@ export function UpdateNotification() {
           onClick={handleDownload}
           className="rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground hover:bg-playback/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           {...fadeVariants}
-          transition={fadeTransition}
         >
           Update available
         </motion.button>
@@ -198,7 +195,6 @@ export function UpdateNotification() {
           key="downloading"
           className="flex items-center gap-2"
           {...fadeVariants}
-          transition={fadeTransition}
         >
           <div className="h-1.5 w-20 overflow-hidden rounded-full bg-secondary">
             <div
@@ -218,7 +214,6 @@ export function UpdateNotification() {
         <motion.span
           key="ready"
           {...fadeVariants}
-          transition={fadeTransition}
         >
           <button
             disabled={busy}
@@ -242,7 +237,6 @@ export function UpdateNotification() {
           key="applying"
           className="text-xs text-yellow-400"
           {...fadeVariants}
-          transition={fadeTransition}
         >
           Updating…
         </motion.span>
@@ -255,7 +249,6 @@ export function UpdateNotification() {
           key="error"
           className="flex items-center gap-1"
           {...fadeVariants}
-          transition={fadeTransition}
         >
           <span className="max-w-32 truncate text-xs text-destructive" title={errorMessage}>
             Update failed

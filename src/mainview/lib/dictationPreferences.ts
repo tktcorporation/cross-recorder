@@ -1,4 +1,6 @@
 import { formatDictation } from "@shared/formatDictation.js";
+import { localSpeechLocale } from "@shared/fileTranscription.js";
+import type { TranscriptionConfig } from "@shared/types.js";
 import {
   defaultPreferences,
   normalizePreferences,
@@ -6,6 +8,12 @@ import {
 } from "@shared/dictationPreferences.js";
 
 const key = "cross-recorder-dictation-preferences";
+
+// Match the language TranscriptionService passes to dictation cleanup.
+// The API uses the original setting, including custom language codes.
+export function correctionLanguage(config: Pick<TranscriptionConfig, "useNative" | "language">, nativeAvailable: boolean) {
+  return nativeAvailable && config.useNative ? localSpeechLocale(config.language) ?? config.language : config.language;
+}
 
 // Settings and open corrections share a window, so localStorage writes do
 // not fire a storage event. Publish only successful changes to open forms.

@@ -4,6 +4,7 @@ import { defaultPreferences } from "@shared/dictationPreferences.js";
 import App from "../../src/mainview/App";
 import { SelectableText } from "../../src/mainview/components/SelectableText";
 import { notifyCorrectionSettings, readPreferences, savePreferences } from "../../src/mainview/lib/dictationPreferences";
+import { rpc } from "../../src/mainview/rpc";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { resetRpc, savedSpeech } from "./electrobun-view";
@@ -241,12 +242,45 @@ export const CustomLanguageCode: Story = {
     await userEvent.type(await openCorrection(context), "pnpm");
     await expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument();
     await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("pnpm um is up to date.");
-    notifyCorrectionSettings({ language: " ja-JP " });
+    notifyCorrectionSettings({ language: "ja-JP" });
     await userEvent.click(await canvas.findByRole("checkbox", kana));
     await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("pnpm is up to date.");
     notifyCorrectionSettings({ language: " Ja_jP " });
+    await waitFor(() => expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("pnpm um is up to date."));
+    await expect(canvas.getByRole("checkbox", kana)).toBeChecked();
     await userEvent.click(canvas.getByRole("button", save));
     await expect(readPreferences().replacements).toEqual([{ from: "PNPM", to: "pnpm" }, { from: kana.name, to: "pnpm" }]);
+  },
+};
+
+export const ChangeSpeechServiceInSettings: Story = {
+  ...recorder,
+  args: { ...recorder.args, text: "PNPM um is up to date." },
+  async beforeEach() {
+    resetRpc([shortDictation], "desktop");
+    await rpc.request.setTranscriptionConfig({
+      apiKey: "fixture", apiBaseUrl: "https://speech.example/v1", model: "whisper-1", language: " ja-JP ", useNative: false,
+    });
+  },
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    await openRecorderDraft(context);
+    await userEvent.click(await canvas.findByRole("checkbox", kana));
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("pnpm um is up to date.");
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await canvas.findByText("Speech recognition"));
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const sample = canvas.getByRole("status", { name: "Dictation preview" });
+    await expect(sample).toHaveTextContent("Um, send the notes.");
+    await userEvent.click(canvas.getByRole("switch", { name: "Use Apple speech recognition" }));
+    await expect(canvas.getByRole("combobox", { name: "Dictation model" })).toHaveDisplayValue("Standard");
+    await userEvent.click(canvas.getByRole("button", save));
+    await expect(await canvas.findByText("Saved")).toBeVisible();
+    await expect(savedSpeech).toMatchObject({ language: " ja-JP ", useNative: true });
+    await expect(sample).toHaveTextContent(/^send the notes\.$/);
+    await userEvent.click(canvas.getByRole("button", { name: "Recorder" }));
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("pnpm is up to date.");
+    await expect(canvas.getByRole("checkbox", kana)).toBeChecked();
   },
 };
 

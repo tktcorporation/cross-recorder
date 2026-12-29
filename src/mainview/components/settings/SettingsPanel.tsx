@@ -26,7 +26,7 @@ import { DEFAULT_HOLD, DEFAULT_HANDS_FREE, formatShortcut } from "@shared/shortc
 import { PermissionHelp } from "./PermissionHelp.js";
 import { ShortcutEditor } from "./ShortcutEditor.js";
 import { SpeechTranscriberAvailability } from "./SpeechTranscriberAvailability.js";
-import { notifyCorrectionSettings } from "../../lib/dictationPreferences.js";
+import { correctionLanguage, notifyCorrectionSettings } from "../../lib/dictationPreferences.js";
 import { languages } from "../../lib/speechLanguages.js";
 
 const speechSelect = "min-h-10 w-full min-w-0 rounded-md border border-muted-foreground/60 bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring";
@@ -265,7 +265,7 @@ export function SettingsPanel({
       .setTranscriptionConfig(selection)
       .catch(() => null);
     if (result?.success) {
-      if (saved?.language !== selection.language) notifyCorrectionSettings({ language: selection.language });
+      notifyCorrectionSettings({ language: correctionLanguage(selection, nativeAvailable) });
       if (enabled && api && !apiReady(selection)) setEnabled(false);
       setConfig(selection);
       setSaved(selection);
@@ -877,7 +877,7 @@ export function SettingsPanel({
           {speechFields}
         </details>
       )}
-      <DictionaryEditor language={saved?.language} />
+      <DictionaryEditor language={saved ? correctionLanguage(saved, nativeAvailable) : undefined} />
       {platform && !preview && <DesktopExit saving={saving} />}
     </section>
   );

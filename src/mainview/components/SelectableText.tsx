@@ -3,11 +3,14 @@ import { normalizePreferences } from "@shared/dictationPreferences.js";
 import { fileSpeechLanguage } from "@shared/fileTranscription.js";
 import { useRpc } from "../hooks/useRpc.js";
 import { useWindowEvent } from "../hooks/useWindowEvent.js";
-import { checkCorrection, loadPreferences, previewCorrection, saveCorrection, spellingChoices, watchCorrectionSettings } from "../lib/dictationPreferences.js";
+import { checkCorrection, correctionLanguage, loadPreferences, previewCorrection, saveCorrection, spellingChoices, watchCorrectionSettings } from "../lib/dictationPreferences.js";
 import { Button } from "./ui/button.js";
 
 const kana = /[\p{sc=Hiragana}\p{sc=Katakana}]/u;
-const japaneseLanguage = /^ja(?:-|$)/;
+
+function isJapanese(language: string) {
+  return /^ja(?:-|$)/.test(fileSpeechLanguage(language) ?? "");
+}
 
 function CorrectionForm({ from, text, close }: { from: string; text: string; close: (saved: boolean) => void }) {
   const [{ preferences, error: loadError }, setPreferences] = useState(loadPreferences);
@@ -22,9 +25,8 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
   const { request } = useRpc();
   const [language = "", setLanguage] = useState<string>();
   const applyLanguage = useCallback(({ language }: { language: string }) => {
-    const next = fileSpeechLanguage(language) ?? "";
-    setLanguage(next);
-    if (!hasKana && !japaneseLanguage.test(next)) {
+    setLanguage(language);
+    if (!hasKana && !isJapanese(language)) {
       setChecked((values) => values.filter((value) => !kana.test(value)));
     }
   }, [hasKana]);
@@ -38,14 +40,14 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
     if (!needsLanguage) return;
     let active = true;
     request.getTranscriptionConfig({}).catch(() => null).then((config) => {
-      const initial = fileSpeechLanguage(config?.language) ?? "";
+      const initial = config ? correctionLanguage(config, config.nativeAvailable) : "";
       // A newer menu or Settings choice wins, including automatic detection ("").
       if (active) setLanguage((saved) => saved ?? initial);
     });
     return () => { active = false; };
   }, [needsLanguage, request]);
 
-  const japanese = hasKana || japaneseLanguage.test(language);
+  const japanese = hasKana || isJapanese(language);
   const choices = loadError ? [] : spellingChoices(from, to, japanese)
     .filter((value) => checked.includes(value) || !preferences.replacements.some((rule) => rule.from === value));
   const selected = choices.filter((value) => checked.includes(value));

@@ -252,11 +252,14 @@ export function transcribe(
     // Keep an explicit on-device choice local even if this settings file
     // moves to another computer or the app's helper goes missing.
     const dictation = !recording.meeting && trackKind === "mic" && recording.tracks.length === 1;
+    const transcripts = transcriptTexts(recording);
+    const previous = transcripts[trackKind];
     const saved = recording.meetingRepairs?.[trackKind];
     const speechTranscriber = dictation && config.useNative === true && config.speechTranscriber === true &&
       !options.recoverInterruptedDictation;
     // Repairing a partial dictation in Standard must also stay on the Mac.
     const savedPartial = dictation && hasPartialMic(recording);
+    const replacingDictation = savedPartial || (dictation && Boolean(previous?.trim()));
     const requireAppHelper = speechTranscriber || (savedPartial && config.useNative === true);
     const wantsNative = config.useNative && process.platform === "darwin";
     const nativeReady = wantsNative && NativeTranscription.isAvailable(requireAppHelper);
@@ -278,7 +281,6 @@ export function transcribe(
     let segments: TranscriptSegment[] | undefined;
     let incomplete = false;
     let repaired = false;
-    const transcripts = transcriptTexts(recording);
     const meetingRepairs = { ...recording.meetingRepairs };
     delete meetingRepairs[trackKind];
 
@@ -293,7 +295,6 @@ export function transcribe(
         : trackKind === "mic" ? NativeTranscription.transcribeDictation : undefined;
       const source = recognize ? yield* identity() : undefined;
       const conversion = recording.audioCompaction?.[trackKind];
-      const previous = transcripts[trackKind];
       const turns = recording.transcriptSegments?.[trackKind];
       // Older entries may store the selected language instead of its locale.
       const sameLanguage = saved?.language === language || (localLocale && localSpeechLocale(saved?.language) === localLocale);
@@ -310,9 +311,9 @@ export function transcribe(
             const local = await NativeTranscription.localFileRecognizer(recoveryLocale);
             return transcribeDictationWav(track.filePath, recoveryLocale, local);
           }
-          if (savedPartial) {
-            return NativeTranscription.transcribeDictation(track.filePath, language, undefined, retry ?? "full",
-              { speechTranscriber });
+          if (replacingDictation) {
+            const request = retry ?? (savedPartial ? "partial" : "complete");
+            return NativeTranscription.transcribeDictation(track.filePath, language, undefined, request, { speechTranscriber });
           }
           const getTerms = premarked && !retry && !recording.incompleteAudio && options.terms?.matches(recording.id, config)
             ? options.terms.get : undefined;
@@ -379,7 +380,7 @@ export function transcribe(
 
     // A successful request can still return no text. Preserve the previous
     // transcript and keep the audio marked for retry in that case.
-    if (!text.trim() || (savedPartial && !hasSpeechContent(text))) {
+    if (!text.trim() || (replacingDictation && !hasSpeechContent(text))) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "No transcript returned. Retry in Library.",
       }));
@@ -393,7 +394,6 @@ export function transcribe(
     // row cannot tell us whether the last dictation was partial or edited.
     const protectTranscript = dictation || Boolean(saved);
     if (incomplete || protectTranscript) {
-      const previous = transcripts[trackKind];
       const onDisk = yield* Effect.try({
         try: () => {
           const stat = fs.lstatSync(txtPath, { throwIfNoEntry: false });

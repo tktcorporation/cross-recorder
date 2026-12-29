@@ -19,9 +19,9 @@ export const PREVIEW_WINDOW_SECONDS = CUT_TARGET_SECONDS + MAX_PAUSE_RADIUS_SECO
 export type SpeechResult = string | { text: string; firstWord: number; lastWordEnd: number; words?: unknown };
 export type MeetingSpeechCache = ReadonlyMap<number, { bytes: number; digest: string; result: SpeechResult }>;
 export type MeetingRetry = { text: string; segments: Segment[]; plan: MeetingRepairPlan };
-// Missing or stale timings change the range to read, not the checks a
-// replacement must pass. Only an absent retry represents a new dictation.
-export type DictationRetry = MeetingRetry | "full";
+// With no usable gap positions, identify the transcript being replaced.
+// A retry of either kind must recover speech in each section.
+export type DictationRetry = MeetingRetry | "partial" | "complete";
 
 // Never rebuild the transcript from recognized words. The formatted string
 // contains punctuation and spacing that only survive slicing by UTF-16 offset.
@@ -615,7 +615,7 @@ async function transcribe(
     const limit = MAX_SECONDS * rate * frame;
     const second = rate * frame;
     const frames = bytes / frame;
-    const repair = requested && requested !== "full" && requested.plan?.rate === rate &&
+    const repair = typeof requested === "object" && requested?.plan?.rate === rate &&
       requested.plan.channels === channels && requested.plan.frames === frames &&
       validGapPositions(requested.text, requested.segments, requested.plan, language) ? requested : undefined;
     const retrying = mode === "dictation" ? requested !== undefined : repair !== undefined;

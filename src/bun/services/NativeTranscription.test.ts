@@ -358,7 +358,7 @@ esac`);
   });
 
   it.each(["missing", "stale"])("checks full dictation retries when gap positions are %s", async positions => {
-    const retry = positions === "missing" ? "full" as const : {
+    const retry = positions === "missing" ? "partial" as const : {
       text: "前", segments: [{ atMs: 0, text: "前" }],
       plan: { rate: 16000, channels: 1, frames: 1, gaps: [] },
     };
@@ -377,6 +377,26 @@ echo '{"status":"completed"}' >&2`);
     await expect(attempt(true)).rejects.toThrow("No speech");
     modelStub(`if [ "$4" = "--speech-transcriber" ]; then
   ${punctuation}
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+${fallback}`);
+    await expect(attempt(true)).resolves.toEqual({ text: "従来の認識", incomplete: false });
+    expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+  });
+
+  it("checks even a complete replacement without changing the Standard recognition path", async () => {
+    const attempt = (speechTranscriber: boolean) =>
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, "complete", { speechTranscriber });
+    writeStub(`#!/bin/sh
+set -eu
+test "$*" = "audio.wav --language ja-JP"
+echo 。
+echo '{"status":"completed"}' >&2`);
+    await expect(attempt(false)).rejects.toThrow("No speech");
+    modelStub(`if [ "$4" = "--speech-transcriber" ]; then
+  echo 。
+  echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":1,"words":[[0,0,1]]}' >&2
   exit 0
 fi
 test "$4" = "--strict-file-locale"

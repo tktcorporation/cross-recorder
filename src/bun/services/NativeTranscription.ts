@@ -313,11 +313,11 @@ export async function transcribeDictation(
   retry?: DictationRetry,
   context?: DictationContext,
 ) {
-  // A partial transcript can outlive its timings. Keep a full pass on the
-  // same local path as a gap repair, without live hints or cached speech.
-  const helper = retry && !context?.speechTranscriber
+  // Repairs stay local even without timings. A complete transcript can
+  // be replaced using the usual Standard recognizer. Neither uses live hints.
+  const helper = retry && retry !== "complete" && !context?.speechTranscriber
     ? await strictLocalStandard()
-    : await speechHelper(true, retry ? { speechTranscriber: true } : context);
+    : await speechHelper(true, retry ? { speechTranscriber: context?.speechTranscriber === true } : context);
   return transcribeAudio(audioFilePath, language, (file, locale, recognize) =>
     transcribeDictationWav(file, locale, recognize, cached, retry), helper);
 }

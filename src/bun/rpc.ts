@@ -389,11 +389,18 @@ function cancelPreviewStart(id: string) {
 
 function scheduleDictationPreview({ sessionId, config, tracks }: StartRequest, directory: string) {
   cancelPreviewStart(sessionId);
+  const owner = pending;
   const terms = termsFor(sessionId);
   const timer = setTimeout(() => {
     void Effect.runPromise(TranscriptionService.loadConfig().pipe(
       Effect.tap(settings => Effect.sync(() => {
         if (settings.useNative && previewStarts.get(sessionId) === timer) {
+          // Promotion can precede both the timer and the settings reply. There
+          // is no preview session to promote until this first start.
+          if (!owner || pending !== owner) {
+            preview.start(sessionId, directory, config, tracks, settings.language);
+            return;
+          }
           preview.start(sessionId, directory, config, tracks, settings.language, {
             terms: terms?.matches(sessionId, settings) ? terms : undefined,
             speechTranscriber: settings.speechTranscriber === true,

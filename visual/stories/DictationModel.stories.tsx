@@ -195,3 +195,81 @@ export const ErrorState: Story = {
     await expect(install).toHaveBeenCalledExactlyOnceWith({ language: "en" });
   },
 };
+
+export const InvalidLanguage: Story = {
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    const select = await openSpeech(context);
+    const language = canvas.getByRole("combobox", { name: "Language" });
+    await userEvent.selectOptions(language, "custom");
+    const code = canvas.getByRole("textbox", { name: "Language code" });
+    await userEvent.clear(code);
+    await userEvent.type(code, "ja JP");
+    await userEvent.selectOptions(select, "speechTranscriber");
+    await expect(code).toBeInvalid();
+    await expect(code).toHaveAccessibleDescription(/valid language code/);
+    await expect(canvas.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expect(check).not.toHaveBeenCalled();
+    await userEvent.selectOptions(language, "ja");
+    await waitFor(() => expect(select).toHaveAccessibleDescription(/is ready/));
+    await expect(canvas.getByRole("button", { name: "Save" })).toBeEnabled();
+    await expect(check).toHaveBeenCalledExactlyOnceWith({ language: "ja" });
+    await userEvent.selectOptions(language, "custom");
+    const custom = canvas.getByRole("textbox", { name: "Language code" });
+    await userEvent.clear(custom);
+    await userEvent.type(custom, "auto");
+    await expect(custom).toBeInvalid();
+    await expect(canvas.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expect(install).not.toHaveBeenCalled();
+  },
+};
+
+export const SavedApiKey: Story = {
+  tags: ["!visual"],
+  beforeEach() {
+    resetRpc([], "desktop", "ready", {
+      getSpeechTranscriberStatus: check,
+      async getTranscriptionConfig() {
+        return { ...savedSpeech, nativeAvailable: true, speechTranscriber: true,
+          apiKey: "fixture", apiBaseUrl: "https://speech.example/v1", model: "sample" };
+      },
+    });
+  },
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    const select = await openSpeech(context);
+    await waitFor(() => expect(select).toHaveAccessibleDescription(/is ready/));
+    await expect(canvas.queryByText(/speech\.example/)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("switch", { name: "Use Apple speech recognition" }));
+    await expect(canvas.getByText("Transcription sends audio to speech.example.")).toBeVisible();
+  },
+};
+
+export const MovedFromMac: Story = {
+  beforeEach() {
+    resetRpc([], "desktop", "ready", {
+      async getPlatform() { return { platform: "win32", nativeSystemAudioAvailable: true }; },
+      async getTranscriptionConfig() {
+        return { ...savedSpeech, nativeAvailable: false, speechTranscriber: true,
+          apiKey: "fixture", apiBaseUrl: "https://speech.example/v1", model: "sample" };
+      },
+    });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await canvas.findByText("Speech recognition"));
+    const choose = { name: "Set up Whisper API" };
+    await userEvent.click(await canvas.findByRole("button", choose));
+    await expect(canvas.getByText("Transcription sends audio to speech.example.")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Cancel" }));
+    await expect(savedSpeech.useNative).toBe(true);
+    await expect(canvas.queryByRole("combobox", model)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", choose));
+    await expect(savedSpeech.useNative).toBe(true);
+    await userEvent.click(canvas.getByRole("button", { name: "Save" }));
+    await expect(await canvas.findByText("Saved")).toBeVisible();
+    await expect(savedSpeech.useNative).toBe(false);
+    await expect(check).not.toHaveBeenCalled();
+    await expect(install).not.toHaveBeenCalled();
+  },
+};

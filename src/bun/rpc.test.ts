@@ -1415,7 +1415,7 @@ describe("RPC WAV track limit notifications", () => {
     );
   });
 
-  it.for(["insert", "SpeechTranscriber", "promote", "cancel", "manual", "whisper", "short", "save failure", "revoked"])(
+  it.for(["insert", "SpeechTranscriber", "promote", "promote while loading", "cancel", "manual", "whisper", "short", "save failure", "revoked"])(
     "defers local shortcut recognition and scopes it to capture (%s)", async (scenario, { onTestFinished }) => {
       vi.useFakeTimers();
       const platform = pinPlatform("darwin");
@@ -1435,9 +1435,10 @@ describe("RPC WAV track limit notifications", () => {
       const sessionId = mixed.sessionId;
       const tracks = [{ trackKind: "mic" as const, channels: 1 }];
       const gate = Promise.withResolvers<void>();
+      const promoted = scenario === "promote" || scenario === "promote while loading";
       mocks.loadConfig.mockReturnValue(Effect.promise(async () => {
         await gate.promise;
-        return { useNative: scenario !== "whisper", language: "ja", speechTranscriber: scenario === "SpeechTranscriber" };
+        return { useNative: scenario !== "whisper", language: "ja", speechTranscriber: promoted || scenario === "SpeechTranscriber" };
       }));
       onRecordingShortcut();
       await requests.beginDictation({ nativeMic: true });
@@ -1449,6 +1450,11 @@ describe("RPC WAV track limit notifications", () => {
       expect(mocks.loadConfig).not.toHaveBeenCalled();
       if (scenario === "promote") await requests.discardDictation({ token });
       if (scenario !== "short") await vi.advanceTimersByTimeAsync(40_000);
+      if (scenario === "promote while loading") {
+        expect(mocks.loadConfig).toHaveBeenCalledOnce();
+        expect(mocks.preview.start).not.toHaveBeenCalled();
+        await requests.discardDictation({ token });
+      }
       if (scenario === "cancel" || scenario === "short") {
         await requests.cancelRecording({ sessionId });
         expect(canQuitNatively()).toBe(true);
@@ -1463,9 +1469,13 @@ describe("RPC WAV track limit notifications", () => {
         expect(mocks.loadConfig).toHaveBeenCalledTimes(scenario === "cancel" || scenario === "whisper" ? 1 : 0);
         return;
       }
-      expect(mocks.preview.start).toHaveBeenCalledExactlyOnceWith(
-        sessionId, "/tmp/fake-session", config, tracks, "ja", { terms: undefined, speechTranscriber: scenario === "SpeechTranscriber" },
-      );
+      if (promoted) {
+        expect(mocks.preview.start).toHaveBeenCalledExactlyOnceWith(sessionId, "/tmp/fake-session", config, tracks, "ja");
+      } else {
+        expect(mocks.preview.start).toHaveBeenCalledExactlyOnceWith(
+          sessionId, "/tmp/fake-session", config, tracks, "ja", { terms: undefined, speechTranscriber: scenario === "SpeechTranscriber" },
+        );
+      }
       mocks.finalizeRecording.mockReturnValueOnce(scenario === "save failure"
         ? Effect.fail(new Error("disk full")) : Effect.succeed({ id: sessionId }));
       const saving = Promise.withResolvers<void>();
@@ -1478,7 +1488,7 @@ describe("RPC WAV track limit notifications", () => {
       }
       const saved = requests.finalizeRecording({
         sessionId, config, totalChunks: { mic: 0, system: 0 },
-        meeting: scenario === "promote" ? { startedAtMs: 12000, notes: [] } : undefined,
+        meeting: promoted ? { startedAtMs: 12000, notes: [] } : undefined,
       });
       expect(mocks.preview.quiesce).toHaveBeenCalledExactlyOnceWith(sessionId);
       expect(mocks.preview.quiesce).toHaveBeenCalledBefore(mocks.stopCapture);
@@ -1491,7 +1501,7 @@ describe("RPC WAV track limit notifications", () => {
       }
       await saving.promise;
       expect(residentStatus()).toEqual({
-        status: "saving", mode: scenario === "promote" ? "meeting" : "dictation", canQuit: false, canPaste: false,
+        status: "saving", mode: promoted ? "meeting" : "dictation", canQuit: false, canPaste: false,
       });
       expect(mocks.preview.finish).not.toHaveBeenCalled();
       if (scenario === "revoked") await requests.discardDictation({ token });
@@ -1504,7 +1514,7 @@ describe("RPC WAV track limit notifications", () => {
       }
       expect(mocks.preview.finish).toHaveBeenCalledExactlyOnceWith(sessionId);
       expect(mocks.preview.discard).not.toHaveBeenCalled();
-      if (scenario === "promote") {
+      if (promoted) {
         await expect(requests.finishDictation({ token, recordingId: sessionId })).rejects.toThrow("current dictation");
         return;
       }

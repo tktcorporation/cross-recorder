@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, type ReactNode } from "react";
 import type { TranscriptionConfig } from "@shared/types.js";
 import {
   apiReady,
+  appleLanguageError,
   defaults,
   serviceHost,
   setupStatus,
@@ -152,12 +153,8 @@ export function SettingsPanel({
     custom ||
     (config.language !== "" &&
       !languages.some(([code]) => code === config.language));
-  const languageError =
-    !config.language.trim() && (!api || customLanguage)
-      ? api
-        ? "Enter a language code or choose Detect automatically."
-        : "Choose a language for Apple speech recognition."
-      : null;
+  const languageError = !api ? appleLanguageError(config)
+    : !config.language.trim() && customLanguage ? "Enter a language code or choose Detect automatically." : null;
   const invalid =
     Boolean(languageError) ||
     (api && Boolean(config.apiKey.trim()) && !apiReady(config));
@@ -482,7 +479,16 @@ export function SettingsPanel({
       )}
     </>
   );
-  const speechFields = saved && (
+  // Moving a Mac configuration to another platform is not consent to upload audio.
+  const chooseService = !nativeAvailable && config.useNative && speechTranscriber;
+  const speechFields = saved && (chooseService ? (
+    <div className="flex flex-wrap items-center justify-between gap-3 py-2">
+      <p className="text-sm text-muted-foreground">SpeechTranscriber requires a Mac.</p>
+      <Button size="sm" variant="secondary" disabled={busy || saving} onClick={() => edit({ useNative: false })}>
+        Set up Whisper API
+      </Button>
+    </div>
+  ) : (
     <fieldset
       disabled={busy || saving}
       className="grid min-w-0 gap-4 py-2 sm:grid-cols-2"
@@ -561,7 +567,7 @@ export function SettingsPanel({
           )}
         </>
       )}
-      {setup && (api || !config.apiKey.trim()) && (
+      {setup && (
         <p className="wrap-anywhere text-[13px] leading-5 text-muted-foreground sm:col-span-2">
           {api
             ? `Dictation sends microphone audio to ${
@@ -570,15 +576,9 @@ export function SettingsPanel({
             : "Dictation uses Apple only. No API key is needed."}
         </p>
       )}
-      {config.apiKey.trim() && (!setup || !api) && (
+      {api && config.apiKey.trim() && !setup && (
         <p className="wrap-anywhere text-[13px] text-muted-foreground sm:col-span-2">
-          {api
-            ? `Transcription sends audio to ${
-                destination ?? "the configured API"
-              }.`
-            : `Library transcription may use ${
-                destination ?? "your API"
-              } if Apple speech recognition is unavailable. Dictation uses Apple only.`}
+          Transcription sends audio to {destination ?? "the configured API"}.
         </p>
       )}
       {!languageError && (invalid || error) && (
@@ -615,7 +615,7 @@ export function SettingsPanel({
         </div>
       )}
     </fieldset>
-  );
+  ));
 
   if (setup) {
     if (blocked) return <MicrophoneHelp platform={platform} />;

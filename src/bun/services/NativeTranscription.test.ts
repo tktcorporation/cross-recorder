@@ -261,6 +261,7 @@ ${success}`);
     ["off-device result", `echo partial; echo '${JSON.stringify({ ...completed, onDevice: false })}' >&2`],
     ["conflicting reason", `echo partial; echo '${JSON.stringify({ ...completed, reason: "no-speech" })}' >&2`],
     ["missing words", `echo partial; echo '${JSON.stringify({ ...completed, words: [] })}' >&2`],
+    ["only punctuation", `echo 。; echo '${JSON.stringify({ ...completed, firstWord: 0, lastWordEnd: 1, words: [[0, 0, 1]] })}' >&2`],
     ["truncated text", `echo x; echo '${JSON.stringify(completed)}' >&2`],
     ["out-of-range timing", `echo partial; echo '${JSON.stringify({ ...completed, words: [[0, 0.1, 9]], lastWordEnd: 9 })}' >&2`],
     ["contradictory status", `${success}\necho '{"error":"failed"}' >&2`],
@@ -442,6 +443,39 @@ test "$4" = "--strict-file-locale"
 if [ ! -f first ]; then touch first; echo 前; else echo 後; fi
 echo '{"status":"completed"}' >&2`);
     await expect(dictation()).resolves.toEqual({ text: "前後", incomplete: false });
+  });
+
+  it.each(["failure", "punctuation"])("leaves a gap when the local fallback has only punctuation after %s", async response => {
+    audio(120);
+    modelStub(`if [ "$4" = "--strict-file-locale" ]; then
+  echo legacy >> calls
+  echo …。
+  echo '{"status":"completed"}' >&2
+  exit 0
+fi
+test "$4" = "--speech-transcriber"
+if [ ! -f first ]; then touch first; echo 前。
+elif [ ! -f middle ]; then touch middle; ${response === "failure" ? "exit 1" : "echo 。"}
+else echo 後！; fi
+echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":38,"words":[[0,0,38]]}' >&2`);
+    const result = await dictation();
+    expect(result.text).toMatch(/^前。\[00:38–01:\d\d 未認識\]後！$/);
+    expect(result.incomplete).toBe(true);
+    expect(result.plan?.gaps).toHaveLength(1);
+    expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+  });
+
+  it("does not cache a punctuation-only preview after both recognizers return no words", async () => {
+    modelStub(`if [ "$4" = "--speech-transcriber" ]; then
+  echo 。
+  echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":1,"words":[[0,0,1]]}' >&2
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+echo ー
+echo '{"status":"completed"}' >&2`);
+    await expect(NativeTranscription.pretranscribeMeetingPart("audio.wav", "ja", undefined, model))
+      .rejects.toThrow("No speech");
   });
 
   it.each(["language", "unavailable"])("keeps both sides when Standard cannot retry a section (%s)", async reason => {

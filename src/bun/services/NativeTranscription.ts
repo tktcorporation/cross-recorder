@@ -15,7 +15,8 @@ import { dictationModelLocale } from "../../shared/fileTranscription.js";
 import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
 import { inspectPcmWave } from "./PcmWave.js";
 import {
-  acceptsTimedDictation, NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
+  acceptsTimedDictation, hasSpeechContent, NoSpeechError, SpeechSectionError,
+  transcribeDictationWav, transcribeMeetingWav, transcribeWav,
   type Recognize, type SpeechClip, type SpeechResult, type MeetingSpeechCache, type MeetingRetry, type DictationRetry,
 } from "./SpeechChunks.js";
 
@@ -535,8 +536,13 @@ async function recognizeFile(
       `Native transcription failed (exit code: ${proc.exitCode})`,
     );
   }
-  if (localDictation && (!completed || !stdout.trim() || proc.signalCode)) {
+  if (localDictation && (!completed || proc.signalCode)) {
     throw new Error("Incomplete on-device speech response");
+  }
+  // A completed request can contain only punctuation, even with valid
+  // timestamps. Never cache it or let it fill a section on either local path.
+  if (localDictation && !hasSpeechContent(stdout)) {
+    throw new SpeechSectionError("No speech recognized in this section.");
   }
 
   return result;

@@ -150,8 +150,7 @@ export type SpeechClip = { frames: number; rate: number; recovering?: boolean };
  * as processPart before accepting a split or a Library repair. */
 export function acceptsTimedDictation(result: SpeechResult, clip: SpeechClip): boolean {
   const timing = speechTiming(result, clip.frames, 0, clip.rate, 1);
-  if (!timing?.completeWords) return false;
-  return !clip.recovering || (timing.usableForRepair && hasSpeechContent(timing.result.text));
+  return timing?.completeWords === true && (!clip.recovering || timing.usableForRepair);
 }
 
 // Apple can return a final result for only some phrases. A long gap alone

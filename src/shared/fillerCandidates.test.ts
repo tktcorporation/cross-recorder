@@ -252,13 +252,24 @@ describe("planFillerRemoval", () => {
       expect(formatDictation(example), example).toBe(example);
       expect(planFillerRemoval(example, preferences), example).toBeNull();
     }
-    for (const [example, wanted] of [
-      ["えっと、で、次の画面を開いて。", "で、次の画面を開いて。"],
-      ["I only um, need two minutes.", "I only need two minutes."],
-    ] as const) {
-      expect(formatDictation(example)).toBe(wanted);
-      expect(planFillerRemoval(example, preferences)?.apply([1])).toBe(wanted);
+    const instruction = "えっと、で、次の画面を開いて。";
+    expect(formatDictation(instruction)).toBe("で、次の画面を開いて。");
+    expect(planFillerRemoval(instruction, preferences)?.apply([1])).toBe("で、次の画面を開いて。");
+  });
+
+  it("keeps a counted noun even when a modifier separates it from the reporting verb", () => {
+    for (const example of [
+      "She said only um, twice.", "I heard only um twice during the recording.",
+      "I heard just uh, four times.", "We counted only one um in that line.",
+      "I heard only um at least once.", "They wrote only um, then something else.",
+    ]) {
+      expect(formatDictation(example), example).toBe(example);
+      expect(planFillerRemoval(example, preferences), example).toBeNull();
     }
+    // The model path was already more conservative after "only".
+    const ordinary = "I only um, need two minutes.";
+    expect(formatDictation(ordinary)).toBe("I only need two minutes.");
+    expect(planFillerRemoval(ordinary, preferences)).toBeNull();
   });
 
   it("keeps counted words across readings, coordination and pauses", () => {

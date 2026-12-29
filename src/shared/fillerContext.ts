@@ -48,6 +48,9 @@ function englishMention(before: string, right: string, pause: boolean) {
       /^(?:means?|stands for|sounds like|(?:and|or) u[hm])\b/i.test(right) ||
       (/\buse[ds]?$/i.test(left) && /^as\b/i.test(right))) return true;
 
+  const clause = right.split(/[.!?。！？\r\n\0]/u, 1)[0] ?? "";
+  const count = /\b(?:once|twice|thrice|(?:one|\p{Nd}+) time|[\p{L}\p{Nd}-]+ times)\b/iu.exec(clause);
+
   // The quantity can determine the cited noun ("heard one um and one
   // uh"), without a frequency adverb after it. Allow a pause opening the
   // next phrase when there is no evidence of a quotation.
@@ -58,11 +61,10 @@ function englishMention(before: string, right: string, pause: boolean) {
     const quantified = quantities.has(unit) || /^\p{Nd}+$/u.test(unit);
     const nounEnd = /^(?:$|[.!?。！？]|(?:in|and|or|then|from|on|before|after)\b)/iu.test(right);
     if (quantified && nounEnd) return true;
-    if ((quantified || nounEnd) && (name.test(prefix) || reporting.test(prefix))) return true;
+    // Check the verb before a modifier as well ("heard only um twice").
+    if ((quantified || nounEnd || count) && (name.test(prefix) || reporting.test(prefix))) return true;
   }
 
-  const clause = right.split(/[.!?。！？\r\n\0]/u, 1)[0] ?? "";
-  const count = /\b(?:once|twice|thrice|(?:one|\p{Nd}+) time|[\p{L}\p{Nd}-]+ times)\b/iu.exec(clause);
   if (count) {
     // A pause before a frequency or "once we finish" can start a new
     // clause. With a reporting verb, allow modifiers before the count.
@@ -94,7 +96,7 @@ export function keepFiller(word: string, before: string, after: string, mode: "c
 
   // Keep other possible units, nouns and reactions out of model review.
   if (/^[Uu]/.test(word)) {
-    return /(?:\p{N}|\b(?:a|the|another|of|is|was))$/iu.test(left) ||
+    return /(?:\p{N}|\b(?:a|the|only|another|of|is|was))$/iu.test(left) ||
       /^(?:as|followed by)\b/i.test(right) ||
       (/^(?:is|was)\b/i.test(right) && !/[,，]$/u.test(left));
   }

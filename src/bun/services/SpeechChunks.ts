@@ -80,14 +80,15 @@ function meanSquare(pcm: Buffer, start: number, end: number) {
 // errors within this clip, far below one PCM frame.
 const TIMING_TOLERANCE = 2 * MAX_SECONDS * Number.EPSILON;
 const MIN_GAP_SECONDS = 8;
+const MIN_LOUD_SECONDS = 2;
 // Ranges use byte offsets in the recording. Gap bounds are local to the PCM
 // being checked, keyed by a UTF-16 offset or, across a cut, a range index.
 type AudioRange = { start: number; end: number };
 type WordRange = AudioRange & { index: number };
-type WordGap = { from: number; to: number; index: number };
+type WordGap = { from: number; to: number; index: number; short: boolean };
 
 // Reject inconsistent timing lists, even if the error follows a suspected gap.
-function speechTiming(result: SpeechResult, length: number, offset: number, rate: number, frame: number) {
+function speechTiming(result: SpeechResult, length: number, offset: number, rate: number, frame: number, repairing = false) {
   if (typeof result === "string") return;
   const { text, words, firstWord, lastWordEnd } = result;
   const second = rate * frame;
@@ -120,11 +121,12 @@ function speechTiming(result: SpeechResult, length: number, offset: number, rate
     // still expose later gaps. Keep those gaps available for a Library retry.
     if ((previousOffset !== -1 && time === previousStart) ||
         time < previousEnd - TIMING_TOLERANCE || end <= previousEnd) usableForRepair = false;
-    if (time - previousEnd >= MIN_GAP_SECONDS - TIMING_TOLERANCE) {
+    const short = time - previousEnd < MIN_GAP_SECONDS - TIMING_TOLERANCE;
+    if (!short || (repairing && time - previousEnd >= MIN_LOUD_SECONDS)) {
       // Inward rounding must not consume the entire neighboring word.
       const from = previousEnd - previousStart > 2 * TIMING_TOLERANCE ? previousEnd - TIMING_TOLERANCE : previousEnd;
       const to = end - time > 2 * TIMING_TOLERANCE ? time + TIMING_TOLERANCE : time;
-      gaps.push({ index, from: Math.ceil(from * rate) * frame, to: Math.floor(to * rate) * frame });
+      gaps.push({ index, short, from: Math.ceil(from * rate) * frame, to: Math.floor(to * rate) * frame });
     }
     // A corrected word may finish with or inside an earlier word. Its
     // text still counts, but it cannot move the coverage boundary back.
@@ -158,14 +160,14 @@ export function acceptsTimedDictation(result: SpeechResult, clip: SpeechClip): b
 // above a -50 dBFS floor. Exclude a margin for imprecise word timestamps.
 function missingSpeech(
   pcm: Buffer, result: string | { firstWord: number; lastWordEnd: number }, rate: number, frame: number, gaps: WordGap[],
-  tolerance = TIMING_TOLERANCE,
+  confirmed: AudioRange[], tolerance = TIMING_TOLERANCE,
 ) {
   if (typeof result === "string") return;
   const { firstWord, lastWordEnd } = result;
   const duration = pcm.length / (rate * frame);
   const checkPrefix = firstWord >= MIN_GAP_SECONDS - tolerance;
   const checkSuffix = duration - lastWordEnd >= MIN_GAP_SECONDS - tolerance;
-  if (!gaps.length && !checkPrefix && !checkSuffix) return;
+  if (!gaps.length && !checkPrefix && !checkSuffix && !confirmed.length) return;
   // Keep the original frame if correcting a boundary would erase the
   // reference word between the edge and the next gap.
   let start = Math.floor((firstWord + tolerance) * rate) * frame;
@@ -181,11 +183,11 @@ function missingSpeech(
 
   // A loud click inside the recognized words must not set the level for
   // the whole clip. Count actual bytes so partial slices keep their weight.
-  function referencePower() {
+  function referencePower(exclude: WordGap[]) {
     const levels: { power: number; bytes: number }[] = [];
     let bytes = 0;
     let pos = start;
-    for (const gap of [...gaps, { from: end, to: end }]) {
+    for (const gap of [...exclude, { from: end, to: end }]) {
       while (pos < gap.from) {
         const stop = Math.min(pos + slice, gap.from);
         levels.push({ power: meanSquare(pcm, pos, stop), bytes: stop - pos });
@@ -210,31 +212,50 @@ function missingSpeech(
     return levels.reduce((sum, level) => sum + Math.min(level.power, cap) * level.bytes, 0) / bytes;
   }
 
-  // Compare every candidate with the same recognized audio. Silence between
-  // words can otherwise lower the threshold at the edges, and noise can raise it.
-  const reference = referencePower();
+  // Exclude short pauses from the extra check's reference only. Changing the
+  // level used for long gaps could trigger a new split during a Library retry.
+  const long = gaps.filter(gap => !gap.short);
+  const reference = referencePower(gaps);
   if (reference === undefined) return;
   const threshold = Math.max(floor, reference / 4);
-  function sustained(from: number, to: number) {
+  const longThreshold = long.length < gaps.length && (checkPrefix || checkSuffix || long.length)
+    ? Math.max(floor, (referencePower(long) ?? reference) / 4) : threshold;
+  function sustained(from: number, to: number, level = longThreshold) {
     // A click can light up a whole 200 ms window, or two at a boundary.
     // Also require 500 ms of activity measured in 20 ms slices of loud windows.
     let loud = 0;
     let active = 0;
     for (let pos = from; pos + window <= to; pos += window) {
-      if (meanSquare(pcm, pos, pos + window) < threshold) continue;
+      if (meanSquare(pcm, pos, pos + window) < level) continue;
       loud += window;
       for (let i = pos; i < pos + window && active < second / 2; i += slice) {
         const stop = Math.min(i + slice, pos + window);
-        if (meanSquare(pcm, i, stop) >= threshold) active += stop - i;
+        if (meanSquare(pcm, i, stop) >= level) active += stop - i;
       }
-      if (loud >= 2 * second && active >= second / 2) return true;
+      if (loud >= MIN_LOUD_SECONDS * second && active >= second / 2) return true;
     }
     return false;
   }
-  const prefixEnd = checkPrefix && sustained(0, start - 2 * window) ? start : undefined;
-  const suffixStart = checkSuffix && sustained(end + 2 * window, pcm.length) ? end : undefined;
-  const internal = gaps.filter(({ from, to }) => sustained(from + 2 * window, to - 2 * window));
-  if (prefixEnd !== undefined || suffixStart !== undefined || internal.length) return { prefixEnd, suffixStart, internal };
+  // A partial retry can shorten a known gap below eight seconds. Count
+  // only sustained audio separated from both neighbors by quiet windows,
+  // inside the original marker. A continuous sound can belong to a word.
+  function isolated(from: number, to: number) {
+    return confirmed.some(range => {
+      let left = Math.max(from, range.start) + window;
+      let right = Math.min(to, range.end) - window;
+      while (left + window <= right && meanSquare(pcm, left, left + window) >= threshold) left += window;
+      while (right - window >= left && meanSquare(pcm, right - window, right) >= threshold) right -= window;
+      return sustained(left + window, right - window, threshold);
+    });
+  }
+  const prefix = checkPrefix ? sustained(0, start - 2 * window) : isolated(0, start);
+  const suffix = checkSuffix ? sustained(end + 2 * window, pcm.length) : isolated(end, pcm.length);
+  const internal = gaps.filter(({ from, to, short }) =>
+    short ? isolated(from, to) : sustained(from + 2 * window, to - 2 * window));
+  if (prefix || suffix || internal.length) return {
+    prefixEnd: prefix ? start : undefined, suffixStart: suffix ? end : undefined, internal,
+    longEdge: (prefix && checkPrefix) || (suffix && checkSuffix),
+  };
 }
 
 // Search 200 ms windows around a balanced cut, leaving room on both sides.
@@ -449,7 +470,9 @@ function byteTolerance(second: number, end: number) {
 }
 
 // Exclude every long pause from the reference level, just as in a single request.
-function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: number, rate: number, frame: number) {
+function splitGap(
+  pcm: Buffer, offset: number, ranges: AudioRange[], split: number, rate: number, frame: number, confirmed: AudioRange[],
+) {
   const second = rate * frame;
   const tolerance = byteTolerance(second, offset + pcm.length);
   const threshold = MIN_GAP_SECONDS * second - tolerance;
@@ -459,14 +482,15 @@ function splitGap(pcm: Buffer, offset: number, ranges: AudioRange[], split: numb
   const gaps: WordGap[] = [];
   let previousEnd = first.end;
   for (const [index, range] of ranges.entries()) {
-    if (range.start - previousEnd >= threshold) {
-      gaps.push({ index, from: Math.ceil((previousEnd - offset - tolerance) / frame) * frame,
+    const short = range.start - previousEnd < threshold;
+    if (!short || (confirmed.length && range.start - previousEnd >= MIN_LOUD_SECONDS * second)) {
+      gaps.push({ index, short, from: Math.ceil((previousEnd - offset - tolerance) / frame) * frame,
         to: Math.floor((range.start - offset + tolerance) / frame) * frame });
     }
     previousEnd = range.end;
   }
   const timing = { firstWord: (first.start - offset) / second, lastWordEnd: (last.end - offset) / second };
-  const missing = missingSpeech(pcm, timing, rate, frame, gaps, tolerance / second);
+  const missing = missingSpeech(pcm, timing, rate, frame, gaps, confirmed, tolerance / second);
   // An entirely missing request has no reference words. Compare the
   // continuous gap against the timed side, without looking further back.
   if (split === 0 && missing?.prefixEnd !== undefined) return { start: offset, end: offset + missing.prefixEnd };
@@ -618,6 +642,7 @@ async function transcribe(
       requested.plan.channels === channels && requested.plan.frames === frames &&
       validGapPositions(requested.text, requested.segments, requested.plan, language) ? requested : undefined;
     const retrying = mode === "dictation" ? requested !== undefined : repair !== undefined;
+    const inspectCuts = mode === "dictation" || repair !== undefined;
     const separator = speechSeparator(language);
     const dictationLanguage = mode === "dictation" ? language : undefined;
     let firstGap: NoSpeechError | SpeechSectionError | undefined;
@@ -636,10 +661,18 @@ async function transcribe(
       }
     }
 
+    // Library submits only the saved gap. A split also includes recognized
+    // phrases, so limit the extra check to the original omissions.
+    function confirmedGaps(offset: number, length: number, original?: Chunk): AudioRange[] {
+      if (repair) return [{ start: 0, end: length }];
+      return original?.parts.flatMap(part => "start" in part && part.start < offset + length && part.end > offset
+        ? [{ start: part.start - offset, end: part.end - offset }] : []) ?? [];
+    }
+
     // Two short unmarked pauses can add up to eight seconds across a cut.
     // Reuse retry PCM, or reread just the adjacent requests for a candidate gap.
     async function checkBoundary(
-      left: TimedSection, right: TimedSection, offset: number, cut: number, end: number, pcm?: Buffer,
+      left: TimedSection, right: TimedSection, offset: number, cut: number, end: number, pcm?: Buffer, original?: Chunk,
     ) {
       const tail = left.parts.at(-1);
       const head = right.parts[0];
@@ -657,11 +690,13 @@ async function transcribe(
       const from = before?.end ?? start;
       const to = after?.start ?? stop;
       const tolerance = byteTolerance(second, stop);
-      if (to - from < MIN_GAP_SECONDS * second - tolerance) return;
+      const confirmed = confirmedGaps(start, stop - start, original);
+      const threshold = confirmed.length ? MIN_LOUD_SECONDS * second : MIN_GAP_SECONDS * second - tolerance;
+      if (to - from < threshold) return;
       if ((!before || from >= (trailing?.start ?? cut) - tolerance) &&
           (!after || to <= (leading?.end ?? cut) + tolerance)) return;
       const audio = pcm?.subarray(start - offset, stop - offset) ?? await readExactly(input, pcmOffset + start, stop - start);
-      const gap = splitGap(audio, start, left.ranges.concat(right.ranges), left.ranges.length, rate, frame);
+      const gap = splitGap(audio, start, left.ranges.concat(right.ranges), left.ranges.length, rate, frame, confirmed);
       if (!gap) return;
 
       // Empty parts mean digital silence. Keep any newly detected speech
@@ -679,9 +714,9 @@ async function transcribe(
 
     async function splitPart(pcm: Buffer, offset: number, original?: Chunk): Promise<Chunk> {
       const cut = cutAtPause(pcm, pcm.length / 2, rate, frame);
-      const left = await processPart(pcm.subarray(0, cut), offset, true);
+      const left = await processPart(pcm.subarray(0, cut), offset, true, undefined, original);
       if (original && left.cannotReplaceOriginal) return original;
-      const right = await processPart(pcm.subarray(cut), offset + cut, true);
+      const right = await processPart(pcm.subarray(cut), offset + cut, true, undefined, original);
       if (original && right.cannotReplaceOriginal) return original;
       // Two new phrases without earlier words are independent. Rejecting
       // an unsafe join can keep the first. A silent half still belongs to
@@ -690,7 +725,9 @@ async function transcribe(
       if (!original && mode !== "strict" && !repair && last && "text" in last && first && "text" in first) {
         return { ...left, following: { start: offset + cut, section: right } };
       }
-      if (mode === "dictation" || original) await checkBoundary(left, right, offset, offset + cut, offset + pcm.length, pcm);
+      if (inspectCuts || original) {
+        await checkBoundary(left, right, offset, offset + cut, offset + pcm.length, pcm, original);
+      }
       const parts: TranscriptPart[] = [];
       appendParts(parts, left.parts);
       appendParts(parts, right.parts);
@@ -706,7 +743,9 @@ async function transcribe(
       return { ...combined, original: original ?? { parts: [{ start: offset, end: offset + pcm.length }], ranges: [] } };
     }
 
-    async function processPart(pcm: Buffer, offset: number, subdivided: boolean, reused?: SpeechResult): Promise<Chunk> {
+    async function processPart(
+      pcm: Buffer, offset: number, subdivided: boolean, reused?: SpeechResult, original?: Chunk,
+    ): Promise<Chunk> {
       const gap = { start: offset, end: offset + pcm.length };
       if (nearSilence(pcm)) return { parts: repair ? [gap] : [], ranges: [], tokens: [] };
       const recovering = mode !== "strict" && (subdivided || retrying);
@@ -734,7 +773,8 @@ async function transcribe(
       const at = Math.floor(offset / (rate * frame));
       if (!text && (!recovering || mode === "meeting")) throw new Error(`No speech recognized at ${at}s. Retry in Library.`);
       if (recovering && !hasSpeechContent(text)) return { parts: [gap], ranges: [], tokens: [] };
-      const timing = speechTiming(result, pcm.length, offset, rate, frame);
+      const confirmed = confirmedGaps(offset, pcm.length, original);
+      const timing = speechTiming(result, pcm.length, offset, rate, frame, confirmed.length > 0);
       const rejectedTiming = typeof result !== "string" && !timing?.usableForRepair;
       // Invalid word times cannot retire a known gap, even when only one
       // half of a Library retry failed. Legacy text-only responses have no clock.
@@ -742,7 +782,7 @@ async function transcribe(
       // Strict mode cannot retain a gap for later, so only split on reliable
       // word times. Meetings slice the trimmed text at the supplied offsets.
       const ignoreInternal = (mode === "strict" && rejectedTiming) || (mode === "meeting" && raw !== text);
-      const omission = timing && missingSpeech(pcm, timing.result, rate, frame, ignoreInternal ? [] : timing.gaps);
+      const omission = timing && missingSpeech(pcm, timing.result, rate, frame, ignoreInternal ? [] : timing.gaps, confirmed);
       if (omission && mode === "strict") {
         if (!subdivided) return splitPart(pcm, offset);
         throw new Error(`Incomplete speech recognition at ${at}s. Retry in Library.`);
@@ -787,10 +827,11 @@ async function transcribe(
       }
       addPhrase(source.slice(position, end), segments, suffixStart ?? pcm.length);
       if (suffixStart !== undefined) parts.push({ start: offset + suffixStart, end: offset + pcm.length });
-      const missingEdge = prefixEnd !== undefined || suffixStart !== undefined;
+      // A short remainder stays available in Library without another ASR call.
       // Phrase bounds flag a missing edge even if the word list is malformed,
       // but cannot prove those individual words survived a split.
-      const split = !subdivided && !rejectedTiming && omission && (mode === "dictation" || missingEdge);
+      const split = !subdivided && !rejectedTiming && (omission?.longEdge ||
+        (mode === "dictation" && internal.some(gap => !gap.short)));
       const tokens = mode !== "strict" && (subdivided || split) ? timedTokens(raw, ranges, internal) : [];
       // Neither the next boundary nor an automatic retry can use the
       // timestamps of discarded punctuation as evidence of recovered speech.
@@ -808,8 +849,8 @@ async function transcribe(
     // long pauses. Release per-character tokens and word lists after a cut.
     function boundarySection(section: TimedSection): TimedSection {
       const ranges: AudioRange[] = [];
-      if (mode === "dictation") {
-        const threshold = MIN_GAP_SECONDS * second - byteTolerance(second, bytes);
+      if (inspectCuts) {
+        const threshold = (repair ? MIN_LOUD_SECONDS : MIN_GAP_SECONDS) * second - byteTolerance(second, bytes);
         for (const { start, end } of section.ranges) {
           const last = ranges.at(-1);
           if (last && start - last.end < threshold) last.end = end;
@@ -871,7 +912,7 @@ async function transcribe(
       // Fall back to that first response before testing the remaining
       // repair against the saved marker. Never discard a safe partial gain.
       checkJoins(requests, separator, !saved || mode === "meeting", dictationLanguage, saved);
-      if (mode === "dictation") {
+      if (inspectCuts) {
         let previous: Request | undefined;
         for (const request of requests) {
           if (previous) await checkBoundary(previous.current, request.current, previous.start, request.start, request.end);

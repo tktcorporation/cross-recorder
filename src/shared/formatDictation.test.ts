@@ -1,9 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { formatDictation, prepareFillerText } from "./formatDictation.js";
+import { dictationProjection, formatDictation, prepareFillerText } from "./formatDictation.js";
 
 describe("formatDictation", () => {
   it.each(["pt", "de-DE", ""])("preserves um and still cleans spacing with language %s", (language) => {
     expect(formatDictation("  um  café !", { cleanup: true, replacements: [] }, language)).toBe("um café!");
+  });
+
+  it.each([
+    "えっと、と2回言いました。", "えーと、と二回言いました。", "えっと、と 2 回言いました。",
+    "あのー、と何度も言いました。", "えー、という言葉です。", "えっと、って何ですか。",
+    "えーと、と書きます。", "えっと、えー、と３度繰り返した。", "えっと、を壱回数えました。",
+  ])("keeps a Japanese hesitation mentioned without quotes in %s", (text) => {
+    expect(formatDictation(text, undefined, "ja-JP")).toBe(text);
+  });
+
+  it.each([
+    "I said um twice.", "Use the word uh here.", "I heard uh three times.", "Compare uh and um in the recording.",
+  ])(
+    "keeps an English hesitation mentioned without quotes in %s", (text) => {
+      expect(formatDictation(text, undefined, "en-US")).toBe(text);
+    },
+  );
+
+  it.each([
+    ["えっと、GitHubを開いて", "GitHubを開いて"],
+    ["えーと、とりあえず", "とりあえず"],
+    ["えっと、とても", "とても"],
+    ["Um, open GitHub", "open GitHub"],
+    ["Um, once we finish, go.", "once we finish, go."],
+    ["that is um fine", "that is fine"],
+  ])("still removes an ordinary hesitation in %s", (text, expected) => {
+    expect(formatDictation(text)).toBe(expected);
+  });
+
+  it("projects only the removed occurrence when the same word is also mentioned", () => {
+    const mention = "えっと、と2回言いました。";
+    const text = "えっと、確認 " + mention;
+    const projection = dictationProjection(text, "ja-JP");
+    expect(projection?.text).toBe("確認 " + mention);
+    expect(projection?.offsets[4]).toBe(0);
+    const start = text.indexOf(mention);
+    expect(projection?.offsets[start]).toBe(3);
+    expect(projection?.offsets[start + 4]).toBe(7);
+    expect(projection?.offsets[text.length]).toBe(3 + mention.length);
   });
 
   it.each(["apple", "ollama"] as const)("keeps verbatim text and only applies the dictionary pending %s review", (fillerModel) => {

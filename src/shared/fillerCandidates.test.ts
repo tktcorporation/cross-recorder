@@ -175,6 +175,9 @@ describe("planFillerRemoval", () => {
   });
 
   it.each([
+    "えっと、と2回言いました。", "えーと、と二回言いました。", "えっと、と 2 回言いました。",
+    "あのー、と何度も言いました。", "えっと、えー、と３度繰り返した。", "えっと、を壱回数えました。",
+    "I said um twice.", "I heard uh three times.",
     "えー、という声が聞こえました。", "えっと、を何度も言う。", "あのー、は口癖です。",
     "えー って言った。", "えー、と書きます。", "Um is a filler word.",
     "Um, is the term.", "We use the word uh in this test.", "The package named um needs testing.",
@@ -187,6 +190,21 @@ describe("planFillerRemoval", () => {
     "ええと、答えた。", "ええと、うなずきました。", "ええと、えー、とかの音です。", "ええと、だけ言いました。",
   ])("keeps a word being discussed even without quotes in %s", (raw) => {
     expect(planFillerRemoval(raw, preferences)).toBeNull();
+  });
+
+  it.each(["えっと、GitHubを開いて", "えーと、とりあえず", "えっと、とても", "Um, open GitHub", "Um, once we finish, go."])(
+    "still offers ordinary hesitation in %s", raw => {
+      expect(planFillerRemoval(raw, preferences)?.candidates).toHaveLength(1);
+    },
+  );
+
+  it.each(["apple", "ollama"] as const)("offers only the hesitation beside an unquoted mention to %s", fillerModel => {
+    const rules = { ...preferences, fillerModel, replacements: [{ from: "社名", to: "Example" }] };
+    const raw = "えっと、と二回言いました。えっと、社名を表示。";
+    const plan = planFillerRemoval(raw, rules);
+    expect(plan?.candidates.map(c => c.word)).toEqual(["えっと"]);
+    expect(JSON.stringify(plan?.candidates)).not.toMatch(/社名|Example/);
+    expect(plan?.apply([1])).toBe("えっと、と二回言いました。Exampleを表示。");
   });
 
   it("omits sensitive surrounding text and restores the exact original protected spans", () => {

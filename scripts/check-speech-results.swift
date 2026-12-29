@@ -2,7 +2,7 @@
 // cat src/native/macos/transcribe-audio.swift scripts/check-speech-results.swift | swift -D SPEECH_TEST -
 // These are synthetic file callbacks. No speech engine or authorization is needed.
 do {
-    let status = ["--speech-transcriber-status", "--language", "ja-JP"]
+    let status = ["--check-speech-transcriber", "--language", "ja-JP"]
     let install = ["--install-speech-transcriber", "--language", "zh-Hant-TW"]
     let recognize = ["--local-only=音声 1.wav", "--language", "en-US", "--speech-transcriber"]
     let terms = ["--window-terms-stdin"]
@@ -13,13 +13,49 @@ do {
     precondition(SpeechTranscriberRequest(recognize + terms)?.action == .transcribe(file: "音声 1.wav", windowTerms: true))
     let invalid: [[String]] = [
         [], Array(status.dropLast()), status + terms, install + ["audio.wav"], status + install,
-        ["--install-speech-transcriber", "--language", ""], ["--speech-transcriber-status", "--language", "--check"],
+        ["--install-speech-transcriber", "--language", ""], ["--check-speech-transcriber", "--language", "--check"],
         ["audio.wav"] + Array(recognize.dropFirst()), ["--local-only="] + Array(recognize.dropFirst()),
         Array(recognize.dropLast()), recognize + terms + terms, recognize + ["--strict-file-locale"],
         recognize + ["--request-speech-access"], recognize + ["--check"], recognize + ["--language", "ja-JP"],
     ]
     for bad in invalid {
         precondition(SpeechTranscriberRequest(bad) == nil)
+    }
+
+    // Neither a path nor permission to read stdin is available on denial.
+    for args in [recognize, recognize + terms] {
+        let request = SpeechTranscriberRequest(args)!
+        precondition(request.permittedAction(authorized: false) == nil)
+        precondition(request.permittedAction(authorized: true) == request.action)
+    }
+    func unexpectedPermissionCheck() -> Bool { fatalError("Model management needs no speech authorization") }
+    for args in [status, install] {
+        let request = SpeechTranscriberRequest(args)!
+        precondition(request.permittedAction(authorized: unexpectedPermissionCheck()) == request.action)
+    }
+
+    if #available(macOS 10.15, *) {
+        for args in [status, install, recognize + terms] {
+            let action = SpeechTranscriberRequest(args)!.action
+            for reserved in [false, true] {
+                for pending in [false, true] {
+                    var calls: [String] = []
+                    let state = try await action.supportedAssets(
+                        reserved: reserved,
+                        reserve: { calls.append("reserve") },
+                        request: { calls.append("check"); return pending ? "model" : nil },
+                        download: { _ in calls.append("download"); return .ready }
+                    )
+                    if args == install {
+                        let expected = (reserved ? [] : ["reserve"]) + ["check"] + (pending ? ["download"] : [])
+                        precondition(state == .ready && calls == expected)
+                    } else {
+                        precondition(state == (reserved && !pending ? .ready : .download))
+                        precondition(calls == (reserved ? ["check"] : []))
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -31,10 +67,12 @@ do {
     let first = Segment(start: 0, end: 1, text: " 📆", words: [.init(offset: 1, start: 0.1, end: 0.9, length: 2)])
     let repeated = Segment(start: 1, end: 2, text: "はい。", words: [.init(offset: 0, start: 1, end: 2)])
     let pause = Segment(start: 2, end: 17, text: " ", words: [])
+    let missing = Segment(start: 2, end: 17, text: " ", words: [], hasSpeechAlternative: true)
     let again = Segment(start: 17, end: 18, text: "はい。", words: [.init(offset: 0, start: 17, end: 18)])
     let amount = Segment(start: 41, end: 42, text: "15", words: [.init(offset: 0, start: 41, end: 42, length: 2)])
     let tail = Segment(start: 44, end: 45, text: "0  ", words: [.init(offset: 0, start: 44, end: 44.9)])
     let joined = joinFinals([first, repeated, pause, again, amount, tail, pause])
+    precondition(joinFinals([repeated, missing, again]) == nil)
     precondition(joined?.text == "📆はい。はい。15 0")
     precondition(joined?.first == 0.1 && joined?.end == 44.9)
     precondition(joined?.words.map { $0.offset } == [0, 2, 5, 8, 11])
@@ -81,6 +119,13 @@ if #available(macOS 26.0, *) {
     precondition(final.words.map { $0.offset } == [1, 4])
     precondition(final.words.map { $0.start } == [0, 1] && final.words.last?.end == 2)
     precondition((try? FileTranscript.FinalSegment(AttributedString("No time"), range: range)) == nil)
+    let blank = AttributedString(" ")
+    let pause = try FileTranscript.FinalSegment(blank, range: range, alternatives: [blank, blank])
+    precondition(!pause.hasSpeechAlternative)
+    for candidates in [[blank, blank, text], [text]] {
+        let missing = try FileTranscript.FinalSegment(blank, range: range, alternatives: candidates)
+        precondition(missing.hasSpeechAlternative)
+    }
 }
 #endif
 

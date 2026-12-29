@@ -5,7 +5,7 @@
 // Usage: transcribe-audio <wav-file-path> [--language ja-JP] [--check]
 //        transcribe-audio --local-only=<wav-file-path> --language ja-JP --strict-file-locale
 //        transcribe-audio --local-only=<wav-file-path> --language ja-JP --speech-transcriber [--window-terms-stdin]
-//        transcribe-audio --speech-transcriber-status --language ja-JP
+//        transcribe-audio --check-speech-transcriber --language ja-JP
 //        transcribe-audio --install-speech-transcriber --language ja-JP
 //        transcribe-audio --request-speech-access
 // Output: 文字起こしテキストを stdout に出力
@@ -14,12 +14,33 @@
 
 import Foundation
 
+enum SpeechAssetState: String {
+    case ready, download, downloading, unsupported, error
+}
+
 // Recognize these commands before the legacy parser, which ignores unknown
 // options and can request permission for a positional file.
 struct SpeechTranscriberRequest {
     enum Action: Equatable {
         case status, install
         case transcribe(file: String, windowTerms: Bool)
+
+        // Only installation may reserve a new locale or run a download.
+        // A reserved locale on macOS 27 may still be marked .supported
+        // when the inventory has nothing left to install.
+        @available(macOS 10.15, *)
+        func supportedAssets<Request>(
+            reserved: Bool, reserve: () async throws -> Void, request: () async throws -> Request?,
+            download: (Request) async throws -> SpeechAssetState
+        ) async throws -> SpeechAssetState {
+            if !reserved {
+                guard self == .install else { return .download }
+                try await reserve()
+            }
+            guard let pending = try await request() else { return .ready }
+            guard self == .install else { return .download }
+            return try await download(pending)
+        }
     }
 
     let action: Action
@@ -31,7 +52,7 @@ struct SpeechTranscriberRequest {
                             options: .regularExpression) != nil else { return nil }
         language = args[2]
         switch args[0] {
-        case "--speech-transcriber-status" where args.count == 3: action = .status
+        case "--check-speech-transcriber" where args.count == 3: action = .status
         case "--install-speech-transcriber" where args.count == 3: action = .install
         default:
             guard args[0].hasPrefix("--local-only="),
@@ -41,6 +62,12 @@ struct SpeechTranscriberRequest {
             guard file.lowercased().hasSuffix(".wav") else { return nil }
             action = .transcribe(file: file, windowTerms: args.count == 5)
         }
+    }
+
+    // Only release the path and the option to read private input after authorization.
+    func permittedAction(authorized: @autoclosure () -> Bool) -> Action? {
+        if case .transcribe = action, !authorized() { return nil }
+        return action
     }
 }
 
@@ -557,6 +584,7 @@ final class FileTranscript {
         let start, end: Double
         let text: String
         let words: [Word]
+        var hasSpeechAlternative = false
     }
 
     // SpeechTranscriber emits independent finals. Never run their text
@@ -564,7 +592,13 @@ final class FileTranscript {
     static func joinFinals(_ segments: [FinalSegment], language: String, duration: Double) throws -> Result {
         let transcript = FileTranscript(language: language)
         var through = 0.0
-        for segment in segments where segment.text.contains(where: { !$0.isWhitespace }) {
+        for segment in segments {
+            if segment.text.allSatisfy(\.isWhitespace) {
+                // A blank primary with another reading is not silence. Retry
+                // the file instead of silently losing or guessing this phrase.
+                if segment.hasSpeechAlternative { throw InvalidSpeechResult() }
+                continue
+            }
             guard segment.start >= 0, !transcript.isEarlier(segment.start, than: through),
                   segment.start < segment.end, segment.end <= duration + 0.5, duration.isFinite,
                   let first = segment.words.first, let last = segment.words.last
@@ -677,7 +711,8 @@ import CoreMedia
 
 @available(macOS 26.0, *)
 extension FileTranscript.FinalSegment {
-    init(_ attributed: AttributedString, range: CMTimeRange) throws {
+    init(_ attributed: AttributedString, range: CMTimeRange,
+         alternatives: @autoclosure () -> [AttributedString] = []) throws {
         let text = String(attributed.characters)
         var words: [FileTranscript.Word] = []
         for (time, run) in attributed.runs[\.audioTimeRange] {
@@ -694,6 +729,11 @@ extension FileTranscript.FinalSegment {
                                end: time.end.seconds, length: span.length))
         }
         self.init(start: range.start.seconds, end: range.end.seconds, text: text, words: words)
+        if text.allSatisfy(\.isWhitespace) {
+            hasSpeechAlternative = alternatives().contains { candidate in
+                candidate.characters.contains { !$0.isWhitespace }
+            }
+        }
     }
 }
 #endif
@@ -768,10 +808,6 @@ func writeStatus(_ dict: [String: Any]) {
 
 // MARK: - On-device SpeechTranscriber
 
-enum SpeechAssetState: String {
-    case ready, download, downloading, unsupported, error
-}
-
 extension SpeechTranscriberRequest {
     func finish(_ state: SpeechAssetState) -> Never {
         if case .transcribe = action {
@@ -786,24 +822,23 @@ extension SpeechTranscriberRequest {
 
 #if os(macOS) && compiler(>=6.2)
 @available(macOS 26.0, *)
-func speechAssets(_ module: SpeechTranscriber, locale: Locale, install: Bool) async throws -> SpeechAssetState {
+func speechAssets(_ module: SpeechTranscriber, locale: Locale,
+                  action: SpeechTranscriberRequest.Action) async throws -> SpeechAssetState {
     switch await AssetInventory.status(forModules: [module]) {
     case .installed: return .ready
     case .downloading: return .downloading
     case .unsupported: return .unsupported
     case .supported:
         let reserved = await AssetInventory.reservedLocales
-        if !reserved.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) {
-            guard install else { return .download }
-            try await AssetInventory.reserve(locale: locale)
-        }
-        // On macOS 27 a reserved language can still report .supported
-        // when Apple has nothing left to install.
-        guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module])
-        else { return .ready }
-        guard install else { return .download }
-        try await request.downloadAndInstall()
-        return try await speechAssets(module, locale: locale, install: false)
+        return try await action.supportedAssets(
+            reserved: reserved.contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) },
+            reserve: { try await AssetInventory.reserve(locale: locale) },
+            request: { try await AssetInventory.assetInstallationRequest(supporting: [module]) },
+            download: { request in
+                try await request.downloadAndInstall()
+                return try await speechAssets(module, locale: locale, action: .status)
+            }
+        )
     @unknown default: return .error
     }
 }
@@ -811,7 +846,7 @@ func speechAssets(_ module: SpeechTranscriber, locale: Locale, install: Bool) as
 @available(macOS 26.0, *)
 extension SpeechTranscriberRequest {
     func run() async -> Never {
-        if case .transcribe = action, SFSpeechRecognizer.authorizationStatus() != .authorized {
+        guard let action = permittedAction(authorized: SFSpeechRecognizer.authorizationStatus() == .authorized) else {
             writeStatus(["error": "Speech recognition permission required", "reason": "speech-permission"])
             exit(1)
         }
@@ -825,7 +860,7 @@ extension SpeechTranscriberRequest {
         else { finish(.unsupported) }
 
         do {
-            let state = try await speechAssets(module, locale: selected, install: action == .install)
+            let state = try await speechAssets(module, locale: selected, action: action)
             guard case let .transcribe(path, windowTerms) = action, state == .ready else { finish(state) }
             let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
             guard file.length > 0 else { finish(.error) }
@@ -844,7 +879,7 @@ extension SpeechTranscriberRequest {
             try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
             var segments: [FileTranscript.FinalSegment] = []
             for try await result in results where result.isFinal {
-                segments.append(try .init(result.text, range: result.range))
+                segments.append(try .init(result.text, range: result.range, alternatives: result.alternatives))
             }
             // Releasing the analyzer early closes the stream before delayed finals arrive.
             withExtendedLifetime(analyzer) {}
@@ -1072,7 +1107,8 @@ func run() {
 
 if #available(macOS 10.15, *) {
     let args = CommandLine.arguments.dropFirst()
-    if args.contains(where: { $0.hasPrefix("--speech-transcriber") || $0.hasPrefix("--install-speech-transcriber") }) {
+    if args.contains(where: { $0.hasPrefix("--speech-transcriber") || $0.hasPrefix("--check-speech-transcriber") ||
+                               $0.hasPrefix("--install-speech-transcriber") }) {
         guard let request = SpeechTranscriberRequest(Array(args)) else { exit(1) }
         #if os(macOS) && compiler(>=6.2)
         if #available(macOS 26.0, *) {

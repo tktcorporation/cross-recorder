@@ -218,7 +218,7 @@ it.for([
   await run(transcribe(legacy, "mic"));
   expect(retry).toHaveBeenCalledWith(row.tracks[0]?.filePath, "ja-JP", undefined, canRetry ? {
     text: row.transcripts.mic, segments: row.transcriptSegments?.mic, plan: saved.plan,
-  } : undefined, { speechTranscriber: false, savedPartial: true });
+  } : "full", { speechTranscriber: false });
   await run(deleteRecording(id));
 });
 
@@ -749,7 +749,7 @@ it.for(["meeting", "dictation", "switch-to-standard", "switch-to-transcriber"])(
   const mismatched = await attempt(mode === "meeting" ? "en" : "ja-US", "error");
   expect(mismatched?.transcription).toEqual(initial?.transcription);
   expect(mismatched?.meetingRepairs).toEqual(initial?.meetingRepairs);
-  expect(recognize.mock.calls.at(-1)?.[3]).toBeUndefined();
+  expect(recognize.mock.calls.at(-1)?.[3]).toBe(mode === "meeting" ? undefined : "full");
 
   const m4a = path.join(recording.filePath, "mic.m4a");
   fs.writeFileSync(m4a, "compacted");
@@ -797,7 +797,7 @@ it.for(["meeting", "dictation", "switch-to-standard", "switch-to-transcriber"])(
   // A new language rules out gap repair, but never discards manual edits.
   recognize.mockResolvedValueOnce({ text: "another language", incomplete: false });
   await attempt("en", "error");
-  expect(recognize.mock.calls.at(-1)?.[3]).toBeUndefined();
+  expect(recognize.mock.calls.at(-1)?.[3]).toBe(mode === "meeting" ? undefined : "full");
   expect(fs.readFileSync(txt, "utf8")).toBe("newer transcript");
   // Only the model changes. Both recognizers use ja-JP for the "ja" setting.
   speechTranscriber = mode === "switch-to-transcriber";
@@ -815,9 +815,9 @@ it.for(["meeting", "dictation", "switch-to-standard", "switch-to-transcriber"])(
   fs.appendFileSync(m4a, Buffer.alloc(4));
   recognize.mockResolvedValueOnce({ text: "full replacement", incomplete: false });
   const complete = await attempt("ja", "done");
-  expect(recognize.mock.calls.at(-1)?.[3]).toBeUndefined();
+  expect(recognize.mock.calls.at(-1)?.[3]).toBe(mode === "meeting" ? undefined : "full");
   if (mode !== "meeting") {
-    expect(recognize.mock.calls.at(-1)?.[4]).toEqual({ speechTranscriber, savedPartial: true });
+    expect(recognize.mock.calls.at(-1)?.[4]).toEqual({ speechTranscriber });
   }
   expect(complete?.transcription?.incomplete).toBeUndefined();
   expect(complete?.transcriptSegments?.mic).toBeUndefined();
@@ -913,10 +913,18 @@ it.for(["recognition", "recording"])("protects edits after an incomplete %s with
   expect(saved.meetingRepairs).toBeUndefined();
   fs.writeFileSync(txt, "手で直した文");
   await expect(run(transcribe(saved, "mic"))).rejects.toThrow("上書きしませんでした");
-  expect(recognize).toHaveBeenCalledExactlyOnceWith(saved.tracks[0]?.filePath, "ja-JP", undefined, undefined,
-    { speechTranscriber: false, savedPartial: true });
+  expect(recognize).toHaveBeenCalledExactlyOnceWith(saved.tracks[0]?.filePath, "ja-JP", undefined, "full",
+    { speechTranscriber: false });
   expect(fs.readFileSync(txt, "utf8")).toBe("手で直した文");
   expect((await run(getRecordings())).find(item => item.id === id)?.transcripts?.mic).toBe("前の原文");
+
+  fs.writeFileSync(txt, "前の原文");
+  recognize.mockResolvedValueOnce({ text: "。", incomplete: false });
+  await expect(run(transcribe(saved, "mic"))).rejects.toThrow("No transcript");
+  expect(fs.readFileSync(txt, "utf8")).toBe("前の原文");
+  expect((await run(getRecordings())).find(item => item.id === id)).toMatchObject({
+    transcripts: { mic: "前の原文" }, pendingTranscripts: { mic: true },
+  });
 });
 
 it.for(["interrupted", "missing history", "stale history"])("checks the on-disk dictation even on a complete retry (%s)", async (source, context) => {

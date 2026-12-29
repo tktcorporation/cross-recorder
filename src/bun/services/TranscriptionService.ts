@@ -27,7 +27,7 @@ import type { DictationTerms } from "./DictationService.js";
 import * as NativeTranscription from "./NativeTranscription.js";
 import * as RecordingManager from "./RecordingManager.js";
 
-import { transcribeDictationWav, type MeetingSpeechCache } from "./SpeechChunks.js";
+import { hasSpeechContent, transcribeDictationWav, type MeetingSpeechCache } from "./SpeechChunks.js";
 
 export type TranscriptionOptions = {
   /** A fresh, interrupted dictation may only use the on-device helper. */
@@ -311,8 +311,8 @@ export function transcribe(
             return transcribeDictationWav(track.filePath, recoveryLocale, local);
           }
           if (savedPartial) {
-            return NativeTranscription.transcribeDictation(track.filePath, language, undefined, retry,
-              { speechTranscriber, savedPartial });
+            return NativeTranscription.transcribeDictation(track.filePath, language, undefined, retry ?? "full",
+              { speechTranscriber });
           }
           const getTerms = premarked && !retry && !recording.incompleteAudio && options.terms?.matches(recording.id, config)
             ? options.terms.get : undefined;
@@ -379,7 +379,7 @@ export function transcribe(
 
     // A successful request can still return no text. Preserve the previous
     // transcript and keep the audio marked for retry in that case.
-    if (!text.trim()) {
+    if (!text.trim() || (savedPartial && !hasSpeechContent(text))) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "No transcript returned. Retry in Library.",
       }));

@@ -16,7 +16,7 @@ import { COMPACT_AUDIO_EXT, decodeCompactAudio } from "./MacAudioCodec.js";
 import { inspectPcmWave } from "./PcmWave.js";
 import {
   acceptsTimedDictation, NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav,
-  type Recognize, type SpeechClip, type SpeechResult, type MeetingSpeechCache, type MeetingRetry,
+  type Recognize, type SpeechClip, type SpeechResult, type MeetingSpeechCache, type MeetingRetry, type DictationRetry,
 } from "./SpeechChunks.js";
 
 /** ネイティブ文字起こしバイナリの名前 */
@@ -310,17 +310,16 @@ export async function transcribeDictation(
   audioFilePath: string,
   language: string,
   cached?: MeetingSpeechCache,
-  retry?: MeetingRetry,
-  context?: DictationContext & { savedPartial?: true },
+  retry?: DictationRetry,
+  context?: DictationContext,
 ) {
   // A partial transcript can outlive its timings. Keep a full pass on the
   // same local path as a gap repair, without live hints or cached speech.
-  const repair = context?.savedPartial || retry !== undefined;
-  const helper = repair && !context?.speechTranscriber
+  const helper = retry && !context?.speechTranscriber
     ? await strictLocalStandard()
-    : await speechHelper(true, repair ? { speechTranscriber: true } : context);
+    : await speechHelper(true, retry ? { speechTranscriber: true } : context);
   return transcribeAudio(audioFilePath, language, (file, locale, recognize) =>
-    transcribeDictationWav(file, locale, recognize, repair ? undefined : cached, retry), helper);
+    transcribeDictationWav(file, locale, recognize, cached, retry), helper);
 }
 
 export async function transcribeMeeting(

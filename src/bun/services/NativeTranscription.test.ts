@@ -357,6 +357,34 @@ esac`);
     expect(fs.readFileSync("calls", "utf8")).toBe("--speech-transcriber\n--strict-file-locale\nsplit\nsplit\n");
   });
 
+  it.each(["missing", "stale"])("checks full dictation retries when gap positions are %s", async positions => {
+    const retry = positions === "missing" ? "full" as const : {
+      text: "前", segments: [{ atMs: 0, text: "前" }],
+      plan: { rate: 16000, channels: 1, frames: 1, gaps: [] },
+    };
+    const attempt = (speechTranscriber: boolean) =>
+      NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, retry, { speechTranscriber });
+    const punctuation = `echo 。
+echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":1,"words":[[0,0,1]]}' >&2`;
+    modelStub(`if [ "$4" = "--speech-transcriber" ]; then
+  ${punctuation}
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+echo 。
+echo '{"status":"completed"}' >&2`);
+    await expect(attempt(false)).rejects.toThrow("No speech");
+    await expect(attempt(true)).rejects.toThrow("No speech");
+    modelStub(`if [ "$4" = "--speech-transcriber" ]; then
+  ${punctuation}
+  exit 0
+fi
+test "$4" = "--strict-file-locale"
+${fallback}`);
+    await expect(attempt(true)).resolves.toEqual({ text: "従来の認識", incomplete: false });
+    expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
+  });
+
   it("keeps overlapping words on first recognition but checks a Library gap with Standard", async () => {
     const overlap = { ...completed, firstWord: 0, lastWordEnd: 2, words: [[0, 0, 1.1], [1, 1, 2]] };
     modelStub(`test "$1" = "--local-only=audio.wav"

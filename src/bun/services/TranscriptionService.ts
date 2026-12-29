@@ -252,10 +252,13 @@ export function transcribe(
     // Keep an explicit on-device choice local even if this settings file
     // moves to another computer or the app's helper goes missing.
     const dictation = !recording.meeting && trackKind === "mic" && recording.tracks.length === 1;
+    const saved = recording.meetingRepairs?.[trackKind];
     const speechTranscriber = dictation && config.useNative === true && config.speechTranscriber === true &&
       !options.recoverInterruptedDictation;
+    // Repairing a partial dictation in Standard must also stay on the Mac.
+    const requireAppHelper = speechTranscriber || (dictation && config.useNative === true && Boolean(saved));
     const wantsNative = config.useNative && process.platform === "darwin";
-    const nativeReady = wantsNative && NativeTranscription.isAvailable(speechTranscriber);
+    const nativeReady = wantsNative && NativeTranscription.isAvailable(requireAppHelper);
     const apiReady = Boolean(config.apiKey);
     // Speech, gap markers, history and a subsequent manual retry must agree
     // on one locale even for a custom setting such as " ja-JP" or "es_MX".
@@ -276,7 +279,6 @@ export function transcribe(
     let repaired = false;
     // A model, language or source change can require full recognition.
     // A retry must still protect edits to the partial transcript on disk.
-    const saved = recording.meetingRepairs?.[trackKind];
     const transcripts = transcriptTexts(recording);
     const meetingRepairs = { ...recording.meetingRepairs };
     delete meetingRepairs[trackKind];
@@ -342,7 +344,7 @@ export function transcribe(
       if (source && incomplete && "plan" in recognition && recognition.plan) {
         meetingRepairs[trackKind] = { source, language, plan: recognition.plan };
       }
-    } else if (speechTranscriber || (wantsNative && options.allowNativeFallback === false)) {
+    } else if (requireAppHelper || (wantsNative && options.allowNativeFallback === false)) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "Macの音声認識を利用できません。アプリを再インストールするか、設定でWhisper APIを選択してください。音声は送信していません。",
       }));

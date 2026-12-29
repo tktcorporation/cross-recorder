@@ -351,7 +351,7 @@ esac`);
     expect(fs.readFileSync("calls", "utf8")).toBe("--speech-transcriber\nlegacy\nsplit\nsplit\n");
   });
 
-  it("marks an interrupted fallback as incomplete and repairs just that gap without live hints", async () => {
+  it.each([true, false])("repairs an interrupted fallback locally without live hints (SpeechTranscriber %s)", async (speechTranscriber) => {
     audio(80);
     const confirmed = `test "$4" = "--speech-transcriber"
 echo '{"status":"completed","engine":"speech-transcriber","firstWord":0,"lastWordEnd":38,"words":[[0,0,38]]}' >&2`;
@@ -369,15 +369,36 @@ fi`);
     // The gap includes the audio after the last timed word, before the cut.
     expect(partial).toMatchObject({ text: "前[00:38–01:20 未認識]", incomplete: true });
     ok(partial.plan && partial.segments);
-    appStub(BINARY_NAME, `# --window-terms-stdin
+    const retry = { text: partial.text, segments: partial.segments, plan: partial.plan };
+    appStub(BINARY_NAME, `# --window-terms-stdin --speech-transcriber
+case "$1" in --local-only=audio.wav) exit 2 ;; --local-only=*) ;; *) exit 3 ;; esac
+test "$2 $3" = "--language ja-JP"
 test "$#" = 4
-${confirmed}
+${speechTranscriber ? confirmed : `test "$4" = "--strict-file-locale"
+echo '{"status":"completed"}' >&2`}
 echo 後`);
     const getTerms = vi.fn(() => ["PrivateHint"]);
     const repaired = await NativeTranscription.transcribeDictation("audio.wav", "ja", undefined,
-      { text: partial.text, segments: partial.segments, plan: partial.plan }, { ...model, getTerms });
+      retry, { speechTranscriber, getTerms });
     expect(repaired).toEqual({ text: "前後", incomplete: false, repaired: true });
     expect(getTerms).not.toHaveBeenCalled();
+    expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
+  it("rejects Standard repair when the helper cannot confirm the saved language", async () => {
+    const repair = () => NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, {
+      text: "[00:00–00:02 未認識]", segments: [{ atMs: 0, text: "[00:00–00:02 未認識]" }],
+      plan: { rate: 16000, channels: 1, frames: 32000,
+        gaps: [{ startFrame: 0, endFrame: 32000, textOffset: 0, segmentIndex: 0 }] },
+    });
+    appStub(BINARY_NAME, "touch unsafe");
+    await expect(repair()).rejects.toThrow();
+    expect(fs.existsSync("unsafe")).toBe(false);
+    appStub(BINARY_NAME, `test "$4" = "--strict-file-locale"
+echo '{"error":"Wrong locale","reason":"language"}' >&2
+exit 1`);
+    await expect(repair()).rejects.toThrow("Wrong locale");
+    expect(fs.existsSync("unsafe")).toBe(false);
   });
 });
 
@@ -613,10 +634,12 @@ echo 結論
     const first = await NativeTranscription.transcribeDictation("audio.wav", "ja");
     expect(first).toMatchObject({ text: "[00:00–00:40 未認識]結論", incomplete: true });
     ok(first.segments && first.plan);
-    writeStub("#!/usr/bin/env bash\necho 冒頭\n");
-    await expect(NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, {
-      text: first.text, segments: first.segments, plan: first.plan,
-    })).resolves.toEqual({ text: "冒頭結論", incomplete: false, repaired: true });
+    appStub(BINARY_NAME, `test "$4" = "--strict-file-locale"
+echo 冒頭
+echo '{"status":"completed"}' >&2`);
+    const retry = { text: first.text, segments: first.segments, plan: first.plan };
+    await expect(withPlatform("darwin", () => NativeTranscription.transcribeDictation("audio.wav", "ja", undefined, retry)))
+      .resolves.toEqual({ text: "冒頭結論", incomplete: false, repaired: true });
   });
 
   it.each([

@@ -315,10 +315,13 @@ export async function transcribeDictation(
   retry?: MeetingRetry,
   context?: DictationContext,
 ) {
-  // Repair the original gaps using the selected model, without live hints.
-  const recognition = retry ? { speechTranscriber: context?.speechTranscriber } : context;
+  // Repairs splice new words into saved text. Require the same language on
+  // device even after switching back to Standard, and never reuse live hints.
+  const helper = retry && !context?.speechTranscriber
+    ? await strictLocalStandard()
+    : await speechHelper(true, retry ? { speechTranscriber: true } : context);
   return transcribeAudio(audioFilePath, language, (file, locale, recognize) =>
-    transcribeDictationWav(file, locale, recognize, cached, retry), recognition);
+    transcribeDictationWav(file, locale, recognize, cached, retry), helper);
 }
 
 export async function transcribeMeeting(
@@ -345,15 +348,20 @@ export class FileSpeechError extends Error {
   }
 }
 
-/** An imported file must never reach a launch-directory helper or a helper that may substitute another language. */
-export async function localFileRecognizer(language: string) {
+/** A saved recording must never reach a launch-directory helper or silently switch languages. */
+async function strictLocalStandard(): Promise<SpeechHelper> {
   const binary = appHelper(BINARY_NAME);
   if (process.platform !== "darwin" || !await supportsFlag(binary, fileLocaleFlag)) {
     throw new FileSpeechError("recognition");
   }
+  return { binary, local: "legacy" };
+}
+
+export async function localFileRecognizer(language: string) {
+  const helper = await strictLocalStandard();
   return async (file: string) => {
     try {
-      return await recognizeFile({ binary }, file, language, "file");
+      return await recognizeFile(helper, file, language, "file");
     } catch (error) {
       if (error instanceof NoSpeechError || error instanceof SpeechSectionError || error instanceof FileSpeechError) throw error;
       // Spawn and stream errors can include the private path.
@@ -366,9 +374,9 @@ async function transcribeAudio<T>(
   audioFilePath: string,
   language: string,
   processWave: (wave: string, locale: string, recognize: (file: string) => Promise<SpeechResult>) => Promise<T>,
-  context?: DictationContext,
+  selected?: SpeechHelper,
 ): Promise<T> {
-  const helper = await speechHelper(true, context);
+  const helper = selected ?? await speechHelper(true);
 
   const bcp47Language = speechLocale(language, helper);
 

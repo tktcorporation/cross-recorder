@@ -518,12 +518,20 @@ it("does not upload dictation when selected Mac recognition is unavailable", asy
   await vi.waitFor(() => expect(updates.at(-1)?.status).toBe("error"));
   expect(updates.at(-1)?.error).toContain("音声は送信していません");
   // A direct Library retry cannot bypass an explicit on-device choice.
-  await run(saveConfig({ ...await run(loadConfig()), speechTranscriber: true }));
+  // Switching back to Standard must not upload a repair either.
+  const saved = (await run(getRecordings())).find(item => item.id === id);
+  if (!saved?.tracks[0]) throw new Error("Missing recording");
+  const source = fileIdentity(saved.tracks[0].filePath);
+  if (!source) throw new Error("Missing audio");
+  const plan = { rate: 48000, channels: 1, frames: 2,
+    gaps: [{ startFrame: 1, endFrame: 2, textOffset: 1, segmentIndex: 1 }] };
   for (const host of ["darwin", "linux"] as const) {
     pinPlatform(host);
-    const saved = (await run(getRecordings())).find(item => item.id === id);
-    if (!saved) throw new Error("Missing recording");
+    await run(saveConfig({ ...await run(loadConfig()), speechTranscriber: true }));
     await expect(run(transcribe(saved, "mic"))).rejects.toThrow("音声は送信していません");
+    await run(saveConfig({ ...await run(loadConfig()), speechTranscriber: false }));
+    const partial = { ...saved, meetingRepairs: { mic: { language: "ja-JP", plan, source } } };
+    await expect(run(transcribe(partial, "mic"))).rejects.toThrow("音声は送信していません");
   }
   expect(uploads).not.toHaveBeenCalled();
 });

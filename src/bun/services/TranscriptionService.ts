@@ -171,6 +171,14 @@ export function startTranscription(
   return progress;
 }
 
+// Standard may have stored a bare code where on-device recognition stored
+// the resolved locale. Expand either side as Standard would, keeping regions.
+function sameDictationLocale(saved: string | undefined, current: string) {
+  if (typeof saved !== "string" || typeof current !== "string") return false;
+  const previous = fileSpeechLanguage(NativeTranscription.toBcp47(saved));
+  return previous !== undefined && previous === fileSpeechLanguage(NativeTranscription.toBcp47(current));
+}
+
 // A failed retry must not truncate the last readable transcript.
 function replaceTranscript(destination: string, text: string) {
   const temporary = destination + "." + crypto.randomUUID() + ".tmp";
@@ -257,14 +265,14 @@ export function transcribe(
     const wantsNative = config.useNative && process.platform === "darwin";
     const nativeReady = wantsNative && NativeTranscription.isAvailable(speechTranscriber);
     const apiReady = Boolean(config.apiKey);
-    // Settings can change while the saved row is loading. A fallback ban
-    // alone does not cover an API that has just become the selected provider.
     // Speech, gap markers, history and a subsequent manual retry must agree
     // on one locale even for a custom setting such as " ja-JP" or "es_MX".
     const localLocale = dictation && (recording.incompleteAudio || speechTranscriber)
       ? localSpeechLocale(config.language) : undefined;
     const recoveryLocale = options.recoverInterruptedDictation && recording.incompleteAudio && localLocale;
     options.onLanguage?.(speechTranscriber && localLocale ? localLocale : config.language);
+    // Settings can change while the saved row is loading. A fallback ban
+    // alone does not cover an API that has just become the selected provider.
     if (options.recoverInterruptedDictation && (!recoveryLocale || !nativeReady || config.useNative !== true)) {
       return yield* Effect.fail(new TranscriptionError({
         reason: "On-device dictation recovery unavailable. Review the audio in Library.",
@@ -294,10 +302,7 @@ export function transcribe(
       const conversion = recording.audioCompaction?.[trackKind];
       const previous = transcripts[trackKind];
       const turns = recording.transcriptSegments?.[trackKind];
-      // Pre-upgrade interruptions saved the setting (e.g. "ja") even though
-      // ordinary recognition expanded it to "ja-JP". Compare the actual model.
-      const sameLanguage = saved?.language === language || (localLocale &&
-        typeof saved?.language === "string" && fileSpeechLanguage(NativeTranscription.toBcp47(saved.language)) === language);
+      const sameLanguage = saved?.language === language || (dictation && sameDictationLocale(saved?.language, language));
       // A validated WAV → M4A conversion may have run since the first attempt.
       const retry = saved && sameLanguage && previous && turns &&
         (sameIdentity(source, saved.source) ||

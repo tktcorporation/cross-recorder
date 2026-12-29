@@ -681,7 +681,7 @@ it("keeps partial meetings pending and routes non-meeting mic and system tracks 
   expect(meeting).toHaveBeenCalledTimes(6);
 });
 
-it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and language and protects a divergent text file", async (mode, context) => {
+it.for(["meeting", "dictation", "switch-to-standard", "switch-to-transcriber"])("retries %s gaps only for matching audio and language and protects a divergent text file", async (mode, context) => {
   const platform = pinPlatform("darwin");
   const native = await import("./NativeTranscription.js");
   const available = vi.spyOn(native, "isAvailable").mockReturnValue(true);
@@ -705,8 +705,9 @@ it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and la
   }));
   const wav = path.join(recording.filePath, "mic.wav");
   const txt = path.join(recording.filePath, "mic-transcription.txt");
+  let speechTranscriber = mode === "switch-to-standard";
   const attempt = async (language: string, status: "done" | "error") => {
-    await run(saveConfig({ apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true }));
+    await run(saveConfig({ apiKey: "", apiBaseUrl: "", model: "whisper-1", language, useNative: true, speechTranscriber }));
     const updates: TranscriptionResult[] = [];
     startTranscription(id, "mic", (result) => updates.push(result));
     await vi.waitFor(() => expect(updates[1]?.status).toBe(status));
@@ -723,7 +724,7 @@ it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and la
   expect(initial?.transcription).toEqual({ status: "done", trackKind: "mic", text: first.text, incomplete: true });
   expect(initial?.transcriptSegments?.mic).toEqual(first.segments);
   recognize.mockResolvedValueOnce({ text: "worse", incomplete: true });
-  const mismatched = await attempt("en", "error");
+  const mismatched = await attempt(mode === "meeting" ? "en" : "ja-US", "error");
   expect(mismatched?.transcription).toEqual(initial?.transcription);
   expect(mismatched?.meetingRepairs).toEqual(initial?.meetingRepairs);
   expect(recognize.mock.calls.at(-1)?.[3]).toBeUndefined();
@@ -771,6 +772,8 @@ it.for(["meeting", "dictation"])("retries %s gaps only for matching audio and la
   expect(fs.readFileSync(txt, "utf8")).toBe(improved.text);
 
   fs.writeFileSync(txt, "newer transcript");
+  // Only the model changes. Both recognizers use ja-JP for the "ja" setting.
+  speechTranscriber = mode === "switch-to-transcriber";
   // A stale position can turn a gap repair into a full recognition.
   recognize.mockResolvedValueOnce({ text: "full replacement", incomplete: false });
   const conflicted = await attempt("ja", "error");

@@ -90,8 +90,13 @@ async function localDictationHelper(signal?: AbortSignal, getTerms?: WindowTerms
   const binary = appHelper(BINARY_NAME);
   const data = await readFile(binary, { signal }).catch(() => undefined);
   if (!data || signal?.aborted) return;
+  // Earlier versions can enforce the selected language only in file mode,
+  // which does not accept private hints.
+  if (!data.includes(speechTranscriberFlag)) {
+    return data.includes(fileLocaleFlag) ? { binary, local: "legacy" } : undefined;
+  }
   return {
-    binary, local: data.includes(speechTranscriberFlag) ? "speech-transcriber" : "legacy",
+    binary, local: "speech-transcriber",
     getTerms: getTerms && data.includes(stdinFlag) ? getTerms : undefined,
   };
 }
@@ -438,7 +443,7 @@ async function recognizeFile(
   const localOnly = mode !== "default";
   const localDictation = mode === "speech-transcriber" || mode === "legacy-local";
   const args = [helper.binary, localOnly ? `--local-only=${file}` : file, "--language", language];
-  if (mode === "file") args.push(fileLocaleFlag);
+  if (mode === "file" || helper.local === "legacy") args.push(fileLocaleFlag);
   if (mode === "speech-transcriber") args.push(speechTranscriberFlag);
   const terms = mode === "file" ? undefined : helper.getTerms?.();
   const stdin = validWindowTerms(terms) ? Buffer.from(JSON.stringify(terms)) : undefined;

@@ -200,7 +200,8 @@ echo '{"status":"completed"}' >&2`;
   it("never uses a launch-directory helper and runs an older app helper only once locally", async () => {
     expect(NativeTranscription.isAvailable(true)).toBe(false);
     expect(await NativeTranscription.speechTranscriberHelper()).toBeUndefined();
-    appStub(BINARY_NAME, `test "$*" = "--local-only=audio.wav --language ja-JP"
+    appStub(BINARY_NAME, `test "$*" = "--local-only=audio.wav --language ja-JP --strict-file-locale"
+# --window-terms-stdin
 test -z "$(cat)"
 ${fallback}`);
     expect(await NativeTranscription.speechTranscriberHelper()).toBeUndefined();
@@ -209,6 +210,14 @@ ${fallback}`);
     expect(hints).not.toHaveBeenCalled();
     expect(fs.readFileSync("calls", "utf8")).toBe("legacy\n");
     expect(fs.existsSync("unsafe")).toBe(false);
+  });
+
+  it("never sends a recording to an older local helper without language verification", async () => {
+    appStub(BINARY_NAME, `# --local-only --window-terms-stdin
+touch wrong-language
+${fallback}`);
+    await expect(dictation()).rejects.toThrow("On-device dictation unavailable");
+    expect(fs.existsSync("wrong-language")).toBe(false);
   });
 
   it("uses the same verified app helper for a timed preview and a final request with stdin-only hints", async () => {

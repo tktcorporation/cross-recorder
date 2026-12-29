@@ -1989,7 +1989,7 @@ it("rebalances dictation when a taken preview is revoked during the silent tail 
   if (typeof tick !== "function") throw new Error("Missing preview timer");
   await tick();
   preview.finish("clip");
-  const cache = preview.take("clip", "mic", "en", { getTerms: get });
+  const cache = preview.take("clip", "mic", "en-US", { getTerms: get });
   expect(cache?.get(0)?.result).toBe("preview");
 
   const read = PcmWave.readExactly;
@@ -2000,7 +2000,7 @@ it("rebalances dictation when a taken preview is revoked during the silent tail 
   });
   context.onTestFinished(() => spy.mockRestore());
   const duration = async (part: string) => String((fs.statSync(part).size - 44) / second);
-  const result = await transcribeDictationWav(file, "en", duration, cache);
+  const result = await transcribeDictationWav(file, "en-US", duration, cache);
   expect(cache?.size).toBe(0);
   expect(result.text).toBe("23 23");
 });

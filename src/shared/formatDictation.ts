@@ -11,12 +11,23 @@ const literal = /(`+[^`]*`+|(?:\b[a-z]{2,16}:\/\/|www\.)\S+|\S{1,64}@\S+|(?<![\w
 
 const unchanged = (text: string) => text;
 
-function dictionaryAlternatives(phrases: Iterable<string>) {
-  // Limit word boundaries to ASCII so
-  // e.g. "API" matches "新APIを" but not "APIs" or "my_API".
+// Include shared vowel and voicing marks, but keep punctuation such as ・ and 、 as separators.
+const katakana = /[\u3099-\u309c\p{sc=Katakana}ーｰﾞﾟ]/u;
+
+function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | "mask") {
+  function continuation(letter = "") {
+    // "API" matches "新APIを" but not "APIs" or "my_API".
+    if (/\w/.test(letter)) return "\\w";
+    // Keep partial katakana matches private even when substitution skips them.
+    if (purpose === "replace" && katakana.test(letter)) return katakana.source;
+    return "";
+  }
   return [...phrases].sort((a, b) => b.length - a.length).map((phrase) => {
+    const letters = [...phrase];
+    const left = continuation(letters[0]);
+    const right = continuation(letters.at(-1));
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return (/^\w/.test(phrase) ? "(?<!\\w)" : "") + escaped + (/\w$/.test(phrase) ? "(?!\\w)" : "");
+    return (left ? "(?<!" + left + ")" : "") + escaped + (right ? "(?!" + right + ")" : "");
   }).join("|");
 }
 
@@ -31,7 +42,7 @@ function hasAdjacentInitial(text: string, edge: number, step: -1 | 1) {
 function dictionary(rules: DictationPreferences["replacements"]) {
   if (!rules.length) return unchanged;
   const entries = new Map(rules.map(({ from, to }) => [from, to]));
-  const pattern = new RegExp(dictionaryAlternatives(entries.keys()), "gu");
+  const pattern = new RegExp(dictionaryAlternatives(entries.keys(), "replace"), "gu");
   return (text: string) => text.replace(pattern, (match, offset: number) => {
     // Skip partial replacements, but still mask these matches in hideDictionary.
     if (/^[A-Z](?:[\p{Zs}\t]+[A-Z])*$/u.test(match) &&
@@ -45,7 +56,7 @@ function hideDictionary(text: string, rules: DictationPreferences["replacements"
   const phrases = new Set(rules.flatMap(({ from, to }) => [from, to]));
   // Look ahead at every start position, even inside a previous match.
   // A preferred spelling and another spoken phrase can overlap.
-  const pattern = new RegExp("(?=(" + dictionaryAlternatives(phrases) + "))", "gu");
+  const pattern = new RegExp("(?=(" + dictionaryAlternatives(phrases, "mask") + "))", "gu");
   let cursor = 0;
   const parts: string[] = [];
   for (const match of text.matchAll(pattern)) {

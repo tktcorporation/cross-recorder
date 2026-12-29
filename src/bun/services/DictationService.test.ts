@@ -844,6 +844,39 @@ it.each(["permission", "ready"])("Linux counts startup sleep even if the clock r
   expect(job.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
 });
 
+it("Linux ignores an immediately ready field if startup already exhausted the lookup budget", async () => {
+  const job = deliveryFixture("linux", "field");
+  const open = job.open.getMockImplementation()!;
+  job.open.mockImplementationOnce(() => {
+    vi.advanceTimersByTime(250);
+    vi.setSystemTime(Date.now() + 400);
+    return open();
+  });
+  job.done();
+  vi.setSystemTime(Date.now() - 400);
+  job.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).not.toHaveBeenCalled();
+  expect(job.copy).not.toHaveBeenCalled();
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+});
+
+it("Linux remembers an expired lookup even if the clock rolls back just before insertion", async () => {
+  const job = deliveryFixture("linux", "field");
+  job.done();
+  await vi.advanceTimersByTimeAsync(250);
+  vi.setSystemTime(Date.now() + 400);
+  job.ready();
+  // Wait for the lookup timer to be cleared, before the queued write runs.
+  for (let i = 0; i < 10 && vi.getTimerCount(); i++) await Promise.resolve();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.setSystemTime(Date.now() - 400);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).not.toHaveBeenCalled();
+  expect(job.copy).not.toHaveBeenCalled();
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+});
+
 it("Linux keeps the clipboard intact if the clock rolls back during late rejection cleanup", async () => {
   const job = deliveryFixture("linux", "field");
   job.done();

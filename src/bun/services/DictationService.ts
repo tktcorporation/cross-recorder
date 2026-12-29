@@ -300,12 +300,20 @@ export class DictationService {
     return { token, startupSettled: Promise.resolve() };
   }
 
-  private async bind(session: Session, bindingStatus: Promise<string>): Promise<void> {
-    const copy = session.copyDeadline;
-    if (this.platform === "linux" && copy && copy !== "expired") {
-      // Keep time spent asleep during open() charged even if the wall clock rolls back.
-      copy.monotonic = Math.min(copy.monotonic, performance.now() + (copy.wall - Date.now()));
+  private accountForLookupSleep(session: Session): void {
+    if (this.platform !== "linux") return;
+    // Keep sleep during startup or lookup charged even if the wall clock rolls back.
+    const now = performance.now();
+    const wall = Date.now();
+    for (const deadline of [session.copyDeadline, session.bindingDeadline]) {
+      if (deadline && deadline !== "expired") {
+        deadline.monotonic = Math.min(deadline.monotonic, now + (deadline.wall - wall));
+      }
     }
+  }
+
+  private async bind(session: Session, bindingStatus: Promise<string>): Promise<void> {
+    this.accountForLookupSleep(session);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<string>((resolve) => {
       timer = setTimeout(() => resolve("timeout"), Math.max(0, timeLeft(session.bindingDeadline)));
@@ -313,8 +321,7 @@ export class DictationService {
     const status = await Promise.race([bindingStatus.catch(() => "failed"), timeout]);
     clearTimeout(timer);
     if (this.current !== session) return;
-    // A wall-clock rollback during cleanup must not reopen a closed window.
-    if (this.platform === "linux" && !withinCopyWindow(session)) session.copyDeadline = "expired";
+    this.accountForLookupSleep(session);
     if (status !== "ready") {
       session.unavailable = bindingFailure(status, this.platform);
       this.closeTarget(session);

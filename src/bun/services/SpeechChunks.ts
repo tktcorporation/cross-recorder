@@ -237,42 +237,47 @@ function missingSpeech(
     }
     return false;
   }
-  // A retry can shorten a known gap below eight seconds. Its timestamps
-  // may drift, so both the audio check and marker stay inside the old gap.
-  // Require separation from neighboring words, except at the physical ends.
-  function isolated(start: number, end: number) {
-    for (const range of confirmed) {
-      const from = Math.max(start, range.start);
-      const to = Math.min(end, range.end);
-      if (to - from < MIN_LOUD_SECONDS * second) continue;
-      let left = from, right = to;
-      if (!range.fileStart || from > 0) {
-        left += window;
-        while (left + window <= right && meanSquare(pcm, left, left + window) >= threshold) left += window;
-        left += window;
-      }
-      if (!range.fileEnd || to < pcm.length) {
-        right -= window;
-        while (right - window >= left && meanSquare(pcm, right - window, right) >= threshold) right -= window;
-        right -= window;
-      }
-      if (sustained(left, right, threshold)) return { from, to };
+  // A short remainder needs separation from neighboring words, except
+  // at the physical ends of the recording.
+  function isolated(from: number, to: number, range: RetryRange) {
+    let left = from, right = to;
+    if (!range.fileStart || from > 0) {
+      left += window;
+      while (left + window <= right && meanSquare(pcm, left, left + window) >= threshold) left += window;
+      left += window;
+    }
+    if (!range.fileEnd || to < pcm.length) {
+      right -= window;
+      while (right - window >= left && meanSquare(pcm, right - window, right) >= threshold) right -= window;
+      right -= window;
+    }
+    return sustained(left, right, threshold);
+  }
+
+  // Retimed words can move a pause across the eight-second threshold.
+  // Measure and mark only the intersection with a known omission. Keep
+  // the original (unrounded) duration test for all other long pauses.
+  function missing(start: number, end: number, short: boolean) {
+    const range = confirmed.find(gap => gap.end > start && gap.start < end);
+    const from = range ? Math.max(start, range.start) : start;
+    const to = range ? Math.min(end, range.end) : end;
+    if (from !== start || to !== end) short = to - from < MIN_GAP_SECONDS * second;
+    if (short) {
+      if (range && to - from >= MIN_LOUD_SECONDS * second && isolated(from, to, range)) return { from, to, short };
+    } else if (sustained(from === 0 ? 0 : from + 2 * window, to === pcm.length ? to : to - 2 * window)) {
+      return { from, to, short };
     }
   }
-  const prefix = !checkPrefix ? isolated(0, start)
-    : sustained(0, start - 2 * window) ? { from: 0, to: start } : undefined;
-  const suffix = !checkSuffix ? isolated(end, pcm.length)
-    : sustained(end + 2 * window, pcm.length) ? { from: end, to: pcm.length } : undefined;
+  const prefix = missing(0, start, !checkPrefix);
+  const suffix = missing(end, pcm.length, !checkSuffix);
   const internal: WordGap[] = [];
   for (const gap of gaps) {
-    if (gap.short) {
-      const remaining = isolated(gap.from, gap.to);
-      if (remaining) internal.push({ ...gap, ...remaining });
-    } else if (sustained(gap.from + 2 * window, gap.to - 2 * window)) internal.push(gap);
+    const remaining = missing(gap.from, gap.to, gap.short);
+    if (remaining) internal.push({ index: gap.index, ...remaining });
   }
   if (prefix || suffix || internal.length) return {
     prefix, suffix, internal,
-    longEdge: (prefix && checkPrefix) || (suffix && checkSuffix),
+    longEdge: prefix?.short === false || suffix?.short === false,
   };
 }
 
@@ -590,14 +595,14 @@ function verifyEdits(
     if (!match || !overlaps(word, match) || gaps.some(gap => overlaps(word, gap))) return false;
   }
 
-  // A retry may shift either edge past the original marker. Measure the
-  // whole uncovered interval, including the part outside the original gap.
+  // Measure uncovered audio inside the same original gaps as missingSpeech.
+  // The neighboring words have already been checked against their old times.
   const covered = [...words, ...gaps].sort((a, b) => a.start - b.start);
   const threshold = MIN_GAP_SECONDS * second - tolerance;
   let cursor = offset;
   for (const range of [...covered, { start: offset + length, end: offset + length }]) {
-    const uncovered = { start: cursor, end: range.start };
-    if (range.start - cursor >= threshold && confirmed.some(gap => overlaps(gap, uncovered))) return false;
+    if (range.start - cursor >= threshold &&
+        confirmed.some(gap => Math.min(gap.end, range.start) - Math.max(gap.start, cursor) >= threshold)) return false;
     cursor = Math.max(cursor, range.end);
   }
   if (!confirmed.every(gap => covered.some(range => overlaps(gap, range)))) return false;
@@ -717,15 +722,20 @@ async function transcribe(
 
       // Empty parts mean digital silence. Keep any newly detected speech
       // beside it retryable without including a whole silent request.
-      if (!tail) gap.start = cut;
-      if (!head) gap.end = cut;
+      if (!tail) gap.start = Math.max(gap.start, cut);
+      if (!head) gap.end = Math.min(gap.end, cut);
       if (gap.end <= gap.start) return;
-      if (trailing || leading) {
-        const first = trailing ?? leading;
-        const last = leading ?? trailing;
-        if (first) first.start = Math.min(first.start, gap.start);
-        if (last) last.end = Math.max(last.end, gap.end);
-      } else left.parts.push(gap);
+      // Each half owns only its side of a gap. If a numeric join later
+      // rejects one half, the other still has its text and exact retry span.
+      // appendParts rejoins adjacent markers after both decisions.
+      if (gap.start < cut) {
+        if (trailing) trailing.start = Math.min(trailing.start, gap.start);
+        else left.parts.push({ start: gap.start, end: Math.min(cut, gap.end) });
+      }
+      if (gap.end > cut) {
+        if (leading) leading.end = Math.max(leading.end, gap.end);
+        else right.parts.unshift({ start: Math.max(cut, gap.start), end: gap.end });
+      }
     }
 
     async function splitPart(pcm: Buffer, offset: number, original?: Chunk): Promise<Chunk> {
@@ -741,8 +751,8 @@ async function transcribe(
       // Two new phrases without earlier words are independent. Rejecting
       // an unsafe join can keep the first. A silent half still belongs to
       // its phrase for pause detection. Library checks the whole saved gap.
-      const last = left.parts.at(-1), first = right.parts[0];
-      if (!original && mode !== "strict" && !repair && last && "text" in last && first && "text" in first) {
+      if (!original && mode !== "strict" && !repair &&
+          left.parts.some(part => "text" in part) && right.parts.some(part => "text" in part)) {
         return { ...left, following: { start: offset + cut, section: right } };
       }
       const parts: TranscriptPart[] = [];

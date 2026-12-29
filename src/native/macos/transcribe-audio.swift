@@ -681,20 +681,18 @@ func transcribeFile(filePath: String, language: String, localOnly: Bool, strictF
     }
 
     // 権限チェック
-    let semaphore = DispatchSemaphore(value: 0)
-    var authStatus: SFSpeechRecognizerAuthorizationStatus = .notDetermined
-
-    // A first-use permission request is for ordinary audio only.
-    let authorizedForTerms = windowTerms && SFSpeechRecognizer.authorizationStatus() == .authorized
     if localOnly {
         guard #available(macOS 13, *), recognizer.supportsOnDeviceRecognition else {
             writeStatus(["error": "On-device speech recognition unavailable"])
             exit(1)
         }
-        authStatus = SFSpeechRecognizer.authorizationStatus()
-    } else if authorizedForTerms {
-        authStatus = .authorized
-    } else {
+    }
+
+    var authStatus = SFSpeechRecognizer.authorizationStatus()
+    // A first-use permission request is for ordinary audio only.
+    let authorizedForTerms = windowTerms && authStatus == .authorized
+    if !localOnly && authStatus == .notDetermined {
+        let semaphore = DispatchSemaphore(value: 0)
         SFSpeechRecognizer.requestAuthorization { status in
             authStatus = status
             semaphore.signal()

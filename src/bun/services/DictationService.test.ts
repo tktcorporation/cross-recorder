@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, assert, expect, it, vi } from "vitest";
 import type { DictationPreferences } from "../../shared/dictationPreferences.js";
 import type { TranscriptionResult } from "../../shared/types.js";
 import { DictationService, insertionResult } from "./DictationService.js";
@@ -828,7 +828,8 @@ it.each([
 
 it.each(["permission", "ready"])("Linux counts startup sleep even if the clock rolls back before %s", async (status) => {
   const job = deliveryFixture("linux", "field");
-  const open = job.open.getMockImplementation()!;
+  const open = job.open.getMockImplementation();
+  assert.isDefined(open);
   job.open.mockImplementationOnce(() => {
     vi.setSystemTime(Date.now() + 150);
     return open();
@@ -846,7 +847,8 @@ it.each(["permission", "ready"])("Linux counts startup sleep even if the clock r
 
 it("Linux ignores an immediately ready field if startup already exhausted the lookup budget", async () => {
   const job = deliveryFixture("linux", "field");
-  const open = job.open.getMockImplementation()!;
+  const open = job.open.getMockImplementation();
+  assert.isDefined(open);
   job.open.mockImplementationOnce(() => {
     vi.advanceTimersByTime(250);
     vi.setSystemTime(Date.now() + 400);

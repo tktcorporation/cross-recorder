@@ -146,8 +146,7 @@ export function startTranscription(
 
   publish(progress);
   const task = Effect.gen(function* () {
-    const recordings = yield* RecordingManager.getRecordings();
-    const recording = recordings.find((item) => item.id === recordingId);
+    const recording = yield* RecordingManager.getRecording(recordingId);
     if (!recording) {
       return yield* Effect.fail(new TranscriptionError({ reason: "Recording not found" }));
     }

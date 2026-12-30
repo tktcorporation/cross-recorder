@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { APP_DATA_DIR, RECORDINGS_DIR } from "../../shared/constants.js";
 import type { RecordingConfig } from "../../shared/types.js";
 import { startSession, writeChunk, finalizeRecording } from "./FileService.js";
-import { addRecording, getRecordings, updateRecording } from "./RecordingManager.js";
+import { addRecording, getRecording, getRecordings, updateRecording } from "./RecordingManager.js";
 
 const fixture = await vi.hoisted(async () => {
   const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -150,6 +150,119 @@ describe("recording save integrity", () => {
     const expected = [meeting, { ...voice, ...update }];
     expect(saved).toBe(JSON.stringify(expected));
     expect(await run(getRecordings())).toEqual(expected);
+  });
+
+  const indexPath = path.join(fixture.home, APP_DATA_DIR, RECORDINGS_DIR, "recordings.json");
+
+  async function recentDictation(duplicate = false) {
+    const clip = await saveMic("new", Buffer.alloc(4));
+    const older = {
+      ...structuredClone(clip), id: duplicate ? clip.id : "old",
+      transcripts: { mic: "会議🎙️\n\t\"ここに},[ がある。" + "字".repeat(265_000) },
+    };
+    const pending = {
+      ...clip, audioStorage: "wav" as const, formattedDictationPending: true as const,
+      pendingTranscripts: { mic: true as const }, fileName: "声📆 },[",
+    };
+    fs.writeFileSync(indexPath, JSON.stringify([older], null, 2));
+    await run(addRecording(pending));
+    return { older, pending };
+  }
+
+  it("parses only the fresh mic row for lookup and durable update without sharing mutable objects", async (context) => {
+    const { older, pending } = await recentDictation();
+    const stored = structuredClone(pending);
+    if (!pending.tracks[0]) throw new Error("missing pending microphone");
+    pending.tracks[0].fileName = "mutated";
+    // The Library can refresh between saving the audio and recognizing it.
+    const library = await run(getRecordings());
+    expect(library).toEqual([older, stored]);
+    if (!library[1]) throw new Error("missing new recording");
+    library[1].fileName = "only in the view";
+    const parse = vi.spyOn(JSON, "parse");
+    context.onTestFinished(() => parse.mockRestore());
+    const row = await run(getRecording(pending.id));
+    expect(row).toEqual(stored);
+    if (!row?.tracks[0]) throw new Error("missing saved microphone");
+    row.tracks[0].fileName = "also mutated";
+    const patch = { transcripts: { mic: "📆 \n\\\"],こんにちは" }, pendingTranscripts: {} };
+    const sync = vi.mocked(fs.fsyncSync);
+    sync.mockClear();
+    expect(await run(updateRecording(pending.id, patch, true))).toEqual({ ...stored, ...patch });
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(parse.mock.calls.some(([json]) => json.length > 256 * 1024)).toBe(false);
+    expect(fs.readFileSync(indexPath, "utf8")).toBe(JSON.stringify([older, { ...stored, ...patch }]));
+  });
+
+  it.each(["lookup", "update"])("keeps a same-size edit made before %s", async phase => {
+    const { older, pending } = await recentDictation();
+    if (phase === "update") await run(getRecording(pending.id));
+    const edited = {
+      ...pending, fileName: "音📆 },[",
+      tracks: pending.tracks.map(track => ({ ...track, fileName: "alt.wav" })),
+    };
+    const previous = { ...older, id: "mod" };
+    const replacement = JSON.stringify([previous, edited]);
+    const { size, mtime } = fs.statSync(indexPath);
+    expect(Buffer.byteLength(replacement)).toBe(size);
+    fs.writeFileSync(indexPath, replacement);
+    fs.utimesSync(indexPath, mtime, mtime);
+    if (phase === "lookup") expect(await run(getRecording(pending.id))).toEqual(edited);
+    const patch = { transcripts: { mic: "新しい原文" } };
+    expect(await run(updateRecording(pending.id, patch, true))).toEqual({ ...edited, ...patch });
+    expect(fs.readFileSync(indexPath, "utf8")).toBe(JSON.stringify([previous, { ...edited, ...patch }]));
+  });
+
+  it("retains the first matching id on lookup and update", async () => {
+    const { older, pending } = await recentDictation(true);
+    expect(await run(getRecording(pending.id))).toEqual(older);
+    const patch = { transcripts: { mic: "最初の録音" } };
+    await run(updateRecording(pending.id, patch, true));
+    expect(await run(getRecordings())).toEqual([{ ...older, ...patch }, pending]);
+  });
+
+  it.each(["removed", "corrupt", "expired"])("does not serve or resurrect a %s row", async change => {
+    const { pending } = await recentDictation();
+    if (change === "expired") {
+      const expired = { ...pending, audioStorage: "expired" };
+      fs.writeFileSync(indexPath, JSON.stringify([expired]));
+      expect(await run(getRecording(pending.id))).toEqual(expired);
+      return;
+    }
+    if (change === "removed") {
+      fs.unlinkSync(indexPath);
+      expect(await run(getRecording(pending.id))).toBeUndefined();
+    } else {
+      fs.writeFileSync(indexPath, "[{");
+      expect((await Effect.runPromiseExit(getRecording(pending.id)))._tag).toBe("Failure");
+    }
+    expect((await Effect.runPromiseExit(updateRecording(pending.id, {}, true)))._tag).toBe("Failure");
+    if (change === "removed") expect(fs.existsSync(indexPath)).toBe(false);
+    else expect(fs.readFileSync(indexPath, "utf8")).toBe("[{");
+  });
+
+  it("cleans up a failed durable update and retries from the on-disk row", async () => {
+    const { older, pending } = await recentDictation();
+    await run(getRecording(pending.id));
+    const before = fs.readdirSync(path.dirname(indexPath));
+    const patch = { transcripts: { mic: "二度目" } };
+    fixture.failRename = true;
+    expect((await Effect.runPromiseExit(updateRecording(pending.id, patch, true)))._tag).toBe("Failure");
+    fixture.failRename = false;
+    expect(fs.readFileSync(indexPath, "utf8")).toBe(JSON.stringify([older, pending]));
+    expect(fs.readdirSync(path.dirname(indexPath))).toEqual(before);
+    await run(updateRecording(pending.id, patch, true));
+    expect(await run(getRecordings())).toEqual([older, { ...pending, ...patch }]);
+  });
+
+  it("releases an unused snapshot after the handoff window", async (context) => {
+    vi.useFakeTimers();
+    const { pending } = await recentDictation();
+    vi.advanceTimersByTime(30_001);
+    const parse = vi.spyOn(JSON, "parse");
+    context.onTestFinished(() => parse.mockRestore());
+    expect(await run(getRecording(pending.id))).toEqual(pending);
+    expect(parse.mock.calls.some(([json]) => json.length > 256 * 1024)).toBe(true);
   });
 
   it("retains the previous library and cleans up on failed replacement", async () => {

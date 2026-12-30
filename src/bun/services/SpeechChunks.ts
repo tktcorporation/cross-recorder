@@ -481,19 +481,20 @@ function separatePausedValues(choices: (Choice<TimedSection> & AudioRange)[], mi
   for (const { current, original, start, end } of choices) {
     const first = current.parts[0];
     if (!first) continue; // Skip silence without losing the previous utterance.
-    // Reconciled edits already have their own separators and may continue
-    // words from the original response. Never split them or a timed turn.
-    const independent = !original || current === original;
+    // An edge that was a gap is governed by reconcileJoins. An edit
+    // elsewhere must not disable spacing at the opposite, retained edge.
+    const originalParts = (original ?? current).parts;
+    const head = originalParts[0], tail = originalParts.at(-1);
     const onset = current.ranges[0]?.start ?? start;
     const paused = onset - lastEnd >= minPause;
-    if (independent && previous && (paused || pausedMark) && "text" in first && separatesValues(previous, first.text)) {
+    if (head && "text" in head && previous && (paused || pausedMark) && "text" in first && separatesValues(previous, first.text)) {
       // If the break came before an isolated point, keep the fractional
-      // part together: 15 | . | 5 becomes "15 .5", just like 15 | .5.
-      const resumed = pausedMark ?? first;
-      resumed.text = " " + resumed.text;
+      // part together unless it also started after a break.
+      if (pausedMark) pausedMark.text = " " + pausedMark.text;
+      if (paused) first.text = " " + first.text;
     }
     lastEnd = current.ranges.at(-1)?.end ?? end;
-    const last = independent ? current.parts.at(-1) : undefined;
+    const last = tail && "text" in tail ? current.parts.at(-1) : undefined;
     const text = last && "text" in last ? last.text : "";
     // A mark can arrive alone (二 | 点 | 五). Keep up to two UTF-16 units
     // for the preceding digit without rescanning the whole transcript.

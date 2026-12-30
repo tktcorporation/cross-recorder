@@ -83,10 +83,15 @@ private final class Receiver: NSTextView {
         return true
     }
 
-    // Never paint transient text, even if AppKit redraws during a paste.
+    // The dirty rectangle can extend beyond the field on macOS 14 and later.
+    // Clip the prompt and background, and never draw transient text.
     override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let background = NSBezierPath(rect: bounds)
+        background.addClip()
         NSColor.windowBackgroundColor.setFill()
-        NSBezierPath(rect: dirtyRect).fill()
+        background.fill()
         let focused = window?.isKeyWindow == true && window?.firstResponder === self
         let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
         NSColor.textBackgroundColor.setFill()
@@ -105,6 +110,7 @@ private final class Receiver: NSTextView {
 @MainActor
 private final class TimerView: NSView {
     private let japanese: Bool
+    private let title = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let metrics = (0..<4).map { _ in NSTextField(labelWithString: "") }
@@ -123,12 +129,14 @@ private final class TimerView: NSView {
 
         field = Receiver(frame: row(112, 40))
         super.init(frame: frame)
-        let title = NSTextField(labelWithString: japanese ? "Fn を離してから貼り付けまで" : "Fn release to paste")
+        title.stringValue = japanese ? "Fn を離してから貼り付けまで" : "Fn release to paste"
         title.frame = row(20, 20)
         title.textColor = .secondaryLabelColor
         status.frame = row(42, 36)
         status.font = .monospacedDigitSystemFont(ofSize: 23, weight: .semibold)
+        status.textColor = .labelColor
         detail.frame = row(80, 20)
+        detail.textColor = .labelColor
         action.frame = NSRect(x: bounds.width - inset - 108, y: 44, width: 108, height: 32)
         action.refusesFirstResponder = true
         action.keyEquivalentModifierMask = []
@@ -149,7 +157,7 @@ private final class TimerView: NSView {
         field.isAutomaticQuoteSubstitutionEnabled = false
         field.isAutomaticDashSubstitutionEnabled = false
         field.insertionPointColor = .clear
-        addSubview(field)
+        addSubview(field, positioned: .below, relativeTo: title)
 
         let names = japanese ? ["成功", "除外", "中央値", "P95"] : ["Measured", "Skipped", "Median", "95th percentile"]
         let column = width / CGFloat(metrics.count)
@@ -177,8 +185,12 @@ private final class TimerView: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let background = NSBezierPath(rect: bounds)
+        background.addClip()
         NSColor.windowBackgroundColor.setFill()
-        NSBezierPath(rect: dirtyRect).fill()
+        background.fill()
     }
 
     private func explanation(_ reason: Timing.Rejection) -> String {
@@ -440,9 +452,34 @@ private extension TimerView {
         print("AppKit paste timer insertion checks passed")
     }
 
+    // Crop the saved image in top-left pixel coordinates before reading any
+    // colors. This keeps the metrics out of the test on either view orientation.
+    private func hasText(in frame: NSRect, image: CGImage) -> Bool {
+        let sx = CGFloat(image.width) / bounds.width
+        let sy = CGFloat(image.height) / bounds.height
+        let top = isFlipped ? frame.minY : bounds.height - frame.maxY
+        let rect = CGRect(x: frame.minX * sx, y: top * sy, width: frame.width * sx, height: frame.height * sy)
+        guard let crop = image.cropping(to: rect.integral) else { return false }
+        let pixels = NSBitmapImageRep(cgImage: crop)
+        // Text creates many sharp transitions along rows, unlike a blank
+        // background or the gentle shading inside a button.
+        var edges = 0
+        for y in 0..<crop.height {
+            var previous: CGFloat?
+            for x in 0..<crop.width {
+                guard let value = pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.greenComponent else { continue }
+                if let previous, abs(value - previous) > 0.15 { edges += 1 }
+                if edges >= Int(20 * sy) { return true }
+                previous = value
+            }
+        }
+        return false
+    }
+
     static func renderPreviews() throws {
         guard CommandLine.arguments.count == 2 else { throw CocoaError(.fileWriteInvalidFileName) }
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        var failures: [String] = []
         let states: [(String, Timing.Phase)] = [
             ("ready", .ready), ("holding", .holding), ("waiting", .waiting),
             ("focus", .rejected(.focus)), ("timeout", .rejected(.timeout)),
@@ -459,10 +496,6 @@ private extension TimerView {
                 for (name, phase) in states {
                     view.show(.example(phase: phase, showResult: name == "result"))
                     view.layoutSubtreeIfNeeded()
-                    for label in view.subviews.compactMap({ $0 as? NSTextField }) {
-                        precondition(label.intrinsicContentSize.width <= label.frame.width,
-                                     "Clipped label in \(language)-\(name): \(label.stringValue)")
-                    }
                     guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
                         throw CocoaError(.fileWriteUnknown)
                     }
@@ -472,9 +505,23 @@ private extension TimerView {
                         throw CocoaError(.fileWriteUnknown)
                     }
                     try data.write(to: url)
+                    guard let image = NSBitmapImageRep(data: data)?.cgImage else { throw CocoaError(.fileReadCorruptFile) }
+                    for case let label as NSTextField in view.subviews where label.intrinsicContentSize.width > label.frame.width {
+                        failures.append("\(url.lastPathComponent) clipped \(label.stringValue)")
+                    }
+                    var regions = [("title", view.title.frame), ("status", view.status.frame), ("detail", view.detail.frame)]
+                    switch phase {
+                    case .waiting, .rejected:
+                        regions.append(("button", view.action.frame.insetBy(dx: 14, dy: 9)))
+                    default: break
+                    }
+                    for (part, rect) in regions where !view.hasText(in: rect, image: image) {
+                        failures.append("\(url.lastPathComponent) missing \(part)")
+                    }
                 }
             }
         }
+        precondition(failures.isEmpty, failures.joined(separator: "\n"))
     }
 }
 #endif

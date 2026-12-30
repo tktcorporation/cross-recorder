@@ -336,6 +336,13 @@ describe("personal dictionary", () => {
     expect(prepared.restore(prepared.text)).toBe(text);
   });
 
+  it.each([true, false])("keeps initials intact on either side of a label with cleanup %s", cleanup => {
+    const text = "サーバーA：T N P M、N P M X：OK、A:T N P M、N P M X:OK";
+    expect(formatDictation(text, { cleanup, replacements: initials })).toBe(text);
+    const prepared = prepareFillerText(text, initials);
+    expect(prepared.restore(prepared.text)).toBe(text);
+  });
+
   it.each([true, false])("looks past mixed widths in longer words with cleanup %s", cleanup => {
     const rules = [{ from: "Ｐ Ｍ", to: "PM" }, { from: "P M", to: "PM" }, { from: "P", to: "p" }];
     expect(formatDictation("OpenＡI Ｐ Ｍ、Ｐ Ｍ AＰI、ＡＢC P M、P M LＬＭ、API P AＰI", { cleanup, replacements: rules }))

@@ -26,17 +26,13 @@ const gap = /[\p{Zs}\t]+/u.source;
 // A short group contains a capital and at most one more capital or digit.
 // Longer words such as API and NPM stand on their own.
 const group = /(?:[A-ZＡ-Ｚ][A-ZＡ-Ｚ0-9０-９]?|[0-9０-９][A-ZＡ-Ｚ])/u.source;
-// Only a whole group, a run of initials, or a group touching Japanese
-// text extends an abbreviation. The C in "C++" or "C drive" does not.
+// Apply extra spacing guards to spelled initials and their Japanese
+// compounds. Compact names ("UI") and literal phrases ("C++", "C drive")
+// still stand on their own, even beside another short word.
 const japanese = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u.source;
-// Keep code-name suffixes (C++, F#) and links between letters (Objective-C,
-// X/Y) attached. Prose and placeholders around a run leave its initials intact.
-const suffix = /[+#＋＃]/u.source;
-const connector = /[.．:：/／&＆－-]/u.source;
-const groupStart = `(?<!${identifier.source}|${identifier.source}${connector})`;
-const groupEnd = `(?!${identifier.source}|${suffix}|${connector}${identifier.source})`;
-const startsWithGroup = new RegExp(`^${group}(?:$|${japanese}|${gap}${group}${groupEnd})`, "u");
-const endsWithGroup = new RegExp(`(?:^|${japanese}|${groupStart}${group}${gap})${group}$`, "u");
+const singleInitial = /^[A-ZＡ-Ｚ]$/u;
+const startsWithGroup = new RegExp(`^${group}(?:${japanese}|${gap}${group}(?!${identifier.source}))`, "u");
+const endsWithGroup = new RegExp(`(?:${japanese}|(?<!${identifier.source})${group}${gap})${group}$`, "u");
 
 // Test boundaries before choosing a match. A partial phrase in "VＰN P M"
 // must not consume the start of an independent rule for "P M".
@@ -54,8 +50,8 @@ function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | 
       if (katakana.test(first)) left = `(?=${first})(?<!${katakanaWithMarks})`;
       else if (kanaMark.test(first)) left = `(?<!${katakanaPart})`;
       if (endsInKatakana.test(phrase)) right = `(?!${katakanaPart})`;
-      if (startsWithGroup.test(phrase)) left += `(?=${first})(?<!${groupStart}${group}${gap})`;
-      if (endsWithGroup.test(phrase)) right += `(?!${gap}${group}${groupEnd})`;
+      if (singleInitial.test(phrase) || startsWithGroup.test(phrase)) left += `(?=${first})(?<!${start}${group}${gap})`;
+      if (singleInitial.test(phrase) || endsWithGroup.test(phrase)) right += `(?!${gap}${group}${end})`;
     }
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return left + escaped + right;

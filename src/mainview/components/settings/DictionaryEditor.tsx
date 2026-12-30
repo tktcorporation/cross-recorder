@@ -68,9 +68,8 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
   const canSave = Boolean(preview);
   const message = damaged !== undefined ? error : check.error || error;
   const errorId = useId();
-  const [sample, setSample] = useState("Um, send the notes.");
-  const customSample = useRef(false);
-  const sampleText = preview && !customSample.current ? check.from.trim() : sample;
+  const [sample, setSample] = useState({ text: "Um, send the notes.", custom: false });
+  const sampleText = preview && !sample.custom ? check.from.trim() : sample.text;
   const cleanupSelect = useRef<HTMLSelectElement>(null);
   const spoken = useRef<HTMLInputElement>(null);
   const written = useRef<HTMLInputElement>(null);
@@ -126,7 +125,7 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
     const result = saveEditorRule(draft, editing, checked, language);
     setState(result);
     if (result.error) return;
-    if (!customSample.current) setSample(check.from.trim());
+    if (!sample.custom) setSample({ text: check.from.trim(), custom: false });
     edit();
   }
 
@@ -225,10 +224,7 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
           <label className="block">
             Sample text{fillerModel && " (dictionary only)"}
             <input autoComplete="off" className={field} maxLength={500} value={sampleText}
-              onChange={(event) => {
-                customSample.current = true;
-                setSample(event.target.value);
-              }} />
+              onChange={(event) => setSample({ text: event.target.value, custom: true })} />
           </label>
           <output aria-label={fillerModel ? "Dictionary preview" : "Dictation preview"} className="mt-2 block min-h-5 wrap-anywhere whitespace-pre-wrap text-playback not-empty:before:content-['→_']">
             {formatDictation(sampleText, preview ?? preferences, language)}

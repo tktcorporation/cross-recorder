@@ -136,6 +136,26 @@ export const SaveSpellings: Story = {
   },
 };
 
+export const EditSampleBackToPreviousPhrase: Story = {
+  args: { language: "ja-JP" },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const written = canvas.getByLabelText("Written");
+    await userEvent.type(written, "npm");
+    await userEvent.click(canvas.getByRole("checkbox", { name: "NPM" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Add rule" }));
+    const sample = canvas.getByLabelText("Sample text");
+    await expect(sample).toHaveValue("NPM");
+    await userEvent.type(written, "pnpm");
+    await userEvent.click(canvas.getByRole("checkbox", compact));
+    await expect(sample).toHaveValue("PNPM");
+    await userEvent.click(sample);
+    await userEvent.keyboard("{Home}{Delete}");
+    await expect(sample).toHaveValue("NPM");
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent(/^npm$/);
+  },
+};
+
 export const TypedPhrase: Story = {
   tags: ["visual"],
   args: { language: "ja-JP" },

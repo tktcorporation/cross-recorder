@@ -29,8 +29,13 @@ const group = /(?:[A-ZＡ-Ｚ][A-ZＡ-Ｚ0-9０-９]?|[0-9０-９][A-ZＡ-Ｚ])/
 // Only a whole group, a run of initials, or a group touching Japanese
 // text extends an abbreviation. The C in "C++" or "C drive" does not.
 const japanese = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u.source;
-const startsWithGroup = new RegExp(`^${group}(?:$|${japanese}|${gap}${group}(?!${identifier.source}))`, "u");
-const endsWithGroup = new RegExp(`(?:^|${japanese}|(?<!${identifier.source})${group}${gap})${group}$`, "u");
+// Check the whole neighboring token as well. Sentence breaks delimit
+// initials, but the C of Objective-C or C++ is part of a longer name.
+const boundary = /[\s\p{Ps}\p{Pe}\p{Pi}\p{Pf}、。，,！？!?；;…]/u.source;
+const groupStart = `(?:^|${boundary}|${japanese}|(?<!${identifier.source})[.．:：])`;
+const groupEnd = `(?:$|${boundary}|${japanese}|[.．:：](?!${identifier.source}))`;
+const startsWithGroup = new RegExp(`^${group}(?:$|${japanese}|${gap}${group}${groupEnd})`, "u");
+const endsWithGroup = new RegExp(`(?:^|${japanese}|${groupStart}${group}${gap})${group}$`, "u");
 
 // Test boundaries before choosing a match. A partial phrase in "VＰN P M"
 // must not consume the start of an independent rule for "P M".
@@ -48,8 +53,8 @@ function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | 
       if (katakana.test(first)) left = `(?=${first})(?<!${katakanaWithMarks})`;
       else if (kanaMark.test(first)) left = `(?<!${katakanaPart})`;
       if (endsInKatakana.test(phrase)) right = `(?!${katakanaPart})`;
-      if (startsWithGroup.test(phrase)) left += `(?=${first})(?<!${start}${group}${gap})`;
-      if (endsWithGroup.test(phrase)) right += `(?!${gap}${group}${end})`;
+      if (startsWithGroup.test(phrase)) left += `(?=${first})(?<!${groupStart}${group}${gap})`;
+      if (endsWithGroup.test(phrase)) right += `(?!${gap}${group}${groupEnd})`;
     }
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return left + escaped + right;

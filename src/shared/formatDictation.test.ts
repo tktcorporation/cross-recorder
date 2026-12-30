@@ -300,6 +300,18 @@ describe("personal dictionary", () => {
     expect(prepared.restore(prepared.text)).toBe(expected);
   });
 
+  it.each([true, false])("does not split nearby technical names into initials with cleanup %s", cleanup => {
+    const rules = [
+      { from: "C++", to: "cpp" }, { from: "AI", to: "人工知能" },
+      { from: "Objective-C", to: "ObjC" }, { from: "UI", to: "interface" },
+    ];
+    const text = "Objective-C UI, AI C++ module. X/Y UI, AI F#, v2.0 UI, AI X-Ray, 新型Ｃ＋＋ UI";
+    const expected = "ObjC interface, 人工知能 cpp module. X/Y interface, 人工知能 F#, v2.0 interface, 人工知能 X-Ray, 新型Ｃ＋＋ interface";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
+  });
+
   it("keeps compact names independent and protects single letters inside a run", () => {
     const rules = [{ from: "P", to: "p" }, { from: "NPM", to: "npm" }];
     expect(formatDictation("I NPM install. API P URL. AB P CD.", { cleanup: true, replacements: rules }))
@@ -309,6 +321,11 @@ describe("personal dictionary", () => {
   it("retains existing single-initial boundaries when the next character changes width", () => {
     const text = "１G P M、P M G１、ＡB P、P BＡ";
     expect(formatDictation(text, { cleanup: false, replacements: [...initials, { from: "P", to: "p" }] })).toBe(text);
+  });
+
+  it("recognizes a group next to sentence punctuation and Japanese text", () => {
+    const text = "前BN P M、P M AB後。(AB P M) [P M AB]。P M AB. BN P M。";
+    expect(formatDictation(text, { cleanup: false, replacements: initials })).toBe(text);
   });
 
   it.each([true, false])("looks past mixed widths in longer words with cleanup %s", cleanup => {

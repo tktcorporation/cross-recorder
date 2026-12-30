@@ -31,10 +31,16 @@ function needsPickerGesture() {
 type StopIntent =
   | { type: "automatic" }
   | { type: "stop-recording" }
-  | { type: "insert-dictation"; holdReleased: boolean }
+  | { type: "insert-dictation"; holdReleased: boolean; stoppedAt: number }
   | { type: "save-dictation-only" };
 
-type Finalization = { meeting?: MeetingNotes; incompleteAudio?: true; recoverInterruptedDictation?: true; holdReleased?: true };
+type Finalization = {
+  meeting?: MeetingNotes;
+  incompleteAudio?: true;
+  recoverInterruptedDictation?: true;
+  holdReleased?: true;
+  stoppedAt?: number;
+};
 
 function savedMeetingMatches(snapshot: MeetingNotes, saved: MeetingNotes | undefined) {
   return saved?.startedAtMs === snapshot.startedAtMs &&
@@ -243,7 +249,16 @@ export function useRecording() {
           request.checkSystemAudioPermission(p),
         startRecordingSession: (p) => request.startRecordingSession(dictationToken ? { ...p, dictationToken } : p),
         saveRecordingChunk: (p) => request.saveRecordingChunk(p),
-        finalizeRecording: (p) => request.finalizeRecording({ ...p, ...metadata }),
+        finalizeRecording: (p) => {
+          // Only a duration can cross to Bun. The clocks have different origins.
+          const { stoppedAt, ...fields } = metadata;
+          const elapsed = stoppedAt === undefined ? undefined : performance.now() - stoppedAt;
+          return request.finalizeRecording({
+            ...p, ...fields,
+            ...(elapsed !== undefined && Number.isFinite(elapsed) && elapsed >= 0 && !p.incompleteAudio &&
+              { dictationDrainMs: elapsed }),
+          });
+        },
         cancelRecording: (p) => request.cancelRecording(p),
       });
       managerRef.current = manager;
@@ -372,7 +387,10 @@ export function useRecording() {
         if (meeting) payload.meeting = meeting;
         const { nativeMicInterrupted, nativeMicAvailable, platform } = useRecordingStore.getState();
         if (nativeMicInterrupted) payload.incompleteAudio = true;
-        if (platform === "darwin" && intent.type === "insert-dictation" && intent.holdReleased) payload.holdReleased = true;
+        if (platform === "darwin" && intent.type === "insert-dictation") {
+          if (intent.holdReleased) payload.holdReleased = true;
+          if (!meeting && !nativeMicInterrupted) payload.stoppedAt = intent.stoppedAt;
+        }
         // The host can detect a gap during the final drain, after live events stop.
         if (!meeting && intent.type === "insert-dictation" && useDictationStore.getState().phase === "recording" &&
             platform === "darwin" && nativeMicAvailable) payload.recoverInterruptedDictation = true;
@@ -622,7 +640,7 @@ export function useRecording() {
     const state = session?.getState();
     if (state?.type === "recording" || state?.type === "degraded") {
       stopIntent.current = state.type === "recording" && useDictationStore.getState().phase === "recording"
-        ? { type: "insert-dictation", holdReleased }
+        ? { type: "insert-dictation", holdReleased, stoppedAt: performance.now() }
         : { type: "stop-recording" };
     }
     // While acquiring, STOP cancels startup without finalizing any audio.

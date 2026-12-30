@@ -37,6 +37,78 @@ for (request, prefix) in deliveries {
     }
 }
 
+func checkPasteTiming() {
+    func sample(_ release: String? = "1000", enabled: Bool = true, request: InsertionRequest = .dictation,
+                bundle: String = "com.apple.TextEdit") -> PasteTiming? {
+        PasteTiming(enabled: enabled, request: request, bundle: bundle, releaseMicros: release)
+    }
+    expect(sample(enabled: false) == nil && sample(request: .pasteLast) == nil &&
+           sample(request: .menuPaste(42)) == nil && sample(bundle: timerBundle) == nil &&
+           sample(bundle: "dev.crossrecorder.app") == nil, "Time only opted-in ordinary external dictations")
+    var timing = sample()!
+    expect(timing.line(restored: true, verified: true) == nil, "Never report a rejected paste")
+    timing.dispatched(at: 1_250)
+    let dispatch = "paste-timing:250:-\n"
+    expect(timing.line(restored: true, verified: true) == dispatch, "Dispatch alone cannot confirm a change")
+    for release in [nil, "", "0", "+1", "01", "1.0", "1\n", "1251", "9007199254740992"] {
+        var untimed = sample(release)!
+        untimed.dispatched(at: 1_250)
+        expect(untimed.line(restored: false, verified: false) == "paste-timing:-:-\n",
+               "Never include an untrusted release or the destination")
+    }
+    var stale = sample()!
+    stale.dispatched(at: 300_001_001)
+    expect(stale.line(restored: true, verified: true) == "paste-timing:-:-\n", "Ignore an expired release")
+    var automatic = sample(nil)!
+    automatic.dispatched(at: 1_250)
+    automatic.supplied(at: 1_300)
+    expect(automatic.observed(at: 2_001_250) && automatic.line(restored: true, verified: true) ==
+           "paste-timing:-:2000000\n", "Keep a corroborated change even when the host owns the stop clock")
+
+    var before = sample()!
+    before.supplied(at: 1_200)
+    before.dispatched(at: 1_250)
+    before.supplied(at: 1_300)
+    expect(!before.observed(at: 1_400), "A request before dispatch invalidates all subsequent changes")
+    var reordered = timing
+    expect(!reordered.observed(at: 1_300), "Ignore an edit before the promised text was requested")
+    reordered.supplied(at: 1_310)
+    expect(!reordered.observed(at: 1_320), "A second edit cannot salvage an unrelated first edit")
+    timing.supplied(at: 1_300)
+    expect(timing.line(restored: true, verified: true) == dispatch, "A clipboard manager can request the promise")
+    var duplicateRead = timing
+    duplicateRead.supplied(at: 1_301)
+    expect(!duplicateRead.observed(at: 1_302), "Reject multiple delivery requests")
+    for invalid in [UInt64(1_299), 2_001_251] {
+        var invalidChange = timing
+        expect(!invalidChange.observed(at: invalid), "Require a timely change after the provider request")
+    }
+    expect(timing.observed(at: 1_400), "Allow exactly one post-delivery notification")
+    expect(timing.line(restored: false, verified: true) == dispatch, "Exclude a new copy or self-materialization")
+    expect(timing.line(restored: true, verified: false) == dispatch, "Do not wait for missing AX evidence")
+    expect(timing.line(restored: true, verified: true) == "paste-timing:250:150\n",
+           "Report microseconds at the notification, independent of cleanup")
+    expect(!timing.observed(at: 1_401) && timing.line(restored: true, verified: true) == dispatch,
+           "An additional edit invalidates even an already verified observation")
+    var zero = sample()!
+    zero.dispatched(at: 1_000)
+    zero.supplied(at: 1_000)
+    expect(zero.observed(at: 1_000) && zero.line(restored: true, verified: true) == "paste-timing:0:0\n",
+           "Keep legitimate zero intervals")
+    zero.dispatched(at: 2_000)
+    expect(zero.line(restored: true, verified: true) == "paste-timing:0:-\n",
+           "Never rebind an observation to a second dispatch")
+    let edit = PasteTiming.Edit(caret: 4, length: 7, inserted: "a🌊".utf16.count)
+    expect(edit.matches(caret: 7, length: 10), "Measure both deltas in UTF-16 units")
+    for (caret, length) in [(nil, 10), (7, nil), (6, 10), (7, 9), (8, 11), (NSNotFound, NSNotFound)] {
+        expect(!edit.matches(caret: caret, length: length), "Reject absent or inconsistent metadata")
+    }
+    expect(!PasteTiming.Edit(caret: 8, length: 7, inserted: 1).matches(caret: 9, length: 8) &&
+           !PasteTiming.Edit(caret: 1, length: Int.max, inserted: Int.max).matches(caret: 2, length: 3),
+           "Malformed AX numbers cannot overflow or authorize timing")
+}
+checkPasteTiming()
+
 expect(windowTerms(from: "pnpmでTypeScriptを使う | GitHub") == ["pnpm", "TypeScript", "GitHub"],
        "Preserve Latin terms next to Japanese text")
 expect(windowTerms(from: "New Tab — SQL sql CSS Node.js pnpm") == ["SQL", "CSS", "Node.js"],
@@ -887,6 +959,20 @@ func emptyRange(_ location: Int) -> AXValue {
 let singular = kAXSelectedTextRangeAttribute
 let plural = kAXSelectedTextRangesAttribute
 let zero = emptyRange(0)
+func observedCaretMatches(_ replies: [String: FieldReply]) -> Bool {
+    PasteTiming.Edit(caret: 1, length: 4, inserted: 3).matches(length: 7) { key in
+        expect(key == singular || key == plural, "Timing must never request field contents or selected text")
+        return replies[key] ?? (.attributeUnsupported, nil)
+    }
+}
+expect(observedCaretMatches([singular: (.success, emptyRange(4))]), "Accept the expected collapsed caret")
+for replies: [String: FieldReply] in [
+    [:], [singular: (.success, selectedRange)], [singular: (.cannotComplete, nil)],
+    [singular: (.success, emptyRange(4)), plural: (.success, [zero] as NSArray)],
+    [singular: (.success, emptyRange(4)), plural: (.success, [zero, zero] as NSArray)]
+] {
+    expect(!observedCaretMatches(replies), "Drop timing for uncertain selection metadata")
+}
 for attributes: [String: FieldReply] in [
     [:], [singular: (.noValue, nil), plural: (.noValue, nil)],
     [plural: (.success, [] as NSArray), kAXSelectedTextAttribute: (.success, "" as CFString)]

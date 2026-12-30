@@ -34,6 +34,38 @@ struct StatusSnapshot: Decodable {
         let languages: Choices
     }
 
+    struct Timing: Decodable {
+        struct Stats: Decodable {
+            let count: Int
+            let last: Int?
+            let median: Int
+            let p95: Int?
+
+            var valid: Bool {
+                guard (1...100).contains(count), (0...300_000).contains(median),
+                      (p95 != nil) == (count >= 20) else { return false }
+                if let p95, !(median...300_000).contains(p95) { return false }
+                if let last, !(0...300_000).contains(last) || (count == 1 && last != median) { return false }
+                return true
+            }
+
+            var fields: Int { 2 + (last == nil ? 0 : 1) + (p95 == nil ? 0 : 1) }
+        }
+
+        let sent: Stats
+        let changed: Stats?
+
+        var valid: Bool {
+            guard sent.valid, let last = sent.last else { return false }
+            guard let changed else { return true }
+            guard changed.valid, changed.count <= sent.count else { return false }
+            if let observed = changed.last { return observed >= last }
+            return changed.count < sent.count
+        }
+
+        var fields: Int { 1 + sent.fields + (changed.map { 1 + $0.fields } ?? 0) }
+    }
+
     let id: Int32
     let status: Status
     let mode: Mode
@@ -42,9 +74,10 @@ struct StatusSnapshot: Decodable {
     let canRestart: Bool
     let version: String
     let inputs: Inputs?
+    let timing: Timing?
 
-    // JSONDecoder ignores duplicate and unknown keys. All fields within each
-    // object are required, so count only the colons outside quoted strings.
+    // JSONDecoder ignores duplicate and unknown keys. Count only the colons
+    // outside quoted strings and require absent optional keys to be omitted.
     private static func fieldCount(_ line: Data) -> Int {
         var bytes = line.makeIterator()
         var quoted = false
@@ -63,10 +96,13 @@ struct StatusSnapshot: Decodable {
     static func decode(_ line: Data) -> StatusSnapshot? {
         guard line.count <= lineLimit, !line.contains(0),
               let reply = try? JSONDecoder().decode(Self.self, from: line), reply.id > 0,
-              fieldCount(line) == (reply.inputs == nil ? 7 : 15),
+              fieldCount(line) == (reply.inputs == nil ? 7 : 15) + (reply.timing.map { 1 + $0.fields } ?? 0),
               (1...64).contains(reply.version.utf8.count),
               reply.version.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-+".contains($0)) })
         else { return nil }
+        if let timing = reply.timing {
+            guard timing.valid, reply.inputs == nil else { return nil }
+        }
         if let inputs = reply.inputs {
             guard inputs.microphones.valid, inputs.languages.valid,
                   inputs.microphones.labels.isEmpty || inputs.microphones.labels.first == "System Default"
@@ -93,7 +129,7 @@ struct SnapshotLines {
 }
 
 enum MenuCommand: Equatable {
-    case open, history, paste, restart, quit, pasteTimer
+    case open, history, paste, restart, quit, pasteTimer, resetTimings
     case microphone(Int)
     case language(Int)
 }
@@ -121,13 +157,23 @@ struct MenuRow {
     }
 }
 
+private extension StatusSnapshot.Timing.Stats {
+    func rows(_ title: String) -> [MenuRow] {
+        let latest = last.map { "\($0) ms" } ?? "unavailable"
+        let samples = count == 1 ? "1 sample" : "\(count) samples"
+        var summary = "\(samples) · Median \(median) ms"
+        if let p95 { summary += " · P95 \(p95) ms" }
+        return [MenuRow("\(title) · Last \(latest)"), MenuRow(summary)]
+    }
+}
+
 struct Inspection {
-    enum Purpose {
-        case info, actions, timerMenu, launchTimer
+    enum Purpose: Equatable {
+        case info, actions, timings(timerAvailable: Bool), launchTimer
 
         static func menu(actions: Bool, option: Bool, timerAvailable: Bool) -> Self {
             if actions { return .actions }
-            return option && timerAvailable ? .timerMenu : .info
+            return option ? .timings(timerAvailable: timerAvailable) : .info
         }
     }
 
@@ -135,6 +181,14 @@ struct Inspection {
     let purpose: Purpose
     let deadline = DispatchTime.now() + .milliseconds(250)
     private(set) var pastePID: Int32?
+
+    var query: String {
+        switch purpose {
+        case .actions: return #"{"action":"inspect","id":\#(id)}"#
+        case .timings: return #"{"action":"info","id":\#(id),"option":true}"#
+        case .info, .launchTimer: return #"{"action":"info","id":\#(id)}"#
+        }
+    }
 
     mutating func checkDestination(_ foreground: Int32?) {
         if foreground != pastePID || (foreground ?? 0) <= 0 { pastePID = nil }
@@ -145,7 +199,8 @@ struct Inspection {
     }
 
     func allowsTimer(_ reply: StatusSnapshot?) -> Bool {
-        (purpose == .timerMenu || purpose == .launchTimer) && reply?.id == id && reply?.status == .ready
+        (purpose == .timings(timerAvailable: true) || purpose == .launchTimer) &&
+            reply?.id == id && reply?.status == .ready
     }
 
     func rows(_ reply: StatusSnapshot?) -> [MenuRow] {
@@ -157,10 +212,18 @@ struct Inspection {
                 MenuRow(snapshot.map { "Cross Recorder \($0.version)" } ?? "Cross Recorder"),
                 MenuRow(snapshot.map { "\($0.status.rawValue.capitalized) · \($0.mode.rawValue.capitalized)" }
                         ?? "Status unavailable"),
-                MenuRow(),
-                open
+                MenuRow()
             ]
+            if case .timings = purpose, let timing = snapshot?.timing {
+                rows += timing.sent.rows("Stop → ⌘V sent")
+                rows += timing.changed?.rows("Stop → field change") ?? [MenuRow("Stop → field change · Unavailable")]
+                rows.append(MenuRow())
+            }
+            rows.append(open)
             if allowsTimer(reply) { rows.append(MenuRow("Measure Paste Time…", .pasteTimer)) }
+            if case .timings = purpose, snapshot?.timing != nil {
+                rows.append(MenuRow("Reset Dictation Timings", .resetTimings, enabled: snapshot?.status == .ready))
+            }
             return rows
         }
         let idle = snapshot?.status == .ready
@@ -187,6 +250,7 @@ struct Inspection {
         }) else { return nil }
         switch command {
         case .pasteTimer: return nil // Handled locally after a fresh idle check.
+        case .resetTimings: return #"{"action":"reset-timings","id":\#(id)}"#
         case .open: return #"{"action":"open-recorder"}"#
         case .history: return #"{"action":"open-history"}"#
         case .restart: return #"{"action":"restart-recorder"}"#
@@ -251,7 +315,13 @@ private func send(_ line: String) {
 @MainActor
 private final class StatusMenu: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let timerURL = executablePath(getpid()).flatMap(pasteTimerURL)
+    private var timerURL: URL? {
+        guard #available(macOS 13.3, *), let url = executablePath(getpid()).flatMap(pasteTimerURL),
+              let bundle = Bundle(url: url), bundle.bundleIdentifier == "dev.crossrecorder.app.paste-timer",
+              bundle.executableURL?.resolvingSymlinksInPath().path == url.path + "/Contents/MacOS/PasteTimer"
+        else { return nil }
+        return url
+    }
     private var lastID: Int32 = 0
     private var pending: Inspection?
     private var selection: (command: MenuCommand, foreground: Int32?)?
@@ -262,8 +332,7 @@ private final class StatusMenu: NSObject {
         else { exit(1) }
         image.isTemplate = true
         button.image = image
-        button.toolTip = "Cross Recorder — Right-click for quick actions"
-        if timerURL != nil { button.toolTip?.append(". Option-click when idle for Paste Timer.") }
+        button.toolTip = "Cross Recorder — Right-click for quick actions. Option-click for dictation timings."
         button.target = self
         button.action = #selector(clicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -299,8 +368,8 @@ private final class StatusMenu: NSObject {
     @objc private func clicked() {
         let event = NSApp.currentEvent
         let actions = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
-        let option = event?.modifierFlags.contains(.option) == true
-        inspect(.menu(actions: actions, option: option, timerAvailable: timerURL != nil))
+        let option = !actions && event?.type == .leftMouseUp && event?.modifierFlags.contains(.option) == true
+        inspect(.menu(actions: actions, option: option, timerAvailable: option && timerURL != nil))
     }
 
     private func inspect(_ purpose: Inspection.Purpose) {
@@ -309,8 +378,7 @@ private final class StatusMenu: NSObject {
         let actions = purpose == .actions
         let request = Inspection(id: lastID, purpose: purpose, pastePID: actions ? foreground : nil)
         pending = request
-        let action = actions ? "inspect" : "info"
-        send(#"{"action":"\#(action)","id":\#(request.id)}"#)
+        send(request.query)
         DispatchQueue.main.asyncAfter(deadline: request.deadline) {
             if self.pending?.id == request.id { self.finishInspection(nil) }
         }
@@ -369,10 +437,7 @@ private final class StatusMenu: NSObject {
     }
 
     private func openTimer() {
-        guard #available(macOS 13.3, *), let url = timerURL, let bundle = Bundle(url: url),
-              bundle.bundleIdentifier == "dev.crossrecorder.app.paste-timer",
-              bundle.executableURL?.resolvingSymlinksInPath().path == url.path + "/Contents/MacOS/PasteTimer"
-        else { NSSound.beep(); return }
+        guard #available(macOS 13.3, *), let url = timerURL else { NSSound.beep(); return }
         NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
             if let error { DispatchQueue.main.async { _ = NSApp.presentError(error) } }
         }

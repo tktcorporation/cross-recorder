@@ -112,9 +112,20 @@ For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_di
 
 ### Measure paste time on Mac
 
-Set **Hold** to **Fn** and enable dictation and Accessibility. While idle, Option-click the Cross Recorder menu bar icon and choose **Measure Paste Time…**. Keep the timer in front, hold Fn while saying a short phrase, then release it and wait for the result. Use a non-sensitive phrase. Normal dictation and Library settings still apply.
+Dictate into another app with **Hold** or **Hands-free** as usual. Option-click the Cross Recorder menu bar icon after your first automatic paste to see timings. No extra setup, test window or practice runs are needed.
 
-The timer measures from the macOS Fn release event to the first text change in its own field. It clears the text immediately. Hands-free dictation, manual retries and attempts that lose focus are excluded. Other apps may take a different amount of time. The timer shows the median and, after 20 successful pastes, the 95th percentile. Close the window to clear the measurements.
+- **Stop → ⌘V sent** ends when Cross Recorder sends the paste shortcut.
+- **Stop → field change** ends when macOS Accessibility reports a matching change in the same field. The character count and caret position must both advance by the paste length. If the app can’t report a match, this time is unavailable. Cross Recorder reads no field text for timing and cannot verify the exact words or whether they appeared on screen.
+
+Both measurements use the macOS timestamp for the physical Fn release when available. Otherwise, the estimate starts when Cross Recorder accepts the stop request and excludes one message’s travel time between app processes.
+
+Each row shows its count, latest time and median. **P95** (95th percentile) appears when that row reaches 20 samples through normal use.
+
+Timings stay on your Mac in `~/Library/Caches/dev.crossrecorder.app/dictation-timing.json`. The cache holds up to 100 samples for this app version. Samples contain only durations, with no app or field names, audio or transcripts. Choose **Reset Dictation Timings** while idle to clear them.
+
+**Optional Fn test.** With **Hold** set to **Fn**, Option-click the icon while idle and choose **Measure Paste Time…**. Keep the timer focused, hold Fn while saying a non-sensitive phrase, then release it. Normal dictation and Library settings apply.
+
+This separate timer measures from Fn release to the first text change in its own field and clears the text immediately. It excludes hands-free dictation, manual retries and attempts that lose focus. Closing the window clears only the test results.
 
 ### Choose a dictation model on Mac
 

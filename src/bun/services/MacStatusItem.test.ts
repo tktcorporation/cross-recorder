@@ -12,7 +12,7 @@ function setup() {
     stdin: new PassThrough(), stdout: new PassThrough(), kill: vi.fn(),
   });
   spawn.mockReturnValue(child);
-  const inspect = vi.fn((id: number): StatusSnapshot => ({
+  const inspect = vi.fn(({ id }: { id: number }): StatusSnapshot => ({
     id, status: "ready", mode: "dictation", canPaste: true, canQuit: true, canRestart: false, version: "1.2.3",
   }));
   const command = vi.fn();
@@ -36,7 +36,7 @@ describe("macOS status menu", () => {
     expect(child.stdin.read()?.toString()).toBe(JSON.stringify(inspect.mock.results[0]?.value) + "\n");
     send({ action: "inspect", id: 2 });
     send({ action: "inspect", id: 1 });
-    expect(inspect).toHaveBeenCalledExactlyOnceWith(2, true);
+    expect(inspect).toHaveBeenCalledExactlyOnceWith({ action: "inspect", id: 2 });
     expect(command).not.toHaveBeenCalled();
     send({ action: "paste-last", pid: 123 });
     send({ action: "quit-recorder" });
@@ -71,7 +71,40 @@ describe("macOS status menu", () => {
     const { send, inspect, dispose } = setup();
     send({ action: "ready" });
     send({ action: "info", id: 1 });
-    expect(inspect).toHaveBeenCalledExactlyOnceWith(1, false);
+    expect(inspect).toHaveBeenCalledExactlyOnceWith({ action: "info", id: 1 });
+    dispose();
+  });
+
+  it("accepts one reset only for the current Option-click with timings while idle", () => {
+    const { child, send, inspect, command, dispose } = setup();
+    const request = { action: "info", option: true, id: 1 };
+    const reset = { action: "reset-timings", id: 1 };
+    send({ action: "ready" });
+    send({ ...request, action: "inspect" });
+    for (const option of [false, 1, "true", null]) send({ ...request, option });
+    expect(inspect).not.toHaveBeenCalled();
+    send(request);
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(request);
+    send(reset);
+    const timing = { sent: { count: 1, last: 180, median: 180 } };
+    const ready = { ...inspect.mock.results[0]?.value, timing };
+    inspect.mockImplementation(({ id }) => ({ ...ready, id }));
+    send({ action: "info", id: 2 });
+    send({ ...reset, id: 2 });
+    send({ action: "inspect", id: 3 });
+    send({ ...reset, id: 3 });
+    inspect.mockReturnValueOnce({ ...ready, id: 4, status: "busy" });
+    send({ ...request, id: 4 });
+    send({ ...reset, id: 4 });
+    send({ ...request, id: 5 });
+    send({ ...request, id: 6 });
+    for (const id of [undefined, 0, 5, 6.1, "6", 2 ** 31]) send({ ...reset, id });
+    send({ ...reset, id: 6, text: "ignore" });
+    child.stdout.write('{"action":"reset-timings","id":6,"id":6}\n');
+    expect(command).not.toHaveBeenCalled();
+    send({ ...reset, id: 6 });
+    send({ ...reset, id: 6 });
+    expect(command).toHaveBeenCalledExactlyOnceWith({ ...reset, id: 6 });
     dispose();
   });
 
@@ -85,7 +118,7 @@ describe("macOS status menu", () => {
     send({ action: "inspect", id: 1 });
     send({ action: "select-microphone", id: 1, index: 0 });
     const ready = { ...inspect.mock.results[0]?.value, inputs };
-    inspect.mockImplementation(id => ({ ...ready, id }));
+    inspect.mockImplementation(({ id }) => ({ ...ready, id }));
     send({ action: "inspect", id: 2 });
     send({ action: "inspect", id: 3 });
     const choice = { action: "select-microphone", id: 3, index: 1 };

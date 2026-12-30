@@ -3,6 +3,7 @@ import Electrobun, {
 } from "electrobun/main";
 import { Effect } from "effect";
 import pkg from "../../../package.json" with { type: "json" };
+import { dictationLatency } from "./DictationLatency.js";
 import type { FloatingWindow } from "./FloatingWindow.js";
 import { installMacStatusItem, type StatusCommand, type StatusSelection, type StatusSnapshot } from "./MacStatusItem.js";
 import { createAppRestart } from "./RunningApp.js";
@@ -87,6 +88,9 @@ export function installResidentWindow(
         return;
       case "paste-last":
         if (commands.residentStatus().canPaste) commands.pasteFromMenu(message.pid);
+        return;
+      case "reset-timings":
+        if (commands.residentStatus().status === "ready" && dictationLatency.summary()) dictationLatency.clear();
         return;
       case "restart-recorder":
         if (commands.residentStatus().canQuit) restart?.restart();
@@ -174,11 +178,13 @@ export function installResidentWindow(
   }
 
   const stopStatusItem = process.platform === "darwin" ? installMacStatusItem({
-    inspect: (id, actions) => {
-      const { status, mode, canPaste, canQuit, inputs } = commands.residentStatus(actions ? id : undefined);
+    inspect: (request) => {
+      const { status, mode, canPaste, canQuit, inputs } =
+        commands.residentStatus(request.action === "inspect" ? request.id : undefined);
+      const timing = request.action === "info" && request.option ? dictationLatency.summary() : undefined;
       return {
-        id, status, mode, canPaste, canQuit, canRestart: canQuit && Boolean(restart?.available),
-        version: pkg.version, ...(inputs && { inputs }),
+        id: request.id, status, mode, canPaste, canQuit, canRestart: canQuit && Boolean(restart?.available),
+        version: pkg.version, ...(inputs && { inputs }), ...(timing && { timing }),
       };
     },
     command,

@@ -343,7 +343,33 @@ describe("useRecording lifecycle", () => {
       if (mode === "lock" || mode === "toggle" || mode === "other") toggle?.({ globe: "down" });
       await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
       expect(fixtures.request.finalizeRecording.mock.calls[0]?.[0].holdReleased).toBe(mode === "release" ? true : undefined);
+      expect(fixtures.request.finalizeRecording.mock.calls[0]?.[0].dictationDrainMs).toBeGreaterThanOrEqual(0);
     });
+
+    it.for(["global", "hands-free", "reversed clock", "Linux"])(
+      "times only the renderer drain after an accepted Mac stop (%s)", async (mode, { onTestFinished }) => {
+        const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+        onTestFinished(() => clock.mockRestore());
+        if (mode !== "Linux") fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin" });
+        fixtures.manager.stop.mockImplementationOnce(async ({ finalizeRecording }) => {
+          await Promise.resolve();
+          clock.mockReturnValue(mode === "reversed clock" ? 10 : 10_025.5);
+          return finalizeRecording({ sessionId: "s1" });
+        });
+        mount();
+        const toggle = fixtures.handlers.get("toggle-recording");
+        const shortcut = mode === "hands-free" ? { globe: "toggle" as const } : {};
+        toggle?.(shortcut);
+        await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+        if (mode === "global") toggle?.({}); // repeat during the guard
+        clock.mockReturnValue(10_000);
+        toggle?.(shortcut);
+        await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+        expect(fixtures.request.finalizeRecording).toHaveBeenCalledExactlyOnceWith({
+          sessionId: "s1", ...((mode === "global" || mode === "hands-free") && { dictationDrainMs: 25.5 }),
+        });
+      },
+    );
 
     it.each([true, false])("saves without insertion when Fn monitoring stops (locked=%s)", async (locked) => {
       vi.stubGlobal("window", new EventTarget());
@@ -678,7 +704,7 @@ describe("useRecording lifecycle", () => {
       actions.stopRecording();
       await vi.waitFor(() => expect(state().sessionState.type).toBe("idle"));
       expect(fixtures.request.finalizeRecording).toHaveBeenCalledExactlyOnceWith({
-        sessionId: "s1", recoverInterruptedDictation: true,
+        sessionId: "s1", recoverInterruptedDictation: true, dictationDrainMs: expect.any(Number),
       });
       expect(state().recordings[0]?.transcriptionErrors?.mic).toBe("Unavailable");
       await state().transcribe("s1", "mic", async () => ({ status: "done", trackKind: "mic", text: "Saved." }));

@@ -160,6 +160,8 @@ export type CrossRecorderRPC = {
           incompleteAudio?: true;
           /** The hold shortcut's key-up caused this stop. The host owns its timestamp. */
           holdReleased?: true;
+          /** Elapsed time from an accepted Mac dictation stop to this RPC. */
+          dictationDrainMs?: number;
           /** Only an explicit dictation stop may request on-device recovery in Library. */
           recoverInterruptedDictation?: true;
           meeting?: MeetingNotes;

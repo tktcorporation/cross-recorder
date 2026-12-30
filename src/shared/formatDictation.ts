@@ -26,8 +26,11 @@ const gap = /[\p{Zs}\t]+/u.source;
 // A short group contains a capital and at most one more capital or digit.
 // Longer words such as API and NPM stand on their own.
 const group = /(?:[A-ZＡ-Ｚ][A-ZＡ-Ｚ0-9０-９]?|[0-9０-９][A-ZＡ-Ｚ])/u.source;
-const startsWithGroup = new RegExp(`^${group}(?!${identifier.source})`, "u");
-const endsWithGroup = new RegExp(`(?<!${identifier.source})${group}$`, "u");
+// Only a whole group, a run of initials, or a group touching Japanese
+// text extends an abbreviation. The C in "C++" or "C drive" does not.
+const japanese = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u.source;
+const startsWithGroup = new RegExp(`^${group}(?:$|${japanese}|${gap}${group}(?!${identifier.source}))`, "u");
+const endsWithGroup = new RegExp(`(?:^|${japanese}|(?<!${identifier.source})${group}${gap})${group}$`, "u");
 
 // Test boundaries before choosing a match. A partial phrase in "VＰN P M"
 // must not consume the start of an independent rule for "P M".

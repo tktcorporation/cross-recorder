@@ -287,6 +287,19 @@ describe("personal dictionary", () => {
     expect(prepared.restore(prepared.text)).toBe(expected);
   });
 
+  it.each([true, false])("keeps literal technical names and phrases beside short words with cleanup %s", cleanup => {
+    const rules = [
+      { from: "C++", to: "cpp" }, { from: "++", to: "increment" },
+      { from: "F#", to: "F sharp" }, { from: "Objective-C", to: "ObjC" },
+      { from: "C drive", to: "disk" }, { from: "plan B", to: "backup" },
+    ];
+    const text = "A C++ module, a C++ module. A F# library, Objective-C UI, A C drive, plan B OK.";
+    const expected = "A cpp module, a cpp module. A F sharp library, ObjC UI, A disk, backup OK.";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
+  });
+
   it("keeps compact names independent and protects single letters inside a run", () => {
     const rules = [{ from: "P", to: "p" }, { from: "NPM", to: "npm" }];
     expect(formatDictation("I NPM install. API P URL. AB P CD.", { cleanup: true, replacements: rules }))

@@ -278,6 +278,12 @@ describe("personal dictionary", () => {
     expect(formatDictation(text, { cleanup: false, replacements: [...initials, { from: "P", to: "p" }] })).toBe(text);
   });
 
+  it.each([true, false])("looks past mixed widths in longer words with cleanup %s", cleanup => {
+    const rules = [{ from: "Ｐ Ｍ", to: "PM" }, { from: "P M", to: "PM" }, { from: "P", to: "p" }];
+    expect(formatDictation("OpenＡI Ｐ Ｍ、Ｐ Ｍ AＰI、ＡＢC P M、P M LＬＭ、API P AＰI", { cleanup, replacements: rules }))
+      .toBe("OpenＡI PM、PM AＰI、ＡＢC PM、PM LＬＭ、API p AＰI");
+  });
+
   it("limits the extra boundary to short uppercase groups on both sides", () => {
     const rules = [{ from: "A　B", to: "AB" }, { from: "API URL", to: "endpoint" }];
     expect(formatDictation("Z A　B、A　B Z、API A　B Tool、X API URL Y", { cleanup: false, replacements: rules }))

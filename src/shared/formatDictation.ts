@@ -48,14 +48,13 @@ const groupedInitials = /^[A-ZＡ-Ｚ]{1,2}(?:[\p{Zs}\t]+[A-ZＡ-Ｚ]{1,2})+$/u;
 function hasAdjacentInitials(text: string, edge: number, step: -1 | 1, allowPair: boolean) {
   let index = edge;
   while (/[\p{Zs}\t]/u.test(text.charAt(index))) index += step;
-  if (index === edge) return false;
   const first = text.charAt(index);
+  if (index === edge || !capital.test(first)) return false;
   const second = text.charAt(index + step);
-  // Retain the ASCII boundary in mixed-width text such as "１G P M".
-  if (/[A-Z]/.test(first) && !/\w/.test(second)) return true;
-  if (!capital.test(first)) return false;
-  return !identifierPart.test(second) ||
-    (allowPair && capital.test(second) && !identifierPart.test(text.charAt(index + 2 * step)));
+  if (!identifierPart.test(second)) return true;
+  if (identifierPart.test(text.charAt(index + 2 * step))) return false;
+  // Also protect an isolated ASCII initial at a width change, as in "１G P M".
+  return (allowPair && capital.test(second)) || (/[A-Z]/.test(first) && !/\w/.test(second));
 }
 
 function dictionary(rules: DictationPreferences["replacements"]) {

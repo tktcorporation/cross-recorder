@@ -10,7 +10,7 @@ mode="${1:-}"
 [[ "$mode" == --layout-only || "$mode" == --signed ]] || exit 2
 
 verify_layout() {
-  local path="$1" helper key
+  local path="$1" timer="$1/Contents/Helpers/Paste Timer.app" helper key
   [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$path/Contents/Info.plist")" == dev.crossrecorder.app ]]
   for key in NSMicrophoneUsageDescription NSScreenCaptureUsageDescription NSSpeechRecognitionUsageDescription; do
     [[ -n "$(/usr/bin/plutil -extract "$key" raw -expect string -o - "$path/Contents/Info.plist")" ]]
@@ -19,6 +19,12 @@ verify_layout() {
     Contents/Resources/app/native/{dictation-target,dictation-fillers,capture-system-audio,transcribe-audio,status-item}; do
     test -f "$path/$helper" && test -x "$path/$helper" || return 1
   done
+  [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$timer/Contents/Info.plist")" == dev.crossrecorder.app.paste-timer ]]
+  [[ "$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$timer/Contents/Info.plist")" == PasteTimer ]]
+  [[ "$(/usr/bin/plutil -extract CFBundlePackageType raw -o - "$timer/Contents/Info.plist")" == APPL ]]
+  [[ -f "$timer/Contents/MacOS/PasteTimer" && -x "$timer/Contents/MacOS/PasteTimer" ]]
+  [[ ! -e "$path/Contents/Resources/app/native/PasteTimer" ]]
+  /usr/bin/codesign --verify --strict "$timer"
 }
 verify_layout "$bundle"
 node scripts/macos-update-integrity.mjs
@@ -47,6 +53,7 @@ verify_app() {
   verify_code "$native/capture-system-audio" dev.crossrecorder.app.capture
   verify_code "$native/transcribe-audio" dev.crossrecorder.app.transcribe
   verify_code "$native/status-item" dev.crossrecorder.app.status-item
+  verify_code "$path/Contents/Helpers/Paste Timer.app" dev.crossrecorder.app.paste-timer
   /usr/sbin/spctl --assess --type execute --verbose=4 "$path"
   xcrun stapler validate "$path"
 }

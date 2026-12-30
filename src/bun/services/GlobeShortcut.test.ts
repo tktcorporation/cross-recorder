@@ -16,6 +16,22 @@ describe.skipIf(process.platform === "win32")("Globe monitor", () => {
   });
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
+  it.for(["Fn", "Fn+Space", "Alt+I"])("timestamps only an Fn hold (%s)", async (hold, { onTestFinished }) => {
+    writeFileSync(helper, `#!/bin/sh
+      [ "$CROSS_RECORDER_FN_TIMING" = 1 ] || exit 1
+      echo ready
+      for line in down up:123456 up up:0 up:01 up:+1 up:1.5 up:1:2 up:9007199254740992; do echo "$line"; done
+      read -r line
+    `, { mode: 0o700 });
+    const send = vi.fn();
+    const monitor = new GlobeShortcut(preference, helper, send);
+    onTestFinished(() => monitor.dispose());
+    await monitor.setEnabled(true, { holdAccelerator: hold, handsFreeAccelerator: "F9" });
+    await vi.waitFor(() => expect(send.mock.calls).toEqual([
+      ["down"], hold === "Fn" ? ["up", 123456] : ["up"], ...Array(7).fill(["up"]),
+    ]));
+  });
+
   it("persists only after handshake and resets on shutdown", async ({ onTestFinished }) => {
     writeFileSync(helper, '#!/bin/sh\necho down\necho ready\necho down\necho other\necho lock\necho up\nread -r line\n', { mode: 0o700 });
     const send = vi.fn();

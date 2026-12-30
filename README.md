@@ -110,6 +110,12 @@ Windows supports standard Edit and RichEdit controls. Linux requires an AT-SPI a
 
 For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_dictation_gtk.py --run` with the AT-SPI bindings above, `xvfb`, `xauth`, `dbus-run-session`, `at-spi2-core` and `gir1.2-gtk-3.0`. The test uses an isolated display and session bus.
 
+### Measure paste time on Mac
+
+Set **Hold** to **Fn** and enable dictation and Accessibility. While idle, Option-click the Cross Recorder menu bar icon and choose **Measure Paste Time…**. Keep the timer in front, hold Fn while saying a short phrase, then release it and wait for the result. Use a non-sensitive phrase. Normal dictation and Library settings still apply.
+
+The timer measures from the macOS Fn release event to the first text change in its own field. It clears the text immediately. Hands-free dictation, manual retries and attempts that lose focus are excluded. Other apps may take a different amount of time. The timer shows the median and, after 20 successful pastes, the 95th percentile. Close the window to clear the measurements.
+
 ### Choose a dictation model on Mac
 
 In **Settings → Speech recognition**, enable **Use Apple speech recognition**. Choose a language, select **SpeechTranscriber** under **Dictation model** and click **Save**. **Standard** remains the default. You can switch back at any time.

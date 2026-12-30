@@ -158,6 +158,8 @@ export type CrossRecorderRPC = {
           config: RecordingConfig;
           totalChunks: Record<TrackKind, number>;
           incompleteAudio?: true;
+          /** The hold shortcut's key-up caused this stop. The host owns its timestamp. */
+          holdReleased?: true;
           /** Only an explicit dictation stop may request on-device recovery in Library. */
           recoverInterruptedDictation?: true;
           meeting?: MeetingNotes;

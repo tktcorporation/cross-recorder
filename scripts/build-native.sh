@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build native helpers for the current platform.
-# - macOS: ScreenCaptureKit, Speech, Foundation Models, Accessibility and menu bar helpers (Swift)
+# - macOS: ScreenCaptureKit, Speech, Foundation Models, Accessibility, menu bar and Paste Timer (Swift)
 # - Windows: UI Automation dictation helper (.NET Framework)
 # - Linux: PipeWire/PulseAudio capture and AT-SPI dictation helpers
 
@@ -122,6 +122,20 @@ case "$(uname -s)" in
       echo "Missing menu bar selector in native helper" >&2
       exit 1
     fi
+
+    TIMER_SRC="$PROJECT_ROOT/src/native/macos/paste-timer"
+    if [[ "${CI:-}" == "true" ]]; then
+      swiftc -parse-as-library "$TIMER_SRC/Timing.swift" "$SCRIPT_DIR/check-paste-timer.swift" \
+        -o "$PROJECT_ROOT/build/check-paste-timer"
+      "$PROJECT_ROOT/build/check-paste-timer"
+    fi
+    # The macOS postBuild hook moves the packaged binary into its own app bundle.
+    OUTPUT="$OUTPUT_DIR/PasteTimer"
+    MACOSX_DEPLOYMENT_TARGET=13.3 swiftc -O -parse-as-library -framework AppKit \
+      "$TIMER_SRC/PasteTimer.swift" "$TIMER_SRC/Timing.swift" -o "$OUTPUT"
+    chmod +x "$OUTPUT"
+    echo "Built: $OUTPUT"
+
     # Settings checks for this selector before launching a native helper.
     for helper in capture-system-audio transcribe-audio dictation-target; do
       if ! LC_ALL=C grep -aFq -- '--permission-status' "$OUTPUT_DIR/$helper"; then

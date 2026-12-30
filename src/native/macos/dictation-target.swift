@@ -22,6 +22,20 @@ enum InsertionRequest: Equatable {
         if case .menuPaste(let pid) = self { return foregroundPID == pid }
         return true
     }
+
+    // Only Paste Timer correlates a delivery with the Fn release that stopped it.
+    func pasteToken(for bundleIdentifier: String, releaseMicros: String? = nil, id: UUID = UUID()) -> Data {
+        guard bundleIdentifier == "dev.crossrecorder.app.paste-timer" else { return Data(id.uuidString.utf8) }
+        switch self {
+        case .dictation:
+            if let value = releaseMicros, let micros = UInt64(value), (1...9_007_199_254_740_991).contains(micros),
+               String(micros) == value {
+                return Data("fn:\(value):\(id.uuidString)".utf8)
+            }
+            return Data("auto:\(id.uuidString)".utf8)
+        case .pasteLast, .menuPaste: return Data("retry:\(id.uuidString)".utf8)
+        }
+    }
 }
 
 // Both helpers build independently. Keep these forms aligned with NativeTranscription.
@@ -796,6 +810,7 @@ struct TemporaryPaste {
     let finish: (Bool) -> Void
 
     static func prepare(_ text: String, on board: NSPasteboard = .general,
+                        token makeToken: @autoclosure () -> Data = Data(UUID().uuidString.utf8),
                         validate: () throws -> Void,
                         wait: @escaping (TimeInterval) -> Void = {
                             RunLoop.current.run(until: Date(timeIntervalSinceNow: $0))
@@ -822,7 +837,7 @@ struct TemporaryPaste {
         let provider = PasteTextProvider(text)
         let temporary = NSPasteboardItem()
         let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
-        let token = Data(UUID().uuidString.utf8)
+        let token = makeToken()
         guard temporary.setDataProvider(provider, forTypes: [.string]),
               temporary.setData(token, forType: transient),
               board.changeCount == original else { return nil }
@@ -983,9 +998,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication, clipboard: Cli
                    secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
                    modifiersReleased: @escaping () -> Bool = pasteModifiersReleased,
                    pause: () -> Void = pauseForPasteRelease,
-                   prepare: (String, () throws -> Void) throws -> TemporaryPaste? = {
-                       try TemporaryPaste.prepare($0, validate: $1)
-                   },
+                   prepare: (String, () throws -> Void) throws -> TemporaryPaste?,
                    resolveKey: @escaping () -> CGKeyCode? = currentPasteKey,
                    post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) },
                    onSent: () -> Void = reportPasteSent) -> String {
@@ -1053,7 +1066,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication, clipboard: Cli
 }
 
 // Match KeyboardEvent.code positions, even with an IME or a non-US input source.
-// The host sends normalized accelerators and receives only gesture names.
+// The host receives recognized gestures, never arbitrary keystrokes.
 private struct DictationBinding: Equatable {
     static let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
     private static let positions: [String: Int] = [
@@ -1114,6 +1127,7 @@ struct GlobeGesture {
     private let hold: DictationBinding
     private let handsFree: DictationBinding
     private(set) var held = false
+    private var locked = false
     private var consumed = Set<Int64>()
 
     init?(arguments: [String]) {
@@ -1127,6 +1141,7 @@ struct GlobeGesture {
 
     mutating func reset() {
         held = false
+        locked = false
         consumed.removeAll()
     }
 
@@ -1138,18 +1153,23 @@ struct GlobeGesture {
     }
 
     mutating func handle(_ type: CGEventType, key: Int64, flags: CGEventFlags,
-                         repeated: Bool, send: (String) -> Void) -> Bool {
+                         repeated: Bool, timestamp: UInt64 = 0, send: (String) -> Void) -> Bool {
         if type == .flagsChanged {
             if hold.key == Int64(kVK_Function) {
                 guard key == hold.key else { return false }
                 if flags.contains(.maskSecondaryFn) {
                     guard !held && hold.matches(key, flags) else { return held }
                     held = true
+                    locked = false
                     send("down")
                 } else {
                     guard held else { return false }
                     held = false
-                    send("up")
+                    // CGEvent timestamps are nanoseconds since boot. A lock
+                    // makes this release irrelevant to the eventual stop.
+                    let micros = timestamp / 1_000
+                    let timed = !locked && micros > 0 && flags.intersection(DictationBinding.modifiers).isEmpty
+                    send(timed ? "up:\(micros)" : "up")
                 }
                 return true
             }
@@ -1186,6 +1206,7 @@ struct GlobeGesture {
             // hold itself. Never drop shared or unrelated modifiers.
             let extra = hold.flags.subtracting(handsFree.flags)
             guard handsFree.matches(key, held ? flags.subtracting(extra) : flags) else { return false }
+            if held { locked = true }
             send(held ? "lock" : "toggle")
         }
         consumed.insert(key)
@@ -1197,6 +1218,8 @@ struct GlobeGesture {
 private final class GlobeMonitor {
     var gesture: GlobeGesture
     var tap: CFMachPort?
+    // Older hosts only recognize the bare "up" message.
+    private let timed = ProcessInfo.processInfo.environment["CROSS_RECORDER_FN_TIMING"] == "1"
 
     init(_ gesture: GlobeGesture) {
         self.gesture = gesture
@@ -1225,6 +1248,7 @@ private final class GlobeMonitor {
                     if let tap = monitor.tap { CGEvent.tapEnable(tap: tap, enable: true) }
                 } else if monitor.gesture.handle(type, key: event.getIntegerValueField(.keyboardEventKeycode),
                             flags: event.flags, repeated: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+                            timestamp: monitor.timed && type == .flagsChanged ? event.timestamp : 0,
                             send: monitor.send) {
                     return nil
                 }
@@ -1340,8 +1364,15 @@ else { reject("failed") }
 func reportShortcut(_ status: String) {
     if status != "paste-sent" { print(status) }
 }
+let preparePaste: (String, () throws -> Void) throws -> TemporaryPaste? = { value, validate in
+    let release = getenv("CROSS_RECORDER_FN_RELEASE_US").map { String(cString: $0) }
+    return try TemporaryPaste.prepare(value, token: request.pasteToken(for: originalApp.bundleIdentifier,
+                                                                       releaseMicros: release), validate: validate)
+}
 guard let (target, method, caret) = bound else {
-    reportShortcut(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: { snapshot.stillUnidentified(in: originalApp) }))
+    reportShortcut(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: {
+        snapshot.stillUnidentified(in: originalApp)
+    }, prepare: preparePaste))
     exit(0)
 }
 if method != .selectedText {
@@ -1355,7 +1386,7 @@ if method != .selectedText {
             catch { return false }
         }
         return insertionPoint(for: method, read: { readAttribute(current.element, $0) }) == caret
-    }))
+    }, prepare: preparePaste))
     exit(0)
 }
 guard case .success(let current) = focusedTarget(in: originalApp, binding: false),

@@ -63,9 +63,9 @@ for byte in (choices + "\n").utf8 {
 precondition(streamed.count == 1, "Handle splits inside UTF-8 and escaped characters")
 let offered = streamed[0]
 
-var actions = Inspection(id: 8, actions: true, pastePID: 123)
-let info = Inspection(id: 8, actions: false, pastePID: nil)
-let stale = Inspection(id: 9, actions: true, pastePID: 123)
+var actions = Inspection(id: 8, purpose: .actions, pastePID: 123)
+let info = Inspection(id: 8, purpose: .info, pastePID: nil)
+let stale = Inspection(id: 9, purpose: .actions, pastePID: 123)
 precondition(actions.accepts(ready, now: actions.deadline - .milliseconds(1)))
 precondition(!actions.accepts(ready, now: actions.deadline) && !stale.accepts(ready))
 precondition(info.rows(ready).map(\.title) == ["Cross Recorder 1.2.3-beta.1+9", "Ready · Dictation",
@@ -80,6 +80,21 @@ func enabled(_ rows: [MenuRow]) -> [MenuCommand] {
 precondition(enabled(info.rows(ready)) == [.open])
 precondition(enabled(actions.rows(ready)) == [.open, .history, .paste, .restart, .quit])
 precondition(enabled(actions.rows(nil)) == [.open, .history] && enabled(stale.rows(ready)) == [.open, .history])
+precondition(Inspection.Purpose.menu(actions: false, option: false, timerAvailable: true) == .info)
+precondition(Inspection.Purpose.menu(actions: false, option: true, timerAvailable: false) == .info)
+precondition(Inspection.Purpose.menu(actions: true, option: true, timerAvailable: true) == .actions)
+let option = Inspection.Purpose.menu(actions: false, option: true, timerAvailable: true)
+let timerMenu = Inspection(id: 8, purpose: option, pastePID: nil)
+let launch = Inspection(id: 9, purpose: .launchTimer, pastePID: nil)
+precondition(enabled(timerMenu.rows(ready)) == [.open, .pasteTimer])
+precondition(timerMenu.rows(ready).last?.title == "Measure Paste Time…")
+precondition(timerMenu.message(.pasteTimer, reply: ready) == nil, "The timer never sends a paste command")
+precondition(!actions.allowsTimer(ready) && !info.allowsTimer(ready))
+precondition(enabled(timerMenu.rows(nil)) == [.open])
+precondition(!launch.allowsTimer(nil) && !launch.allowsTimer(ready), "Require a fresh idle reply")
+let stillReady = replacing(#""id":8"#, with: #""id":9"#)!
+precondition(enabled(timerMenu.rows(stillReady)) == [.open] && launch.allowsTimer(stillReady))
+precondition(launch.rows(stillReady).isEmpty, "The second inspection must not reopen the menu")
 for snapshot in [ready, nil] {
     precondition(actions.rows(snapshot)[4...5].allSatisfy { !$0.enabled && $0.children.isEmpty })
     precondition(actions.message(.microphone(0), reply: snapshot) == nil)
@@ -124,9 +139,16 @@ for state: StatusSnapshot.Status in [.starting, .recording, .saving, .transcribi
     precondition(actions.rows(busy)[4...5].allSatisfy { !$0.enabled && $0.children.isEmpty })
     precondition(actions.message(.language(0), reply: busy) == nil)
 }
+for state: StatusSnapshot.Status in [.starting, .recording, .saving, .transcribing, .exporting, .busy] {
+    let busy = valid.replacingOccurrences(of: "ready", with: state.rawValue)
+    let changed = busy.replacingOccurrences(of: #""id":8"#, with: #""id":9"#)
+    precondition(enabled(timerMenu.rows(StatusSnapshot.decode(Data(busy.utf8))!)) == [.open])
+    precondition(!launch.allowsTimer(StatusSnapshot.decode(Data(changed.utf8))!))
+}
 let limited = StatusSnapshot(id: 8, status: .ready, mode: .recorder, canPaste: false, canQuit: true,
                              canRestart: false, version: "1.2", inputs: nil)
 precondition(enabled(actions.rows(limited)) == [.open, .history, .quit])
+precondition(enabled(timerMenu.rows(limited)) == [.open, .pasteTimer], "No previous dictation is needed")
 let exporting = StatusSnapshot.decode(Data(valid.replacingOccurrences(of: "ready", with: "exporting").utf8))!
 precondition(enabled(actions.rows(exporting)) == [.open, .history, .paste])
 actions.checkDestination(123)
@@ -141,6 +163,14 @@ for pid: Int32? in [nil, 0, -1, 4321] {
 
 let bundle = "/Applications/Cross Recorder.app"
 let helper = bundle + "/Contents/Resources/app/native/status-item"
+precondition(pasteTimerURL(executable: helper)?.path == bundle + "/Contents/Helpers/Paste Timer.app")
+let renamed = "/Volumes/Installer.app/Cross Recorder (2).app"
+precondition(pasteTimerURL(executable: renamed + "/Contents/Resources/app/native/status-item")?.path ==
+             renamed + "/Contents/Helpers/Paste Timer.app")
+for path in ["/build/native/status-item", String(helper.dropFirst()), helper + ".other", "/../" + helper,
+             "/.app/Contents/Resources/app/native/status-item", "/Other/Contents/Resources/app/native/status-item"] {
+    precondition(pasteTimerURL(executable: path) == nil, "Reject an unrecognized menu helper location")
+}
 let bun = bundle + "/Contents/MacOS/bun"
 let launcher = bundle + "/Contents/MacOS/launcher"
 let restart = RestartRequest(arguments: ["--restart", "217", bundle], parent: 217, executable: helper)!

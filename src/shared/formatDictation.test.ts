@@ -71,6 +71,61 @@ describe("personal dictionary", () => {
       .toBe("voiceは人工知能です。AI_2 OpenAI 1AI AIs ai voiceovers speech Voice");
   });
 
+  it.each([true, false])("only replaces whole katakana terms with cleanup %s", (cleanup) => {
+    const rules = [
+      { from: "スラック", to: "Slack" },
+      { from: "エヌピーエム", to: "npm" },
+      { from: "ピーエヌピーエム", to: "pnpm" },
+    ];
+    const text = "新しいスラックスを買いました。スラックで連絡。スラック・エヌピーエム、ピーエヌピーエムとディーエヌピーエム。";
+    expect(formatDictation(text, { cleanup, replacements: rules }, "ja-JP"))
+      .toBe("新しいスラックスを買いました。Slackで連絡。Slack・npm、pnpmとディーエヌピーエム。");
+  });
+
+  it("protects both ends of katakana words across widths, modifiers and supplementary letters", () => {
+    const rules = [{ from: "カ", to: "K" }, { from: "ｶ", to: "k" }];
+    const words = "スカ、カス、スーカ、カー、ｽｰｶ、ｶｰ、カ\u3099、ｶﾞ、ハ\u309Aカ、カㇰ、\u{1B000}カ、カ\u{1B000}";
+    expect(formatDictation(words + "、カ･ｶ", { cleanup: false, replacements: rules })).toBe(words + "、K･k");
+  });
+
+  it("uses the preceding kana to distinguish shared marks on hiragana and katakana", () => {
+    const rules = [{ from: "スラック", to: "Slack" }];
+    const compounds = "ハ\u3099スラック、ハースラック、ﾊﾞｰスラック、ハーーースラック";
+    const text = "私がスラックを使う。私か\u3099スラックを使う。あのースラックを使う。";
+    expect(formatDictation(text + compounds, { cleanup: true, replacements: rules }))
+      .toBe("私がSlackを使う。私か\u3099Slackを使う。あのーSlackを使う。" + compounds);
+  });
+
+  it("keeps marks in katakana words when the registered term ends in a mark", () => {
+    const rules = [{ from: "ハー", to: "H" }, { from: "あのー", to: "あの" }, { from: "ー", to: "-" }];
+    expect(formatDictation("ハースラック、あのースラック、カー、ーラ、ハー", { cleanup: false, replacements: rules }))
+      .toBe("ハースラック、あのスラック、カー、ーラ、H");
+  });
+
+  it("checks each edge of a mixed-script registration independently", () => {
+    const rules = [{ from: "スラックAPI", to: "A" }, { from: "新スラック", to: "B" }];
+    const text = "マイスラックAPI、スラックAPI用、スラックAPIキー、新スラックス、マイ新スラック";
+    expect(formatDictation(text, { cleanup: false, replacements: rules }))
+      .toBe("マイスラックAPI、A用、Aキー、新スラックス、マイB");
+  });
+
+  it("tries the next whole phrase when the longest entry would split a katakana word", () => {
+    const rules = [
+      { from: "新", to: "新型" },
+      { from: "新スラック", to: "新Slack" },
+      { from: "スラックス", to: "ズボン" },
+    ];
+    expect(formatDictation("新スラックと新スラックス、`スラックス`と「新スラック」", { cleanup: true, replacements: rules }))
+      .toBe("新Slackと新型ズボン、`スラックス`と「新スラック」");
+  });
+
+  it("masks partial katakana matches in model context and restores only whole terms", () => {
+    const rules = [{ from: "スラック", to: "Slack" }];
+    const prepared = prepareFillerText("スラックス um Slackとスラック", rules);
+    expect(prepared.review).toBe("\0".repeat(4) + "ス um " + "\0".repeat(5) + "と" + "\0".repeat(4));
+    expect(prepared.restore(prepared.text)).toBe("スラックス um SlackとSlack");
+  });
+
   const initials = [
     { from: "P M", to: "PM" },
     { from: "P N", to: "PN" },

@@ -1,5 +1,4 @@
 import { useEffect, useCallback, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { rpc } from "../rpc.js";
 import { useDictationStore } from "../stores/dictationStore.js";
 import { recordingBusy, useRecordingStore } from "../stores/recordingStore.js";
@@ -9,19 +8,10 @@ import { useUpdateStore } from "../stores/updateStore.js";
  * アプリのアップデート状態を表示・操作するコンポーネント。
  *
  * 背景: Electrobun のアップデート機能と連携し、バージョン表示・確認・
- * ダウンロード・適用の UI を提供する。状態遷移時にフェードアニメーションを適用。
+ * ダウンロード・適用の UI を提供する。
  *
  * 呼び出し元: App.tsx (フッター領域)
  */
-
-/** 状態遷移時のフェードアニメーション設定 */
-const fadeVariants = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1 },
-  exit: { opacity: 0 },
-};
-
-const fadeTransition = { duration: 0.15 };
 
 export function UpdateNotification() {
   const {
@@ -120,26 +110,22 @@ export function UpdateNotification() {
   const renderContent = () => {
     if (updateStatus === "idle") {
       return currentVersion ? (
-        <motion.button
+        <button
           key="idle"
           onClick={handleCheckForUpdate}
           className="text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded-sm"
           title="Check for updates"
-          {...fadeVariants}
-          transition={fadeTransition}
         >
           v{currentVersion}
-        </motion.button>
+        </button>
       ) : null;
     }
 
     if (updateStatus === "checking") {
       return (
-        <motion.span
+        <span
           key="checking"
           className="flex items-center gap-1.5 text-xs text-muted-foreground"
-          {...fadeVariants}
-          transition={fadeTransition}
         >
           <svg
             className="h-3 w-3 animate-spin"
@@ -161,44 +147,38 @@ export function UpdateNotification() {
             />
           </svg>
           Checking…
-        </motion.span>
+        </span>
       );
     }
 
     if (updateStatus === "up-to-date") {
       return (
-        <motion.span
+        <span
           key="up-to-date"
           className="text-xs text-green-400"
-          {...fadeVariants}
-          transition={fadeTransition}
         >
           Up to date (v{currentVersion})
-        </motion.span>
+        </span>
       );
     }
 
     if (updateStatus === "available") {
       return (
-        <motion.button
+        <button
           key="available"
           onClick={handleDownload}
           className="rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground hover:bg-playback/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          {...fadeVariants}
-          transition={fadeTransition}
         >
           Update available
-        </motion.button>
+        </button>
       );
     }
 
     if (updateStatus === "downloading") {
       return (
-        <motion.div
+        <div
           key="downloading"
           className="flex items-center gap-2"
-          {...fadeVariants}
-          transition={fadeTransition}
         >
           <div className="h-1.5 w-20 overflow-hidden rounded-full bg-secondary">
             <div
@@ -209,17 +189,13 @@ export function UpdateNotification() {
           <span className="text-xs text-muted-foreground">
             {progress > 0 ? `${progress}%` : "Downloading…"}
           </span>
-        </motion.div>
+        </div>
       );
     }
 
     if (updateStatus === "ready") {
       return (
-        <motion.span
-          key="ready"
-          {...fadeVariants}
-          transition={fadeTransition}
-        >
+        <span key="ready">
           <button
             disabled={busy}
             onClick={handleApply}
@@ -232,30 +208,26 @@ export function UpdateNotification() {
               {busy ? "Finish recording or transcription first." : "Recorder was busy. Try again."}
             </span>
           )}
-        </motion.span>
+        </span>
       );
     }
 
     if (updateStatus === "applying") {
       return (
-        <motion.span
+        <span
           key="applying"
           className="text-xs text-yellow-400"
-          {...fadeVariants}
-          transition={fadeTransition}
         >
           Updating…
-        </motion.span>
+        </span>
       );
     }
 
     if (updateStatus === "error") {
       return (
-        <motion.div
+        <div
           key="error"
           className="flex items-center gap-1"
-          {...fadeVariants}
-          transition={fadeTransition}
         >
           <span className="max-w-32 truncate text-xs text-destructive" title={errorMessage}>
             Update failed
@@ -266,16 +238,12 @@ export function UpdateNotification() {
           >
             Retry
           </button>
-        </motion.div>
+        </div>
       );
     }
 
     return null;
   };
 
-  return (
-    <AnimatePresence mode="wait">
-      {renderContent()}
-    </AnimatePresence>
-  );
+  return renderContent();
 }

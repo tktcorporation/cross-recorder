@@ -11,12 +11,29 @@ const literal = /(`+[^`]*`+|(?:\b[a-z]{2,16}:\/\/|www\.)\S+|\S{1,64}@\S+|(?<![\w
 
 const unchanged = (text: string) => text;
 
-function dictionaryAlternatives(phrases: Iterable<string>) {
-  // Limit word boundaries to ASCII so
-  // e.g. "API" matches "新APIを" but not "APIs" or "my_API".
+// Vowel and voicing marks belong to the preceding kana. Keep ・ and 、 as separators.
+const katakana = /\p{sc=Katakana}/u;
+const kanaMark = /[\u3099-\u309cーｰﾞﾟ]/u;
+const katakanaPart = `${katakana.source}|${kanaMark.source}`;
+const katakanaWithMarks = `${katakana.source}${kanaMark.source}*`;
+// An entry made entirely of marks must not split a word either.
+const endsInKatakana = new RegExp(`(?:${katakanaWithMarks}|^${kanaMark.source}+)$`, "u");
+
+function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | "mask") {
   return [...phrases].sort((a, b) => b.length - a.length).map((phrase) => {
+    // "API" matches "新APIを" but not "APIs" or "my_API".
+    let left = /^\w/.test(phrase) ? "(?<!\\w)" : "";
+    let right = /\w$/.test(phrase) ? "(?!\\w)" : "";
+    // Keep partial katakana matches private even when substitution skips them.
+    if (purpose === "replace") {
+      const [first = ""] = phrase;
+      // Only scan back across marks at a matching letter, never at every mark in a run.
+      if (katakana.test(first)) left = `(?=${first})(?<!${katakanaWithMarks})`;
+      else if (kanaMark.test(first)) left = `(?<!${katakanaPart})`;
+      if (endsInKatakana.test(phrase)) right = `(?!${katakanaPart})`;
+    }
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return (/^\w/.test(phrase) ? "(?<!\\w)" : "") + escaped + (/\w$/.test(phrase) ? "(?!\\w)" : "");
+    return left + escaped + right;
   }).join("|");
 }
 
@@ -31,7 +48,7 @@ function hasAdjacentInitial(text: string, edge: number, step: -1 | 1) {
 function dictionary(rules: DictationPreferences["replacements"]) {
   if (!rules.length) return unchanged;
   const entries = new Map(rules.map(({ from, to }) => [from, to]));
-  const pattern = new RegExp(dictionaryAlternatives(entries.keys()), "gu");
+  const pattern = new RegExp(dictionaryAlternatives(entries.keys(), "replace"), "gu");
   return (text: string) => text.replace(pattern, (match, offset: number) => {
     // Skip partial replacements, but still mask these matches in hideDictionary.
     if (/^[A-Z](?:[\p{Zs}\t]+[A-Z])*$/u.test(match) &&
@@ -45,7 +62,7 @@ function hideDictionary(text: string, rules: DictationPreferences["replacements"
   const phrases = new Set(rules.flatMap(({ from, to }) => [from, to]));
   // Look ahead at every start position, even inside a previous match.
   // A preferred spelling and another spoken phrase can overlap.
-  const pattern = new RegExp("(?=(" + dictionaryAlternatives(phrases) + "))", "gu");
+  const pattern = new RegExp("(?=(" + dictionaryAlternatives(phrases, "mask") + "))", "gu");
   let cursor = 0;
   const parts: string[] = [];
   for (const match of text.matchAll(pattern)) {

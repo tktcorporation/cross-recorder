@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { planFillerRemoval } from "./fillerCandidates.js";
 import { dictationProjection, formatDictation, prepareFillerText } from "./formatDictation.js";
 
 describe("formatDictation", () => {
@@ -132,6 +133,25 @@ describe("personal dictionary", () => {
       .toBe("voiceは人工知能です。AI_2 OpenAI 1AI AIs ai voiceovers speech Voice");
   });
 
+  it.each([true, false])("preserves identifiers mixing ASCII and full-width characters with cleanup %s", cleanup => {
+    const rules = [{ from: "NPM", to: "npm" }, { from: "ＰＭ", to: "PM" }];
+    const words = "ＴNPM、NPMｓ、２NPM、NPM１、my＿NPM、NPM＿x、TＰＭ、ＰＭs、2ＰＭ、ＰＭ1、_ＰＭ、ＰＭ_";
+    expect(formatDictation(words + "。新NPMとＰＭ、ＮＰＭ、PM。", { cleanup, replacements: rules }, "ja-JP"))
+      .toBe(words + "。新npmとPM、ＮＰＭ、PM。");
+  });
+
+  it.each([true, false])("tries the next whole phrase after a partial identifier with cleanup %s", cleanup => {
+    const rules = [
+      { from: "N P M", to: "npm" }, { from: "P M AB", to: "PMAB" },
+      { from: "NPM用", to: "for npm" }, { from: "用", to: "for" },
+    ];
+    const text = "VPN P M AB、VＰN P M AB、TNPM用、ＴNPM用、NPM用";
+    const expected = "VPN PMAB、VＰN PMAB、TNPMfor、ＴNPMfor、for npm";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
+  });
+
   it.each([true, false])("only replaces whole katakana terms with cleanup %s", (cleanup) => {
     const rules = [
       { from: "スラック", to: "Slack" },
@@ -228,14 +248,141 @@ describe("personal dictionary", () => {
       .toBe("T\u00a0N P M、N P M\u202fX、N\u202fP M、Z A\u00a0B、A BとAB");
   });
 
-  it("limits the extra boundary to single uppercase letters on both sides", () => {
+  it.each([true, false])("keeps short groups of initials together with cleanup %s", cleanup => {
+    const preferences = { cleanup, replacements: [{ from: "P M", to: "PM" }] };
+    const names = "次はBN P MとP M AB、ＢN P M、P M ＡＢ、Ｔ P M、P M Ｓ";
+    expect(formatDictation(names + "。P Mも確認。", preferences, "ja-JP")).toBe(names + "。PMも確認。");
+    expect(formatDictation("BN, P M. OpenAI P M API. P M ABc.\nBN\nP M\nAB", preferences, "en"))
+      .toBe("BN, PM. OpenAI PM API. PM ABc.\nBN\nPM\nAB");
+  });
+
+  it("matches only the registered widths and spaces, including longer explicit rules", () => {
+    const rules = [...initials, { from: "Ｐ Ｍ", to: "PM" }, { from: "BN P M", to: "BNPM" }, { from: "P M AB", to: "PMAB" }];
+    const text = "BN P M、P M AB、AB\t　N P M、P N P M\u202fAB、BN Ｐ Ｍ、Ｐ Ｍ、Ｐ M";
+    expect(formatDictation(text, { cleanup: false, replacements: rules }))
+      .toBe("BNPM、PMAB、AB\t　N P M、P N P M\u202fAB、BN Ｐ Ｍ、PM、Ｐ M");
+  });
+
+  it.each([true, false])("protects a registered group within a longer run with cleanup %s", cleanup => {
+    const rules = [
+      { from: "BN P M", to: "BNPM" }, { from: "P M AB", to: "PMAB" },
+      { from: "AＢ CD", to: "ABCD" }, { from: "P M", to: "PM" },
+    ];
+    const text = "T BN P M、P M AB S、BN P M AB、Ｘ AＢ CD、AＢ CD ＸＹ";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(text);
+    expect(formatDictation("API BN P M、P M AB API、AＢ CD", { cleanup, replacements: rules }))
+      .toBe("API BNPM、PMAB API、ABCD");
+  });
+
+  it.each([true, false])("checks each edge of a mixed phrase independently with cleanup %s", cleanup => {
+    const rules = [
+      ...initials, { from: "P M用", to: "PM向け" }, { from: "新P M", to: "new PM" },
+      { from: "ＡB用", to: "AB向け" }, { from: "新ＡB", to: "new AB" },
+    ];
+    const names = "T N P M用、BN P M用、新P M N、新P M 2B、Ｘ ＡB用、新ＡB XY";
+    const text = names + "、API P M用、新P M API、ＡB用、新ＡB";
+    const expected = names + "、API PM向け、new PM API、AB向け、new AB";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
+  });
+
+  it.each([true, false])("keeps literal technical names and phrases beside short words with cleanup %s", cleanup => {
+    const rules = [
+      { from: "C++", to: "cpp" }, { from: "++", to: "increment" },
+      { from: "F#", to: "F sharp" }, { from: "Objective-C", to: "ObjC" },
+      { from: "C drive", to: "disk" }, { from: "plan B", to: "backup" },
+    ];
+    const text = "A C++ module, a C++ module. A F# library, Objective-C UI, A C drive, plan B OK.";
+    const expected = "A cpp module, a cpp module. A F sharp library, ObjC UI, A disk, backup OK.";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
+  });
+
+  it.each([true, false])("does not split nearby technical names into initials with cleanup %s", cleanup => {
+    const rules = [
+      { from: "C++", to: "cpp" }, { from: "AI", to: "人工知能" },
+      { from: "Objective-C", to: "ObjC" }, { from: "UI", to: "interface" },
+    ];
+    const text = "Objective-C UI, AI C++ module. X/Y UI, AI F#, v2.0 UI, AI X-Ray, 新型Ｃ＋＋ UI";
+    const expected = "ObjC interface, 人工知能 cpp module. X/Y interface, 人工知能 F#, v2.0 interface, 人工知能 X-Ray, 新型Ｃ＋＋ interface";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
+  });
+
+  it("keeps compact names independent and protects single letters inside a run", () => {
+    const rules = [{ from: "P", to: "p" }, { from: "NPM", to: "npm" }];
+    expect(formatDictation("I NPM install. API P URL. AB P CD.", { cleanup: true, replacements: rules }))
+      .toBe("I npm install. API p URL. AB P CD.");
+  });
+
+  it("retains existing single-initial boundaries when the next character changes width", () => {
+    const text = "１G P M、P M G１、ＡB P、P BＡ";
+    expect(formatDictation(text, { cleanup: false, replacements: [...initials, { from: "P", to: "p" }] })).toBe(text);
+  });
+
+  it("recognizes a group next to sentence punctuation and Japanese text", () => {
+    const text = "前BN P M、P M AB後。(AB P M) [P M AB]。P M AB. BN P M。";
+    expect(formatDictation(text, { cleanup: false, replacements: initials })).toBe(text);
+  });
+
+  it.each([true, false])("preserves neighboring initials across prose, quotes and protected code with cleanup %s", cleanup => {
+    const text = "サーバーT N P M、次か\u3099T N P M、N P M X・確認、Check N P M X's status. " +
+      "Use this—T N P M。\n「商品」T N P M、N P M X「商品」、`abc`T N P M、N P M T`end`";
+    expect(formatDictation(text, { cleanup, replacements: initials })).toBe(text);
+    const prepared = prepareFillerText(text, initials);
+    expect(prepared.restore(prepared.text)).toBe(text);
+  });
+
+  it.each([true, false])("keeps pairs beside punctuation or protected text with cleanup %s", cleanup => {
+    const text = "Use this—ＢN P M、P M AＢ．A：BN P M、P M AB：OK、`abc`ＢN P M、P M AＢ`end`";
+    const preferences = { cleanup, replacements: [{ from: "P M", to: "PM" }] };
+    expect(formatDictation(text, preferences)).toBe(text);
+    expect(formatDictation(text, { ...preferences, fillerModel: "apple" })).toBe(text);
+    const prepared = prepareFillerText(text, preferences.replacements);
+    expect(prepared.restore(prepared.text)).toBe(text);
+  });
+
+  it.each([true, false])("keeps compound names outside a run of initials with cleanup %s", cleanup => {
+    const rules = [
+      { from: "A P I", to: "API" }, { from: "UK AI-based", to: "British AI-based" },
+      { from: "AI", to: "artificial intelligence" }, { from: "AI-based UK", to: "AI-based British" },
+    ];
+    const text = "Use the CI/CD A P I. A P I CI/CD. A UK AI-based platform. AI-based UK TV.";
+    const expected = "Use the CI/CD API. API CI/CD. A British AI-based platform. AI-based British TV.";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
+    const mixed = "I/Ｏ A P I、A P I Ｃ＋＋、I/O A P I、A P I C++";
+    const converted = "I/Ｏ API、API Ｃ＋＋、I/O API、API C++";
+    expect(formatDictation(mixed, { cleanup, replacements: rules })).toBe(converted);
+    const reviewed = prepareFillerText(mixed, rules);
+    expect(reviewed.restore(reviewed.text)).toBe(converted);
+  });
+
+  it.each([true, false])("keeps initials intact on either side of a label with cleanup %s", cleanup => {
+    const text = "サーバーA：T N P M、N P M X：OK、A:T N P M、N P M X:OK";
+    expect(formatDictation(text, { cleanup, replacements: initials })).toBe(text);
+    const prepared = prepareFillerText(text, initials);
+    expect(prepared.restore(prepared.text)).toBe(text);
+  });
+
+  it.each([true, false])("looks past mixed widths in longer words with cleanup %s", cleanup => {
+    const rules = [{ from: "Ｐ Ｍ", to: "PM" }, { from: "P M", to: "PM" }, { from: "P", to: "p" }];
+    expect(formatDictation("OpenＡI Ｐ Ｍ、Ｐ Ｍ AＰI、ＡＢC P M、P M LＬＭ、API P AＰI", { cleanup, replacements: rules }))
+      .toBe("OpenＡI PM、PM AＰI、ＡＢC PM、PM LＬＭ、API p AＰI");
+  });
+
+  it("limits the extra boundary to short uppercase groups on both sides", () => {
     const rules = [{ from: "A　B", to: "AB" }, { from: "API URL", to: "endpoint" }];
     expect(formatDictation("Z A　B、A　B Z、API A　B Tool、X API URL Y", { cleanup: false, replacements: rules }))
       .toBe("Z A　B、A　B Z、API AB Tool、X endpoint Y");
   });
 
-  it("keeps code, quotes and URLs intact next to spelled-out initials", () => {
-    const protectedText = "`N P M` 「N P M」 https://example.org/T";
+  it.each(["T", "BN"])("keeps spelled-out initials separate from protected text ending in %s", (suffix) => {
+    const protectedText = "`N P M` 「N P M」 https://example.org/" + suffix;
     const code = "\n```\nP N P M\n```";
     expect(formatDictation(protectedText + " N P M" + code, { cleanup: true, replacements: initials }))
       .toBe(protectedText + " npm" + code);
@@ -245,6 +392,19 @@ describe("personal dictionary", () => {
     const prepared = prepareFillerText("T N P M um npm and P N P M", initials);
     expect(prepared.review).toBe("T " + "\0".repeat(5) + " um " + "\0".repeat(3) + " and " + "\0".repeat(7));
     expect(prepared.restore(prepared.text)).toBe("T N P M um npm and pnpm");
+  });
+
+  it("keeps skipped mixed-width and grouped initials private during filler review", () => {
+    const rules = [...initials, { from: "NPM", to: "npm" }];
+    const prepared = prepareFillerText("BN P M um ＴNPM and P M AB, P M", rules);
+    expect(prepared.review).toBe("BN \0\0\0 um Ｔ\0\0\0 and \0\0\0 AB, \0\0\0");
+    expect(prepared.restore(prepared.text)).toBe("BN P M um ＴNPM and P M AB, PM");
+  });
+
+  it("checks newly adjacent initials after removing selected fillers", () => {
+    const plan = planFillerRemoval("BN um P M、P M um AB", { cleanup: true, fillerModel: "apple", replacements: initials });
+    expect(plan?.apply([1, 2])).toBe("BN P M、P M AB");
+    expect(plan?.apply([])).toBe("BN um PM、PM um AB");
   });
 
   it("treats both patterns and replacement strings literally", () => {

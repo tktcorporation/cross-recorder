@@ -20,42 +20,58 @@ const katakanaWithMarks = `${katakana.source}${kanaMark.source}*`;
 // An entry made entirely of marks must not split a word either.
 const endsInKatakana = new RegExp(`(?:${katakanaWithMarks}|^${kanaMark.source}+)$`, "u");
 
+// Width matters to a literal match, but not to the edges of an identifier.
+const identifier = /[\wＡ-Ｚａ-ｚ０-９＿]/u;
+const gap = /[\p{Zs}\t]+/u.source;
+// A short group contains a capital and at most one more capital or digit.
+// Longer words such as API and NPM stand on their own.
+const letter = /[A-ZＡ-Ｚ]/u.source;
+const pair = /(?:[A-ZＡ-Ｚ][A-ZＡ-Ｚ0-9０-９]|[0-9０-９][A-ZＡ-Ｚ])/u.source;
+const group = `(?:${letter}|${pair})`;
+// Apply extra spacing guards to spelled initials and their Japanese
+// compounds. Compact names ("UI") and literal phrases ("C++", "C drive")
+// still stand on their own, even beside another short word.
+const japanese = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}ーｰ]/u.source;
+const fullRun = new RegExp(`^(?:${letter}|${group}(?:${gap}${group})+)$`, "u");
+const startsWithRun = new RegExp(`^${group}(?:${gap}${group})*${japanese}`, "u");
+const endsWithRun = new RegExp(`${japanese}${group}(?:${gap}${group})*$`, "u");
+// Count I/O, CI/CD and C++ as whole tokens in either width. A connector
+// between identifiers joins them. Prose, labels and placeholders do not.
+const link = /[+/&#＋／＆＃－-]/u.source;
+const suffix = /[+#＋＃]/u.source;
+const previous = `(?<!(?<!${identifier.source}|${identifier.source}${link})${group}${gap})`;
+const following = `(?!${gap}${group}(?!${identifier.source}|${suffix}|${link}${identifier.source}))`;
+
+// Test boundaries before choosing a match. A partial phrase in "VＰN P M"
+// must not consume the start of an independent rule for "P M".
 function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | "mask") {
+  const word = purpose === "replace" ? identifier : /\w/;
+  const start = `(?<!${word.source})`;
+  const end = `(?!${word.source})`;
   return [...phrases].sort((a, b) => b.length - a.length).map((phrase) => {
-    // "API" matches "新APIを" but not "APIs" or "my_API".
-    let left = /^\w/.test(phrase) ? "(?<!\\w)" : "";
-    let right = /\w$/.test(phrase) ? "(?!\\w)" : "";
-    // Keep partial katakana matches private even when substitution skips them.
+    const [first = ""] = phrase;
+    let left = word.test(first) ? start : "";
+    let right = word.test(phrase.slice(-1)) ? end : "";
+    // Keep partial names private even when substitution skips them.
     if (purpose === "replace") {
-      const [first = ""] = phrase;
-      // Only scan back across marks at a matching letter, never at every mark in a run.
+      // Only scan back at a matching letter, never at every gap or mark.
       if (katakana.test(first)) left = `(?=${first})(?<!${katakanaWithMarks})`;
       else if (kanaMark.test(first)) left = `(?<!${katakanaPart})`;
       if (endsInKatakana.test(phrase)) right = `(?!${katakanaPart})`;
+      const run = fullRun.test(phrase);
+      if (run || startsWithRun.test(phrase)) left += `(?=${first})${previous}`;
+      if (run || endsWithRun.test(phrase)) right += following;
     }
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return left + escaped + right;
   }).join("|");
 }
 
-// Scan only the gap next to a match. The last letter of "OpenAI" and the
-// first of "API" belong to words, so neither extends a run of initials.
-function hasAdjacentInitial(text: string, edge: number, step: -1 | 1) {
-  let index = edge;
-  while (/[\p{Zs}\t]/u.test(text.charAt(index))) index += step;
-  return index !== edge && /[A-Z]/.test(text.charAt(index)) && !/\w/.test(text.charAt(index + step));
-}
-
 function dictionary(rules: DictationPreferences["replacements"]) {
   if (!rules.length) return unchanged;
   const entries = new Map(rules.map(({ from, to }) => [from, to]));
   const pattern = new RegExp(dictionaryAlternatives(entries.keys(), "replace"), "gu");
-  return (text: string) => text.replace(pattern, (match, offset: number) => {
-    // Skip partial replacements, but still mask these matches in hideDictionary.
-    if (/^[A-Z](?:[\p{Zs}\t]+[A-Z])*$/u.test(match) &&
-        (hasAdjacentInitial(text, offset - 1, -1) || hasAdjacentInitial(text, offset + match.length, 1))) return match;
-    return entries.get(match) ?? match;
-  });
+  return (text: string) => text.replace(pattern, match => entries.get(match) ?? match);
 }
 
 function hideDictionary(text: string, rules: DictationPreferences["replacements"]) {

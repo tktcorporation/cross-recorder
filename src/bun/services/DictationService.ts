@@ -152,12 +152,14 @@ type Session = {
   unavailable?: string;
   phase: "recording" | "transcribing" | "preparing" | "inserting";
   writeStartDeadline: Deadline;
-  operationDeadline?: Deadline;
+  bindingDeadline?: Deadline;
+  copyDeadline?: Deadline | "expired";
 };
 
 // Resolve the active field only after recognition. Allow for Electron’s
 // two-second accessibility delay on macOS.
 const BIND_TIMEOUT_MS = 200;
+const LINUX_BIND_TIMEOUT_MS = 600;
 const MAC_BIND_TIMEOUT_MS = 3_000;
 // Start the freshness window when speech becomes text. The wall-clock
 // check prevents stale writes after suspend, independent of helper timeouts.
@@ -241,6 +243,10 @@ function canStartWrite(session: Session): boolean {
   return timeLeft(session.writeStartDeadline) > 0;
 }
 
+function withinCopyWindow(session: Session): boolean {
+  return session.copyDeadline !== "expired" && timeLeft(session.copyDeadline) > 0;
+}
+
 function safeForInsertion(raw: string, text: string): boolean {
   // Cleanup can hide control characters, so check the raw transcript too.
   return Boolean(text.trim()) && !unsafeForAutomaticInsertion.test(raw) && !unsafeForAutomaticInsertion.test(text);
@@ -294,14 +300,28 @@ export class DictationService {
     return { token, startupSettled: Promise.resolve() };
   }
 
+  private accountForLookupSleep(session: Session): void {
+    if (this.platform !== "linux") return;
+    // Keep sleep during startup or lookup charged even if the wall clock rolls back.
+    const now = performance.now();
+    const wall = Date.now();
+    for (const deadline of [session.copyDeadline, session.bindingDeadline]) {
+      if (deadline && deadline !== "expired") {
+        deadline.monotonic = Math.min(deadline.monotonic, now + (deadline.wall - wall));
+      }
+    }
+  }
+
   private async bind(session: Session, bindingStatus: Promise<string>): Promise<void> {
+    this.accountForLookupSleep(session);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<string>((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), Math.max(0, timeLeft(session.operationDeadline)));
+      timer = setTimeout(() => resolve("timeout"), Math.max(0, timeLeft(session.bindingDeadline)));
     });
     const status = await Promise.race([bindingStatus.catch(() => "failed"), timeout]);
     clearTimeout(timer);
     if (this.current !== session) return;
+    this.accountForLookupSleep(session);
     if (status !== "ready") {
       session.unavailable = bindingFailure(status, this.platform);
       this.closeTarget(session);
@@ -454,7 +474,7 @@ export class DictationService {
       const feedback: DictationResult = { token, recordingId, ...result };
       // After lookup starts, only an explicit rejection permits automatic copy.
       // A timeout or lost reply can hide a newer clipboard change or a completed write.
-      if (result.status === "copy" && result.text.trim() && copyToClipboard && canStartWrite(session) && timeLeft(session.operationDeadline) > 0 &&
+      if (result.status === "copy" && result.text.trim() && copyToClipboard && canStartWrite(session) && withinCopyWindow(session) &&
           (session.phase === "transcribing" || publicTargetFailures.has(result.reason))) {
         const copied = Effect.runSyncExit(Effect.sync(() => copyToClipboard(result.text)));
         feedback.copiedToClipboard = copied._tag === "Success" && copied.value;
@@ -567,8 +587,14 @@ export class DictationService {
   private startInsertion(session: Session, text: string, raw: string, complete: Complete, pasteLast?: PasteSelector): void {
     const requireManualInsertion = (reason: string) => complete({ status: "copy", text, raw, reason });
     const write = () => this.writeToTarget(session, text, raw, complete, requireManualInsertion);
-    const budget = this.platform === "darwin" ? MAC_BIND_TIMEOUT_MS : BIND_TIMEOUT_MS;
-    session.operationDeadline = operationDeadline(Math.min(budget, timeLeft(session.writeStartDeadline)));
+    const remaining = timeLeft(session.writeStartDeadline);
+    const copyBudget = this.platform === "darwin" ? MAC_BIND_TIMEOUT_MS : BIND_TIMEOUT_MS;
+    // Linux helper startup can exceed 200 ms. Wait longer for a field, but
+    // never extend the time a rejection can overwrite the clipboard.
+    session.copyDeadline = operationDeadline(Math.min(copyBudget, remaining));
+    session.bindingDeadline = this.platform === "linux"
+      ? operationDeadline(Math.min(LINUX_BIND_TIMEOUT_MS, remaining))
+      : session.copyDeadline;
     const opened = Effect.runSyncExit(Effect.sync(() => this.open(pasteLast)));
     session.target = opened._tag === "Success" ? opened.value : null;
     if (session.target?.bindingStatus) {
@@ -591,9 +617,12 @@ export class DictationService {
     const target = session.target;
     if (!target) return requireManualInsertion(session.unavailable ?? "unsupported");
 
-    if (timeLeft(session.operationDeadline) <= 0) return requireManualInsertion(bindingFailure("timeout", this.platform));
+    if (timeLeft(session.bindingDeadline) <= 0) return requireManualInsertion(bindingFailure("timeout", this.platform));
     session.phase = "inserting";
-    session.operationDeadline = operationDeadline(INSERT_TIMEOUT_MS);
+    // Only a timely lookup can start a new copy window during insertion.
+    session.copyDeadline = this.platform === "linux" && !withinCopyWindow(session)
+      ? "expired"
+      : operationDeadline(INSERT_TIMEOUT_MS);
     // The write may have landed before the timeout. The UI asks users to check before pasting.
     session.timer = setTimeout(() => requireManualInsertion("timeout"), INSERT_TIMEOUT_MS);
     void target.insert(text).then((status) => {

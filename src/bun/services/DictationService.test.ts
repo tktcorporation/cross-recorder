@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, assert, expect, it, vi } from "vitest";
 import type { DictationPreferences } from "../../shared/dictationPreferences.js";
 import type { TranscriptionResult } from "../../shared/types.js";
 import { DictationService, insertionResult } from "./DictationService.js";
@@ -265,21 +265,6 @@ it("counts the binding budget from recognition, not the keypress", async () => {
   await vi.advanceTimersByTimeAsync(0);
   expect(target.insert).toHaveBeenCalledExactlyOnceWith("hello");
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "inserted" }));
-});
-
-it("ignores a late acknowledgement after the Linux binding budget", async () => {
-  vi.useFakeTimers();
-  const { service, target, ready, notify } = bindingFixture();
-  const job = service.begin();
-  const copy = vi.fn(() => true);
-  service.requestTranscriptionAndInsertion(job.token, "clip", notify, undefined, undefined, copy);
-  await vi.advanceTimersByTimeAsync(200);
-  expect(target.cancel).toHaveBeenCalledOnce();
-  ready("ready");
-  await vi.advanceTimersByTimeAsync(0);
-  expect(target.insert).not.toHaveBeenCalled();
-  expect(copy).not.toHaveBeenCalled();
-  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
 });
 
 it.each(["focus-changed", "permission", "unsupported", "failed"])("preserves early helper status %s without writing stdin", async (reason) => {
@@ -796,11 +781,140 @@ it.each([
   expect(mac.library).toHaveBeenCalledExactlyOnceWith({ status: "done", trackKind: "mic", text: "hello" });
 });
 
+it.each([340, 599])("Linux inserts as soon as the field is ready after %s ms", async (elapsed) => {
+  const job = deliveryFixture("linux", "field");
+  job.done();
+  await vi.advanceTimersByTimeAsync(elapsed);
+  expect(job.cancel).not.toHaveBeenCalled();
+  expect(job.insert).not.toHaveBeenCalled();
+  expect(job.notify).not.toHaveBeenCalled();
+  job.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).toHaveBeenCalledExactlyOnceWith("field", "hello");
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "inserted" }));
+  expect(job.copy).not.toHaveBeenCalled();
+});
+
+it.each([["linux", 600], ["win32", 200]] as const)("%s ignores an acknowledgement after its %s ms timer", async (platform, ms) => {
+  const job = deliveryFixture(platform, "field");
+  job.done();
+  await vi.advanceTimersByTimeAsync(ms);
+  expect(job.cancel).toHaveBeenCalledOnce();
+  job.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).not.toHaveBeenCalled();
+  expect(job.copy).not.toHaveBeenCalled();
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+});
+
+it.each([
+  [199, "permission", "permission", true],
+  [200, "permission", "permission", false],
+  [340, "focus-changed", "focus-changed", false],
+  [340, "unknown", "timeout", false],
+  [340, "failed", "failed", false],
+  [600, "ready", "timeout", false],
+] as const)("Linux checks %s ms of sleep before acting on lookup %s", async (elapsed, status, reason, copied) => {
+  const job = deliveryFixture("linux", "field");
+  job.done();
+  vi.setSystemTime(Date.now() + elapsed);
+  job.ready(status);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).not.toHaveBeenCalled();
+  expect(job.copy).toHaveBeenCalledTimes(copied ? 1 : 0);
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason }));
+  if (!copied) expect(job.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+});
+
+it.each(["permission", "ready"])("Linux counts startup sleep even if the clock rolls back before %s", async (status) => {
+  const job = deliveryFixture("linux", "field");
+  const open = job.open.getMockImplementation();
+  assert.isDefined(open);
+  job.open.mockImplementationOnce(() => {
+    vi.setSystemTime(Date.now() + 150);
+    return open();
+  });
+  job.insert.mockResolvedValueOnce("focus-changed");
+  job.done();
+  await vi.advanceTimersByTimeAsync(100);
+  vi.setSystemTime(Date.now() - 150);
+  job.ready(status);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).toHaveBeenCalledTimes(status === "ready" ? 1 : 0);
+  expect(job.copy).not.toHaveBeenCalled();
+  expect(job.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+});
+
+it("Linux ignores an immediately ready field if startup already exhausted the lookup budget", async () => {
+  const job = deliveryFixture("linux", "field");
+  const open = job.open.getMockImplementation();
+  assert.isDefined(open);
+  job.open.mockImplementationOnce(() => {
+    vi.advanceTimersByTime(250);
+    vi.setSystemTime(Date.now() + 400);
+    return open();
+  });
+  job.done();
+  vi.setSystemTime(Date.now() - 400);
+  job.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).not.toHaveBeenCalled();
+  expect(job.copy).not.toHaveBeenCalled();
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+});
+
+it("Linux remembers an expired lookup even if the clock rolls back just before insertion", async () => {
+  const job = deliveryFixture("linux", "field");
+  job.done();
+  await vi.advanceTimersByTimeAsync(250);
+  vi.setSystemTime(Date.now() + 400);
+  job.ready();
+  // Wait for the lookup timer to be cleared, before the queued write runs.
+  for (let i = 0; i < 10 && vi.getTimerCount(); i++) await Promise.resolve();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.setSystemTime(Date.now() - 400);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).not.toHaveBeenCalled();
+  expect(job.copy).not.toHaveBeenCalled();
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "timeout" }));
+});
+
+it("Linux keeps the clipboard intact if the clock rolls back during late rejection cleanup", async () => {
+  const job = deliveryFixture("linux", "field");
+  job.done();
+  const start = Date.now();
+  vi.setSystemTime(start + 340);
+  job.cancel.mockImplementationOnce(() => vi.setSystemTime(start));
+  job.ready("permission");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.cancel).toHaveBeenCalledOnce();
+  expect(job.copy).not.toHaveBeenCalled();
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "permission" }));
+});
+
+it.each([199, 200, 340])("Linux keeps original copy eligibility after the field becomes ready at %s ms", async (elapsed) => {
+  const job = deliveryFixture("linux", "field");
+  const pending = Promise.withResolvers<string>();
+  job.insert.mockReturnValueOnce(pending.promise);
+  job.done();
+  vi.setSystemTime(Date.now() - 10_000);
+  await vi.advanceTimersByTimeAsync(elapsed);
+  job.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.insert).toHaveBeenCalledExactlyOnceWith("field", "hello");
+  await vi.advanceTimersByTimeAsync(300);
+  pending.resolve("focus-changed");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(job.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "copy", reason: "focus-changed" }));
+  expect(job.copy).toHaveBeenCalledTimes(elapsed < 200 ? 1 : 0);
+  if (elapsed >= 200) expect(job.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
+});
+
 it("counts synchronous helper startup against the Linux lookup budget without a handshake", () => {
   vi.useFakeTimers();
   const job = setup();
   job.open.mockImplementationOnce(() => {
-    vi.setSystemTime(Date.now() + 200);
+    vi.setSystemTime(Date.now() + 600);
     return job.target;
   });
   job.done("hello");

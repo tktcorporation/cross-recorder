@@ -3,24 +3,31 @@ import Foundation
 // All timestamps use system uptime in seconds. The timer needs no transcript.
 struct Timing {
     enum Rejection: Equatable {
-        case tooShort, gap, focus, anotherHold, timeout, unexpectedInput, skipped
+        case tooShort, gap, focus, anotherHold, timeout, unexpectedInput, skipped, overlap
     }
 
     enum Phase: Equatable {
         case reset, ready, holding, waiting, rejected(Rejection)
     }
 
-    // TemporaryPaste publishes a UUID alongside its promised string. This is a
-    // freshness check, not authentication or a recording identifier.
+    // The helper marks only this timer's deliveries. Both kinds need to be
+    // pasted so the helper can finish restoring the previous clipboard.
     struct Paste {
+        enum Kind: String { case automatic = "auto", retry = "retry" }
+
         let generation: Int
+        let kind: Kind
         let token: UUID
 
         init?(generation: Int, marker: Data?) {
-            guard let marker, marker.count == 36,
-                  let value = String(data: marker, encoding: .utf8),
-                  let token = UUID(uuidString: value) else { return nil }
+            guard let marker, marker.count == 41 || marker.count == 42,
+                  let value = String(data: marker, encoding: .ascii),
+                  let separator = value.firstIndex(of: ":"),
+                  let kind = Kind(rawValue: String(value[..<separator])),
+                  let token = UUID(uuidString: String(value[value.index(after: separator)...])),
+                  value == kind.rawValue + ":" + token.uuidString else { return nil }
             self.generation = generation
+            self.kind = kind
             self.token = token
         }
     }
@@ -28,6 +35,7 @@ struct Timing {
     // A brief redraw during speech or transcription does not move either
     // endpoint. Keep gaps below the shortest valid hold so a full second
     // gesture cannot fit between observations. Only the release needs 25 ms.
+    private static let timeout = 120.0
     private static let maxSampleGap = 0.2
     private static let maxReleaseGap = 0.025
     private(set) var phase: Phase = .reset
@@ -36,10 +44,12 @@ struct Timing {
     private(set) var uncertainty = 0.0
     private var pressed = 0.0
     private var lastSample = 0.0
+    private var lastDownStart = 0.0
     private var released = 0.0
     private var halfGap = 0.0
     private var generationAtRelease = 0
     private var consumed = Set<UUID>()
+    private var pendingSkip: (generation: Int, deadline: Double)?
 
     mutating func restart() {
         phase = .reset // Require a fresh up → down transition in the focused field.
@@ -47,6 +57,9 @@ struct Timing {
 
     mutating func reject(_ reason: Rejection) {
         guard phase == .holding || phase == .waiting else { return }
+        if phase == .waiting && reason == .skipped {
+            pendingSkip = (generationAtRelease, released + Self.timeout)
+        }
         phase = .rejected(reason)
         rejected += 1
     }
@@ -57,47 +70,57 @@ struct Timing {
     }
 
     // The generation is read once, on release. Never poll the clipboard.
-    mutating func sample(down: Bool, at now: Double, generation: @autoclosure () -> Int) {
-        guard now.isFinite else { reject(.gap); return }
-        defer { lastSample = now }
+    mutating func sample(down: Bool, from start: Double, to end: Double, generation: @autoclosure () -> Int) {
+        guard start.isFinite, end.isFinite, start <= end else { reject(.gap); return }
+        defer { lastSample = end }
         switch phase {
         case .reset:
             if !down { phase = .ready }
         case .ready:
             if down {
-                pressed = now
+                pressed = end
+                lastDownStart = start
                 phase = .holding
             }
         case .holding:
+            // The last down observation could have happened at the start of
+            // its read and the first up observation at the end of its read.
+            let gap = end - lastDownStart
             let limit = down ? Self.maxSampleGap : Self.maxReleaseGap
-            guard (0...limit).contains(now - lastSample) else { reject(.gap); return }
-            if down { return }
-            guard now - pressed >= 0.25 else { reject(.tooShort); return }
-            // The release lies between the last down and the first up sample.
-            // Use the midpoint and report half the interval in milliseconds.
-            halfGap = (now - lastSample) * 500
-            released = now
+            guard start >= lastSample, gap <= limit else { reject(.gap); return }
+            if down {
+                lastDownStart = start
+                return
+            }
+            guard end - pressed >= 0.25 else { reject(.tooShort); return }
+            halfGap = gap * 500
+            released = end
             generationAtRelease = generation()
             phase = .waiting
         case .waiting:
             if down { reject(.anotherHold) }
-            else if now - released > 120 { reject(.timeout) }
-            else if !(0...Self.maxSampleGap).contains(now - lastSample) { reject(.gap) }
+            else if end - released > Self.timeout { reject(.timeout) }
+            else if start < lastSample || end - lastSample > Self.maxSampleGap { reject(.gap) }
         case .rejected:
             break
         }
     }
 
-    func accepts(_ paste: Paste) -> Bool {
-        phase == .waiting && paste.generation > generationAtRelease && !consumed.contains(paste.token)
-    }
-
-    // Called only for an observed nonempty insertion during the accepted paste.
-    mutating func inserted(_ paste: Paste, at now: Double, generation: Int) {
-        guard accepts(paste), generation == paste.generation else { reject(.unexpectedInput); return }
+    // Called after any marked, nonempty insertion, including discarded samples.
+    // Remember all delivered tokens so one replay cannot enter a later trial.
+    mutating func inserted(_ paste: Paste, at now: Double, generation: Int, automaticShortcut: Bool) {
+        guard consumed.insert(paste.token).inserted, generation == paste.generation,
+              paste.kind == .automatic else { reject(.unexpectedInput); return }
+        // A marker identifies the delivery, not the recording. If a new test
+        // overlaps a skipped test, discard just the first ambiguous delivery.
+        if let skipped = pendingSkip, paste.generation > skipped.generation {
+            pendingSkip = nil
+            if now <= skipped.deadline { reject(.overlap); return }
+        }
+        guard phase == .waiting, automaticShortcut,
+              paste.generation > generationAtRelease else { reject(.unexpectedInput); return }
         guard now.isFinite, now >= lastSample else { reject(.gap); return }
-        guard now - released <= 120 else { reject(.timeout); return }
-        consumed.insert(paste.token)
+        guard now - released <= Self.timeout else { reject(.timeout); return }
         uncertainty = halfGap
         times.append((now - released) * 1000 + uncertainty)
         restart()

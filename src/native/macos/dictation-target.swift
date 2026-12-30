@@ -22,6 +22,15 @@ enum InsertionRequest: Equatable {
         if case .menuPaste(let pid) = self { return foregroundPID == pid }
         return true
     }
+
+    // Only Paste Timer needs to distinguish automatic delivery from Paste Last.
+    func pasteToken(for bundleIdentifier: String, id: UUID = UUID()) -> Data {
+        guard bundleIdentifier == "dev.crossrecorder.app.paste-timer" else { return Data(id.uuidString.utf8) }
+        switch self {
+        case .dictation: return Data("auto:\(id.uuidString)".utf8)
+        case .pasteLast, .menuPaste: return Data("retry:\(id.uuidString)".utf8)
+        }
+    }
 }
 
 // Both helpers build independently. Keep these forms aligned with NativeTranscription.
@@ -796,6 +805,7 @@ struct TemporaryPaste {
     let finish: (Bool) -> Void
 
     static func prepare(_ text: String, on board: NSPasteboard = .general,
+                        token makeToken: @autoclosure () -> Data = Data(UUID().uuidString.utf8),
                         validate: () throws -> Void,
                         wait: @escaping (TimeInterval) -> Void = {
                             RunLoop.current.run(until: Date(timeIntervalSinceNow: $0))
@@ -822,7 +832,7 @@ struct TemporaryPaste {
         let provider = PasteTextProvider(text)
         let temporary = NSPasteboardItem()
         let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
-        let token = Data(UUID().uuidString.utf8)
+        let token = makeToken()
         guard temporary.setDataProvider(provider, forTypes: [.string]),
               temporary.setData(token, forType: transient),
               board.changeCount == original else { return nil }
@@ -983,9 +993,7 @@ func shortcutPaste(_ text: String, in app: ForegroundApplication, clipboard: Cli
                    secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
                    modifiersReleased: @escaping () -> Bool = pasteModifiersReleased,
                    pause: () -> Void = pauseForPasteRelease,
-                   prepare: (String, () throws -> Void) throws -> TemporaryPaste? = {
-                       try TemporaryPaste.prepare($0, validate: $1)
-                   },
+                   prepare: (String, () throws -> Void) throws -> TemporaryPaste?,
                    resolveKey: @escaping () -> CGKeyCode? = currentPasteKey,
                    post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) },
                    onSent: () -> Void = reportPasteSent) -> String {
@@ -1340,8 +1348,13 @@ else { reject("failed") }
 func reportShortcut(_ status: String) {
     if status != "paste-sent" { print(status) }
 }
+let preparePaste: (String, () throws -> Void) throws -> TemporaryPaste? = { value, validate in
+    try TemporaryPaste.prepare(value, token: request.pasteToken(for: originalApp.bundleIdentifier), validate: validate)
+}
 guard let (target, method, caret) = bound else {
-    reportShortcut(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: { snapshot.stillUnidentified(in: originalApp) }))
+    reportShortcut(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: {
+        snapshot.stillUnidentified(in: originalApp)
+    }, prepare: preparePaste))
     exit(0)
 }
 if method != .selectedText {
@@ -1355,7 +1368,7 @@ if method != .selectedText {
             catch { return false }
         }
         return insertionPoint(for: method, read: { readAttribute(current.element, $0) }) == caret
-    }))
+    }, prepare: preparePaste))
     exit(0)
 }
 guard case .success(let current) = focusedTarget(in: originalApp, binding: false),

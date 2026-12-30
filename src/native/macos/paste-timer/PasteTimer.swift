@@ -9,29 +9,38 @@ private final class Receiver: NSTextView {
     private var receiving = false
     private var insertedAt: Double?
 
-    override func paste(_ sender: Any?) {
-        guard let session, !receiving, session.beginPaste(), string.isEmpty,
-              let event = NSApp.currentEvent, event.type == .keyDown, !event.isARepeat,
+    private var automaticShortcut: Bool {
+        guard let event = NSApp.currentEvent, event.type == .keyDown, !event.isARepeat,
               event.modifierFlags.intersection([.command, .shift, .control, .option, .function]) == .command,
-              event.characters?.lowercased() == "v" || event.charactersIgnoringModifiers?.lowercased() == "v",
-              !CGEventSource.flagsState(.hidSystemState).contains(.maskCommand)
-        else { self.session?.rejectInput(); return }
+              event.characters?.lowercased() == "v" || event.charactersIgnoringModifiers?.lowercased() == "v"
+        else { return false }
+        return !CGEventSource.flagsState(.hidSystemState).contains(.maskCommand)
+    }
 
+    override func paste(_ sender: Any?) {
+        guard let session, !receiving, session.focused, string.isEmpty
+        else { self.session?.rejectInput(); return }
+        let shortcut = automaticShortcut
+        session.checkPendingSample()
         let board = NSPasteboard.general
         let type = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
         let generation = board.changeCount
-        guard let paste = Timing.Paste(generation: generation, marker: board.data(forType: type)),
-              session.timing.accepts(paste), board.changeCount == generation, session.canReceive
+        guard let items = board.pasteboardItems, items.count == 1, let item = items.first,
+              item.types.contains(.string),
+              let paste = Timing.Paste(generation: generation, marker: item.data(forType: type)),
+              board.changeCount == generation, session.focused
         else { session.rejectInput(); return }
 
+        // Keep consuming valid deliveries after Skip, a timeout or loss of
+        // focus followed by a return. Only the timing model selects samples.
         insertedAt = nil
         receiving = true
         super.paste(sender)
         receiving = false
         let changed = !string.isEmpty
         clearField()
-        guard let insertedAt, changed, session.canReceive else { session.rejectInput(); return }
-        session.inserted(paste, at: insertedAt, generation: board.changeCount)
+        guard let insertedAt, changed else { session.rejectInput(); return }
+        session.inserted(paste, at: insertedAt, generation: board.changeCount, automaticShortcut: shortcut)
     }
 
     override func shouldChangeText(in range: NSRange, replacementString: String?) -> Bool {
@@ -177,6 +186,8 @@ private final class TimerView: NSView {
             return japanese ? "音声入力の自動貼り付けを確認できませんでした。" : "Couldn’t confirm an automatic dictation paste."
         case .skipped:
             return japanese ? "音声入力が終わってから再開してください。" : "Wait for dictation to finish before trying again."
+        case .overlap:
+            return japanese ? "前の貼り付けと区別できません。再計測してください。" : "This paste may belong to the skipped test. Try again."
         }
     }
 
@@ -279,24 +290,21 @@ final class PasteTimer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    private var focused: Bool {
+    var focused: Bool {
         NSApp.isActive && window.isKeyWindow && window.firstResponder === view.field
     }
 
     // A queued key event can be delivered before an overdue polling timer.
-    func beginPaste() -> Bool {
-        guard timing.phase == .waiting else { return false }
-        tick()
-        return canReceive
+    func checkPendingSample() {
+        if timing.phase == .waiting { tick() }
     }
 
-    var canReceive: Bool {
-        focused && timing.phase == .waiting && !CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn)
-    }
-
-    func inserted(_ paste: Timing.Paste, at end: Double, generation: Int) {
-        timing.inserted(paste, at: end, generation: generation)
-        update()
+    func inserted(_ paste: Timing.Paste, at end: Double, generation: Int, automaticShortcut: Bool) {
+        let previous = timing.phase
+        if !focused { timing.lostFocus() }
+        let released = !CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn)
+        timing.inserted(paste, at: end, generation: generation, automaticShortcut: automaticShortcut && released)
+        if previous != timing.phase { update() }
     }
 
     func rejectInput() {
@@ -321,7 +329,6 @@ final class PasteTimer: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         view.field.needsDisplay = true
-        if case .rejected = timing.phase { return }
         startPolling()
     }
 
@@ -336,15 +343,16 @@ final class PasteTimer: NSObject, NSApplicationDelegate, NSWindowDelegate {
             timing.reject(.skipped)
         case .rejected:
             timing.restart()
-            startPolling()
         default:
             return
         }
         update()
+        startPolling()
     }
 
     private func startPolling() {
         if window.firstResponder !== view.field { window.makeFirstResponder(view.field) }
+        if case .rejected = timing.phase { return }
         guard timer == nil else { return }
         let poll = Timer(timeInterval: 0.004, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         RunLoop.main.add(poll, forMode: .common)
@@ -362,8 +370,10 @@ final class PasteTimer: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         let previous = timing.phase
+        let start = ProcessInfo.processInfo.systemUptime
         let down = CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn)
-        timing.sample(down: down, at: ProcessInfo.processInfo.systemUptime, generation: NSPasteboard.general.changeCount)
+        let end = ProcessInfo.processInfo.systemUptime
+        timing.sample(down: down, from: start, to: end, generation: NSPasteboard.general.changeCount)
         if timing.phase != previous && previous != .reset { update() }
     }
 
@@ -383,7 +393,8 @@ private extension TimerView {
         let states: [(String, Timing.Phase)] = [
             ("ready", .ready), ("holding", .holding), ("waiting", .waiting),
             ("focus", .rejected(.focus)), ("timeout", .rejected(.timeout)),
-            ("input", .rejected(.unexpectedInput)), ("result", .ready)
+            ("input", .rejected(.unexpectedInput)), ("overlap", .rejected(.overlap)),
+            ("skipped", .rejected(.skipped)), ("result", .ready)
         ]
         for language in ["en", "ja"] {
             for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {

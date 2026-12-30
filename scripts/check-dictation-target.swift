@@ -18,6 +18,18 @@ for args in [["--unknown"], ["--paste-last-pid"], ["--paste-last-pid", "1"],
     expect(InsertionRequest(arguments: args[...]) == nil, "Reject unknown or additional selectors")
 }
 
+let timerBundle = "dev.crossrecorder.app.paste-timer"
+let deliveries: [(InsertionRequest, String)] = [(.dictation, "auto:"), (.pasteLast, "retry:"), (.menuPaste(1234), "retry:")]
+for (request, prefix) in deliveries {
+    let id = UUID()
+    expect(request.pasteToken(for: timerBundle, id: id) == Data((prefix + id.uuidString).utf8),
+           "Only automatic dictation can count as a timed paste")
+    for bundle in ["com.apple.TextEdit", "dev.crossrecorder.app", timerBundle + ".other"] {
+        expect(request.pasteToken(for: bundle, id: id) == Data(id.uuidString.utf8),
+               "All other destinations keep the bare UUID")
+    }
+}
+
 expect(windowTerms(from: "pnpmでTypeScriptを使う | GitHub") == ["pnpm", "TypeScript", "GitHub"],
        "Preserve Latin terms next to Japanese text")
 expect(windowTerms(from: "New Tab — SQL sql CSS Node.js pnpm") == ["SQL", "CSS", "Node.js"],
@@ -1151,6 +1163,16 @@ func checkTemporaryPaste() {
     expect(empty?.owns() == true, "Prepare on an empty pasteboard")
     empty?.finish(false)
     expect(board.pasteboardItems?.isEmpty == true, "Restore an empty pasteboard")
+
+    let marker = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    for (request, _) in deliveries {
+        let token = request.pasteToken(for: timerBundle)
+        let prepared = TemporaryPaste.prepare(text, on: board, token: token, validate: {}, wait: { _ in })
+        expect(prepared?.owns() == true && board.data(forType: marker) == token && board.string(forType: .string) == text,
+               "Keep the delivery marker separate from the promised text")
+        prepared?.finish(false)
+        expect(board.pasteboardItems?.isEmpty == true, "Restore the board after a marked paste")
+    }
 
     let rich = NSPasteboardItem()
     let rtf = Data("{\\rtf1 original}".utf8)

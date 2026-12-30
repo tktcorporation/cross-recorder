@@ -53,7 +53,7 @@ describe("native RPC window events", () => {
     messages.showRecorder({});
     messages.refreshResidentMicrophones({});
     await options.handlers.requests.chooseResidentMicrophone({ revision: "menu", profile: "meeting", index: 2 });
-    messages.residentLanguageChanged({});
+    messages.residentLanguageChanged({ language: "ja" });
     messages.showHistory({});
     messages.fileTranscriptionStatus({ phase: "working", revision: 3 });
     messages.promoteMeeting({});
@@ -69,7 +69,7 @@ describe("native RPC window events", () => {
       { type: "show-recorder", detail: {} },
       { type: "refresh-resident-microphones", detail: {} },
       { type: "choose-resident-microphone", detail: { revision: "menu", profile: "meeting", index: 2 } },
-      { type: "resident-language-changed", detail: {} },
+      { type: "resident-language-changed", detail: { language: "ja" } },
       { type: "show-history", detail: {} },
       { type: "file-transcription-status", detail: { phase: "working", revision: 3 } },
       { type: "promote-meeting", detail: {} },

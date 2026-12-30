@@ -289,7 +289,7 @@ export type CrossRecorderRPC = {
     messages: {
       showRecorder: Record<string, never>;
       refreshResidentMicrophones: Record<string, never>;
-      residentLanguageChanged: Record<string, never>;
+      residentLanguageChanged: { language: string };
       showHistory: Record<string, never>;
       fileTranscriptionStatus: FileTranscriptionState;
       dictationResult: DictationResult;

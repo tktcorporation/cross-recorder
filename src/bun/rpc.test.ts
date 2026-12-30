@@ -381,7 +381,7 @@ describe("resident actions", () => {
         await chooseResidentInput({ ...language, id: 2 });
       }
       expect(mocks.saveConfig).toHaveBeenCalledExactlyOnceWith({ ...saved, language: useNative ? "en" : "" });
-      expect(mocks.send.residentLanguageChanged).toHaveBeenCalledExactlyOnceWith({});
+      expect(mocks.send.residentLanguageChanged).toHaveBeenCalledExactlyOnceWith({ language: useNative ? "en" : "" });
       expect(mocks.request.chooseResidentMicrophone).not.toHaveBeenCalled();
       expect(mocks.requestDictationAccess).not.toHaveBeenCalled();
       expect(mocks.captureWindowTerms).not.toHaveBeenCalled();

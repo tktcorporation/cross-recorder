@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultPreferences } from "@shared/dictationPreferences.js";
 import { formatDictation } from "@shared/formatDictation.js";
-import { loadPreferences, previewCorrection, readPreferences, saveCorrection, savePreferences } from "./dictationPreferences.js";
+import { loadPreferences, previewCorrection, readPreferences, saveCorrection, savePreferences, spellingChoices } from "./dictationPreferences.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -109,4 +109,79 @@ it.each(["pt-BR", "auto", ""])("keeps a meaningful 'um' in correction previews f
   const preferences = { cleanup: true, replacements: [] };
   const rule = { from: "café", to: "Café" };
   expect(previewCorrection(preferences, rule, "Quero um café.", language)).toBe("Quero um Café.");
+});
+
+const spaced = "P N P M";
+const kana = "ピーエヌピーエム";
+
+it("offers other exact spellings of the same initials, omitting the source and destination", () => {
+  expect(spellingChoices("PNPM", "pnpm", true)).toEqual([spaced, kana]);
+  expect(spellingChoices(spaced, "pnpm", true)).toEqual(["PNPM", kana]);
+  expect(spellingChoices(kana, "pnpm", true)).toEqual(["PNPM", spaced]);
+  expect(spellingChoices("PNPM", "pnpm", false)).toEqual([spaced]);
+  expect(spellingChoices(spaced, "PNPM", true)).toEqual([kana]);
+  expect(spellingChoices("UI", "ui", true)).toEqual(["U I", "ユーアイ"]);
+  expect(spellingChoices("ABCXYZ", " AbcXYZ ", true)).toEqual(["A B C X Y Z", "エービーシーエックスワイゼット"]);
+});
+
+it.each([
+  ["DNPM", "pnpm"], ["D N P M", "pnpm"], ["ディーエヌピーエム", "pnpm"],
+  ["pnpm", "PNPM"], ["Pnpm", "pnpm"], ["P  N P M", "pnpm"], ["PN PM", "pnpm"],
+  ["PNPM", "PNPM"], ["PNPM", "pnpm2"], ["PNPM", "ｐｎｐｍ"], ["SS", "ß"],
+  ["A", "a"], ["ABCDEFG", "abcdefg"], ["スラック", "Slack"],
+])("does not infer spellings for %s → %s", (from, to) => {
+  expect(spellingChoices(from, to, true)).toEqual([]);
+});
+
+it("previews and saves only checked spellings as independent rules in one write", () => {
+  const data = localStorageFixture();
+  const write = vi.spyOn(window.localStorage, "setItem");
+  const rule = { from: "PNPM", to: "pnpm" };
+  const text = "PNPMとP N P M、ピーエヌピーエムを使う。";
+  expect(previewCorrection(defaultPreferences, rule, text, "ja")).toBe("pnpmとP N P M、ピーエヌピーエムを使う。");
+  expect(previewCorrection(defaultPreferences, rule, text, "ja", [kana])).toBe("pnpmとP N P M、pnpmを使う。");
+  expect(data.size).toBe(0);
+  expect(saveCorrection(rule.from, rule.to, undefined, [kana])).toBeNull();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(readPreferences().replacements).toEqual([rule, { from: kana, to: rule.to }]);
+  expect(formatDictation(text, readPreferences(), "ja")).toBe("pnpmとP N P M、pnpmを使う。");
+});
+
+it("keeps concurrent rules and cleanup settings, counting an identical spelling only once", () => {
+  localStorageFixture();
+  const existing = { from: spaced, to: "pnpm" };
+  savePreferences({ cleanup: false, replacements: [existing, { from: "PNPM", to: "old" }] });
+  expect(saveCorrection("PNPM", "pnpm", "old", [spaced, kana])).toBeNull();
+  expect(readPreferences()).toEqual({
+    cleanup: false,
+    replacements: [existing, { from: "PNPM", to: "pnpm" }, { from: kana, to: "pnpm" }],
+  });
+});
+
+it("rejects a stale selection or conflicting spelling without writing any rules", () => {
+  localStorageFixture();
+  savePreferences({ cleanup: true, replacements: [{ from: kana, to: "other" }] });
+  const write = vi.spyOn(window.localStorage, "setItem");
+  expect(saveCorrection("PNPM", "changed draft", undefined, [spaced])).toBeTruthy();
+  expect(saveCorrection("PNPM", "pnpm", undefined, [spaced, kana])).toContain(kana);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("rejects every selected spelling if another form edited the primary rule", () => {
+  localStorageFixture();
+  savePreferences({ cleanup: true, replacements: [{ from: "PNPM", to: "new" }] });
+  const write = vi.spyOn(window.localStorage, "setItem");
+  expect(saveCorrection("PNPM", "pnpm", "old", [spaced, kana])).toContain("changed");
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("rejects the entire correction over the limit and saves exactly 50 with fewer choices", () => {
+  localStorageFixture();
+  const replacements = Array.from({ length: 48 }, (_, i) => ({ from: "phrase " + i, to: "word" }));
+  savePreferences({ cleanup: true, replacements });
+  const write = vi.spyOn(window.localStorage, "setItem");
+  expect(saveCorrection("PNPM", "pnpm", undefined, [spaced, kana])).toContain("50");
+  expect(write).not.toHaveBeenCalled();
+  expect(saveCorrection("PNPM", "pnpm", undefined, [spaced])).toBeNull();
+  expect(readPreferences().replacements).toEqual([...replacements, { from: "PNPM", to: "pnpm" }, { from: spaced, to: "pnpm" }]);
 });

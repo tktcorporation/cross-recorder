@@ -1,35 +1,61 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { normalizePreferences } from "@shared/dictationPreferences.js";
+import { fileSpeechLanguage } from "@shared/fileTranscription.js";
 import { useRpc } from "../hooks/useRpc.js";
 import { useWindowEvent } from "../hooks/useWindowEvent.js";
-import { loadPreferences, previewCorrection, saveCorrection } from "../lib/dictationPreferences.js";
+import { checkCorrection, correctionLanguage, loadPreferences, previewCorrection, saveCorrection, spellingChoices, watchCorrectionSettings } from "../lib/dictationPreferences.js";
 import { Button } from "./ui/button.js";
 
-function CorrectionForm({ from, text, close }: { from: string; text: string; close: (saved: boolean) => void }) {
-  const [{ preferences, error: loadError }] = useState(loadPreferences);
-  const existing = preferences.replacements.find((rule) => rule.from === from);
-  const [to, setTo] = useState(existing?.to ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const { request } = useRpc();
-  const [language, setLanguage] = useState("");
-  const [revision, setRevision] = useState(0);
-  useWindowEvent("resident-language-changed", () => {
-    setLanguage("");
-    setRevision((value) => value + 1);
-  }, []);
-  useEffect(() => {
-    // Only Standard removes hesitations locally in this preview. If the
-    // language is unknown, leave words such as Portuguese "um" intact.
-    if (!preferences.cleanup || preferences.fillerModel) return;
-    let active = true;
-    request.getTranscriptionConfig({}).then(({ language }) => {
-      if (active) setLanguage(language ?? "");
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [preferences, request, revision]);
+const kana = /[\p{sc=Hiragana}\p{sc=Katakana}]/u;
 
-  const changed = Boolean(to.trim()) && to.trim() !== (existing?.to ?? from);
-  const preview = changed && !loadError ? previewCorrection(preferences, { from, to }, text, language) : "";
+function isJapanese(language: string) {
+  return /^ja(?:-|$)/.test(fileSpeechLanguage(language) ?? "");
+}
+
+function CorrectionForm({ from, text, close }: { from: string; text: string; close: (saved: boolean) => void }) {
+  const [{ preferences, error: loadError }, setPreferences] = useState(loadPreferences);
+  // Refresh capacity and preview without changing the rule the user started editing.
+  const [original] = useState(() => preferences.replacements.find((rule) => rule.from === from));
+  const [to, setTo] = useState(original?.to ?? "");
+  const [checked, setChecked] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
+  const hasKana = useMemo(() => kana.test(text), [text]);
+  const needsLanguage = !hasKana || (preferences.cleanup && !preferences.fillerModel);
+  const { request } = useRpc();
+  const [language = "", setLanguage] = useState<string>();
+  const applyLanguage = useCallback(({ language }: { language: string }) => {
+    setLanguage(language);
+    if (!hasKana && !isJapanese(language)) {
+      setChecked((values) => values.filter((value) => !kana.test(value)));
+    }
+  }, [hasKana]);
+  useWindowEvent("resident-language-changed", applyLanguage, [applyLanguage]);
+  useEffect(() => watchCorrectionSettings((change) => {
+    setError(null);
+    if ("preferences" in change) setPreferences({ preferences: change.preferences, error: null });
+    else applyLanguage(change);
+  }), [applyLanguage]);
+  useEffect(() => {
+    if (!needsLanguage) return;
+    let active = true;
+    request.getTranscriptionConfig({}).catch(() => null).then((config) => {
+      const initial = config ? correctionLanguage(config, config.nativeAvailable) : "";
+      // A newer menu or Settings choice wins, including automatic detection ("").
+      if (active) setLanguage((saved) => saved ?? initial);
+    });
+    return () => { active = false; };
+  }, [needsLanguage, request]);
+
+  const japanese = hasKana || isJapanese(language);
+  const choices = loadError ? [] : spellingChoices(from, to, japanese)
+    .filter((value) => checked.includes(value) || !preferences.replacements.some((rule) => rule.from === value));
+  const selected = choices.filter((value) => checked.includes(value));
+  const changed = selected.length > 0 || (Boolean(to.trim()) && to.trim() !== (original?.to ?? from));
+  const check = checkCorrection(preferences, from, to, original?.to, selected);
+  const canSave = changed && !loadError && !check.error;
+  const message = loadError || (changed && check.error) || error;
+  const preview = canSave ? previewCorrection(preferences, { from, to }, text, language, check.additions) : "";
 
   return (
     <form className="mt-2 space-y-2 rounded-lg border border-border p-3 text-xs"
@@ -39,26 +65,43 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (loadError || !changed) return;
-        const failure = saveCorrection(from, to, existing?.to);
+        if (!canSave) return;
+        const failure = saveCorrection(from, to, original?.to, selected);
         if (failure) setError(failure);
         else close(true);
       }}>
       <p className="wrap-anywhere text-muted-foreground">
-        {existing ? "Update rule for " : "When I say "}<strong className="text-foreground">{from}</strong>
+        {original ? "Update rule for " : "When I say "}<strong className="text-foreground">{from}</strong>
       </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex min-w-0 flex-[1_1_12rem] items-center gap-2">
-          Write
-          <input required autoFocus value={to} maxLength={80}
-            className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-            onFocus={(event) => event.currentTarget.select()}
-            onChange={(event) => { setError(null); setTo(event.target.value); }} />
-        </label>
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-0 flex-[1_1_12rem]">
+          <label className="flex items-center gap-2">
+            Write
+            <input required autoFocus value={to} maxLength={80} aria-describedby={message ? errorId : undefined}
+              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => { setError(null); setChecked([]); setTo(event.target.value); }} />
+          </label>
+          {choices.length > 0 && (
+            <fieldset className="mt-2 flex min-w-0 flex-wrap items-center gap-x-3">
+              <legend className="float-left leading-6 text-muted-foreground">Also match</legend>
+              {choices.map((value) => (
+                <label key={value} className="flex min-h-6 min-w-0 cursor-pointer items-center gap-1.5 wrap-anywhere">
+                  <input type="checkbox" checked={checked.includes(value)} aria-describedby={message ? errorId : undefined}
+                    className="shrink-0 cursor-pointer accent-playback focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    onChange={(event) => {
+                      setError(null);
+                      setChecked(event.target.checked ? [...checked, value] : checked.filter((item) => item !== value));
+                    }} />
+                  {value}
+                </label>
+              ))}
+            </fieldset>
+          )}
+        </div>
         <div>
           <Button type="button" size="sm" variant="ghost" onClick={() => close(false)}>Cancel</Button>
-          <Button type="submit" size="sm" variant="secondary"
-            disabled={Boolean(loadError) || !changed}>Save</Button>
+          <Button type="submit" size="sm" variant="secondary" disabled={!canSave}>Save</Button>
         </div>
       </div>
       {preview && (
@@ -67,8 +110,8 @@ function CorrectionForm({ from, text, close }: { from: string; text: string; clo
           {preview}
         </output>
       )}
-      {loadError || error
-        ? <p role="alert" className="text-destructive">{loadError || error}</p>
+      {message
+        ? <p role="alert" id={errorId} className="text-destructive wrap-anywhere">{message}</p>
         : <p className="text-muted-foreground">Applies to future dictation on this device.</p>}
     </form>
   );

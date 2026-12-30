@@ -1,4 +1,6 @@
 import { formatDictation } from "@shared/formatDictation.js";
+import { localSpeechLocale } from "@shared/fileTranscription.js";
+import type { TranscriptionConfig } from "@shared/types.js";
 import {
   defaultPreferences,
   normalizePreferences,
@@ -6,6 +8,26 @@ import {
 } from "@shared/dictationPreferences.js";
 
 const key = "cross-recorder-dictation-preferences";
+
+// Match the language TranscriptionService passes to dictation cleanup.
+// The API uses the original setting, including custom language codes.
+export function correctionLanguage(config: Pick<TranscriptionConfig, "useNative" | "language">, nativeAvailable: boolean) {
+  return nativeAvailable && config.useNative ? localSpeechLocale(config.language) ?? config.language : config.language;
+}
+
+// Settings and open corrections share a window, so localStorage writes do
+// not fire a storage event. Publish only successful changes to open forms.
+type CorrectionChange = { preferences: DictationPreferences } | { language: string };
+const listeners = new Set<(change: CorrectionChange) => void>();
+
+export function watchCorrectionSettings(listener: (change: CorrectionChange) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function notifyCorrectionSettings(change: CorrectionChange) {
+  for (const listener of listeners) listener(change);
+}
 
 export function loadPreferences() {
   if (typeof window === "undefined") return { preferences: defaultPreferences, error: null };
@@ -29,13 +51,35 @@ export function readPreferences(): DictationPreferences {
 }
 
 export function savePreferences(preferences: DictationPreferences): boolean {
+  const next = normalizePreferences(preferences);
   try {
-    window.localStorage.setItem(key, JSON.stringify(normalizePreferences(preferences)));
-    return true;
+    window.localStorage.setItem(key, JSON.stringify(next));
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
     return false;
   }
+  notifyCorrectionSettings({ preferences: next });
+  return true;
+}
+
+const letterNames: Record<string, string> = {
+  A: "エー", B: "ビー", C: "シー", D: "ディー", E: "イー", F: "エフ", G: "ジー",
+  H: "エイチ", I: "アイ", J: "ジェー", K: "ケー", L: "エル", M: "エム", N: "エヌ",
+  O: "オー", P: "ピー", Q: "キュー", R: "アール", S: "エス", T: "ティー", U: "ユー",
+  V: "ブイ", W: "ダブリュー", X: "エックス", Y: "ワイ", Z: "ゼット",
+};
+
+// Derive spellings from the requested output, then require an exact match
+// with the selection. A correction like DNPM → pnpm tells us no other spellings.
+export function spellingChoices(from: string, to: string, japanese: boolean) {
+  const written = to.trim();
+  if (from === written || !/^[A-Za-z]{2,6}$/.test(written)) return [];
+  const initials = written.toUpperCase();
+  const letters = [...initials];
+  const spellings = [initials, letters.join(" ")];
+  if (japanese) spellings.push(letters.map((letter) => letterNames[letter]).join(""));
+  if (!spellings.includes(from)) return [];
+  return spellings.filter((value) => value !== from && value !== written);
 }
 
 // Keep repeated formatting while typing bounded even for hour-long meetings.
@@ -44,39 +88,67 @@ export function previewCorrection(
   draft: DictationPreferences["replacements"][number],
   text: string,
   language: string,
+  spellings: readonly string[] = [],
 ) {
   const sample = text.length <= 160 ? text : draft.from;
   const others = preferences.replacements.filter((rule) => rule.from !== draft.from);
-  return formatDictation(sample, { ...preferences, replacements: [...others, draft] }, language);
+  const extra = spellings.map((from) => ({ from, to: draft.to }));
+  return formatDictation(sample, { ...preferences, replacements: [...others, draft, ...extra] }, language);
+}
+
+function ruleLimitError(count: number, spellings: readonly string[]) {
+  if (count > 50) return "Remove a rule before adding another. You can save up to 50.";
+  if (count + spellings.length > 50) return "Choose fewer spellings or remove rules. You can save up to 50.";
+  return null;
 }
 
 export function saveRule(
   preferences: DictationPreferences,
   draft: DictationPreferences["replacements"][number],
   editing: string | null,
+  spellings: readonly string[] = [],
 ) {
   const rules = editing
     ? preferences.replacements.map((rule) => rule.from === editing ? draft : rule)
     : [...preferences.replacements, draft];
+  const limitError = ruleLimitError(rules.length, spellings);
+  if (limitError) return { preferences, error: limitError };
+  for (const from of spellings) rules.push({ from, to: draft.to });
   const next = normalizePreferences({ ...preferences, replacements: rules });
   if (next.replacements.length !== rules.length) {
-    const error = rules.length > 50
-      ? "Remove a rule before adding another. You can save up to 50."
-      : "Use a unique spoken phrase and enter 1–80 characters per field without control characters.";
-    return { preferences, error };
+    return { preferences, error: "Use a unique spoken phrase and enter 1–80 characters per field without control characters." };
   }
   return savePreferences(next)
     ? { preferences: next, error: null }
     : { preferences, error: "Couldn’t save changes. Check local storage and try again." };
 }
 
+// Check the same draft against live preferences for both preview and save.
+export function checkCorrection(
+  preferences: DictationPreferences, from: string, to: string, previous: string | undefined, spellings: readonly string[],
+) {
+  const current = preferences.replacements.find((rule) => rule.from === from);
+  const conflict = "This rule changed. Cancel and reopen it to review the latest version.";
+  const additions: string[] = [];
+  if (previous !== current?.to) return { additions, error: conflict };
+  const allowed = spellingChoices(from, to, true);
+  for (const spelling of spellings) {
+    if (!allowed.includes(spelling)) return { additions, error: conflict };
+    const existing = preferences.replacements.find((rule) => rule.from === spelling);
+    if (existing && existing.to !== to.trim()) {
+      return { additions, error: `The rule for “${spelling}” changed. Uncheck it or cancel and reopen to review it.` };
+    }
+    if (!existing) additions.push(spelling);
+  }
+  const count = preferences.replacements.length + (current ? 0 : 1);
+  return { additions, error: ruleLimitError(count, additions) };
+}
+
 // A result and its original transcript can each have an open correction.
-export function saveCorrection(from: string, to: string, previous: string | undefined) {
+export function saveCorrection(from: string, to: string, previous: string | undefined, spellings: readonly string[] = []) {
   const { preferences, error } = loadPreferences();
   if (error) return error;
-  const current = preferences.replacements.find((rule) => rule.from === from);
-  if (previous !== current?.to) {
-    return "This rule changed. Cancel and reopen it to review the latest version.";
-  }
-  return saveRule(preferences, { from, to }, current?.from ?? null).error;
+  const checked = checkCorrection(preferences, from, to, previous, spellings);
+  if (checked.error) return checked.error;
+  return saveRule(preferences, { from, to }, previous === undefined ? null : from, checked.additions).error;
 }

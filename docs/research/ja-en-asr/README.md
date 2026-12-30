@@ -2,9 +2,11 @@
 
 ## 文頭の pnpm が別の文字になるとき
 
-**Mac ではまず、同じ録音を Apple Speech に渡し、ウィンドウ名から拾った語を認識前に伝えると誤りが減るかを試したい。** `P N P M` と `pnpm` は同じ4文字なので、登録した綴りにそろえられる。一方、`BNPM` の最初の文字を機械的に変えると、別の略語まで書き換えてしまう。
+**まず、文字起こしの原文で先頭の文字を確認する。** `P N P M` は `pnpm` と同じ4文字なので、辞書で綴りをそろえられる。`BNPM` の最初の文字を機械的に変えると、別の略語まで書き換えてしまう。
 
-Mac の音声入力で用語のヒントを有効にすると、開始時のウィンドウ名から最大3語を[端末内の Apple Speech](../../../src/native/macos/transcribe-audio.swift) に渡せる。事前の登録は不要。初期設定はオフ。[音声入力の辞書](../../../src/shared/formatDictation.ts) は文字起こしの後で表記を置換する。同じ誤記が続く場合は、Library でその部分を選び、[Add to dictionary](../../../src/mainview/components/SelectableText.tsx) の Write に `pnpm` と入れて Save を押すと、次の音声入力から同じ表記に適用できる。履歴の原文は残る。
+Mac の音声入力で用語のヒントを有効にすると、開始時のウィンドウ名から最大3語を[端末内の Apple Speech](../../../src/native/macos/transcribe-audio.swift) に渡せる。事前の登録は不要。初期設定はオフ。
+
+[音声入力の辞書](../../../src/shared/formatDictation.ts) は文字起こしの後で表記を置換する。たとえば、日本語の履歴で `PNPM` を選び、[Add to dictionary](../../../src/mainview/components/SelectableText.tsx) の Write に `pnpm` と入れる。空白で区切られた `P N P M` や「ピーエヌピーエム」も同じ綴りにするには、Also match で必要なものだけを選ぶ。Save を押すと次の音声入力から適用され、履歴の原文は残る。追加した表記は設定で一つずつ削除できる。
 
 ### 略語だけでも、ほかの言葉が変わらないかを見る
 

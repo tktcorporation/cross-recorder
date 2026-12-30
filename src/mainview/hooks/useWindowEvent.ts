@@ -1,10 +1,11 @@
 import { useEffect } from "react";
 import type { FileTranscriptionState } from "@shared/fileTranscription.js";
+import type { CrossRecorderRPC } from "@shared/rpc-schema.js";
 import type { DictationResult, GlobeGesture, RecordingTrackLimit } from "@shared/types.js";
 
 /** Maps CustomEvent names dispatched by src/mainview/rpc.ts to their detail types. */
 type WindowEventDetailMap = {
-  "resident-language-changed": Record<string, never>;
+  "resident-language-changed": CrossRecorderRPC["webview"]["messages"]["residentLanguageChanged"];
   "file-transcription-status": FileTranscriptionState;
   "dictation-result": DictationResult;
   "promote-meeting": Record<string, never>;

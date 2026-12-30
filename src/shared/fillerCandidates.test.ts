@@ -175,6 +175,39 @@ describe("planFillerRemoval", () => {
   });
 
   it.each([
+    "えっと、2回言いました。", "あのー、二度言った。", "えーと、１２回いいました。",
+    "Um、にかい言っていました。", "えー、ハッカイ発音しました。", "えっと、何度もつぶやいた。",
+    "えーと、二、三回、言いました。",
+    "えっと、と2かい言いました。", "えーと、と、にかい言った。", "えっと、と、さんど繰り返した。", "えっと、とニカイ言いました。",
+    "えっと、とちょうど2回言いました。", "えっと、と何ども言った。", "えっと、とにど書いた。",
+    "I counted one um and one uh in the recording.", "I heard one um in the recording.",
+    "I heard two um in this clip.", "She counted one um and two uh in the recording.",
+    "We noticed two um, then two uh in the recording.",
+    "She repeated one uh twice.", "I heard one um, then one uh.", "I counted 1 um and 1 uh.",
+    "えっと、と計2回言いました。", "えっと、とたったの一回言いました。", "えっと、と約二〜三度繰り返した。",
+    "I heard uh at least once.", "I heard um exactly twice.", "Count um in this recording.",
+    "One uh is enough for the demo.", "The final um marks the edit point.",
+    "Um occurs twice.", "Uh was heard twice.", "Um has been used twice.",
+    "My um occurs twice.", "My um was counted twice.",
+    "I noticed Um twice in the captions.", "Zorimi uh 2 times",
+    "Um is counted twice.", "えっと、と、2回言いました。", "えーと、と二、三回つぶやいた。",
+    "えー、と ２，３ 回言いました。", "I heard uh, twice.", "I heard uh, three times.",
+    "I heard uh at least twice.", "The first word was um in this line.", "I typed uh into the search box.",
+    "We heard an um before she spoke.", "They marked a single uh in red.", "Count one um and two pauses.",
+    "あのー と聞こえたんだけど、違う？", "えっと、ばかりと言ってしまう。",
+    "えっと、が2回出てきます。", "えっと、は2回、あのー、は3回です。", "um、と2回言いました。",
+    "えっと、ともう一度だけ言って。", "えー、が口癖だ。", "えっと、だけが抜けています。",
+    "えっと、を二つ消します。", "えー、とかの言葉を数える。", "あのー、という語を残す。",
+    "Count every um in the recording.", "An um was missing.", "They wrote uh on the board.",
+    "Each uh counts.", "Um means hesitation.", "えっと twice in a row.",
+    "I heard uh eleven times.", "I heard uh thirty-seven times.",
+    "I heard uh a few times.", "I heard uh twenty one times.",
+    "I heard only uh, twice.", "I counted two um twice.", "I counted my um twice.", "Um twice.",
+    "I heard only my last uh, twice.", "I heard just one um, twice.",
+    "I said I heard um twice.", "I heard them repeat uh twice.",
+    "えっと、と2回言いました。", "えーと、と二回言いました。", "えっと、と 2 回言いました。",
+    "あのー、と何度も言いました。", "えっと、えー、と３度繰り返した。", "えっと、を壱回数えました。",
+    "I said um twice.", "I heard uh three times.",
     "えー、という声が聞こえました。", "えっと、を何度も言う。", "あのー、は口癖です。",
     "えー って言った。", "えー、と書きます。", "Um is a filler word.",
     "Um, is the term.", "We use the word uh in this test.", "The package named um needs testing.",
@@ -183,10 +216,124 @@ describe("planFillerRemoval", () => {
     "The text includes an um from the introduction.", "Count each uh in the sentence.",
     "Use um as the column label.", "She said uh and waited.", "That was the only um here.",
     "えー、とかのフィラー除去", "えー、だけ残す。", "先ほどの一言は、えっと、だった。",
-    "えー、えっと、とかの言葉を数える。", "えー、本当に？", "えー、すごい！",
-    "ええと、答えた。", "ええと、うなずきました。", "ええと、えー、とかの音です。", "ええと、だけ言いました。",
-  ])("keeps a word being discussed even without quotes in %s", (raw) => {
+    "えー、えっと、とかの言葉を数える。",
+  ])("protects a word being discussed on both paths without quotes in %s", raw => {
+    expect(formatDictation(raw)).toBe(raw);
     expect(planFillerRemoval(raw, preferences)).toBeNull();
+  });
+
+  it.each([
+    "えー、本当に？", "えー、すごい！",
+    "ええと、答えた。", "ええと、うなずきました。", "ええと、えー、とかの音です。", "ええと、だけ言いました。",
+  ])("also keeps reactions out of review in %s", (raw) => {
+    expect(planFillerRemoval(raw, preferences)).toBeNull();
+  });
+
+  it.each([
+    "えっと、GitHubを開いて", "えーと、とりあえず", "えっと、とても", "Um, open GitHub",
+    "えっと、とりあえず2回押して。", "えっと、とにかく2回押して。", "えっと、はじめに二回押してください。",
+    "えっと、ところが一回も届かないんです。",
+    "えっと、2回押して", "えっと、今日は2回発表します", "えっと、2回言い直して",
+    "えっと、二回言い直しました。", "えっと、今日は2回言いました。", "えっと、2回押してと言いました。",
+    "Um, once we finish, go.", "Um once we finish, go.", "I uh once had a dog.", "Um twice a week works.",
+    "Um, I used GitHub twice.", "Um, the error occurs twice.", "The error um occurs twice.",
+    "I heard, uh, my name twice.", "I used um GitHub three times.",
+    "I heard uh my name twice.", "I heard my name uh twice.", "I used um the app twice.", "I used the app um twice.",
+    "I used GitHub, um, twice.", "I heard music, uh, twice.", "I used GitHub um twice.", "I counted votes, uh, twice.",
+    "I heard music uh twice.", "I counted votes um twice.",
+    "Just one uh, small correction.", "えっと、にかい押してください。", "えっと、にど試して。",
+  ])(
+    "still offers ordinary hesitation in %s", raw => {
+      expect(planFillerRemoval(raw, preferences)?.candidates).toHaveLength(1);
+    },
+  );
+
+  it.each(["apple", "ollama"] as const)("offers only the hesitation beside an unquoted mention to %s", fillerModel => {
+    const rules = { ...preferences, fillerModel, replacements: [{ from: "社名", to: "Example" }, { from: "にかい", to: "2回" }] };
+    const raw = "えっと、と二回言いました。えっと、にかい言いました。えっと、社名を表示。";
+    const plan = planFillerRemoval(raw, rules);
+    expect(plan?.candidates.map(c => c.word)).toEqual(["えっと"]);
+    expect(JSON.stringify(plan?.candidates)).not.toMatch(/社名|Example|にかい|2回/);
+    expect(plan?.apply([1])).toBe("えっと、と二回言いました。えっと、2回言いました。Exampleを表示。");
+  });
+
+  it("uses separators as evidence of word boundaries in the count, without losing the speaker's words", () => {
+    for (const separator of ["、", "，", ", ", " "]) {
+      for (const particle of ["も", "と", "は", "が"]) {
+        const example = "えっと、" + particle + separator + "ろっかい出てきました。";
+        expect(formatDictation(example), example).toBe(example);
+        expect(planFillerRemoval(example, preferences), example).toBeNull();
+      }
+    }
+    for (const example of ["I heard, uh, at least twice.", "I counted, um, twice.", "It is the only um here."]) {
+      expect(formatDictation(example), example).toBe(example);
+      expect(planFillerRemoval(example, preferences), example).toBeNull();
+    }
+    const instruction = "えっと、で、次の画面を開いて。";
+    expect(formatDictation(instruction)).toBe("で、次の画面を開いて。");
+    expect(planFillerRemoval(instruction, preferences)?.apply([1])).toBe("で、次の画面を開いて。");
+  });
+
+  it("keeps a counted noun even when a modifier separates it from the reporting verb", () => {
+    for (const example of [
+      "She said only um, twice.", "I heard only um twice during the recording.",
+      "I heard just uh, four times.", "We counted only one um in that line.",
+      "I heard only um at least once.", "They wrote only um, then something else.",
+    ]) {
+      expect(formatDictation(example), example).toBe(example);
+      expect(planFillerRemoval(example, preferences), example).toBeNull();
+    }
+    // The model path was already more conservative after "only".
+    const ordinary = "I only um, need two minutes.";
+    expect(formatDictation(ordinary)).toBe("I only need two minutes.");
+    expect(planFillerRemoval(ordinary, preferences)).toBeNull();
+  });
+
+  it("keeps counted words across readings, coordination and pauses", () => {
+    for (const link of ["と", "が", "は", "を"]) {
+      for (const count of ["2回", "にかい", "さんかい", "2かい", "三度", "いちど", "なんど", "ナンカイ", "一、二回"]) {
+        const text = "えっと、" + link + count + "です。";
+        expect(formatDictation(text), text).toBe(text);
+        expect(planFillerRemoval(text, preferences), text).toBeNull();
+      }
+    }
+    for (const count of ["one", "two", "three", "seven", "twelve", "seventeen", "twenty-one", "34"]) {
+      const text = "I heard " + count + " um, then " + count + " uh in the recording.";
+      expect(formatDictation(text), text).toBe(text);
+      expect(planFillerRemoval(text, preferences), text).toBeNull();
+    }
+    const list = "えっと、はにかい、あのー、はさんかいです。";
+    expect(formatDictation(list)).toBe(list);
+    expect(planFillerRemoval(list, preferences)).toBeNull();
+  });
+
+  it("distinguishes a particle from the first letter of an instruction", () => {
+    for (const intro of ["とりあえず", "とにかく", "はじめに", "ところが"]) {
+      for (const command of ["2回入力してください。", "2回発音しました。", "三回押して。"]) {
+        const raw = "えっと、" + intro + command;
+        expect(formatDictation(raw), raw).toBe(intro + command);
+        expect(planFillerRemoval(raw, preferences)?.apply([1]), raw).toBe(intro + command);
+      }
+    }
+  });
+
+  it("keeps count phrases across particles, punctuation and languages", () => {
+    for (const word of ["えーと", "Um"]) {
+      for (const link of ["と", "は", "を", "が"]) {
+        for (const rest of ["計3回", "二、三回", "、何度", " 合わせて ２ 回"]) {
+          const raw = word + "、" + link + rest + "言いました。";
+          expect(formatDictation(raw)).toBe(raw);
+          expect(planFillerRemoval(raw, preferences)).toBeNull();
+        }
+      }
+      for (const count of ["once", "twice", "three times"]) {
+        for (const modifier of ["", "at least ", "only ", "exactly "]) {
+          const raw = "I heard " + word + ", " + modifier + count + ".";
+          expect(formatDictation(raw)).toBe(raw);
+          expect(planFillerRemoval(raw, preferences)).toBeNull();
+        }
+      }
+    }
   });
 
   it("omits sensitive surrounding text and restores the exact original protected spans", () => {

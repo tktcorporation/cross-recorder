@@ -1,9 +1,10 @@
 import { normalizePreferences, supportsFillerRemoval, type DictationPreferences } from "./dictationPreferences.js";
+import { fillerContextLength, keepFiller } from "./fillerContext.js";
 import { isSpeechDigit } from "./transcriptGaps.js";
 
 // Only remove standalone hesitations. Words such as "like", "well", あの and
 // その are meaningful too often to guess from a transcript alone.
-const hesitation = /(^|[ \t　])(?:[Uu]m+|[Uu]h+|えー+と|えっと|えー+|あのー+)(?:[,、]|(?=[ \t　]|$))/gmu;
+const hesitation = /(^|[ \t　])([Uu]m+|[Uu]h+|えー+と|えっと|えー+|あのー+)(?:[,、]|(?=[ \t　]|$))/gmu;
 // Protect quotes before classifying code lines. Unclosed paired quotes shield
 // the rest of the text instead of rescanning a long suffix for each opener.
 const quoted = /\0|「[^」]*」?|『[^』]*』?|“[^”]*”?|‘[^’]*’?|"(?:\\.|[^"\\])*"|(?<!\w)'(?:\\.|[^'\\])*'(?!\w)/gu;
@@ -77,8 +78,20 @@ function hideDictionary(text: string, rules: DictationPreferences["replacements"
   return parts.join("") + text.slice(cursor);
 }
 
+// Formatting and offset projection must agree on the exact spans removed.
+function filterHesitations(text: string, action: "remove" | "mask") {
+  return text.replace(hesitation, (span, gap: string, word: string, offset: number) => {
+    const start = offset + gap.length;
+    const end = start + word.length;
+    const before = text.slice(Math.max(0, start - fillerContextLength), start);
+    const after = text.slice(end, end + fillerContextLength);
+    if (keepFiller(word, before, after, "cleanup")) return span;
+    return action === "mask" ? " ".repeat(span.length) : gap;
+  });
+}
+
 function cleanProse(text: string, removeFillers: boolean): string {
-  return (removeFillers ? text.replace(hesitation, "$1") : text)
+  return (removeFillers ? filterHesitations(text, "remove") : text)
     .replace(/[ \t　]+/gu, " ")
     // A space may be the only separation between two results. Removing
     // it in "15 ,000" would turn unrelated values into a new amount.
@@ -258,7 +271,7 @@ export function dictationProjection(text: string, language: string) {
   if (supportsFillerRemoval(language)) {
     const quotes = placeholders("\0");
     const masked = text.replace(quoted, quotes.protect);
-    source = quotes.restore(transformLines(masked, false, part => part.replace(hesitation, span => " ".repeat(span.length))));
+    source = quotes.restore(transformLines(masked, false, part => filterHesitations(part, "mask")));
   }
   const offsets = new Uint32Array(text.length + 1);
   let next = 0;

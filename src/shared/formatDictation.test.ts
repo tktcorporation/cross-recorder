@@ -1,9 +1,64 @@
 import { describe, expect, it } from "vitest";
-import { formatDictation, prepareFillerText } from "./formatDictation.js";
+import { dictationProjection, formatDictation, prepareFillerText } from "./formatDictation.js";
 
 describe("formatDictation", () => {
   it.each(["pt", "de-DE", ""])("preserves um and still cleans spacing with language %s", (language) => {
     expect(formatDictation("  um  café !", { cleanup: true, replacements: [] }, language)).toBe("um café!");
+  });
+
+  it.each([
+    ["えっと、GitHubを開いて", "GitHubを開いて"],
+    ["えーと、とりあえず", "とりあえず"],
+    ["えっと、とても", "とても"],
+    ["Um, open GitHub", "open GitHub"],
+    ["えっと、とりあえず2回押して。", "とりあえず2回押して。"],
+    ["えっと、とにかく2回押して。", "とにかく2回押して。"],
+    ["えっと、はじめに二回押してください。", "はじめに二回押してください。"],
+    ["えっと、ところが一回も届かないんです。", "ところが一回も届かないんです。"],
+    ["Um, once we finish, go.", "once we finish, go."],
+    ["Um once we finish, go.", "once we finish, go."],
+    ["I uh once had a dog.", "I once had a dog."],
+    ["Um twice a week works.", "twice a week works."],
+    ["that is um fine", "that is fine"],
+    ["Um, is this OK?", "is this OK?"],
+    ["PNPM um is up to date.", "PNPM is up to date."],
+    ["えっと、2回押して", "2回押して"],
+    ["えっと、今日は2回発表します", "今日は2回発表します"],
+    ["えっと、2回言い直して", "2回言い直して"],
+    ["えっと、今日は2回言いました。", "今日は2回言いました。"],
+    ["えっと、もう一度発表して", "もう一度発表して"],
+    ["Um, twice a week works.", "twice a week works."],
+    ["Um, I used GitHub twice.", "I used GitHub twice."],
+    ["Um, the error occurs twice.", "the error occurs twice."],
+    ["The error um occurs twice.", "The error occurs twice."],
+    ["I heard, uh, my name twice.", "I heard, my name twice."],
+    ["I heard uh my name twice.", "I heard my name twice."],
+    ["I heard my name uh twice.", "I heard my name twice."],
+    ["I used um the app twice.", "I used the app twice."],
+    ["I used the app um twice.", "I used the app twice."],
+    ["I used um GitHub three times.", "I used GitHub three times."],
+    ["I used GitHub, um, twice.", "I used GitHub, twice."],
+    ["I heard music, uh, twice.", "I heard music, twice."],
+    ["I used GitHub um twice.", "I used GitHub twice."],
+    ["I heard music uh twice.", "I heard music twice."],
+    ["I counted votes um twice.", "I counted votes twice."],
+    ["I counted votes, uh, twice.", "I counted votes, twice."],
+    ["Uh, was the train on time?", "was the train on time?"],
+    ["We met uh, six times.", "We met six times."],
+    ["Please um, repeat it twice.", "Please repeat it twice."],
+  ])("still removes an ordinary hesitation in %s", (text, expected) => {
+    expect(formatDictation(text)).toBe(expected);
+  });
+
+  it.each(["えっと、と2回言いました。", "えっと、2回言いました。"])("projects only the hesitation removed before %s", mention => {
+    const text = "えっと、確認 " + mention;
+    const projection = dictationProjection(text, "ja-JP");
+    expect(projection?.text).toBe("確認 " + mention);
+    expect(projection?.offsets[4]).toBe(0);
+    const start = text.indexOf(mention);
+    expect(projection?.offsets[start]).toBe(3);
+    expect(projection?.offsets[start + 4]).toBe(7);
+    expect(projection?.offsets[text.length]).toBe(3 + mention.length);
   });
 
   it.each(["apple", "ollama"] as const)("keeps verbatim text and only applies the dictionary pending %s review", (fillerModel) => {
@@ -43,6 +98,12 @@ describe("formatDictation", () => {
 });
 
 describe("personal dictionary", () => {
+  it("発話回数の表記を置換しても、回数を数えた語を残す", () => {
+    const replacements = [{ from: "二回", to: "2回" }];
+    expect(formatDictation("えっと、二回言いました。", { cleanup: true, replacements }, "ja-JP"))
+      .toBe("えっと、2回言いました。");
+  });
+
   it.each([true, false])("preserves adjacent initials when normalizing dictated package names (cleanup %s)", cleanup => {
     const replacements = [{ from: "PNPM", to: "pnpm" }, { from: "NPM", to: "npm" }];
     const text = "PNPMのバージョンを調べます。NPMとPM、TNPM、TNP Mは別の名前です。";

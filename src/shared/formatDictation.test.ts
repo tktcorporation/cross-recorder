@@ -336,6 +336,15 @@ describe("personal dictionary", () => {
     expect(prepared.restore(prepared.text)).toBe(text);
   });
 
+  it.each([true, false])("keeps pairs beside punctuation or protected text with cleanup %s", cleanup => {
+    const text = "Use this—ＢN P M、P M AＢ．A：BN P M、P M AB：OK、`abc`ＢN P M、P M AＢ`end`";
+    const preferences = { cleanup, replacements: [{ from: "P M", to: "PM" }] };
+    expect(formatDictation(text, preferences)).toBe(text);
+    expect(formatDictation(text, { ...preferences, fillerModel: "apple" })).toBe(text);
+    const prepared = prepareFillerText(text, preferences.replacements);
+    expect(prepared.restore(prepared.text)).toBe(text);
+  });
+
   it.each([true, false])("keeps compound names outside a run of initials with cleanup %s", cleanup => {
     const rules = [
       { from: "A P I", to: "API" }, { from: "UK AI-based", to: "British AI-based" },

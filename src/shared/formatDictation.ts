@@ -35,11 +35,12 @@ const japanese = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}ーｰ]/u.source;
 const fullRun = new RegExp(`^(?:${letter}|${group}(?:${gap}${group})+)$`, "u");
 const startsWithRun = new RegExp(`^${group}(?:${gap}${group})*${japanese}`, "u");
 const endsWithRun = new RegExp(`${japanese}${group}(?:${gap}${group})*$`, "u");
-// Continue to protect a single initial even after a label like "A:T".
-// A pair needs a prose boundary, so neither end of CI/CD counts.
-const boundary = /[\s\0\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}.,!?，。！？、…'"]/u.source;
-const previous = `(?<!(?:(?<!${identifier.source})${letter}|(?<=^|${boundary})${pair})${gap})`;
-const following = `(?!${gap}(?:${letter}(?!${identifier.source})|${pair}(?=$|${boundary})))`;
+// Keep the single-letter boundary. When extending it to pairs, count
+// technical tokens like CI/CD and AI-based as a whole. All other
+// punctuation and placeholders retain their role as separators.
+const compound = `(?:${identifier.source}|${/[+/&#＋／＆＃－-]/u.source})`;
+const previous = `(?<!(?:(?<!${identifier.source})${letter}|(?<!${compound})${pair})${gap})`;
+const following = `(?!${gap}(?:${letter}(?!${identifier.source})|${pair}(?!${compound})))`;
 
 // Test boundaries before choosing a match. A partial phrase in "VＰN P M"
 // must not consume the start of an independent rule for "P M".

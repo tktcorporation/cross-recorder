@@ -355,6 +355,11 @@ describe("personal dictionary", () => {
     expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
     const prepared = prepareFillerText(text, rules);
     expect(prepared.restore(prepared.text)).toBe(expected);
+    const mixed = "I/Ｏ A P I、A P I Ｃ＋＋、I/O A P I、A P I C++";
+    const converted = "I/Ｏ API、API Ｃ＋＋、I/O API、API C++";
+    expect(formatDictation(mixed, { cleanup, replacements: rules })).toBe(converted);
+    const reviewed = prepareFillerText(mixed, rules);
+    expect(reviewed.restore(reviewed.text)).toBe(converted);
   });
 
   it.each([true, false])("keeps initials intact on either side of a label with cleanup %s", cleanup => {

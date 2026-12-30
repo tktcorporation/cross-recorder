@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dictationProjection } from "../../shared/formatDictation.js";
 import type { MeetingRepairPlan, TranscriptSegment as Segment } from "../../shared/types.js";
-import { marker, speechBoundaries, speechSeparator, validGapPositions } from "../../shared/transcriptGaps.js";
+import { isSpeechDigit, marker, speechBoundaries, speechSeparator, validGapPositions } from "../../shared/transcriptGaps.js";
 import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 
 // Keep each Speech.framework request below a minute, including some room
@@ -12,6 +12,8 @@ import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 const MAX_SECONDS = 45;
 export const CUT_TARGET_SECONDS = 40;
 const MAX_PAUSE_RADIUS_SECONDS = 4;
+// Require a clear break between separate file requests before adding a space.
+const VALUE_PAUSE_SECONDS = 2;
 // Once the search window is complete, additional audio cannot change this cut.
 export const PREVIEW_WINDOW_SECONDS = CUT_TARGET_SECONDS + MAX_PAUSE_RADIUS_SECONDS;
 
@@ -324,6 +326,7 @@ type TranscriptPart = {
   // These checks follow a split response even inside a larger Library repair.
   editOffsets?: number[];
   continuesOriginal?: true;
+  spaceBefore?: true;
 } | AudioRange;
 type Token = { text: string; range: AudioRange; joinsPrevious: boolean; spaceBefore?: boolean };
 type Section = { parts: TranscriptPart[] };
@@ -365,7 +368,7 @@ function transcriptText(separator: string, prefix = "") {
     get text() { return text; },
     append(part: TranscriptPart, gap = "\n") {
       const verbatim = "text" in part && part.verbatim;
-      if (separate && !verbatim) text += separator;
+      if (separate && !verbatim) text += "text" in part && part.spaceBefore ? " " : separator;
       separate = !verbatim && !("text" in part && /\s$/.test(part.text));
       const offset = text.length;
       text += "text" in part ? part.text : gap;
@@ -448,6 +451,69 @@ function reconcileJoins(
     }
   }
   return changed;
+}
+
+// A cut can run through a word (pre | view). Separate all-caps abbreviations
+// and numbers, including a decimal or grouping mark on either side of the
+// cut as in FileTranscript.separatesValues.
+const numericInfix = /^[.,:/'’．，：／٫٬点點]$/u;
+// Include spaced initials (N P M, P M). Do not split off the capital
+// letters of a mixed-case name such as OpenAI or XMLParser.
+const leftAcronym = /(?<![\p{Cased}\p{N}])[A-ZＡ-Ｚ]+[\p{Zs}\t]*[A-ZＡ-Ｚ]$/u;
+const rightAcronym = /^[A-ZＡ-Ｚ][\p{Zs}\t]*[A-ZＡ-Ｚ]+(?![\p{Cased}\p{N}])/u;
+function separatesNumbers(left: string, right: string) {
+  const [, before = "", a = ""] = /(.?)(.)$/su.exec(left) ?? [];
+  const [, b = "", after = ""] = /^(.)(.?)/su.exec(right) ?? [];
+  if (isSpeechDigit(a) && isSpeechDigit(b)) {
+    // A Han unit can follow Arabic digits without changing them (15万円).
+    return speechBoundaries(a + b).joinsWord(a.length);
+  }
+  return (numericInfix.test(a) && isSpeechDigit(before) && isSpeechDigit(b)) ||
+    (numericInfix.test(b) && isSpeechDigit(a) && isSpeechDigit(after));
+}
+
+// Inspect only retained request edges. An edge that used to be a gap is
+// governed by reconcileJoins. The accepted retry may split PM into P | M
+// or XMLParser into XML | Parser. Classify the original name in both cases.
+// Numeric marks need local context: never reach across an internal retry
+// cut that already established a decimal continuation.
+function retainedEdge({ current, original }: Choice, side: 0 | -1) {
+  const part = current.parts.at(side);
+  const source = (original ?? current).parts.at(side);
+  if (!part || !("text" in part) || !source || !("text" in source)) return;
+  const acronym = (side === 0 ? rightAcronym : leftAcronym).test(source.text);
+  return { part, text: part.text, acronym };
+}
+
+// A file cut alone is not a pause. Fall back to the file edges for untimed
+// requests, so only intervening silent audio can separate their values.
+function separatePausedValues(choices: (Choice<TimedSection> & AudioRange)[], minPause: number) {
+  let previous: ReturnType<typeof retainedEdge>;
+  let lastEnd = 0;
+  let pausedMark: Extract<TranscriptPart, { text: string }> | undefined;
+  for (const choice of choices) {
+    const { current, start, end } = choice;
+    if (!current.parts.length) continue; // Skip silence, but never skip a gap.
+    const first = retainedEdge(choice, 0), last = retainedEdge(choice, -1);
+    const onset = current.ranges[0]?.start ?? start;
+    const paused = onset - lastEnd >= minPause;
+    if (first && previous && (paused || pausedMark) &&
+        ((previous.acronym && first.acronym) || separatesNumbers(previous.text, first.text))) {
+      // If the break came before an isolated point, keep the fractional
+      // part together unless it also started after a break.
+      if (pausedMark) pausedMark.spaceBefore = true;
+      if (paused) first.part.spaceBefore = true;
+    }
+    lastEnd = current.ranges.at(-1)?.end ?? end;
+    // A mark can arrive alone (二 | 点 | 五). Keep up to two UTF-16 units
+    // for the preceding digit without rescanning the whole transcript.
+    pausedMark = undefined;
+    if (previous && last && first?.part === last.part && numericInfix.test(last.text)) {
+      if (paused) pausedMark = last.part;
+      last.text = previous.text.slice(-2) + last.text;
+    }
+    previous = last;
+  }
 }
 
 function joinSections(choices: Choice[]) {
@@ -674,6 +740,7 @@ async function transcribe(
     const retrying = mode === "dictation" ? requested !== undefined : repair !== undefined;
     const inspectCuts = mode === "dictation" || repair !== undefined;
     const separator = speechSeparator(language);
+    const protectValues = !separator && mode !== "strict" && !repair;
     const dictationLanguage = mode === "dictation" ? language : undefined;
     let firstGap: NoSpeechError | SpeechSectionError | undefined;
 
@@ -901,6 +968,9 @@ async function transcribe(
           if (last && start - last.end < threshold) last.end = end;
           else ranges.push({ start, end });
         }
+      } else if (protectValues) {
+        const first = section.ranges[0], last = section.ranges.at(-1);
+        if (first && last) ranges.push({ start: first.start, end: last.end });
       }
       return { parts: section.parts, ranges,
         untimedStart: section.untimedStart, untimedEnd: section.untimedEnd };
@@ -978,6 +1048,7 @@ async function transcribe(
       for (const [cut, { left, right, gap }] of cuts) {
         if (gap) markBoundary(left, right, cut, gap);
       }
+      if (protectValues) separatePausedValues(requests, VALUE_PAUSE_SECONDS * second - byteTolerance(second, bytes));
       return joinSections(requests);
     }
 

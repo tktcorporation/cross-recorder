@@ -41,6 +41,7 @@ function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | 
 // Both widths count at a boundary. Keep the registered spelling literal.
 const identifierPart = /[\wＡ-Ｚａ-ｚ０-９＿]/u;
 const capital = /[A-ZＡ-Ｚ]/u;
+const groupedInitials = /^[A-ZＡ-Ｚ]{1,2}(?:[\p{Zs}\t]+[A-ZＡ-Ｚ]{1,2})+$/u;
 
 // A recognizer can group two initials in "BN P M". Look only across the
 // adjacent gap and check that the letters aren't part of "OpenAI" or "API".
@@ -67,9 +68,9 @@ function dictionary(rules: DictationPreferences["replacements"]) {
     const end = offset + match.length;
     if ((identifierPart.test(match.charAt(0)) && identifierPart.test(text.charAt(offset - 1))) ||
         (identifierPart.test(match.charAt(match.length - 1)) && identifierPart.test(text.charAt(end)))) return match;
-    if (/^[A-ZＡ-Ｚ](?:[\p{Zs}\t]+[A-ZＡ-Ｚ])*$/u.test(match)) {
-      const allowPair = match.length > 1;
-      if (hasAdjacentInitials(text, offset - 1, -1, allowPair) || hasAdjacentInitials(text, end, 1, allowPair)) return match;
+    const grouped = groupedInitials.test(match);
+    if (grouped || (match.length === 1 && capital.test(match))) {
+      if (hasAdjacentInitials(text, offset - 1, -1, grouped) || hasAdjacentInitials(text, end, 1, grouped)) return match;
     }
     return entries.get(match) ?? match;
   });

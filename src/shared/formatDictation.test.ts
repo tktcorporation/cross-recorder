@@ -256,6 +256,17 @@ describe("personal dictionary", () => {
       .toBe("BNPM、PMAB、AB\t　N P M、P N P M\u202fAB、BN Ｐ Ｍ、PM、Ｐ M");
   });
 
+  it.each([true, false])("protects a registered group within a longer run with cleanup %s", cleanup => {
+    const rules = [
+      { from: "BN P M", to: "BNPM" }, { from: "P M AB", to: "PMAB" },
+      { from: "AＢ CD", to: "ABCD" }, { from: "P M", to: "PM" },
+    ];
+    const text = "T BN P M、P M AB S、BN P M AB、Ｘ AＢ CD、AＢ CD ＸＹ";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(text);
+    expect(formatDictation("API BN P M、P M AB API、AＢ CD", { cleanup, replacements: rules }))
+      .toBe("API BNPM、PMAB API、ABCD");
+  });
+
   it("keeps compact names and words separate across spaces", () => {
     const rules = [{ from: "P", to: "p" }, { from: "NPM", to: "npm" }];
     expect(formatDictation("I NPM install. API P URL. AB P CD.", { cleanup: true, replacements: rules }))

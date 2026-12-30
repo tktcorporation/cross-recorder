@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
 import { expect, it, vi, type TestContext } from "vitest";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_SAMPLE_RATE, WAV_HEADER_SIZE } from "../../shared/constants.js";
 import { createMeetingPreview } from "./MeetingPreview.js";
 import { inspectPcmWave, pcmWaveHeader } from "./PcmWave.js";
-import { NoSpeechError, SpeechSectionError, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
+import { NoSpeechError, SpeechSectionError, transcribeDictationWav, transcribeMeetingWav, transcribeWav } from "./SpeechChunks.js";
 
 it("reuses only the completed local prefix and still recognizes the end of a meeting", async context => {
   const dir = await mkdtemp(join(tmpdir(), "preview-test-"));
@@ -84,6 +85,133 @@ it("starts each preview at exactly 44 seconds and reuses cuts at the far edge of
   });
   expect(await transcribeWav(file, "en", finish, cache)).toBe("first second closing");
   expect(finish).toHaveBeenCalledOnce();
+});
+
+// Fake time controls the recording and polling cadence. Wait for the real
+// file operations started by each timer before advancing the clock again.
+function previewClock(context: TestContext) {
+  vi.useFakeTimers();
+  const { setTimeout, setInterval } = globalThis;
+  const tasks: Promise<unknown>[] = [];
+  const once = vi.spyOn(globalThis, "setTimeout").mockImplementation((run, delay) =>
+    setTimeout(() => tasks.push(Promise.resolve(run())), delay));
+  const repeat = vi.spyOn(globalThis, "setInterval").mockImplementation((run, delay) =>
+    setInterval(() => tasks.push(Promise.resolve(run())), delay));
+  context.onTestFinished(() => {
+    once.mockRestore();
+    repeat.mockRestore();
+    vi.useRealTimers();
+  });
+  return async (ms: number) => {
+    vi.advanceTimersByTime(ms);
+    await Promise.all(tasks.splice(0));
+  };
+}
+
+async function startDictation(context: TestContext, recognize: (file: string) => Promise<string>) {
+  const dir = await mkdtemp(join(tmpdir(), "preview-dictation-"));
+  const advance = previewClock(context);
+  const preview = createMeetingPreview({ recognize, onRelease: vi.fn() });
+  context.onTestFinished(async () => {
+    preview.discard("clip");
+    await rm(dir, { recursive: true, force: true });
+  });
+  preview.start("clip", dir, { sampleRate: DEFAULT_SAMPLE_RATE, channels: 1, bitDepth: 16,
+    micEnabled: true, systemAudioEnabled: false, micDeviceId: null }, [{ trackKind: "mic", channels: 1 }], "en", {});
+  return { advance, preview, file: join(dir, "mic.wav") };
+}
+
+it("40秒の定期確認後に44.5秒で音声入力を止めると、停止後に末尾まで一度だけ認識する", async context => {
+  const recognize = vi.fn(async () => "unexpected");
+  const { advance, preview, file } = await startDictation(context, recognize);
+  const second = DEFAULT_SAMPLE_RATE * 2;
+  const pcm = Buffer.alloc(44.5 * second, 7);
+  await writeFile(file, Buffer.concat([pcmWaveHeader(1, DEFAULT_SAMPLE_RATE, pcm.length), pcm.subarray(0, 40 * second)]));
+  await advance(5000);
+  await appendFile(file, pcm.subarray(40 * second));
+  await advance(4500);
+  preview.quiesce("clip");
+  preview.finish("clip");
+  expect(recognize).not.toHaveBeenCalled();
+  const finish = vi.fn(async () => "full text");
+  await transcribeDictationWav(file, "en-US", finish, preview.take("clip", "mic", "en-US"));
+  expect(finish).toHaveBeenCalledExactlyOnceWith(file, expect.anything());
+});
+
+it("次の確認までに止めた音声入力で、確定した区間を再利用し末尾だけ認識する", async context => {
+  const second = DEFAULT_SAMPLE_RATE * 2;
+  const cut = 361 * second / 10;
+  const pcm = Buffer.alloc(82 * second, 7).fill(8, cut, 2 * cut).fill(9, 2 * cut);
+  for (const end of [cut, 2 * cut]) pcm.fill(0, end - second / 10, end + second / 10);
+  const wav = Buffer.concat([pcmWaveHeader(1, DEFAULT_SAMPLE_RATE, pcm.length), pcm]);
+  const recognize = async (part: string) => {
+    const audio = (await readFile(part)).subarray(WAV_HEADER_SIZE);
+    if (audio.equals(pcm.subarray(0, cut))) return "opening";
+    if (audio.equals(pcm.subarray(cut, 2 * cut))) return "middle";
+    if (audio.equals(pcm.subarray(2 * cut))) return "closing";
+    throw new Error("Unexpected speech boundary");
+  };
+  const { advance, preview, file } = await startDictation(context, recognize);
+  // Dictation enables preview at 30 s. At the 80 s poll the second window
+  // lacks 100 ms. Stop before the next regular poll at 85 s.
+  let written = 0;
+  let previous = 30;
+  for (const time of [35, 40, 44, 45, 50, 55, 60, 65, 70, 75, 80, 81, 82]) {
+    const end = WAV_HEADER_SIZE + time * second;
+    await appendFile(file, wav.subarray(written, end));
+    await advance((time - previous) * 1000);
+    written = end;
+    previous = time;
+  }
+  preview.quiesce("clip");
+  preview.finish("clip");
+  const cache = preview.take("clip", "mic", "en-US");
+  // At the regular polling cadence only the first cut would be cached.
+  const firstOnly = new Map(cache);
+  firstOnly.delete(cut);
+  const baseline = vi.fn(recognize);
+  const expected = await transcribeDictationWav(file, "en-US", baseline, firstOnly);
+  expect(expected).toEqual({ text: "opening middle closing", incomplete: false });
+  expect(baseline).toHaveBeenCalledTimes(2);
+  const finish = vi.fn(recognize);
+  expect(await transcribeDictationWav(file, "en-US", finish, cache)).toEqual(expected);
+  expect(finish).toHaveBeenCalledOnce();
+  expect(finish).toHaveResolvedWith("closing");
+});
+
+it("会議への切り替えで既に録音された区間を順に追い、保存中は次の区間を始めない", async context => {
+  const recognize = vi.fn(async () => "meeting");
+  const { advance, preview, file } = await startDictation(context, recognize);
+  await writeFile(file, Buffer.alloc(WAV_HEADER_SIZE + 130 * DEFAULT_SAMPLE_RATE * 2, 7));
+  preview.promote("clip");
+  await advance(5000);
+  expect(recognize).toHaveBeenCalledOnce();
+  await advance(1000);
+  expect(recognize).toHaveBeenCalledTimes(2);
+  preview.quiesce("clip");
+  await advance(5000);
+  expect(recognize).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("2区間目の書き込みが止まったら短い間隔での再確認を続けない", async context => {
+  const recognize = vi.fn(async () => "opening");
+  const { advance, preview, file } = await startDictation(context, recognize);
+  const second = DEFAULT_SAMPLE_RATE * 2;
+  await writeFile(file, Buffer.alloc(WAV_HEADER_SIZE + 45 * second, 7));
+  await advance(5000);
+  expect(recognize).toHaveBeenCalledOnce();
+  // Flat energy gives a 39.9 s cut. Stop one frame short of 39.9 + 44 s.
+  await appendFile(file, Buffer.alloc(38.9 * second - 2, 7));
+  await advance(5000);
+  expect(vi.getTimerCount()).toBe(2);
+  await advance(1000);
+  expect(vi.getTimerCount()).toBe(1);
+  await advance(4000);
+  expect(vi.getTimerCount()).toBe(1);
+  preview.quiesce("clip");
+  expect(vi.getTimerCount()).toBe(0);
+  expect(recognize).toHaveBeenCalledOnce();
 });
 
 it("aborts an in-flight local request and removes its temporary WAV on stop", async context => {

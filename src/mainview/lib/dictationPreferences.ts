@@ -1,5 +1,5 @@
 import { formatDictation } from "@shared/formatDictation.js";
-import { localSpeechLocale } from "@shared/fileTranscription.js";
+import { fileSpeechLanguage, localSpeechLocale } from "@shared/fileTranscription.js";
 import type { TranscriptionConfig } from "@shared/types.js";
 import {
   defaultPreferences,
@@ -69,8 +69,8 @@ const letterNames: Record<string, string> = {
   V: "ブイ", W: "ダブリュー", X: "エックス", Y: "ワイ", Z: "ゼット",
 };
 
-// Derive spellings from the requested output, then require an exact match
-// with the selection. A correction like DNPM → pnpm tells us no other spellings.
+// Settings can start with only the requested output. A typed or selected
+// source must match exactly: DNPM → pnpm tells us no other spellings.
 export function spellingChoices(from: string, to: string, japanese: boolean) {
   const written = to.trim();
   if (from === written || !/^[A-Za-z]{2,6}$/.test(written)) return [];
@@ -78,7 +78,7 @@ export function spellingChoices(from: string, to: string, japanese: boolean) {
   const letters = [...initials];
   const spellings = [initials, letters.join(" ")];
   if (japanese) spellings.push(letters.map((letter) => letterNames[letter]).join(""));
-  if (!spellings.includes(from)) return [];
+  if (from && !spellings.includes(from)) return [];
   return spellings.filter((value) => value !== from && value !== written);
 }
 
@@ -100,6 +100,42 @@ function ruleLimitError(count: number, spellings: readonly string[]) {
   if (count > 50) return "Remove a rule before adding another. You can save up to 50.";
   if (count + spellings.length > 50) return "Choose fewer spellings or remove rules. You can save up to 50.";
   return null;
+}
+
+type Rule = DictationPreferences["replacements"][number];
+
+// Without a typed phrase the first checked spelling takes its place. Each
+// checked form uses one slot and remains independently editable after saving.
+export function editorRule(
+  preferences: DictationPreferences, draft: Rule, editing: Rule | null, checked: readonly string[], language?: string,
+) {
+  const { replacements } = preferences;
+  const japanese = /^ja(?:-|$)/.test(fileSpeechLanguage(language) ?? "");
+  const spoken = draft.from.trim();
+  const chooseSource = editing === null && draft.from === "";
+  const choices = !chooseSource && !spoken ? [] : spellingChoices(spoken, draft.to, japanese)
+    .filter(value => !replacements.some(rule => rule.from === value));
+  const stale = checked.some(value => !choices.includes(value));
+  const from = chooseSource ? checked[0] ?? "" : draft.from;
+  const spellings = chooseSource ? checked.slice(1) : checked;
+  let error = null;
+  if (stale) error = "Available spellings changed. Review your choices.";
+  else if (editing && replacements.find(rule => rule.from === editing.from)?.to !== editing.to) {
+    error = "This rule changed. Cancel and reopen it to review the latest version.";
+  } else if (spoken !== editing?.from && replacements.some(rule => rule.from === spoken)) {
+    error = "This spoken phrase already has a rule. Edit it below.";
+  } else if (from && draft.to.trim()) {
+    error = ruleLimitError(replacements.length + (editing ? 0 : 1), spellings);
+  }
+  return { choices, stale, from, spellings, error };
+}
+
+export function saveEditorRule(draft: Rule, editing: Rule | null, checked: readonly string[], language?: string) {
+  const current = loadPreferences();
+  if (current.error) return current;
+  const { from, spellings, error } = editorRule(current.preferences, draft, editing, checked, language);
+  if (error) return { ...current, error };
+  return saveRule(current.preferences, { from, to: draft.to }, editing?.from ?? null, spellings);
 }
 
 export function saveRule(

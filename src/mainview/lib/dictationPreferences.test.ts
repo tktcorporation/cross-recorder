@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultPreferences } from "@shared/dictationPreferences.js";
 import { formatDictation } from "@shared/formatDictation.js";
-import { loadPreferences, previewCorrection, readPreferences, saveCorrection, savePreferences, spellingChoices } from "./dictationPreferences.js";
+import { editorRule, loadPreferences, previewCorrection, readPreferences, saveCorrection, saveEditorRule, savePreferences, spellingChoices } from "./dictationPreferences.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -113,6 +113,76 @@ it.each(["pt-BR", "auto", ""])("keeps a meaningful 'um' in correction previews f
 
 const spaced = "P N P M";
 const kana = "ピーエヌピーエム";
+const written = { from: "", to: "pnpm" };
+
+it("offers exact spellings before the first dictation, including kana only for Japanese", () => {
+  const choices = (language?: string) => editorRule(defaultPreferences, written, null, [], language).choices;
+  expect(choices("ja_JP")).toEqual(["PNPM", spaced, kana]);
+  expect(choices("ja-Latn-JP")).toEqual(["PNPM", spaced, kana]);
+  expect(choices("en")).toEqual(["PNPM", spaced]);
+  expect(choices("auto")).toEqual(["PNPM", spaced]);
+  expect(choices()).toEqual(["PNPM", spaced]);
+  expect(spellingChoices("", "PM", false)).toEqual(["P M"]);
+  expect(spellingChoices("", "pnpm2", true)).toEqual([]);
+});
+
+it("saves only checked forms in one write and keeps concurrent settings", () => {
+  localStorageFixture();
+  const other = { from: spaced, to: "existing" };
+  savePreferences({ cleanup: false, replacements: [other] });
+  const write = vi.spyOn(window.localStorage, "setItem");
+  expect(editorRule(readPreferences(), written, null, [], "ja").choices).toEqual(["PNPM", kana]);
+  expect(saveEditorRule(written, null, [], "ja").error).toBeTruthy();
+  expect(write).not.toHaveBeenCalled();
+  expect(saveEditorRule(written, null, ["PNPM", kana], "ja").error).toBeNull();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(readPreferences()).toEqual({
+    cleanup: false, replacements: [other, { from: "PNPM", to: "pnpm" }, { from: kana, to: "pnpm" }],
+  });
+});
+
+it("rejects a stale language, spelling or edit without a partial save", () => {
+  localStorageFixture();
+  const old = { from: "PNPM", to: "old" };
+  savePreferences({ cleanup: true, replacements: [{ ...old, to: "changed" }] });
+  const write = vi.spyOn(window.localStorage, "setItem");
+  expect(saveEditorRule(written, null, [spaced, kana], "en").error).toBeTruthy();
+  expect(saveEditorRule(written, null, [spaced, "PNPM"], "ja").error).toBeTruthy();
+  expect(saveEditorRule({ from: "DNPM", to: "pnpm" }, null, [spaced], "ja").error).toBeTruthy();
+  expect(saveEditorRule({ from: "PNPM", to: "pnpm" }, old, [spaced], "ja").error).toContain("changed");
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("supports an explicit correction and an edit with checked spellings", () => {
+  localStorageFixture();
+  const old = { from: "DNPM", to: "pnpm" };
+  expect(saveEditorRule(old, null, [], "ja").error).toBeNull();
+  const corrected = { from: "PNPM", to: "pnpm" };
+  expect(saveEditorRule(corrected, old, [spaced], "ja").error).toBeNull();
+  expect(readPreferences().replacements).toEqual([corrected, { from: spaced, to: "pnpm" }]);
+  expect(saveEditorRule(corrected, null, [kana], "ja").error).toContain("already");
+  expect(readPreferences().replacements).toHaveLength(2);
+});
+
+it("counts the first checked spelling once and rejects a batch over 50", () => {
+  localStorageFixture();
+  const replacements = Array.from({ length: 49 }, (_, i) => ({ from: "phrase " + i, to: "word" }));
+  savePreferences({ cleanup: true, replacements });
+  const write = vi.spyOn(window.localStorage, "setItem");
+  expect(saveEditorRule(written, null, ["PNPM", spaced], "en").error).toContain("50");
+  expect(write).not.toHaveBeenCalled();
+  expect(saveEditorRule(written, null, [spaced], "en").error).toBeNull();
+  expect(readPreferences().replacements).toEqual([...replacements, { from: spaced, to: "pnpm" }]);
+});
+
+it("retains the saved settings if a batch write fails", () => {
+  localStorageFixture();
+  vi.spyOn(window.localStorage, "setItem").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+  const result = saveEditorRule(written, null, ["PNPM", spaced], "en");
+  expect(result.error).toContain("save");
+  expect(result.preferences).toEqual(defaultPreferences);
+  expect(readPreferences()).toEqual(defaultPreferences);
+});
 
 it("offers other exact spellings of the same initials, omitting the source and destination", () => {
   expect(spellingChoices("PNPM", "pnpm", true)).toEqual([spaced, kana]);

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import { defaultPreferences, type FillerModelStatus } from "@shared/dictationPreferences.js";
 import { DictionaryEditor } from "../../src/mainview/components/settings/DictionaryEditor";
 import { readPreferences, savePreferences } from "../../src/mainview/lib/dictationPreferences";
@@ -39,6 +39,110 @@ export const Standard: Story = {
     await expect(select).toHaveAccessibleDescription(/fixes spacing/);
     await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent(/^send the notes\.$/);
     await expect(probe).not.toHaveBeenCalled();
+  },
+};
+
+const compact = { name: "PNPM" };
+const spaced = { name: "P N P M" };
+const kana = { name: "ピーエヌピーエム" };
+
+export const WrittenFirst: Story = {
+  tags: ["visual"],
+  args: { language: "ja-JP" },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await userEvent.type(canvas.getByLabelText("Written"), "pnpm");
+    await expect(canvas.getByRole("group", { name: "Match" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Add rule" })).toBeDisabled();
+    for (const form of [compact, spaced, kana]) await expect(canvas.getByRole("checkbox", form)).not.toBeChecked();
+    await userEvent.tab();
+    await expect(canvas.getByLabelText("Spoken")).toHaveFocus();
+    await userEvent.tab();
+    await expect(canvas.getByRole("checkbox", compact)).toHaveFocus();
+    await userEvent.keyboard("[Space]{Tab}{Tab}[Space]");
+    await expect(canvas.getByRole("checkbox", kana)).toBeChecked();
+    await expect(canvas.getByRole("button", { name: "Add 2 rules" })).toBeEnabled();
+    await expect(readPreferences()).toEqual(defaultPreferences);
+  },
+};
+
+export const SaveSpellings: Story = {
+  tags: ["visual"],
+  args: { language: "ja" },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    const written = canvas.getByLabelText("Written");
+    await userEvent.type(written, "pnpm");
+    for (const form of [compact, spaced, kana]) await userEvent.click(canvas.getByRole("checkbox", form));
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Add 3 rules" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect(written).toHaveFocus();
+    await expect(written).toHaveValue("");
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("pnpm");
+    await expect(canvas.getByRole("list", { name: "Dictionary rules" })).toHaveTextContent("ピーエヌピーエム");
+    await expect(readPreferences().replacements).toEqual([compact, spaced, kana].map(({ name }) => ({ from: name, to: "pnpm" })));
+  },
+};
+
+export const TypedPhrase: Story = {
+  tags: ["visual"],
+  args: { language: "ja-JP" },
+  decorators: [(Story) => <div className="mx-auto max-w-72"><Story /></div>],
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await userEvent.type(canvas.getByLabelText("Written"), "pnpm");
+    await userEvent.click(canvas.getByRole("checkbox", spaced));
+    const spoken = canvas.getByLabelText("Spoken");
+    await userEvent.type(spoken, "DNPM");
+    await expect(canvas.queryByRole("checkbox")).not.toBeInTheDocument();
+    await expect(canvas.getByRole("button", { name: "Add rule" })).toBeEnabled();
+    await userEvent.clear(spoken);
+    await userEvent.type(spoken, "PNPM");
+    await expect(canvas.getByRole("group", { name: "Also match" })).toBeVisible();
+    await expect(canvas.queryByRole("checkbox", compact)).not.toBeInTheDocument();
+    await expect(canvas.getByRole("checkbox", spaced)).not.toBeChecked();
+    await userEvent.click(canvas.getByRole("checkbox", kana));
+    await expect(canvas.getByRole("button", { name: "Add 2 rules" })).toBeEnabled();
+  },
+};
+
+export const ChangedChoices: Story = {
+  args: { language: "ja" },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await userEvent.type(canvas.getByLabelText("Written"), "pnpm");
+    await userEvent.click(canvas.getByRole("checkbox", kana));
+    window.dispatchEvent(new CustomEvent("resident-language-changed", { detail: { language: "en" } }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent(/spellings changed/);
+    await expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("checkbox", compact));
+    const existing = { from: "PNPM", to: "other" };
+    savePreferences({ cleanup: false, replacements: [existing] });
+    await waitFor(() => expect(canvas.queryByRole("checkbox", compact)).not.toBeInTheDocument());
+    await expect(canvas.getByRole("button", { name: "Add rule" })).toBeDisabled();
+    await userEvent.click(canvas.getByRole("checkbox", spaced));
+    await userEvent.click(canvas.getByRole("button", { name: "Add rule" }));
+    await expect(readPreferences()).toEqual({ cleanup: false, replacements: [existing, { from: spaced.name, to: "pnpm" }] });
+  },
+};
+
+export const RuleLimit: Story = {
+  tags: ["visual"],
+  args: { language: "en" },
+  beforeEach() {
+    savePreferences({ cleanup: true, replacements: Array.from({ length: 49 }, (_, i) => ({ from: "phrase " + i, to: "word" })) });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await userEvent.type(canvas.getByLabelText("Written"), "pnpm");
+    await userEvent.click(canvas.getByRole("checkbox", compact));
+    await expect(canvas.getByRole("button", { name: "Add rule" })).toBeEnabled();
+    const second = canvas.getByRole("checkbox", spaced);
+    await userEvent.click(second);
+    await expect(second).toHaveAccessibleDescription(/fewer spellings.*50/);
+    await expect(canvas.getByRole("button", { name: "Add 2 rules" })).toBeDisabled();
+    await expect(readPreferences().replacements).toHaveLength(49);
   },
 };
 

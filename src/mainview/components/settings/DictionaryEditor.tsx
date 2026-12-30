@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { normalizePreferences, supportsFillerRemoval, type DictationPreferences, type FillerModelStatus } from "@shared/dictationPreferences.js";
 import { formatDictation } from "@shared/formatDictation.js";
-import { loadPreferences, savePreferences, saveRule } from "../../lib/dictationPreferences.js";
+import { useWindowEvent } from "../../hooks/useWindowEvent.js";
+import { editorRule, loadPreferences, saveEditorRule, savePreferences, watchCorrectionSettings } from "../../lib/dictationPreferences.js";
 import { rpc } from "../../rpc.js";
 import { useRecordingStore } from "../../stores/recordingStore.js";
 import { Button } from "../ui/button.js";
@@ -50,41 +51,76 @@ function FillerStatus({ model, onRetry }: {
   );
 }
 
-export function DictionaryEditor({ language }: { language?: string }) {
+export function DictionaryEditor({ language: savedLanguage }: { language?: string }) {
   const platform = useRecordingStore((s) => s.platform);
   const desktop = Boolean(platform) && platform !== "browser-preview";
   const [open, setOpen] = useState(false);
   const [{ preferences, error }, setState] = useState(loadPreferences);
+  const [liveLanguage, setLiveLanguage] = useState<string>();
+  const language = liveLanguage ?? savedLanguage;
   const { cleanup, fillerModel, replacements } = preferences;
   const supported = language === undefined || supportsFillerRemoval(language);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<typeof empty | null>(null);
   const [draft, setDraft] = useState(empty);
+  const [checked, setChecked] = useState<string[]>([]);
+  const check = editorRule(preferences, draft, editing, checked, language);
+  const canSave = Boolean(check.from.trim() && draft.to.trim()) && !check.error;
+  const message = check.error || error;
+  const errorId = useId();
   const [sample, setSample] = useState("Um, send the notes.");
   const customSample = useRef(false);
   const cleanupSelect = useRef<HTMLSelectElement>(null);
   const spoken = useRef<HTMLInputElement>(null);
+  const written = useRef<HTMLInputElement>(null);
 
-  function save(next: DictationPreferences) {
+  useWindowEvent("resident-language-changed", ({ language }) => setLiveLanguage(language));
+  useEffect(() => watchCorrectionSettings(change => {
+    if ("preferences" in change) setState({ preferences: change.preferences, error: null });
+    else setLiveLanguage(change.language);
+  }), []);
+  useEffect(() => {
+    if (!check.stale) return;
+    setChecked([]);
+    setState(current => ({ ...current, error: check.error }));
+  }, [check.stale, check.error]);
+
+  function save(update: (current: DictationPreferences) => DictationPreferences | null) {
+    const current = loadPreferences();
+    if (current.error) {
+      setState(current);
+      return false;
+    }
+    const next = update(current.preferences);
+    if (!next) {
+      setState({ ...current, error: "This rule changed. Review it before removing it." });
+      return false;
+    }
     if (!savePreferences(next)) {
-      setState({ preferences, error: "Couldn’t save changes. Check local storage and try again." });
+      setState({ ...current, error: "Couldn’t save changes. Check local storage and try again." });
       return false;
     }
     setState({ preferences: next, error: null });
     return true;
   }
 
-  function edit(rule = empty) {
-    setEditing(rule.from || null);
-    setDraft(rule);
+  function change(next: typeof empty, selected: string[] = []) {
+    setDraft(next);
+    setChecked(selected);
     setState((current) => ({ ...current, error: null }));
-    spoken.current?.focus();
+  }
+
+  function edit(rule = empty) {
+    setEditing(rule.from ? rule : null);
+    change(rule);
+    (rule.from ? spoken : written).current?.focus();
   }
 
   function submit() {
-    const result = saveRule(preferences, draft, editing);
+    if (!canSave) return;
+    const result = saveEditorRule(draft, editing, checked, language);
     setState(result);
     if (result.error) return;
-    if (!customSample.current) setSample(draft.from.trim());
+    if (!customSample.current) setSample(check.from.trim());
     edit();
   }
 
@@ -105,8 +141,8 @@ export function DictionaryEditor({ language }: { language?: string }) {
             <select ref={cleanupSelect} id="dictionary-cleanup" aria-describedby="dictionary-cleanup-hint"
               className="min-h-9 max-w-full min-w-0 rounded-md border border-muted-foreground/60 bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               value={fillerModel ?? (cleanup ? "standard" : "off")}
-              onChange={({ target: { value } }) => save(normalizePreferences({
-                ...preferences, cleanup: value !== "off", fillerModel: value,
+              onChange={({ target: { value } }) => save(current => normalizePreferences({
+                ...current, cleanup: value !== "off", fillerModel: value,
               }))}>
               <option value="off">Off</option>
               <option value="standard">Standard</option>
@@ -128,22 +164,43 @@ export function DictionaryEditor({ language }: { language?: string }) {
         </div>
         <form autoComplete="off" className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => { event.preventDefault(); submit(); }}>
-          <label className="min-w-0 flex-[1_1_9rem]">
-            Spoken
-            <input ref={spoken} className={field} placeholder="git hub" required maxLength={80}
-              value={draft.from} onChange={(event) => setDraft({ ...draft, from: event.target.value })} />
-          </label>
-          <label className="min-w-0 flex-[1_1_9rem]">
-            Written
-            <input className={field} placeholder="GitHub" required maxLength={80}
-              value={draft.to} onChange={(event) => setDraft({ ...draft, to: event.target.value })} />
-          </label>
+          <div className="min-w-0 flex-[1_1_20rem] space-y-1">
+            <div className="flex flex-wrap gap-2">
+              <label className="min-w-0 flex-[1_1_9rem]">
+                Written
+                <input ref={written} className={field} placeholder="e.g. pnpm" required maxLength={80}
+                  aria-describedby={message ? errorId : undefined}
+                  value={draft.to} onChange={(event) => change({ ...draft, to: event.target.value })} />
+              </label>
+              <label className="min-w-0 flex-[1_1_9rem]">
+                Spoken
+                <input ref={spoken} className={field} placeholder={check.choices.length && !editing ? "Type or choose below" : "e.g. PNPM"}
+                  required={Boolean(editing) || !checked.length} maxLength={80} aria-describedby={message ? errorId : undefined}
+                  value={draft.from} onChange={(event) => change({ ...draft, from: event.target.value })} />
+              </label>
+            </div>
+            {check.choices.length > 0 && (
+              <fieldset className="flex min-w-0 flex-wrap items-center gap-x-3">
+                <legend className="float-left leading-7">{draft.from ? "Also match" : "Match"}</legend>
+                {check.choices.map(value => (
+                  <label key={value} className="flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 text-foreground wrap-anywhere">
+                    <input type="checkbox" checked={checked.includes(value)} aria-describedby={message ? errorId : undefined}
+                      className="shrink-0 cursor-pointer accent-playback focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      onChange={(event) => change(draft, event.target.checked ? [...checked, value] : checked.filter(item => item !== value))} />
+                    {value}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </div>
           <div className="ml-auto flex flex-wrap items-center justify-end">
             {editing && <Button type="button" variant="ghost" size="sm" onClick={() => edit()}>Cancel</Button>}
-            <Button type="submit" variant="secondary" size="sm" className="h-9">{editing ? "Save rule" : "Add rule"}</Button>
+            <Button type="submit" variant="secondary" size="sm" className="h-9" disabled={!canSave}>
+              {editing ? "Save" : "Add"} {check.spellings.length ? `${check.spellings.length + 1} rules` : "rule"}
+            </Button>
           </div>
         </form>
-        {error && <p role="alert" className="text-destructive">{error}</p>}
+        {message && <p role="alert" id={errorId} className="text-destructive">{message}</p>}
         <div onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })}>
           <label className="block">
             Sample text{fillerModel && " (dictionary only)"}
@@ -169,8 +226,11 @@ export function DictionaryEditor({ language }: { language?: string }) {
                     onClick={() => edit(rule)}>Edit</Button>
                   <Button size="sm" variant="ghost" type="button" aria-label={"Remove " + rule.from}
                     onClick={() => {
-                      const remaining = replacements.filter((item) => item.from !== rule.from);
-                      if (save({ ...preferences, replacements: remaining }) && editing === rule.from) edit();
+                      const removed = save(current => {
+                        const remaining = current.replacements.filter(item => item.from !== rule.from || item.to !== rule.to);
+                        return remaining.length === current.replacements.length ? null : { ...current, replacements: remaining };
+                      });
+                      if (removed && editing?.from === rule.from) edit();
                     }}>Remove</Button>
                 </div>
               </li>

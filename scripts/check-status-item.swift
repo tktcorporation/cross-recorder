@@ -49,6 +49,11 @@ let first = #"{"sent":{"count":1,"last":0,"median":0}}"#
 let history = #"{"sent":{"count":100,"last":240,"median":260,"p95":300000},"#
     + #""changed":{"count":20,"last":270,"median":310,"p95":420}}"#
 let measured = timed(history)!
+let failedReset = String(history.dropLast()) + #","resetFailed":true}"#
+for value in ["false", "null", "1", #""true""#, #"true,"resetFailed":true"#, #"true,"error":"ignore""#] {
+    precondition(timed(failedReset.replacingOccurrences(of: "true", with: value)) == nil,
+                 "Only an omitted reset flag or a single true is valid")
+}
 precondition(timed(first, snapshot: choices) == nil, "Input choices and timings are separate requests")
 for invalid in ["null", "{}", #"{"sent":null}"#, #"{"sent":{"count":1,"median":0}}"#,
                 #"{"sent":{"count":1,"last":0,"median":1}}"#, #"{"sent":{"count":1,"last":0,"median":0,"p95":0}}"#,
@@ -145,6 +150,12 @@ precondition(noTimer.rows(partialTiming)[3...6].map(\.title) == [
 precondition(enabled(noTimer.rows(measured)) == [.open, .resetTimings])
 precondition(enabled(timerMenu.rows(measured)) == [.open, .pasteTimer, .resetTimings])
 precondition(noTimer.message(.resetTimings, reply: measured) == #"{"action":"reset-timings","id":8}"#)
+let retry = timed(failedReset)!
+for menu in [timerMenu, noTimer] {
+    precondition(menu.rows(retry).dropLast().map(\.title) == menu.rows(measured).dropLast().map(\.title))
+    precondition(menu.rows(retry).last?.title == "Reset Failed — Try Again")
+    precondition(menu.message(.resetTimings, reply: retry) == #"{"action":"reset-timings","id":8}"#)
+}
 precondition(timerMenu.message(.resetTimings, reply: ready) == nil)
 precondition(timerMenu.message(.resetTimings, reply: nil) == nil)
 precondition(timerMenu.message(.resetTimings, reply: timed(history, snapshot: valid.replacingOccurrences(
@@ -205,6 +216,9 @@ for state: StatusSnapshot.Status in [.starting, .recording, .saving, .transcribi
     precondition(enabled(timerMenu.rows(withTiming)) == [.open])
     precondition(timerMenu.rows(withTiming).last?.command == .resetTimings)
     precondition(timerMenu.message(.resetTimings, reply: withTiming) == nil)
+    let failed = timed(failedReset, snapshot: busy)!
+    precondition(timerMenu.rows(failed).last?.title == "Reset Failed — Try Again")
+    precondition(timerMenu.message(.resetTimings, reply: failed) == nil)
     precondition(!launch.allowsTimer(StatusSnapshot.decode(Data(changed.utf8))!))
 }
 let limited = StatusSnapshot(id: 8, status: .ready, mode: .recorder, canPaste: false, canQuit: true,

@@ -867,8 +867,8 @@ final class PasteProbe: @unchecked Sendable {
     private var timing: PasteTiming
     private var prepared: (observer: AXObserver, edit: PasteTiming.Edit, registered: UInt64)?
     private var verified = false
-    // Only the main thread attaches the observer and restores the clipboard.
     private var source: CFRunLoopSource?
+    // Only the main thread restores the clipboard and reports the result.
     private var restored = false
 
     init(_ timing: PasteTiming, app: ForegroundApplication, window: AXUIElement?,
@@ -910,12 +910,21 @@ final class PasteProbe: @unchecked Sendable {
             return prepared
         }
         guard let ready, ready.registered <= now else { return }
-        let source = AXObserverGetRunLoopSource(ready.observer)
-        self.source = source
+        attach(AXObserverGetRunLoopSource(ready.observer))
+    }
+
+    private func attach(_ source: CFRunLoopSource) {
+        lock.withLock { self.source = source }
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
     }
 
-    func supplied(at now: UInt64) { lock.withLock { timing.supplied(at: now) } }
+    func supplied(at now: UInt64) {
+        lock.withLock {
+            // A pre-dispatch request must veto measurement. A request after
+            // detaching can be our own materialization for a slow target.
+            if timing.sent == nil || source != nil { timing.supplied(at: now) }
+        }
+    }
 
     private func changed(_ element: AXUIElement) {
         let now = uptimeMicros()
@@ -943,16 +952,22 @@ final class PasteProbe: @unchecked Sendable {
     }
 
     func detach() {
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, .defaultMode) }
-        source = nil
+        let removed = lock.withLock {
+            defer { source = nil }
+            return source
+        }
+        if let removed { CFRunLoopRemoveSource(CFRunLoopGetCurrent(), removed, .defaultMode) }
     }
 
     func didRestore() { restored = true }
 
-    func line() -> String? {
+    func report(to descriptor: Int32 = STDERR_FILENO, focused: (ForegroundApplication) -> Bool = {
+        !IsSecureEventInputEnabled() && foregroundApplication() == $0
+    }) {
         let (sample, confirmed) = lock.withLock { (timing, verified) }
-        return sample.line(restored: restored,
-                           verified: confirmed && !IsSecureEventInputEnabled() && foregroundApplication() == app)
+        if let line = sample.line(restored: restored, verified: confirmed && focused(app)) {
+            writeLine(line, to: descriptor)
+        }
     }
 }
 
@@ -1554,7 +1569,7 @@ func reportShortcut(_ status: String) {
     guard status == "paste-sent" else { print(status); return }
     // shortcutPaste has finished clipboard cleanup. Its stdout status stands
     // even when no timing evidence is available or the timing pipe is closed.
-    if let line = pasteProbe?.line() { writeLine(line, to: STDERR_FILENO) }
+    pasteProbe?.report()
 }
 let preparePaste: (String, () throws -> Void) throws -> TemporaryPaste? = { value, validate in
     try TemporaryPaste.prepare(value, probe: pasteProbe,

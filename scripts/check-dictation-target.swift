@@ -1254,6 +1254,54 @@ editor.isEditable = true
 expect(editor.isAccessibilitySelectorAllowed(selector), "Editable AppKit text view must permit selected text writes")
 editor.isEditable = false
 expect(!editor.isAccessibilitySelectorAllowed(selector), "Read-only AppKit text view must reject selected text writes")
+
+// Simulate the field change and focus verdict. Exercise the real provider,
+// private pasteboard restoration and timing pipe without contacting an app.
+private extension PasteProbe {
+    static func checkDelivery(externalRead: Bool) {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        expect(board.setString("prior", forType: .string), "Seed the private timing pasteboard")
+        let app = ForegroundApplication(pid: 42, bundleIdentifier: "example.editor")
+        let sample = PasteTiming(enabled: true, request: .dictation, bundle: app.bundleIdentifier, releaseMicros: nil)!
+        let probe = PasteProbe(sample, app: app, window: nil, bound: nil, inserted: 3)
+        var context = CFRunLoopSourceContext()
+        context.perform = { _ in }
+        let source = CFRunLoopSourceCreate(nil, 0, &context)!
+        var sent: UInt64 = 0
+        var change: UInt64?
+        let paste = TemporaryPaste.prepare("a🌊", on: board, probe: probe, validate: {}) { _ in
+            guard externalRead, change == nil else { return }
+            expect(board.string(forType: .string) == "a🌊", "Request the promised text after dispatch")
+            let now = uptimeMicros()
+            probe.lock.withLock { probe.verified = probe.timing.observed(at: now) }
+            change = now - sent
+        }!
+        sent = uptimeMicros()
+        probe.dispatched(at: sent)
+        probe.attach(source)
+        expect(CFRunLoopContainsSource(CFRunLoopGetCurrent(), source, .defaultMode), "Observe during cleanup")
+        paste.finish(true)
+        expect(!CFRunLoopContainsSource(CFRunLoopGetCurrent(), source, .defaultMode),
+               "Detach the observer on restoration and timeout")
+        if !externalRead {
+            let armed = probe.lock.withLock { probe.timing.observed(at: uptimeMicros()) }
+            expect(!armed, "The helper's own fallback read cannot arm a change")
+        }
+        expect(board.string(forType: .string) == (externalRead ? "prior" : "a🌊"), "Preserve clipboard recovery")
+        let pipe = Pipe()
+        probe.report(to: pipe.fileHandleForWriting.fileDescriptor) { $0 == app }
+        pipe.fileHandleForWriting.closeFile()
+        let expected = change.map(String.init) ?? "-"
+        expect((change != nil) == externalRead &&
+               pipe.fileHandleForReading.readDataToEndOfFile() == Data("paste-timing:-:\(expected)\n".utf8),
+               "Emit one timing line with a field change only after an external read and safe restoration")
+    }
+}
+PasteProbe.checkDelivery(externalRead: true)
+PasteProbe.checkDelivery(externalRead: false)
+
 func checkTemporaryPaste() {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }

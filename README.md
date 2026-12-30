@@ -121,7 +121,9 @@ Both measurements use the macOS timestamp for the physical Fn release when avail
 
 Each row shows its count, latest time and median. **P95** (95th percentile) appears when that row reaches 20 samples through normal use.
 
-Timings stay on your Mac in `~/Library/Caches/dev.crossrecorder.app/dictation-timing.json`. The cache holds up to 100 samples for this app version. Samples contain only durations, with no app or field names, audio or transcripts. Choose **Reset Dictation Timings** while idle to clear them.
+Timings stay on your Mac in `~/Library/Caches/dev.crossrecorder.app/dictation-timing.json`. The cache holds up to 100 samples for this app version. Samples contain only durations, with no app or field names, audio or transcripts.
+
+Choose **Reset Dictation Timings** while idle to clear them. If Cross Recorder can’t delete the file, the next Option-click shows the retained timings and **Reset Failed — Try Again**.
 
 **Optional Fn test.** With **Hold** set to **Fn**, Option-click the icon while idle and choose **Measure Paste Time…**. Keep the timer focused, hold Fn while saying a non-sensitive phrase, then release it. Normal dictation and Library settings apply.
 

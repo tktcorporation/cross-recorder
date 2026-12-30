@@ -54,16 +54,19 @@ struct StatusSnapshot: Decodable {
 
         let sent: Stats
         let changed: Stats?
+        let resetFailed: Bool?
 
         var valid: Bool {
-            guard sent.valid, let last = sent.last else { return false }
+            guard resetFailed != false, sent.valid, let last = sent.last else { return false }
             guard let changed else { return true }
             guard changed.valid, changed.count <= sent.count else { return false }
             if let observed = changed.last { return observed >= last }
             return changed.count < sent.count
         }
 
-        var fields: Int { 1 + sent.fields + (changed.map { 1 + $0.fields } ?? 0) }
+        var fields: Int {
+            1 + sent.fields + (changed.map { 1 + $0.fields } ?? 0) + (resetFailed == nil ? 0 : 1)
+        }
     }
 
     let id: Int32
@@ -221,8 +224,9 @@ struct Inspection {
             }
             rows.append(open)
             if allowsTimer(reply) { rows.append(MenuRow("Measure Paste Time…", .pasteTimer)) }
-            if case .timings = purpose, snapshot?.timing != nil {
-                rows.append(MenuRow("Reset Dictation Timings", .resetTimings, enabled: snapshot?.status == .ready))
+            if case .timings = purpose, let timing = snapshot?.timing {
+                let title = timing.resetFailed == true ? "Reset Failed — Try Again" : "Reset Dictation Timings"
+                rows.append(MenuRow(title, .resetTimings, enabled: snapshot?.status == .ready))
             }
             return rows
         }

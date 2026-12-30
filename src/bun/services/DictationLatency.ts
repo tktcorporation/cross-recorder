@@ -10,6 +10,7 @@ type Stats = { count: number; median: number; p95?: number };
 export type DictationTiming = {
   sent: Stats & { last: number };
   changed?: Stats & { last?: number };
+  resetFailed?: true;
 };
 
 function valid(ms: number) {
@@ -51,6 +52,7 @@ async function load(handle: FileHandle): Promise<Sample[]> {
 export class DictationLatency {
   private samples: Sample[] = [];
   private revision = 0;
+  private resetFailed = false;
   private pending = Promise.resolve();
 
   constructor(private readonly file?: string) {
@@ -84,6 +86,7 @@ export class DictationLatency {
     const changed = stats(rows.flatMap(row => row.length === 2 ? [row[1]] : []));
     return {
       sent: { ...sent, last: last[0] },
+      ...(this.resetFailed && { resetFailed: true }),
       ...(changed && {
         changed: { ...changed, ...(last.length === 2 && { last: last[1] }) },
       }),
@@ -92,8 +95,20 @@ export class DictationLatency {
 
   clear() {
     this.revision++;
-    this.samples = [];
-    this.save();
+    const file = this.file;
+    if (!file) {
+      this.samples = [];
+      return;
+    }
+    // Keep the reset available until the disk copy is gone. A paste that
+    // arrives during deletion belongs to the next set, even at the same ms.
+    const removed = new Set(this.samples);
+    this.pending = this.pending.then(() => rm(file, { force: true })).then(() => {
+      this.samples = this.samples.filter(row => !removed.has(row));
+      this.resetFailed = false;
+    }, () => {
+      this.resetFailed = true;
+    });
   }
 
   // Never wait for disk on delivery. Order writes with resets so an earlier
@@ -104,7 +119,6 @@ export class DictationLatency {
     const revision = this.revision;
     this.pending = this.pending.then(async () => {
       if (revision !== this.revision) return;
-      if (this.samples.length === 0) return rm(file, { force: true });
       const data = JSON.stringify([pkg.version, this.samples]);
       await mkdir(dirname(file), { recursive: true, mode: 0o700 });
       const temporary = file + "." + crypto.randomUUID();

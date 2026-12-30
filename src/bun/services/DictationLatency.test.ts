@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import pkg from "../../../package.json" with { type: "json" };
@@ -81,15 +81,37 @@ describe("local dictation timing", () => {
     const generation = log.generation;
     log.clear();
     expect(log.generation).not.toBe(generation);
-    expect(log.summary()).toBeUndefined();
     await log.flushed;
+    expect(log.summary()).toBeUndefined();
     expect(existsSync(file)).toBe(false);
-    log.record(51);
+    log.record(15);
     log.clear();
     log.record(15);
     await log.flushed;
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([pkg.version, [[15]]]);
     expect(readdirSync(dirname(file))).toEqual(["timing.json"]);
+  });
+
+  it("keeps a failed reset visible and retryable until the disk copy is gone", async () => {
+    const file = cache();
+    const log = new DictationLatency(file);
+    log.record(42);
+    await log.flushed;
+    // Blocking the file path works even when tests run as root.
+    renameSync(file, file + ".saved");
+    mkdirSync(file);
+    log.clear();
+    await log.flushed;
+    expect(log.summary()).toEqual({ sent: { last: 42, median: 42, count: 1 }, resetFailed: true });
+    rmSync(file, { recursive: true });
+    renameSync(file + ".saved", file);
+    log.clear();
+    await log.flushed;
+    expect(log.summary()).toBeUndefined();
+    expect(existsSync(file)).toBe(false);
+    log.record(1);
+    await log.flushed;
+    expect(log.summary()).not.toHaveProperty("resetFailed");
   });
 
   it.each([

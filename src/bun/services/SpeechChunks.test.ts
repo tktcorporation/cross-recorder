@@ -1750,6 +1750,9 @@ function speechAcrossCut(resume = 5) {
 it.each([
   ["ja-JP", "予算は15", "0円です", "予算は15 0円です"],
   ["zh-Hans", "用NPM", "PM发布", "用NPM PM发布"],
+  ["ja", "NPM", "P Mです", "NPM P Mです"],
+  ["ja", "N P M", "PMです", "N P M PMです"],
+  ["zh", "用Ｎ　Ｐ　Ｍ", "Ｐ Ｍ发布", "用Ｎ　Ｐ　Ｍ Ｐ Ｍ发布"],
   ["ja", "金額は１５", "，０００円", "金額は１５ ，０００円"],
   ["zh", "時間是９：", "３０", "時間是９： ３０"],
   ["ja", "値は二", "点五です。", "値は二 点五です。"],
@@ -1767,7 +1770,8 @@ it.each([
   const result = await transcribeDictationWav(file, language, recognize);
   expect(recognize).toHaveBeenCalledTimes(2);
   expect(result).toEqual({ text, incomplete: false });
-  expect(formatDictation(result.text, undefined, language)).toBe(text);
+  // Standard cleanup normalizes wide spaces. The raw result above keeps them.
+  expect(formatDictation(result.text, undefined, language)).toBe(text.replaceAll("　", " "));
 });
 
 it.each([
@@ -1820,7 +1824,13 @@ it.each([0, 400, 800])("小数点だけの認識結果の前後に長い間が�
   writeRecording(pcm, 1, 5);
   const recognize = vi.fn(async (): Promise<SpeechResult> => ({ text: "五", firstWord: cut === 800 ? 4 : 0, lastWordEnd: 40 }))
     .mockResolvedValueOnce("二").mockResolvedValueOnce({ text: "点", firstWord: cut === 400 ? 4 : 0, lastWordEnd: 40 });
-  expect(await transcribeDictationWav(file, "ja", recognize)).toEqual({ text: cut ? "二点 五" : "二点五", incomplete: false });
+  const text = cut === 400 ? "二 点五" : cut === 800 ? "二点 五" : "二点五";
+  expect(await transcribeDictationWav(file, "ja", recognize)).toEqual({ text, incomplete: false });
+  const meeting = vi.fn(async (): Promise<SpeechResult> => ({ text: "5円", firstWord: cut === 800 ? 4 : 0, lastWordEnd: 40 }))
+    .mockResolvedValueOnce("15").mockResolvedValueOnce({ text: ".", firstWord: cut === 400 ? 4 : 0, lastWordEnd: 40 });
+  const result = await transcribeMeetingWav(file, "ja", meeting);
+  expect(result.text).toBe(cut === 400 ? "15 .5円" : cut === 800 ? "15. 5円" : "15.5円");
+  expect(result.segments?.map(segment => segment.text)).toEqual(["15", ".", "5円"]);
 });
 
 it.each(["dictation", "meeting"])("別々の数字の間に空白を入れても後の未認識区間だけを復旧する（%s）", async mode => {

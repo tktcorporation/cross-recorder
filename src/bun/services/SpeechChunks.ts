@@ -456,8 +456,12 @@ function reconcileJoins(
 // and numbers, including a decimal or grouping mark on either side of the
 // cut as in FileTranscript.separatesValues.
 const numericInfix = /^[.,:/'’．，：／٫٬点點]$/u;
+// Include spaced initials (N P M, P M). Do not split off the capital
+// letters of a mixed-case name such as OpenAI or XMLParser.
+const leftAcronym = /(?<![\p{Cased}\p{N}])[A-ZＡ-Ｚ]+[\p{Zs}\t]*[A-ZＡ-Ｚ]$/u;
+const rightAcronym = /^[A-ZＡ-Ｚ][\p{Zs}\t]*[A-ZＡ-Ｚ]+(?![\p{Cased}\p{N}])/u;
 function separatesValues(left: string, right: string) {
-  if (/(?<![\p{Cased}\p{N}])[A-ZＡ-Ｚ]{2,}$/u.test(left) && /^[A-ZＡ-Ｚ]{2,}(?![\p{Cased}\p{N}])/u.test(right)) return true;
+  if (leftAcronym.test(left) && rightAcronym.test(right)) return true;
   const [, before = "", a = ""] = /(.?)(.)$/su.exec(left) ?? [];
   const [, b = "", after = ""] = /^(.)(.?)/su.exec(right) ?? [];
   if (isSpeechDigit(a) && isSpeechDigit(b)) {
@@ -473,7 +477,7 @@ function separatesValues(left: string, right: string) {
 function separatePausedValues(choices: (Choice<TimedSection> & AudioRange)[], minPause: number) {
   let previous = "";
   let lastEnd = 0;
-  let pausedBeforeMark = false;
+  let pausedMark: { text: string } | undefined;
   for (const { current, original, start, end } of choices) {
     const first = current.parts[0];
     if (!first) continue; // Skip silence without losing the previous utterance.
@@ -482,8 +486,11 @@ function separatePausedValues(choices: (Choice<TimedSection> & AudioRange)[], mi
     const independent = !original || current === original;
     const onset = current.ranges[0]?.start ?? start;
     const paused = onset - lastEnd >= minPause;
-    if (independent && previous && (paused || pausedBeforeMark) && "text" in first && separatesValues(previous, first.text)) {
-      current.parts[0] = { ...first, text: " " + first.text };
+    if (independent && previous && (paused || pausedMark) && "text" in first && separatesValues(previous, first.text)) {
+      // If the break came before an isolated point, keep the fractional
+      // part together: 15 | . | 5 becomes "15 .5", just like 15 | .5.
+      const resumed = pausedMark ?? first;
+      resumed.text = " " + resumed.text;
     }
     lastEnd = current.ranges.at(-1)?.end ?? end;
     const last = independent ? current.parts.at(-1) : undefined;
@@ -491,7 +498,7 @@ function separatePausedValues(choices: (Choice<TimedSection> & AudioRange)[], mi
     // A mark can arrive alone (二 | 点 | 五). Keep up to two UTF-16 units
     // for the preceding digit without rescanning the whole transcript.
     const isolatedMark = last === first && numericInfix.test(text);
-    pausedBeforeMark = isolatedMark && paused;
+    pausedMark = isolatedMark && paused && "text" in first ? first : undefined;
     previous = isolatedMark ? previous.slice(-2) + text : text;
   }
 }

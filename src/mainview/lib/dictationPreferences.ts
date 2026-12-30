@@ -141,31 +141,34 @@ export function editorRule(
   const stale = checked.some(value => !choices.includes(value));
   const from = chooseSource ? checked[0] ?? "" : draft.from;
   const spellings = chooseSource ? checked.slice(1) : checked;
+  let preview: DictationPreferences | undefined;
   let error = null;
   if (stale) error = "Available spellings changed. Review your choices.";
   else if (editing && replacements.find(rule => rule.from === editing.from)?.to !== editing.to) {
     error = "This rule changed. Cancel and reopen it to review the latest version.";
   } else if (spoken !== editing?.from && replacements.some(rule => rule.from === spoken)) {
     error = "This spoken phrase already has a rule. Edit it below.";
-  } else if (from && draft.to.trim()) {
-    error = ruleLimitError(replacements.length + (editing ? 0 : 1), spellings);
+  } else if (from.trim() && draft.to.trim()) {
+    const next = planRule(preferences, { from, to: draft.to }, editing?.from ?? null, spellings);
+    error = next.error;
+    if (!error) preview = next.preferences;
   }
-  return { choices, stale, from, spellings, error };
+  return { choices, stale, from, spellings, error, preview };
 }
 
 export function saveEditorRule(draft: Rule, editing: Rule | null, checked: readonly string[], language?: string) {
   const current = loadPreferences();
   if (current.error) return current;
-  const { from, spellings, error } = editorRule(current.preferences, draft, editing, checked, language);
-  if (error) return { ...current, error };
-  return saveRule(current.preferences, { from, to: draft.to }, editing?.from ?? null, spellings);
+  const { preview, error } = editorRule(current.preferences, draft, editing, checked, language);
+  if (!preview) return { ...current, error: error ?? "Enter or choose a spoken phrase and its written form." };
+  return commitRule(current.preferences, preview);
 }
 
-export function saveRule(
+function planRule(
   preferences: DictationPreferences,
-  draft: DictationPreferences["replacements"][number],
+  draft: Rule,
   editing: string | null,
-  spellings: readonly string[] = [],
+  spellings: readonly string[],
 ) {
   const rules = editing
     ? preferences.replacements.map((rule) => rule.from === editing ? draft : rule)
@@ -177,9 +180,18 @@ export function saveRule(
   if (next.replacements.length !== rules.length) {
     return { preferences, error: "Use a unique spoken phrase and enter 1–80 characters per field without control characters." };
   }
+  return { preferences: next, error: null };
+}
+
+function commitRule(preferences: DictationPreferences, next: DictationPreferences) {
   return savePreferences(next)
     ? { preferences: next, error: null }
     : { preferences, error: "Couldn’t save changes. Check local storage and try again." };
+}
+
+export function saveRule(preferences: DictationPreferences, draft: Rule, editing: string | null, spellings: readonly string[] = []) {
+  const plan = planRule(preferences, draft, editing, spellings);
+  return plan.error ? plan : commitRule(preferences, plan.preferences);
 }
 
 // Check the same draft against live preferences for both preview and save.

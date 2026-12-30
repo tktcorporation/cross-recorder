@@ -64,11 +64,13 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
   const [draft, setDraft] = useState(empty);
   const [checked, setChecked] = useState<string[]>([]);
   const check = editorRule(preferences, draft, editing, checked, language);
-  const canSave = damaged === undefined && Boolean(check.from.trim() && draft.to.trim()) && !check.error;
+  const preview = damaged === undefined ? check.preview : undefined;
+  const canSave = Boolean(preview);
   const message = damaged !== undefined ? error : check.error || error;
   const errorId = useId();
   const [sample, setSample] = useState("Um, send the notes.");
   const customSample = useRef(false);
+  const sampleText = preview && !customSample.current ? check.from.trim() : sample;
   const cleanupSelect = useRef<HTMLSelectElement>(null);
   const spoken = useRef<HTMLInputElement>(null);
   const written = useRef<HTMLInputElement>(null);
@@ -178,22 +180,24 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
               </label>
               <label className="min-w-0 flex-[1_1_9rem]">
                 Spoken
-                <input ref={spoken} className={field} placeholder={check.choices.length && !editing ? "Type or choose below" : "e.g. PNPM"}
+                <input ref={spoken} className={field} placeholder={check.choices.length && !editing ? "Type or pick" : "e.g. PNPM"}
                   required={Boolean(editing) || !checked.length} maxLength={80} aria-describedby={message ? errorId : undefined}
                   value={draft.from} onChange={(event) => change({ ...draft, from: event.target.value })} />
               </label>
             </div>
             {check.choices.length > 0 && (
-              <fieldset className="flex min-w-0 flex-wrap items-center gap-x-3">
+              <fieldset className="flex min-w-0 flex-wrap items-start gap-x-3">
                 <legend className="float-left leading-7">{draft.from ? "Also match" : "Match"}</legend>
-                {check.choices.map(value => (
-                  <label key={value} className="flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 text-foreground wrap-anywhere">
-                    <input type="checkbox" checked={checked.includes(value)} aria-describedby={message ? errorId : undefined}
-                      className="shrink-0 cursor-pointer accent-playback focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                      onChange={(event) => change(draft, event.target.checked ? [...checked, value] : checked.filter(item => item !== value))} />
-                    {value}
-                  </label>
-                ))}
+                <div className="flex min-w-0 flex-[1_1_10rem] flex-wrap gap-x-3">
+                  {check.choices.map(value => (
+                    <label key={value} className="flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 text-foreground wrap-anywhere">
+                      <input type="checkbox" checked={checked.includes(value)} aria-describedby={message ? errorId : undefined}
+                        className="shrink-0 cursor-pointer accent-playback focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        onChange={(event) => change(draft, event.target.checked ? [...checked, value] : checked.filter(item => item !== value))} />
+                      {value}
+                    </label>
+                  ))}
+                </div>
               </fieldset>
             )}
           </div>
@@ -220,14 +224,14 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
         <div onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })}>
           <label className="block">
             Sample text{fillerModel && " (dictionary only)"}
-            <input autoComplete="off" className={field} maxLength={500} value={sample}
+            <input autoComplete="off" className={field} maxLength={500} value={sampleText}
               onChange={(event) => {
                 customSample.current = true;
                 setSample(event.target.value);
               }} />
           </label>
           <output aria-label={fillerModel ? "Dictionary preview" : "Dictation preview"} className="mt-2 block min-h-5 wrap-anywhere whitespace-pre-wrap text-playback not-empty:before:content-['→_']">
-            {formatDictation(sample, preferences, language)}
+            {formatDictation(sampleText, preview ?? preferences, language)}
           </output>
         </div>
         {replacements.length > 0 && (

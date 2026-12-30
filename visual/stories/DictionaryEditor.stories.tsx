@@ -111,6 +111,8 @@ export const WrittenFirst: Story = {
     await userEvent.keyboard("[Space]{Tab}{Tab}[Space]");
     await expect(canvas.getByRole("checkbox", kana)).toBeChecked();
     await expect(canvas.getByRole("button", { name: "Add 2 rules" })).toBeEnabled();
+    await expect(canvas.getByLabelText("Sample text")).toHaveValue("PNPM");
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent(/^pnpm$/);
     await expect(readPreferences()).toEqual(defaultPreferences);
   },
 };
@@ -149,10 +151,17 @@ export const TypedPhrase: Story = {
     await userEvent.clear(spoken);
     await userEvent.type(spoken, "PNPM");
     await expect(canvas.getByRole("group", { name: "Also match" })).toBeVisible();
+    const sample = canvas.getByLabelText("Sample text");
+    await userEvent.clear(sample);
+    await userEvent.type(sample, "ピーエヌピーエムを確認");
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("ピーエヌピーエムを確認");
     await expect(canvas.queryByRole("checkbox", compact)).not.toBeInTheDocument();
     await expect(canvas.getByRole("checkbox", spaced)).not.toBeChecked();
     await userEvent.click(canvas.getByRole("checkbox", kana));
     await expect(canvas.getByRole("button", { name: "Add 2 rules" })).toBeEnabled();
+    await expect(sample).toHaveValue("ピーエヌピーエムを確認");
+    await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent("pnpmを確認");
+    await expect(readPreferences()).toEqual(defaultPreferences);
   },
 };
 

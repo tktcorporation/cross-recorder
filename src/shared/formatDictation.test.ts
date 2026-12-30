@@ -36,6 +36,8 @@ describe("formatDictation", () => {
     ["I used GitHub, um, twice.", "I used GitHub, twice."],
     ["I heard music, uh, twice.", "I heard music, twice."],
     ["I used GitHub um twice.", "I used GitHub twice."],
+    ["I heard music uh twice.", "I heard music twice."],
+    ["I counted votes um twice.", "I counted votes twice."],
     ["I counted votes, uh, twice.", "I counted votes, twice."],
     ["Uh, was the train on time?", "was the train on time?"],
     ["We met uh, six times.", "We met six times."],

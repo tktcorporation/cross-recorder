@@ -46,11 +46,10 @@ const quantities = new Set([
 function englishMention(before: string, right: string, pause: boolean) {
   // Unlike Japanese, this side of the match separates words with spaces.
   const left = before.replace(/[、，, ]+/gu, " ").trimEnd();
-  const startsSentence = /(?:^|[.!?。！？])$/u.test(left);
   const name = /\b(?:word(?: (?:is|was))?|named|called|spell(?:ed)?|say|said|typed?|write|wrote|written|uttered|count(?:ed|ing)?|u[hm] (?:and|or))$/iu;
   const reporting = /\b(?:hear|heard|hearing|repeat\w*|mention\w*|record\w*|us(?:e[ds]?|ing)|u[hm],? (?:then|and|or))$/i;
-  const determiner = /\b(?:an|each|every|(?:a|this|that|the|my|your|his|her|our|their) (?:only|single|first|last|final))$/i;
-  if (name.test(left) || determiner.test(left) ||
+  const possessive = /\b(?:my|your|his|her|our|their)$/i;
+  if (name.test(left) || /\b(?:an|each|every)$/i.test(left) ||
       /^(?:means?|stands for|sounds like|(?:and|or) u[hm])\b/i.test(right) ||
       (/\buse[ds]?$/i.test(left) && /^as\b/i.test(right))) return true;
 
@@ -69,21 +68,26 @@ function englishMention(before: string, right: string, pause: boolean) {
   const modifier = /(?:^| )([\p{L}\p{Nd}-]+)$/u.exec(left);
   if (modifier?.[1]) {
     const prefix = left.slice(0, modifier.index);
+    if (/^(?:only|single|first|last|final)$/i.test(modifier[1]) &&
+        (possessive.test(prefix) || /\b(?:a|this|that|the)$/i.test(prefix))) return true;
     const unit = modifier[1].split("-").at(-1)?.toLowerCase() ?? "";
     const quantified = quantities.has(unit) || /^\p{Nd}+$/u.test(unit);
     const nounEnd = /^(?:$|[.!?。！？]|(?:in|and|or|then|from|on|before|after)\b)/iu.test(right);
     if (quantified && (nounEnd || directCount)) return true;
     // In "heard only um twice", only modifies um. In "heard music um
     // twice", music is the object of heard.
-    const limited = /^(?:only|just|another|the|my|your|his|her|our|their)$/i.test(modifier[1]) && (nounEnd || directCount);
-    if ((quantified || limited) && (name.test(prefix) || reporting.test(prefix))) return true;
+    if (name.test(prefix) || reporting.test(prefix)) {
+      const limited = possessive.test(left) || /^(?:only|just|another|the)$/i.test(modifier[1]);
+      if (quantified || (limited && (nounEnd || directCount))) return true;
+      if (directCount) return false;
+    }
   }
 
   if (count) {
     // A pause before a frequency or "once we finish" can start a new
     // clause. With a reporting verb, allow modifiers before the count.
     const rest = clause.slice(count.index + count[0].length);
-    if (startsSentence && !pause && count.index === 0 && /^(?:$|[,、，]| in\b)/iu.test(rest)) return true;
+    if (!pause && count.index === 0 && /^(?:$|[,、，]| in\b)/iu.test(rest)) return true;
     if (directCount && reporting.test(left)) return true;
   }
 
@@ -91,8 +95,8 @@ function englishMention(before: string, right: string, pause: boolean) {
   // "PNPM um is up to date" and "Um, is the shop open?".
   const countedPredicate = count && /^(?:appear(?:s|ed)?|occur(?:s|red)?|(?:has|had) been)\b/i.test(right);
   if (!countedPredicate && !/^(?:is|was)\b/i.test(right)) return false;
-  if (/\b(?:one|a|the|1)$/i.test(left)) return true;
-  return startsSentence &&
+  if (possessive.test(left) || /\b(?:one|a|the|1)$/i.test(left)) return true;
+  return /(?:^|[.!?。！？])$/u.test(left) &&
     !/^(?:is|was) (?:there|this|that|it|he|she|anyone)\b/i.test(right) &&
     !/^[^.!?。！？]*[?？]/u.test(right);
 }

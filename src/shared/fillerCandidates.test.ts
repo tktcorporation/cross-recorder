@@ -188,6 +188,8 @@ describe("planFillerRemoval", () => {
     "I heard uh at least once.", "I heard um exactly twice.", "Count um in this recording.",
     "One uh is enough for the demo.", "The final um marks the edit point.",
     "Um occurs twice.", "Uh was heard twice.", "Um has been used twice.",
+    "My um occurs twice.", "My um was counted twice.",
+    "I noticed Um twice in the captions.", "Zorimi uh 2 times",
     "Um is counted twice.", "えっと、と、2回言いました。", "えーと、と二、三回つぶやいた。",
     "えー、と ２，３ 回言いました。", "I heard uh, twice.", "I heard uh, three times.",
     "I heard uh at least twice.", "The first word was um in this line.", "I typed uh into the search box.",
@@ -235,6 +237,7 @@ describe("planFillerRemoval", () => {
     "Um, I used GitHub twice.", "Um, the error occurs twice.", "The error um occurs twice.",
     "I heard, uh, my name twice.", "I used um GitHub three times.",
     "I used GitHub, um, twice.", "I heard music, uh, twice.", "I used GitHub um twice.", "I counted votes, uh, twice.",
+    "I heard music uh twice.", "I counted votes um twice.",
     "Just one uh, small correction.", "えっと、にかい押してください。", "えっと、にど試して。",
   ])(
     "still offers ordinary hesitation in %s", raw => {

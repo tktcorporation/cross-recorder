@@ -117,7 +117,7 @@ Dictate into another app with **Hold** or **Hands-free** as usual. Option-click 
 - **Stop → ⌘V sent** ends when Cross Recorder sends the paste shortcut.
 - **Stop → field change** ends when macOS Accessibility reports a matching change in the same field. The character count and caret position must both advance by the paste length. If the app can’t report a match, this time is unavailable. Cross Recorder reads no field text for timing and cannot verify the exact words or whether they appeared on screen.
 
-Both measurements use the macOS timestamp for the physical Fn release when available. Otherwise, the estimate starts when Cross Recorder accepts the stop request and excludes one message’s travel time between app processes.
+When macOS supplies the physical Fn release time, Cross Recorder measures from that event to the moment its Mac helper sends ⌘V. Otherwise, it estimates this interval from accepting the stop request to processing the helper’s ⌘V notification. This excludes the time to send one message between processes when recording ends. A busy app can process the notification late and overestimate both times. The second row adds the delay the helper observed between sending ⌘V and the field change.
 
 Each row shows its count, latest time and median. **P95** (95th percentile) appears when that row reaches 20 samples through normal use.
 

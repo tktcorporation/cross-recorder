@@ -181,7 +181,8 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
               </label>
               <label className="min-w-0 flex-[1_1_9rem]">
                 Spoken
-                <input ref={spoken} className={field} placeholder={check.choices.length && !editing ? "Type or pick" : "e.g. PNPM"}
+                <input ref={spoken} className={field}
+                  placeholder={editing || !check.choices.length ? "e.g. PNPM" : checked.length ? "Optional" : "Type or pick"}
                   required={Boolean(editing) || !checked.length} maxLength={80} aria-describedby={message ? errorId : undefined}
                   value={draft.from} onChange={(event) => change({ ...draft, from: event.target.value })} />
               </label>
@@ -204,7 +205,7 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end @lg:mt-6 @lg:self-start">
             {editing && <Button type="button" variant="ghost" size="sm" onClick={() => edit()}>Cancel</Button>}
-            <Button type="submit" variant="secondary" size="sm" className="h-9" disabled={!canSave}>
+            <Button type="submit" variant={canSave ? "default" : "secondary"} size="sm" className="h-9" disabled={!canSave}>
               {editing ? "Save" : "Add"} {check.spellings.length ? `${check.spellings.length + 1} rules` : "rule"}
             </Button>
           </div>

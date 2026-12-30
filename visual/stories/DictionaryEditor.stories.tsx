@@ -110,6 +110,8 @@ export const WrittenFirst: Story = {
     await expect(canvas.getByRole("checkbox", compact)).toHaveFocus();
     await userEvent.keyboard("[Space]{Tab}{Tab}[Space]");
     await expect(canvas.getByRole("checkbox", kana)).toBeChecked();
+    await expect(canvas.getByLabelText("Spoken")).toHaveAttribute("placeholder", "Optional");
+    await expect(canvas.getByLabelText("Spoken")).not.toBeRequired();
     await expect(canvas.getByRole("button", { name: "Add 2 rules" })).toBeEnabled();
     await expect(canvas.getByLabelText("Sample text")).toHaveValue("PNPM");
     await expect(canvas.getByLabelText("Dictation preview")).toHaveTextContent(/^pnpm$/);

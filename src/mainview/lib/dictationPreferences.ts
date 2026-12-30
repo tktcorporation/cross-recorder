@@ -29,21 +29,44 @@ export function notifyCorrectionSettings(change: CorrectionChange) {
   for (const listener of listeners) listener(change);
 }
 
-export function loadPreferences() {
+type PreferenceState = { preferences: DictationPreferences; error: string | null; damaged?: string };
+
+export function loadPreferences(): PreferenceState {
   if (typeof window === "undefined") return { preferences: defaultPreferences, error: null };
+  let raw: string | null;
   try {
-    const raw = window.localStorage.getItem(key);
-    return {
-      preferences: raw === null ? defaultPreferences : normalizePreferences(JSON.parse(raw)),
-      error: null,
-    };
+    raw = window.localStorage.getItem(key);
   } catch (error) {
-    if (!(error instanceof SyntaxError || error instanceof DOMException)) throw error;
+    if (!(error instanceof DOMException)) throw error;
+    return { preferences: defaultPreferences, error: "Couldn’t read the local dictionary. Using default settings." };
+  }
+  if (raw === null) return { preferences: defaultPreferences, error: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     return {
       preferences: defaultPreferences,
-      error: "Couldn’t read the local dictionary. Using default settings.",
+      error: "The local dictionary is damaged. Reset it in Settings to clear saved rules and restore Standard cleanup.",
+      damaged: raw,
     };
   }
+  return { preferences: normalizePreferences(parsed), error: null };
+}
+
+// Only replace the exact unreadable value the user chose to reset.
+export function resetDamagedPreferences(damaged: string): PreferenceState {
+  const current = loadPreferences();
+  if (current.damaged === undefined) {
+    return { ...current, error: current.error ?? "The dictionary changed. Review the latest settings." };
+  }
+  if (current.damaged !== damaged) {
+    return { ...current, error: "The dictionary changed and is still damaged. Resetting clears saved rules and restores Standard cleanup." };
+  }
+  return savePreferences(defaultPreferences)
+    ? { preferences: defaultPreferences, error: null }
+    : { ...current, error: "Couldn’t reset the dictionary. Check local storage and try again." };
 }
 
 export function readPreferences(): DictationPreferences {

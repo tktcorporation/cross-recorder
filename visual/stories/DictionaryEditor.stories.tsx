@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, waitFor } from "storybook/test";
+import { expect, fn, spyOn, waitFor } from "storybook/test";
 import { defaultPreferences, type FillerModelStatus } from "@shared/dictationPreferences.js";
 import { DictionaryEditor } from "../../src/mainview/components/settings/DictionaryEditor";
 import { readPreferences, savePreferences } from "../../src/mainview/lib/dictationPreferences";
@@ -45,6 +45,55 @@ export const Standard: Story = {
 const compact = { name: "PNPM" };
 const spaced = { name: "P N P M" };
 const kana = { name: "ピーエヌピーエム" };
+
+const dictionaryKey = "cross-recorder-dictation-preferences";
+const reset = { name: "Reset dictionary" };
+
+export const DamagedDictionary: Story = {
+  tags: ["visual"],
+  beforeEach() { localStorage.setItem(dictionaryKey, "{"); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await userEvent.type(canvas.getByLabelText("Written"), "pnpm");
+    await userEvent.click(canvas.getByRole("checkbox", compact));
+    await expect(canvas.getByRole("combobox", cleanup)).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: "Add rule" })).toBeDisabled();
+    await expect(canvas.getByRole("button", reset)).toHaveAccessibleDescription(/damaged.*clear saved rules/);
+    await expect(localStorage.getItem(dictionaryKey)).toBe("{");
+  },
+};
+
+export const ResetDictionary: Story = {
+  beforeEach() { savePreferences({ cleanup: false, replacements: [rule] }); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await expect(canvas.queryByRole("button", reset)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Edit notes" }));
+    const written = canvas.getByLabelText("Written");
+    await userEvent.type(written, " today");
+    localStorage.setItem(dictionaryKey, "{");
+    await userEvent.click(canvas.getByRole("button", { name: "Save rule" }));
+    const button = canvas.getByRole("button", reset);
+    const write = spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    try {
+      await userEvent.click(button);
+      await expect(canvas.getByRole("alert")).toHaveTextContent(/Couldn’t reset/);
+      await expect(localStorage.getItem(dictionaryKey)).toBe("{");
+    } finally {
+      write.mockRestore();
+    }
+    await userEvent.click(button);
+    await expect(canvas.queryByRole("button", reset)).not.toBeInTheDocument();
+    await expect(written).toHaveFocus();
+    await expect(written).toHaveValue("minutes today");
+    await expect(readPreferences()).toEqual(defaultPreferences);
+    await userEvent.selectOptions(canvas.getByRole("combobox", cleanup), "off");
+    await userEvent.click(canvas.getByRole("button", { name: "Add rule" }));
+    await expect(readPreferences()).toEqual({ cleanup: false, replacements: [{ ...rule, to: "minutes today" }] });
+  },
+};
 
 export const WrittenFirst: Story = {
   tags: ["visual"],

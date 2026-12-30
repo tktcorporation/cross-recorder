@@ -2,13 +2,13 @@ import { useEffect, useId, useRef, useState } from "react";
 import { normalizePreferences, supportsFillerRemoval, type DictationPreferences, type FillerModelStatus } from "@shared/dictationPreferences.js";
 import { formatDictation } from "@shared/formatDictation.js";
 import { useWindowEvent } from "../../hooks/useWindowEvent.js";
-import { editorRule, loadPreferences, saveEditorRule, savePreferences, watchCorrectionSettings } from "../../lib/dictationPreferences.js";
+import { editorRule, loadPreferences, resetDamagedPreferences, saveEditorRule, savePreferences, watchCorrectionSettings } from "../../lib/dictationPreferences.js";
 import { rpc } from "../../rpc.js";
 import { useRecordingStore } from "../../stores/recordingStore.js";
 import { Button } from "../ui/button.js";
 import { ChevronDownIcon } from "../ui/icons.js";
 
-const field = "mt-1 block h-9 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring";
+const field = "mt-1 block h-9 w-full min-w-0 rounded-md border border-muted-foreground/60 bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:ring-2 focus:ring-ring";
 const empty = { from: "", to: "" };
 
 function FillerStatus({ model, onRetry }: {
@@ -55,7 +55,7 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
   const platform = useRecordingStore((s) => s.platform);
   const desktop = Boolean(platform) && platform !== "browser-preview";
   const [open, setOpen] = useState(false);
-  const [{ preferences, error }, setState] = useState(loadPreferences);
+  const [{ preferences, error, damaged }, setState] = useState(loadPreferences);
   const [liveLanguage, setLiveLanguage] = useState<string>();
   const language = liveLanguage ?? savedLanguage;
   const { cleanup, fillerModel, replacements } = preferences;
@@ -64,8 +64,8 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
   const [draft, setDraft] = useState(empty);
   const [checked, setChecked] = useState<string[]>([]);
   const check = editorRule(preferences, draft, editing, checked, language);
-  const canSave = Boolean(check.from.trim() && draft.to.trim()) && !check.error;
-  const message = check.error || error;
+  const canSave = damaged === undefined && Boolean(check.from.trim() && draft.to.trim()) && !check.error;
+  const message = damaged !== undefined ? error : check.error || error;
   const errorId = useId();
   const [sample, setSample] = useState("Um, send the notes.");
   const customSample = useRef(false);
@@ -81,7 +81,7 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
   useEffect(() => {
     if (!check.stale) return;
     setChecked([]);
-    setState(current => ({ ...current, error: check.error }));
+    setDraftError(check.error);
   }, [check.stale, check.error]);
 
   function save(update: (current: DictationPreferences) => DictationPreferences | null) {
@@ -103,10 +103,14 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
     return true;
   }
 
+  function setDraftError(error: string | null) {
+    setState(current => current.damaged === undefined ? { ...current, error } : current);
+  }
+
   function change(next: typeof empty, selected: string[] = []) {
     setDraft(next);
     setChecked(selected);
-    setState((current) => ({ ...current, error: null }));
+    setDraftError(null);
   }
 
   function edit(rule = empty) {
@@ -138,7 +142,7 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
             <label htmlFor="dictionary-cleanup" className="text-sm font-medium text-foreground">
               Dictation cleanup
             </label>
-            <select ref={cleanupSelect} id="dictionary-cleanup" aria-describedby="dictionary-cleanup-hint"
+            <select ref={cleanupSelect} id="dictionary-cleanup" aria-describedby="dictionary-cleanup-hint" disabled={damaged !== undefined}
               className="min-h-9 max-w-full min-w-0 rounded-md border border-muted-foreground/60 bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               value={fillerModel ?? (cleanup ? "standard" : "off")}
               onChange={({ target: { value } }) => save(current => normalizePreferences({
@@ -162,7 +166,7 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
               ? "Removes common filler words and fixes spacing."
               : "Keeps filler words and spacing. Dictionary rules still apply."}</p>}
         </div>
-        <form autoComplete="off" className="flex flex-wrap items-end gap-2"
+        <form autoComplete="off" className="@container flex flex-wrap items-end gap-2"
           onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <div className="min-w-0 flex-[1_1_20rem] space-y-1">
             <div className="flex flex-wrap gap-2">
@@ -193,14 +197,26 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
               </fieldset>
             )}
           </div>
-          <div className="ml-auto flex flex-wrap items-center justify-end">
+          <div className="ml-auto flex flex-wrap items-center justify-end @lg:mt-6 @lg:self-start">
             {editing && <Button type="button" variant="ghost" size="sm" onClick={() => edit()}>Cancel</Button>}
             <Button type="submit" variant="secondary" size="sm" className="h-9" disabled={!canSave}>
               {editing ? "Save" : "Add"} {check.spellings.length ? `${check.spellings.length + 1} rules` : "rule"}
             </Button>
           </div>
         </form>
-        {message && <p role="alert" id={errorId} className="text-destructive">{message}</p>}
+        {message && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <p role="alert" id={errorId} className="min-w-0 flex-[1_1_18rem] text-destructive">{message}</p>
+            {damaged !== undefined && (
+              <Button type="button" variant="link" size="sm" aria-describedby={errorId} onClick={() => {
+                const next = resetDamagedPreferences(damaged);
+                setState(next);
+                if (!next.error) setEditing(null);
+                if (next.damaged === undefined) written.current?.focus();
+              }}>Reset dictionary</Button>
+            )}
+          </div>
+        )}
         <div onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })}>
           <label className="block">
             Sample text{fillerModel && " (dictionary only)"}

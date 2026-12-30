@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultPreferences } from "@shared/dictationPreferences.js";
 import { formatDictation } from "@shared/formatDictation.js";
-import { editorRule, loadPreferences, previewCorrection, readPreferences, saveCorrection, saveEditorRule, savePreferences, spellingChoices } from "./dictationPreferences.js";
+import { editorRule, loadPreferences, previewCorrection, readPreferences, resetDamagedPreferences, saveCorrection, saveEditorRule, savePreferences, spellingChoices } from "./dictationPreferences.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -52,10 +52,35 @@ it.each(["apple", "ollama"] as const)("preserves %s through corrections without 
   expect(readPreferences()).toStrictEqual({ cleanup: false, replacements: [rule] });
 });
 
-it("reports corrupted JSON and falls back to the default formatter", () => {
-  vi.stubGlobal("window", { localStorage: { getItem: () => "{" } });
-  expect(loadPreferences().error).toBeTruthy();
-  expect(readPreferences()).toEqual(defaultPreferences);
+const key = "cross-recorder-dictation-preferences";
+
+it("keeps malformed JSON until an explicit reset succeeds, then accepts new rules", () => {
+  const data = localStorageFixture();
+  data.set(key, "");
+  expect(loadPreferences()).toMatchObject({ damaged: "", preferences: defaultPreferences });
+  expect(saveEditorRule(written, null, ["PNPM"]).error).toContain("damaged");
+  expect(saveCorrection("PNPM", "pnpm", undefined)).toContain("damaged");
+  expect(data.get(key)).toBe("");
+  vi.spyOn(window.localStorage, "setItem").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+  expect(resetDamagedPreferences("")).toMatchObject({ damaged: "", error: expect.stringContaining("reset") });
+  expect(data.get(key)).toBe("");
+  expect(resetDamagedPreferences("").error).toBeNull();
+  expect(data.get(key)).toBe(JSON.stringify(defaultPreferences));
+  expect(saveEditorRule(written, null, ["PNPM"]).error).toBeNull();
+  expect(readPreferences().replacements).toEqual([{ from: "PNPM", to: "pnpm" }]);
+});
+
+it("never resets newer data, a missing entry or valid JSON", () => {
+  const data = localStorageFixture();
+  const write = vi.spyOn(window.localStorage, "setItem");
+  expect(resetDamagedPreferences("{").error).toBeTruthy();
+  data.set(key, "[");
+  expect(resetDamagedPreferences("{")).toMatchObject({ damaged: "[", error: expect.stringContaining("changed") });
+  const restored = { cleanup: false, replacements: [{ from: "notes", to: "minutes" }] };
+  data.set(key, JSON.stringify(restored));
+  expect(resetDamagedPreferences("{").preferences).toEqual(restored);
+  expect(resetDamagedPreferences(JSON.stringify(restored)).damaged).toBeUndefined();
+  expect(write).not.toHaveBeenCalled();
 });
 
 it("reports blocked storage without claiming that the rule was saved", () => {
@@ -64,7 +89,8 @@ it("reports blocked storage without claiming that the rule was saved", () => {
       throw new DOMException("Blocked", "SecurityError");
     },
   });
-  expect(loadPreferences().error).toBeTruthy();
+  expect(loadPreferences().damaged).toBeUndefined();
+  expect(resetDamagedPreferences("{").error).toContain("read");
   expect(readPreferences()).toEqual(defaultPreferences);
   expect(savePreferences(defaultPreferences)).toBe(false);
 });

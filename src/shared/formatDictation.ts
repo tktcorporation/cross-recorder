@@ -38,12 +38,23 @@ function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | 
   }).join("|");
 }
 
-// Scan only the gap next to a match. The last letter of "OpenAI" and the
-// first of "API" belong to words, so neither extends a run of initials.
-function hasAdjacentInitial(text: string, edge: number, step: -1 | 1) {
+// Both widths count at a boundary. Keep the registered spelling literal.
+const identifierPart = /[\wＡ-Ｚａ-ｚ０-９＿]/u;
+const capital = /[A-ZＡ-Ｚ]/u;
+
+// A recognizer can group two initials in "BN P M". Look only across the
+// adjacent gap and check that the letters aren't part of "OpenAI" or "API".
+function hasAdjacentInitials(text: string, edge: number, step: -1 | 1, allowPair: boolean) {
   let index = edge;
   while (/[\p{Zs}\t]/u.test(text.charAt(index))) index += step;
-  return index !== edge && /[A-Z]/.test(text.charAt(index)) && !/\w/.test(text.charAt(index + step));
+  if (index === edge) return false;
+  const first = text.charAt(index);
+  const second = text.charAt(index + step);
+  // Retain the ASCII boundary in mixed-width text such as "１G P M".
+  if (/[A-Z]/.test(first) && !/\w/.test(second)) return true;
+  if (!capital.test(first)) return false;
+  return !identifierPart.test(second) ||
+    (allowPair && capital.test(second) && !identifierPart.test(text.charAt(index + 2 * step)));
 }
 
 function dictionary(rules: DictationPreferences["replacements"]) {
@@ -51,9 +62,15 @@ function dictionary(rules: DictationPreferences["replacements"]) {
   const entries = new Map(rules.map(({ from, to }) => [from, to]));
   const pattern = new RegExp(dictionaryAlternatives(entries.keys(), "replace"), "gu");
   return (text: string) => text.replace(pattern, (match, offset: number) => {
-    // Skip partial replacements, but still mask these matches in hideDictionary.
-    if (/^[A-Z](?:[\p{Zs}\t]+[A-Z])*$/u.test(match) &&
-        (hasAdjacentInitial(text, offset - 1, -1) || hasAdjacentInitial(text, offset + match.length, 1))) return match;
+    // Skip the entire match so shorter rules can't replace part of it.
+    // hideDictionary still masks these phrases before filler review.
+    const end = offset + match.length;
+    if ((identifierPart.test(match.charAt(0)) && identifierPart.test(text.charAt(offset - 1))) ||
+        (identifierPart.test(match.charAt(match.length - 1)) && identifierPart.test(text.charAt(end)))) return match;
+    if (/^[A-ZＡ-Ｚ](?:[\p{Zs}\t]+[A-ZＡ-Ｚ])*$/u.test(match)) {
+      const allowPair = match.length > 1;
+      if (hasAdjacentInitials(text, offset - 1, -1, allowPair) || hasAdjacentInitials(text, end, 1, allowPair)) return match;
+    }
     return entries.get(match) ?? match;
   });
 }

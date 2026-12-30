@@ -1220,6 +1220,8 @@ describe("RPC WAV track limit notifications", () => {
   it.for(["release", "click", "lock", "toggle", "reset", "other", "custom", "early", "late", "legacy", "transcribing"])(
     "correlates only the Fn release that stopped this recording (%s)", async (mode, { onTestFinished }) => {
       const platform = pinPlatform("darwin");
+      const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+      onTestFinished(() => clock.mockRestore());
       const state = vi.spyOn(desktopControls, "getState").mockReturnValue({
         ...desktopControls.getState(), globeEnabled: true, holdAccelerator: mode === "custom" ? "Fn+Space" : "Fn",
       });
@@ -1247,13 +1249,21 @@ describe("RPC WAV track limit notifications", () => {
       if (mode === "other") onRecordingShortcut();
       if (mode === "legacy") onRecordingShortcut("up");
       if (mode !== "late") onRecordingShortcut("up", 123456789);
-      await requests.finalizeRecording({
+      const timed = ["release", "lock", "toggle", "custom", "click"].includes(mode);
+      clock.mockReturnValue(7_000);
+      const saving = requests.finalizeRecording({
         sessionId, config, totalChunks: { mic: 0, system: 0 }, ...(mode !== "click" && { holdReleased: true as const }),
+        ...(timed && { dictationDrainMs: 12.75 }),
       });
+      // The native drain and Library save belong in the Bun interval.
+      clock.mockReturnValue(7_100);
+      await saving;
       onRecordingShortcut("up", 987654321);
       await requests.finishDictation({ token, recordingId: sessionId });
       expect(insert).toHaveBeenCalledOnce();
       expect(insert.mock.calls[0]?.[7]).toBe(mode === "release" ? 123456789 : undefined);
+      expect(insert.mock.calls[0]?.[8]).toEqual(timed ? { rendererMs: 12.75, finalizeAt: 7_000 } : undefined);
+      expect(mocks.addRecording.mock.calls[0]?.[0]).not.toHaveProperty("dictationDrainMs");
       expect(JSON.stringify([mocks.addRecording.mock.calls, mocks.send.toggleRecording.mock.calls])).not.toContain("123456789");
     },
   );

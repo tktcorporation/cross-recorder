@@ -1000,6 +1000,35 @@ it("macOS accepts paste-sent only after a write and does not copy or insert agai
   expect(mac.notify.mock.calls[0]?.[0]).not.toHaveProperty("copiedToClipboard");
 });
 
+it.for(["dispatch", "copy", "practice", "cancel", "replace", "timeout", "untimed", "linux"])(
+  "accepts timing only for the current automatic Mac dispatch (%s)", async mode => {
+    vi.useFakeTimers();
+    const cleanup = Promise.withResolvers<string>();
+    const timing = { dispatched: vi.fn(), record: vi.fn() };
+    const open = vi.fn(() => ({ timing, insert: () => cleanup.promise, cancel: vi.fn() }));
+    const service = new DictationService(open, () => ({ status: "done", text: "hello" }),
+      mode === "linux" ? "linux" : "darwin");
+    const { token } = service.begin(performance.now(), true);
+    const stop = mode === "untimed" ? undefined : { rendererMs: 0, finalizeAt: performance.now() };
+    service.requestTranscriptionAndInsertion(token, "clip", vi.fn(), undefined, undefined, undefined, undefined, undefined, stop);
+    if (mode === "linux" || !stop) expect(open).toHaveBeenCalledExactlyOnceWith(undefined);
+    else expect(open).toHaveBeenCalledExactlyOnceWith(undefined, undefined, stop);
+    if (mode === "cancel") service.discard(token);
+    if (mode === "replace") service.begin();
+    if (mode === "timeout") vi.advanceTimersByTime(5_001);
+    cleanup.resolve(mode === "copy" ? "focus-changed" : mode === "practice" ? "inserted" : "paste-sent");
+    await vi.advanceTimersByTimeAsync(0);
+    if (mode === "dispatch") {
+      service.pasteLast();
+      expect(open).toHaveBeenLastCalledWith("--paste-last");
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(timing.record).toHaveBeenCalledTimes(mode === "dispatch" ? 1 : 0);
+    service.discardCurrentSession();
+    service.clearLast();
+  },
+);
+
 it.each(["pasteboard-changed", "pasteboard-unavailable", "failed"])(
   "macOS preserves the clipboard and Library transcript on %s",
   async (reason) => {

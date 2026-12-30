@@ -36,6 +36,7 @@ import { DesktopControlsService } from "./services/DesktopControls.js";
 import { createMacAudioStorage, resolvePlaybackPath } from "./services/AudioStorage.js";
 import { playDictationCue } from "./services/DictationCue.js";
 import { dictation, hostHelperPath, windowTermsLanguage } from "./services/DictationService.js";
+import { captureDictationStop, type DictationStop } from "./services/PasteTiming.js";
 import { fillerModelStatus, prepareOllamaFillers } from "./services/LocalFillers.js";
 import { LibrarySessions } from "./services/LibrarySessions.js";
 import { openLibraryAudio } from "./services/LibraryAudio.js";
@@ -123,7 +124,7 @@ let pending: {
   requestAt?: number;
   startupSettled?: Promise<void>;
   sessionId?: string;
-  saved?: { compactAfter: number };
+  saved?: { compactAfter: number; stop?: DictationStop };
 } | undefined;
 
 export function canPromoteMeeting(): boolean {
@@ -674,6 +675,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           throw new Error("This recording does not belong to the current dictation.");
         }
         const releaseMicros = typeof pending.fnHold === "number" ? pending.fnHold : undefined;
+        const stop = pending.saved.stop;
         pending = undefined;
         const accepted = dictation.requestTranscriptionAndInsertion(
           token, recordingId,
@@ -699,6 +701,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           copyDictationText,
           preview.take,
           releaseMicros,
+          stop,
         );
         if (!accepted) {
           termsFor(recordingId)?.discard();
@@ -852,6 +855,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         }
         cancelPreviewStart(params.sessionId);
         const owner = pending?.sessionId === params.sessionId ? pending : undefined;
+        const stop = owner && process.platform === "darwin" ? captureDictationStop(params.dictationDrainMs) : undefined;
         // The renderer alone knows if a click or another stop won the race with key-up.
         if (owner && (params.holdReleased !== true || owner.fnHold === "held")) owner.fnHold = undefined;
         const terms = owner ? termsFor(params.sessionId) : undefined;
@@ -911,7 +915,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (pending && pending.sessionId === metadata.id) {
           // Give finishDictation first use of the WAV. If the renderer disappears,
           // a later storage pass may compact it even without a finish/discard RPC.
-          pending.saved = { compactAfter: performance.now() + rendererHandoffMs };
+          pending.saved = { compactAfter: performance.now() + rendererHandoffMs, stop: pending === owner ? stop : undefined };
         } else {
           void audioStorage?.schedule();
         }

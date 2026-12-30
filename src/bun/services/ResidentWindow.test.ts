@@ -25,7 +25,9 @@ const mac = vi.hoisted(() => ({
   stop: vi.fn(),
   restart: vi.fn(),
   cancelRestart: vi.fn(),
+  timings: { summary: vi.fn<() => StatusSnapshot["timing"]>(), clear: vi.fn() },
 }));
+vi.mock("./DictationLatency.js", () => ({ dictationLatency: mac.timings }));
 vi.mock("./MacStatusItem.js", () => ({ installMacStatusItem: mac.install }));
 vi.mock("./RunningApp.js", () => ({
   createAppRestart: () => ({ available: true, restart: mac.restart, dispose: mac.cancelRestart }),
@@ -81,6 +83,7 @@ function setupMac() {
 describe("resident recording window", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mac.timings.summary.mockReset();
     app.handlers.clear();
     app.trayVisible = true;
     mac.install.mockImplementation(({ unavailable }) => { unavailable(); return mac.stop; });
@@ -229,14 +232,48 @@ describe("resident recording window", () => {
     });
   });
 
+  it("returns timings only for Option-click and rechecks availability before a native reset", () => {
+    withPlatform("darwin", () => {
+      const { menu, floating, status, pasteFromMenu } = setupMac();
+      const timing = {
+        sent: { count: 2, last: 230, median: 250 },
+        changed: { count: 1, median: 280 },
+      };
+      const reset = { action: "reset-timings", id: 4 } as const;
+      expect(menu.inspect({ action: "info", id: 1 })).not.toHaveProperty("timing");
+      expect(menu.inspect({ action: "inspect", id: 2 })).not.toHaveProperty("timing");
+      expect(mac.timings.summary).not.toHaveBeenCalled();
+      expect(menu.inspect({ action: "info", id: 3, option: true })).not.toHaveProperty("timing");
+      mac.timings.summary.mockReturnValue(timing);
+      expect(menu.inspect({ action: "info", id: 4, option: true })).toEqual({
+        ...status, id: 4, version: expect.any(String), canRestart: true, timing,
+      });
+      emit("application-menu-clicked", reset.action);
+      emit("tray-clicked", reset.action);
+      status.status = "recording";
+      menu.command(reset);
+      expect(mac.timings.clear).not.toHaveBeenCalled();
+      status.status = "ready";
+      mac.timings.summary.mockReturnValueOnce(undefined);
+      menu.command(reset);
+      expect(mac.timings.clear).not.toHaveBeenCalled();
+      menu.command(reset);
+      emit("close");
+      menu.command(reset);
+      expect(mac.timings.clear).toHaveBeenCalledOnce();
+      expect(floating.reopen).not.toHaveBeenCalled();
+      expect(pasteFromMenu).not.toHaveBeenCalled();
+    });
+  });
+
   it("メニューを開いた後に録音が始まると貼り付け・再起動・完全終了を拒否する", () => {
     withPlatform("darwin", () => {
       const { status, dispose, menu, pasteFromMenu } = setupMac();
-      expect(menu.inspect(7, true)).toEqual({
+      expect(menu.inspect({ action: "inspect", id: 7 })).toEqual({
         ...status, id: 7, version: expect.any(String), canRestart: true,
       });
       Object.assign(status, { status: "recording", canPaste: false, canQuit: false });
-      expect(menu.inspect(8, true)).toMatchObject({ ...status, id: 8, canRestart: false });
+      expect(menu.inspect({ action: "inspect", id: 8 })).toMatchObject({ ...status, id: 8, canRestart: false });
       menu.command({ action: "paste-last", pid: 543 });
       menu.command({ action: "restart-recorder" });
       menu.command({ action: "quit-recorder" });

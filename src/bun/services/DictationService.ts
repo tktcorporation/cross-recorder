@@ -8,9 +8,11 @@ import type { DictationResult, TranscriptionConfig, TranscriptionResult } from "
 import { playDictationCue } from "./DictationCue.js";
 import { selectFillers } from "./LocalFillers.js";
 import { captureWindowTerms, type WindowTerms } from "./NativeTranscription.js";
+import { observePaste, type DictationStop } from "./PasteTiming.js";
 import { startTranscription, type TranscriptionOptions } from "./TranscriptionService.js";
 
 type Target = {
+  timing?: ReturnType<typeof observePaste>;
   // Injected, already-bound targets need no handshake.
   bindingStatus?: Promise<string>;
   insert: (text: string) => Promise<string>;
@@ -46,18 +48,25 @@ export async function insertionResult(
 // Keyboard pastes continue to resolve the active app in the helper.
 type PasteSelector = "--paste-last" | `--paste-last-pid=${number}`;
 
-function openHostTarget(pasteLast?: PasteSelector, releaseMicros?: number): Target | null {
+function openHostTarget(pasteLast?: PasteSelector, releaseMicros?: number, stop?: DictationStop): Target | null {
   const helper = hostHelperPath();
   if (!helper) return null;
   const command = process.platform === "linux" ? ["/usr/bin/python3", helper] : [helper];
   if (pasteLast) command.push(pasteLast);
+  const measure = process.platform === "darwin" && !pasteLast ? stop : undefined;
   const child = Bun.spawn(command, {
-    stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
+    stdin: "pipe", stdout: "pipe", stderr: measure ? "pipe" : "ignore", windowsHide: true,
     // Scope the optional release to this helper. Keep argv and transcript bytes unchanged.
     ...(process.platform === "darwin" && {
-      env: { ...process.env, CROSS_RECORDER_FN_RELEASE_US: releaseMicros?.toString() ?? "" },
+      env: {
+        ...process.env,
+        CROSS_RECORDER_FN_RELEASE_US: releaseMicros?.toString() ?? "",
+        CROSS_RECORDER_PASTE_TIMING: measure ? "1" : "",
+      },
     }),
   });
+  const timing = measure && child.stderr && !child.stderr.locked
+    ? observePaste(measure, releaseMicros !== undefined, child.stderr, child.exited) : undefined;
   // The helper emits one line after taking a focus snapshot, then blocks on
   // stdin. Do not send any transcription until that snapshot is accepted.
   let cancelled = false;
@@ -77,13 +86,17 @@ function openHostTarget(pasteLast?: PasteSelector, releaseMicros?: number): Targ
   }
 
   return {
+    timing,
     bindingStatus: readStatus().catch(() => "failed"),
     async insert(text) {
       if (child.exitCode !== null) return "failed";
       child.stdin.write(text);
       await child.stdin.end();
       return insertionResult(readStatus(), child.exited, () => {
-        if (process.platform === "darwin" && !pasteLast && !cancelled) playDictationCue("complete");
+        if (process.platform === "darwin" && !pasteLast && !cancelled) {
+          timing?.dispatched();
+          playDictationCue("complete");
+        }
       });
     },
     cancel(signal) {
@@ -147,6 +160,7 @@ type Deadline = { wall: number; monotonic: number };
 type Session = {
   token: string;
   releaseMicros?: number;
+  stop?: DictationStop;
   terms?: DictationTerms;
   fillerRequest?: AbortController;
   target: Target | null;
@@ -440,11 +454,13 @@ export class DictationService {
     copyToClipboard?: (text: string) => boolean,
     takePreview?: TranscriptionOptions["takePreview"],
     releaseMicros?: number,
+    stop?: DictationStop,
   ): boolean {
     const session = this.current;
     if (!session || session.token !== token || session.phase !== "recording") return false;
     session.phase = "transcribing";
     session.recordingId = recordingId;
+    if (this.platform === "darwin") session.stop = stop;
     if (this.platform === "darwin" && releaseMicros !== undefined && Number.isSafeInteger(releaseMicros) && releaseMicros > 0) {
       session.releaseMicros = releaseMicros;
     }
@@ -604,9 +620,10 @@ export class DictationService {
     session.bindingDeadline = this.platform === "linux"
       ? operationDeadline(Math.min(LINUX_BIND_TIMEOUT_MS, remaining))
       : session.copyDeadline;
-    const opened = Effect.runSyncExit(Effect.sync(() =>
-      session.releaseMicros ? this.open(undefined, session.releaseMicros) : this.open(pasteLast),
-    ));
+    const opened = Effect.runSyncExit(Effect.sync(() => {
+      if (session.stop) return this.open(undefined, session.releaseMicros, session.stop);
+      return session.releaseMicros ? this.open(undefined, session.releaseMicros) : this.open(pasteLast);
+    }));
     session.target = opened._tag === "Success" ? opened.value : null;
     if (session.target?.bindingStatus) {
       void this.bind(session, session.target.bindingStatus).then(write);
@@ -639,6 +656,7 @@ export class DictationService {
     void target.insert(text).then((status) => {
       if (status === "inserted") complete({ status: "inserted", text, raw });
       else if (this.platform === "darwin" && status === "paste-sent") {
+        if (this.current === session && session.stop && withinCopyWindow(session)) target.timing?.record();
         complete({ status, text, raw });
       } else if (this.platform === "darwin" && isClipboardConflict(status)) {
         requireManualInsertion(status);

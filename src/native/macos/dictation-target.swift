@@ -23,18 +23,78 @@ enum InsertionRequest: Equatable {
         return true
     }
 
-    // Only Paste Timer correlates a delivery with the Fn release that stopped it.
+    // Only Paste Timer may receive the Fn release on the pasteboard.
     func pasteToken(for bundleIdentifier: String, releaseMicros: String? = nil, id: UUID = UUID()) -> Data {
         guard bundleIdentifier == "dev.crossrecorder.app.paste-timer" else { return Data(id.uuidString.utf8) }
         switch self {
         case .dictation:
-            if let value = releaseMicros, let micros = UInt64(value), (1...9_007_199_254_740_991).contains(micros),
-               String(micros) == value {
+            if let value = fnRelease(releaseMicros) {
                 return Data("fn:\(value):\(id.uuidString)".utf8)
             }
             return Data("auto:\(id.uuidString)".utf8)
         case .pasteLast, .menuPaste: return Data("retry:\(id.uuidString)".utf8)
         }
+    }
+}
+
+private func fnRelease(_ value: String?) -> UInt64? {
+    guard let value, let micros = UInt64(value), (1...9_007_199_254_740_991).contains(micros),
+          String(micros) == value else { return nil }
+    return micros
+}
+
+// The helper sees one dispatch. Only a single change after the external
+// pasteboard request can be attributed to it, even when validation is late.
+struct PasteTiming {
+    struct Edit {
+        let caret: Int
+        let length: Int
+        let inserted: Int
+
+        func matches(caret end: Int?, length total: Int?) -> Bool {
+            guard let end, let total, inserted > 0, caret >= 0, caret <= length,
+                  end >= caret, end <= total, total >= length, total < NSNotFound else { return false }
+            return end - caret == inserted && total - length == inserted
+        }
+    }
+
+    private enum Change {
+        case pending, supplied(UInt64), observed(UInt64), ambiguous
+    }
+
+    private let release: UInt64?
+    private var change: Change = .pending
+    private(set) var sent: UInt64?
+
+    init?(enabled: Bool, request: InsertionRequest, bundle: String, releaseMicros: String?) {
+        guard enabled, request == .dictation, bundle != "dev.crossrecorder.app",
+              bundle != "dev.crossrecorder.app.paste-timer" else { return nil }
+        release = fnRelease(releaseMicros)
+    }
+
+    mutating func dispatched(at now: UInt64) {
+        guard sent == nil else { change = .ambiguous; return }
+        sent = now
+    }
+
+    mutating func supplied(at now: UInt64) {
+        guard let sent, now >= sent, case .pending = change else { change = .ambiguous; return }
+        change = .supplied(now)
+    }
+
+    mutating func observed(at now: UInt64) -> Bool {
+        guard case .supplied(let read) = change, let sent, now >= read, now - sent <= 2_000_000
+        else { change = .ambiguous; return false }
+        change = .observed(now)
+        return true
+    }
+
+    func line(restored: Bool, verified: Bool) -> String? {
+        guard let sent else { return nil }
+        var dispatch = "-", observation = "-"
+        if let release, sent >= release, sent - release <= 300_000_000 { dispatch = String(sent - release) }
+        if restored, verified, case .observed(let now) = change { observation = String(now - sent) }
+        return "paste-timing:\(dispatch):\(observation)\n"
     }
 }
 
@@ -786,20 +846,151 @@ func canPostPaste() -> Bool {
     return true
 }
 
+private func uptimeMicros() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000 }
+
+extension PasteTiming.Edit {
+    // Use the strict range-only path. Shortcut eligibility can also request
+    // selected text, which must never be read for timing.
+    func matches(length total: Int, read: (String) -> (AXError, CFTypeRef?)) -> Bool {
+        guard case .caret(let end) = insertionPoint(for: .selectedText, read: read) else { return false }
+        return matches(caret: end, length: total)
+    }
+}
+
+// AX registration and verification can both stall. Only use work that finishes
+// within the ordinary paste lifecycle. No AX messages run under the lock.
+final class PasteProbe: @unchecked Sendable {
+    private let app: ForegroundApplication
+    private let field: Target?
+    private let window: AXUIElement?
+    private let lock = NSLock()
+    private var timing: PasteTiming
+    private var prepared: (observer: AXObserver, edit: PasteTiming.Edit, registered: UInt64)?
+    private var verified = false
+    private var source: CFRunLoopSource?
+    // Only the main thread restores the clipboard and reports the result.
+    private var restored = false
+
+    init(_ timing: PasteTiming, app: ForegroundApplication, window: AXUIElement?,
+         bound: (Target, WriteMethod, InsertionPoint)?, inserted: Int) {
+        self.timing = timing
+        self.app = app
+        self.window = window
+        self.field = bound?.0
+        guard !app.isTerminal, window != nil, case (_, .shortcut, .caret(let caret))? = bound else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            guard let field, lock.withLock({ self.timing.sent == nil }),
+                  let count = characterCount(field.element), count >= caret else { return }
+            let edit = PasteTiming.Edit(caret: caret, length: count, inserted: inserted)
+            var observer: AXObserver?
+            guard AXObserverCreate(field.pid, { _, element, _, context in
+                guard let context else { return }
+                Unmanaged<PasteProbe>.fromOpaque(context).takeUnretainedValue().changed(element)
+            }, &observer) == .success, let observer,
+                AXObserverAddNotification(observer, field.element, kAXValueChangedNotification as CFString,
+                                          Unmanaged.passUnretained(self).toOpaque()) == .success else { return }
+            lock.withLock {
+                if self.timing.sent == nil { prepared = (observer, edit, uptimeMicros()) }
+            }
+        }
+    }
+
+    private func characterCount(_ element: AXUIElement) -> Int? {
+        guard !IsSecureEventInputEnabled(),
+              protectionFailure(read: { try checkedAttribute(element, $0, allowNoValue: true) }) == nil,
+              let value = attribute(element, kAXNumberOfCharactersAttribute),
+              CFGetTypeID(value) == CFNumberGetTypeID(), let count = value as? Int,
+              count >= 0, count < NSNotFound else { return nil }
+        return count
+    }
+
+    func dispatched(at now: UInt64) {
+        let ready = lock.withLock {
+            timing.dispatched(at: now)
+            return prepared
+        }
+        guard let ready, ready.registered <= now else { return }
+        attach(AXObserverGetRunLoopSource(ready.observer))
+    }
+
+    private func attach(_ source: CFRunLoopSource) {
+        lock.withLock { self.source = source }
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
+    }
+
+    func supplied(at now: UInt64) {
+        lock.withLock {
+            // A pre-dispatch request must veto measurement. A request after
+            // detaching can be our own materialization for a slow target.
+            if timing.sent == nil || source != nil { timing.supplied(at: now) }
+        }
+    }
+
+    private func changed(_ element: AXUIElement) {
+        let now = uptimeMicros()
+        guard let edit = lock.withLock({ timing.observed(at: now) ? prepared?.edit : nil }),
+              let field, CFEqual(element, field.element), !IsSecureEventInputEnabled() else { return }
+        DispatchQueue.global(qos: .utility).async { [self] in
+            guard confirm(edit) else { return }
+            lock.withLock { verified = true }
+        }
+    }
+
+    private func confirm(_ edit: PasteTiming.Edit) -> Bool {
+        guard let field, let window, !IsSecureEventInputEnabled(),
+              let current = try? checkedFocus(readFocus(AXUIElementCreateSystemWide())), current.matches(field),
+              let focused = attribute(field.element, kAXFocusedAttribute),
+              CFGetTypeID(focused) == CFBooleanGetTypeID(), focused as? Bool == true else { return false }
+        if field.pid != app.pid {
+            guard let local = try? checkedFocus(readFocus(AXUIElementCreateApplication(app.pid))),
+                  local.matches(field) else { return false }
+        }
+        do { try WindowFocus().check(window, pid: app.pid, field: field, appConfirmation: current) }
+        catch { return false }
+        guard let count = characterCount(field.element) else { return false }
+        return edit.matches(length: count) { readAttribute(field.element, $0) }
+    }
+
+    func detach() {
+        let removed = lock.withLock {
+            defer { source = nil }
+            return source
+        }
+        if let removed { CFRunLoopRemoveSource(CFRunLoopGetCurrent(), removed, .defaultMode) }
+    }
+
+    func didRestore() { restored = true }
+
+    func report(to descriptor: Int32 = STDERR_FILENO, focused: (ForegroundApplication) -> Bool = {
+        !IsSecureEventInputEnabled() && foregroundApplication() == $0
+    }) {
+        let (sample, confirmed) = lock.withLock { (timing, verified) }
+        if let line = sample.line(restored: restored, verified: confirmed && focused(app)) {
+            writeLine(line, to: descriptor)
+        }
+    }
+}
+
 // The first request can also come from a clipboard manager. It is a timing
 // hint only and never confirms insertion.
 private final class PasteTextProvider: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
     private let text: String
+    private let probe: PasteProbe?
     private let lock = NSLock()
     private var supplied = false
 
-    init(_ text: String) { self.text = text }
+    init(_ text: String, probe: PasteProbe?) {
+        self.text = text
+        self.probe = probe
+    }
 
     var wasRead: Bool { lock.withLock { supplied } }
 
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
                     provideDataForType type: NSPasteboard.PasteboardType) {
+        let requested = uptimeMicros()
         if item.setString(text, forType: type) {
+            probe?.supplied(at: requested)
             lock.withLock { supplied = true }
         }
     }
@@ -809,7 +1000,7 @@ struct TemporaryPaste {
     let owns: () -> Bool
     let finish: (Bool) -> Void
 
-    static func prepare(_ text: String, on board: NSPasteboard = .general,
+    static func prepare(_ text: String, on board: NSPasteboard = .general, probe: PasteProbe? = nil,
                         token makeToken: @autoclosure () -> Data = Data(UUID().uuidString.utf8),
                         validate: () throws -> Void,
                         wait: @escaping (TimeInterval) -> Void = {
@@ -834,7 +1025,7 @@ struct TemporaryPaste {
             saved.append(copy)
         }
 
-        let provider = PasteTextProvider(text)
+        let provider = PasteTextProvider(text, probe: probe)
         let temporary = NSPasteboardItem()
         let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
         let token = makeToken()
@@ -852,11 +1043,10 @@ struct TemporaryPaste {
         }
         guard board.changeCount == original else { return nil }
         let cleared = board.clearContents()
-        func restore(_ generation: Int) {
-            guard board.changeCount == generation else { return }
+        @discardableResult func restore(_ generation: Int) -> Bool {
+            guard board.changeCount == generation else { return false }
             let empty = board.clearContents()
-            guard !saved.isEmpty, board.changeCount == empty else { return }
-            _ = board.writeObjects(saved)
+            return saved.isEmpty || (board.changeCount == empty && board.writeObjects(saved))
         }
         guard board.changeCount == cleared, board.writeObjects([temporary]) else {
             restore(cleared)
@@ -873,6 +1063,7 @@ struct TemporaryPaste {
             return nil
         }
         return TemporaryPaste(owns: owns, finish: { posted in
+            defer { probe?.detach() }
             if posted {
                 // Pump AppKit callbacks while the target handles Command-V.
                 // Allow at least 400 ms, including a grace period after the read.
@@ -885,12 +1076,16 @@ struct TemporaryPaste {
                 guard provider.wasRead else {
                     // A slow target may still paste. Leave real text on the board
                     // before the helper exits and its provider disappears.
+                    probe?.detach()
                     _ = board.string(forType: .string)
                     return
                 }
                 wait(0.15)
             }
-            if owns() { restore(generation) }
+            if owns() {
+                let restored = restore(generation)
+                if posted && restored { probe?.didRestore() }
+            }
         })
     }
 }
@@ -981,14 +1176,14 @@ struct ClipboardGeneration {
     }
 }
 
-// Send the one status line before the clipboard grace period. A closed host
-// pipe must never terminate this process while it owns the pasteboard.
-private func reportPasteSent() {
+// A closed host pipe must never terminate this process while it owns the pasteboard.
+private func writeLine(_ line: String, to descriptor: Int32) {
     let previous = signal(SIGPIPE, SIG_IGN)
     defer { signal(SIGPIPE, previous) }
-    let line = "paste-sent\n"
-    line.withCString { _ = Darwin.write(STDOUT_FILENO, $0, line.utf8.count) }
+    line.withCString { _ = Darwin.write(descriptor, $0, line.utf8.count) }
 }
+
+private func reportPasteSent() { writeLine("paste-sent\n", to: STDOUT_FILENO) }
 
 // Build the entire chord before touching the clipboard. Once dispatch starts
 // always release both keys on the same PID. Posting offers no receipt.
@@ -1361,18 +1556,30 @@ guard AXIsProcessTrusted() else { reject("permission") }
 guard let text = String(data: input, encoding: .utf8),
       text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
 else { reject("failed") }
+let release = getenv("CROSS_RECORDER_FN_RELEASE_US").map { String(cString: $0) }
+let pasteProbe = PasteTiming(enabled: getenv("CROSS_RECORDER_PASTE_TIMING").map { String(cString: $0) } == "1",
+                             request: request, bundle: originalApp.bundleIdentifier, releaseMicros: release)
+    .map { PasteProbe($0, app: originalApp, window: snapshot.window, bound: bound, inserted: text.utf16.count) }
+func dispatchedPaste() {
+    let now = uptimeMicros()
+    reportPasteSent()
+    pasteProbe?.dispatched(at: now)
+}
 func reportShortcut(_ status: String) {
-    if status != "paste-sent" { print(status) }
+    guard status == "paste-sent" else { print(status); return }
+    // shortcutPaste has finished clipboard cleanup. Its stdout status stands
+    // even when no timing evidence is available or the timing pipe is closed.
+    pasteProbe?.report()
 }
 let preparePaste: (String, () throws -> Void) throws -> TemporaryPaste? = { value, validate in
-    let release = getenv("CROSS_RECORDER_FN_RELEASE_US").map { String(cString: $0) }
-    return try TemporaryPaste.prepare(value, token: request.pasteToken(for: originalApp.bundleIdentifier,
-                                                                       releaseMicros: release), validate: validate)
+    try TemporaryPaste.prepare(value, probe: pasteProbe,
+                               token: request.pasteToken(for: originalApp.bundleIdentifier, releaseMicros: release),
+                               validate: validate)
 }
 guard let (target, method, caret) = bound else {
     reportShortcut(shortcutPaste(text, in: originalApp, clipboard: clipboard, validate: {
         snapshot.stillUnidentified(in: originalApp)
-    }, prepare: preparePaste))
+    }, prepare: preparePaste, onSent: dispatchedPaste))
     exit(0)
 }
 if method != .selectedText {
@@ -1386,7 +1593,7 @@ if method != .selectedText {
             catch { return false }
         }
         return insertionPoint(for: method, read: { readAttribute(current.element, $0) }) == caret
-    }, prepare: preparePaste))
+    }, prepare: preparePaste, onSent: dispatchedPaste))
     exit(0)
 }
 guard case .success(let current) = focusedTarget(in: originalApp, binding: false),

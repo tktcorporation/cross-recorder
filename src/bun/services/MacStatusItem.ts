@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { basename, resolve } from "node:path";
 import { Effect, Schema } from "effect";
+import type { DictationTiming } from "./DictationLatency.js";
 
 type Choices = { labels: readonly string[]; selected: number };
 export type StatusSnapshot = {
@@ -12,9 +13,14 @@ export type StatusSnapshot = {
   canRestart: boolean;
   version: string;
   inputs?: { profile: "voice" | "meeting"; microphones: Choices; languages: Choices };
+  timing?: DictationTiming;
 };
 
 const positiveInt32 = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2 ** 31 - 1 }));
+const inspection = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("inspect"), id: positiveInt32 }),
+  Schema.Struct({ action: Schema.Literal("info"), id: positiveInt32, option: Schema.optionalKey(Schema.Literal(true)) }),
+]);
 const selection = Schema.Struct({
   action: Schema.Literals(["select-microphone", "select-language"]),
   id: positiveInt32,
@@ -24,6 +30,7 @@ export type StatusSelection = typeof selection.Type;
 
 const command = Schema.Union([
   selection,
+  Schema.Struct({ action: Schema.Literal("reset-timings"), id: positiveInt32 }),
   Schema.Struct({ action: Schema.Literals(["open-recorder", "open-history", "quit-recorder", "restart-recorder"]) }),
   Schema.Struct({ action: Schema.Literal("paste-last"), pid: positiveInt32 }),
 ]);
@@ -31,8 +38,7 @@ export type StatusCommand = typeof command.Type;
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([
   Schema.Struct({ action: Schema.Literal("ready") }),
-  Schema.Struct({ action: Schema.Literal("inspect"), id: positiveInt32 }),
-  Schema.Struct({ action: Schema.Literal("info"), id: positiveInt32 }),
+  inspection,
   command,
 ])), { onExcessProperty: "error" });
 
@@ -40,7 +46,7 @@ const dir = import.meta.dir ?? import.meta.dirname;
 const helper = resolve(dir, basename(dir) === "services" ? "../../../build/native" : "../native", "status-item");
 
 export function installMacStatusItem(menu: {
-  inspect: (id: number, actions: boolean) => StatusSnapshot;
+  inspect: (request: typeof inspection.Type) => StatusSnapshot;
   command: (message: StatusCommand) => void;
   unavailable: () => void;
 }): () => void {
@@ -54,7 +60,7 @@ export function installMacStatusItem(menu: {
   const child = launch.value;
   let state: "starting" | "ready" | "closed" = "starting";
   let lastId = 0;
-  let pending: StatusSnapshot | undefined;
+  let pending: { offered: StatusSnapshot; option: boolean } | undefined;
   const timeout = setTimeout(fail, 4000);
 
   function stop() {
@@ -86,18 +92,21 @@ export function installMacStatusItem(menu: {
     if (message.action === "inspect" || message.action === "info") {
       if (message.id <= lastId) return;
       lastId = message.id;
-      pending = menu.inspect(lastId, message.action === "inspect");
-      if (!child.stdin.write(JSON.stringify(pending) + "\n")) fail();
+      const offered = menu.inspect(message);
+      pending = { offered, option: message.action === "info" && message.option === true };
+      if (!child.stdin.write(JSON.stringify(offered) + "\n")) fail();
       return;
     }
     // Each click can select at most one action. The host also checks
     // availability again when the user makes their selection.
     if (!pending) return;
+    const { offered, option } = pending;
+    if (message.action === "reset-timings" &&
+      (!option || message.id !== offered.id || offered.status !== "ready" || !offered.timing)) return;
     if (message.action === "select-microphone" || message.action === "select-language") {
-      const list = message.action === "select-microphone" ? pending.inputs?.microphones : pending.inputs?.languages;
-      if (message.id !== pending.id || pending.status !== "ready" || !list || message.index >= list.labels.length) return;
+      const list = message.action === "select-microphone" ? offered.inputs?.microphones : offered.inputs?.languages;
+      if (message.id !== offered.id || offered.status !== "ready" || !list || message.index >= list.labels.length) return;
     }
-    const offered = pending;
     pending = undefined;
     if (message.action === "paste-last" && !offered.canPaste) return;
     if (message.action === "restart-recorder" && !offered.canRestart) return;

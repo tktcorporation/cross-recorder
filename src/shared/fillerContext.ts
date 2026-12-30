@@ -8,7 +8,8 @@ export const fillerContextLength = 32;
 // or ニカイ. Look for a number paired with its counter, not a digit
 // somewhere else in the sentence.
 const japaneseWords = new Intl.Segmenter("ja", { granularity: "word" });
-const countReading = /(?:0|い[ちっ]|に|さん|よん|し|ご|ろ[くっ]|なな|しち|は[ちっ]|きゅう|く|じゅ[うっ]|じっ|ひゃ[くっ]|せん|まん|なん|すう)(?:回|かい|度|ど)/u;
+const countReading = /(?:0|い[ちっ]|に|さん|よん|し|ご|ろ[くっ]|なな|しち|は[ちっ]|きゅう|く|じゅ[うっ]|じっ|ひゃ[くっ]|せん|まん|なん|すう)+(?:回|かい|度|ど)/u;
+const utteranceReport = /^(?:も|だけ)?(?:[言い](?:った|いました|ってい?(?:た|ました))|発音し(?:た|ました)|(?:呟|つぶや)(?:いた|きました))/u;
 
 function japaneseMention(next: string) {
   const clause = next.split(/[。.!?！？\r\n\0]/u, 1)[0] ?? "";
@@ -19,14 +20,18 @@ function japaneseMention(next: string) {
   // で、次… starts a new phrase. Respect the original separator.
   if (/^で[\p{Script=Han}\p{Script=Katakana}]/u.test(clause)) return true;
 
-  if (!/^[とがはも]/u.test(clause)) return false;
-  const reading = compact.slice(1).normalize("NFKC")
+  const reading = compact.normalize("NFKC")
     .replace(/[ァ-ヶ]/gu, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
-  const count = countReading.exec([...reading].map(c => c === "何" || c === "数" || isSpeechDigit(c) ? "0" : c).join(""));
+  const normalized = [...reading].map(c => c === "何" || c === "数" || isSpeechDigit(c) ? "0" : c).join("");
+  const count = countReading.exec(normalized);
   if (!count) return false;
+  // Recognition can omit と. Require a direct count and a report of speech
+  // so that instructions such as 2回言い直して still lose the hesitation.
+  if (count.index === 0) return utteranceReport.test(normalized.slice(count[0].length));
+  if (!/^[とがはも]/u.test(clause)) return false;
   // Don't join "も、ろっかい" into a different word. For a count with a
   // modifier, distinguish a particle from とりあえず or もう.
-  return count.index === 0 || japaneseWords.segment(clause).containing(0)?.segment.length === 1;
+  return count.index === 1 || japaneseWords.segment(clause).containing(0)?.segment.length === 1;
 }
 
 // For a compound such as "twenty-one" the final number word is enough.

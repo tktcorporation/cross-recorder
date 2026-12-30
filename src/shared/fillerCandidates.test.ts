@@ -175,6 +175,9 @@ describe("planFillerRemoval", () => {
   });
 
   it.each([
+    "えっと、2回言いました。", "あのー、二度言った。", "えーと、１２回いいました。",
+    "Um、にかい言っていました。", "えー、ハッカイ発音しました。", "えっと、何度もつぶやいた。",
+    "えーと、二、三回、言いました。",
     "えっと、と2かい言いました。", "えーと、と、にかい言った。", "えっと、と、さんど繰り返した。", "えっと、とニカイ言いました。",
     "えっと、とちょうど2回言いました。", "えっと、と何ども言った。", "えっと、とにど書いた。",
     "I counted one um and one uh in the recording.", "I heard one um in the recording.",
@@ -223,6 +226,8 @@ describe("planFillerRemoval", () => {
     "えっと、GitHubを開いて", "えーと、とりあえず", "えっと、とても", "Um, open GitHub",
     "えっと、とりあえず2回押して。", "えっと、とにかく2回押して。", "えっと、はじめに二回押してください。",
     "えっと、ところが一回も届かないんです。",
+    "えっと、2回押して", "えっと、今日は2回発表します", "えっと、2回言い直して",
+    "えっと、二回言い直しました。", "えっと、今日は2回言いました。", "えっと、2回押してと言いました。",
     "Um, once we finish, go.", "Um once we finish, go.", "I uh once had a dog.", "Um twice a week works.",
     "Just one uh, small correction.", "えっと、にかい押してください。", "えっと、にど試して。",
   ])(
@@ -232,12 +237,12 @@ describe("planFillerRemoval", () => {
   );
 
   it.each(["apple", "ollama"] as const)("offers only the hesitation beside an unquoted mention to %s", fillerModel => {
-    const rules = { ...preferences, fillerModel, replacements: [{ from: "社名", to: "Example" }] };
-    const raw = "えっと、と二回言いました。えっと、社名を表示。";
+    const rules = { ...preferences, fillerModel, replacements: [{ from: "社名", to: "Example" }, { from: "にかい", to: "2回" }] };
+    const raw = "えっと、と二回言いました。えっと、にかい言いました。えっと、社名を表示。";
     const plan = planFillerRemoval(raw, rules);
     expect(plan?.candidates.map(c => c.word)).toEqual(["えっと"]);
-    expect(JSON.stringify(plan?.candidates)).not.toMatch(/社名|Example/);
-    expect(plan?.apply([1])).toBe("えっと、と二回言いました。Exampleを表示。");
+    expect(JSON.stringify(plan?.candidates)).not.toMatch(/社名|Example|にかい|2回/);
+    expect(plan?.apply([1])).toBe("えっと、と二回言いました。えっと、2回言いました。Exampleを表示。");
   });
 
   it("uses separators as evidence of word boundaries in the count, without losing the speaker's words", () => {

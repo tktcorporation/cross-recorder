@@ -24,6 +24,8 @@ describe("formatDictation", () => {
     ["PNPM um is up to date.", "PNPM is up to date."],
     ["えっと、2回押して", "2回押して"],
     ["えっと、今日は2回発表します", "今日は2回発表します"],
+    ["えっと、2回言い直して", "2回言い直して"],
+    ["えっと、今日は2回言いました。", "今日は2回言いました。"],
     ["えっと、もう一度発表して", "もう一度発表して"],
     ["Um, twice a week works.", "twice a week works."],
     ["Uh, was the train on time?", "was the train on time?"],
@@ -33,8 +35,7 @@ describe("formatDictation", () => {
     expect(formatDictation(text)).toBe(expected);
   });
 
-  it("projects only the removed occurrence when the same word is also mentioned", () => {
-    const mention = "えっと、と2回言いました。";
+  it.each(["えっと、と2回言いました。", "えっと、2回言いました。"])("projects only the hesitation removed before %s", mention => {
     const text = "えっと、確認 " + mention;
     const projection = dictationProjection(text, "ja-JP");
     expect(projection?.text).toBe("確認 " + mention);
@@ -82,6 +83,12 @@ describe("formatDictation", () => {
 });
 
 describe("personal dictionary", () => {
+  it("発話回数の表記を置換しても、回数を数えた語を残す", () => {
+    const replacements = [{ from: "二回", to: "2回" }];
+    expect(formatDictation("えっと、二回言いました。", { cleanup: true, replacements }, "ja-JP"))
+      .toBe("えっと、2回言いました。");
+  });
+
   it.each([true, false])("preserves adjacent initials when normalizing dictated package names (cleanup %s)", cleanup => {
     const replacements = [{ from: "PNPM", to: "pnpm" }, { from: "NPM", to: "npm" }];
     const text = "PNPMのバージョンを調べます。NPMとPM、TNPM、TNP Mは別の名前です。";

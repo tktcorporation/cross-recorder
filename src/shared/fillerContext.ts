@@ -75,7 +75,7 @@ function englishMention(before: string, right: string, pause: boolean) {
     if (quantified && (nounEnd || directCount)) return true;
     // In "heard only um twice", only modifies um. In "heard music um
     // twice", music is the object of heard.
-    const limited = /^(?:only|just|another|the)$/i.test(modifier[1]) && (nounEnd || directCount);
+    const limited = /^(?:only|just|another|the|my|your|his|her|our|their)$/i.test(modifier[1]) && (nounEnd || directCount);
     if ((quantified || limited) && (name.test(prefix) || reporting.test(prefix))) return true;
   }
 

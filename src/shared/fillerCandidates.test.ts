@@ -200,7 +200,7 @@ describe("planFillerRemoval", () => {
     "Each uh counts.", "Um means hesitation.", "えっと twice in a row.",
     "I heard uh eleven times.", "I heard uh thirty-seven times.",
     "I heard uh a few times.", "I heard uh twenty one times.",
-    "I heard only uh, twice.", "I counted two um twice.", "Um twice.",
+    "I heard only uh, twice.", "I counted two um twice.", "I counted my um twice.", "Um twice.",
     "えっと、と2回言いました。", "えーと、と二回言いました。", "えっと、と 2 回言いました。",
     "あのー、と何度も言いました。", "えっと、えー、と３度繰り返した。", "えっと、を壱回数えました。",
     "I said um twice.", "I heard uh three times.",

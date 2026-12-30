@@ -146,6 +146,10 @@ export function editorRule(
   if (stale) error = "Available spellings changed. Review your choices.";
   else if (editing && replacements.find(rule => rule.from === editing.from)?.to !== editing.to) {
     error = "This rule changed. Cancel and reopen it to review the latest version.";
+  } else if (draft.from && !spoken) {
+    error = "Spoken contains only spaces. Clear it or enter a phrase.";
+  } else if (draft.to && !draft.to.trim()) {
+    error = "Written contains only spaces. Enter the text to insert.";
   } else if (spoken !== editing?.from && replacements.some(rule => rule.from === spoken)) {
     error = "This spoken phrase already has a rule. Edit it below.";
   } else if (from.trim() && draft.to.trim()) {

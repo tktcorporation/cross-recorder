@@ -141,6 +141,17 @@ const spaced = "P N P M";
 const kana = "ピーエヌピーエム";
 const written = { from: "", to: "pnpm" };
 
+it("distinguishes omitted fields from invisible entries in both directions", () => {
+  for (const field of ["from", "to"] as const) {
+    const draft = { from: "PNPM", to: "pnpm", [field]: " 　 " };
+    const result = editorRule(defaultPreferences, draft, null, [], "ja");
+    expect(result.error).toBeTruthy();
+    expect(result.preview).toBeUndefined();
+    expect(saveEditorRule(draft, null, [], "ja").error).toBe(result.error);
+    expect(editorRule(defaultPreferences, { ...draft, [field]: "" }, null, [], "ja").error).toBeNull();
+  }
+});
+
 it("offers exact spellings before the first dictation, including kana only for Japanese", () => {
   const choices = (language?: string) => editorRule(defaultPreferences, written, null, [], language).choices;
   expect(choices("ja_JP")).toEqual(["PNPM", spaced, kana]);

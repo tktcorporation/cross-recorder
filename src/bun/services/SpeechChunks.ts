@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dictationProjection } from "../../shared/formatDictation.js";
 import type { MeetingRepairPlan, TranscriptSegment as Segment } from "../../shared/types.js";
-import { marker, speechBoundaries, speechSeparator, validGapPositions } from "../../shared/transcriptGaps.js";
+import { isSpeechDigit, marker, speechBoundaries, speechSeparator, validGapPositions } from "../../shared/transcriptGaps.js";
 import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 
 // Keep each Speech.framework request below a minute, including some room
@@ -12,6 +12,8 @@ import { pcmWaveHeader, readExactly, readPcmWave } from "./PcmWave.js";
 const MAX_SECONDS = 45;
 export const CUT_TARGET_SECONDS = 40;
 const MAX_PAUSE_RADIUS_SECONDS = 4;
+// Require a clear break between separate file requests before adding a space.
+const VALUE_PAUSE_SECONDS = 2;
 // Once the search window is complete, additional audio cannot change this cut.
 export const PREVIEW_WINDOW_SECONDS = CUT_TARGET_SECONDS + MAX_PAUSE_RADIUS_SECONDS;
 
@@ -450,6 +452,50 @@ function reconcileJoins(
   return changed;
 }
 
+// A cut can run through a word (pre | view). Separate all-caps abbreviations
+// and numbers, including a decimal or grouping mark on either side of the
+// cut as in FileTranscript.separatesValues.
+const numericInfix = /^[.,:/'’．，：／٫٬点點]$/u;
+function separatesValues(left: string, right: string) {
+  if (/(?<![\p{Cased}\p{N}])[A-ZＡ-Ｚ]{2,}$/u.test(left) && /^[A-ZＡ-Ｚ]{2,}(?![\p{Cased}\p{N}])/u.test(right)) return true;
+  const [, before = "", a = ""] = /(.?)(.)$/su.exec(left) ?? [];
+  const [, b = "", after = ""] = /^(.)(.?)/su.exec(right) ?? [];
+  if (isSpeechDigit(a) && isSpeechDigit(b)) {
+    // A Han unit can follow Arabic digits without changing them (15万円).
+    return speechBoundaries(a + b).joinsWord(a.length);
+  }
+  return (numericInfix.test(a) && isSpeechDigit(before) && isSpeechDigit(b)) ||
+    (numericInfix.test(b) && isSpeechDigit(a) && isSpeechDigit(after));
+}
+
+// A file cut alone is not a pause. Fall back to the file edges for untimed
+// requests, so only intervening silent audio can separate their values.
+function separatePausedValues(choices: (Choice<TimedSection> & AudioRange)[], minPause: number) {
+  let previous = "";
+  let lastEnd = 0;
+  let pausedBeforeMark = false;
+  for (const { current, original, start, end } of choices) {
+    const first = current.parts[0];
+    if (!first) continue; // Skip silence without losing the previous utterance.
+    // Reconciled edits already have their own separators and may continue
+    // words from the original response. Never split them or a timed turn.
+    const independent = !original || current === original;
+    const onset = current.ranges[0]?.start ?? start;
+    const paused = onset - lastEnd >= minPause;
+    if (independent && previous && (paused || pausedBeforeMark) && "text" in first && separatesValues(previous, first.text)) {
+      current.parts[0] = { ...first, text: " " + first.text };
+    }
+    lastEnd = current.ranges.at(-1)?.end ?? end;
+    const last = independent ? current.parts.at(-1) : undefined;
+    const text = last && "text" in last ? last.text : "";
+    // A mark can arrive alone (二 | 点 | 五). Keep up to two UTF-16 units
+    // for the preceding digit without rescanning the whole transcript.
+    const isolatedMark = last === first && numericInfix.test(text);
+    pausedBeforeMark = isolatedMark && paused;
+    previous = isolatedMark ? previous.slice(-2) + text : text;
+  }
+}
+
 function joinSections(choices: Choice[]) {
   const results: TranscriptPart[] = [];
   for (const { current } of choices) appendParts(results, current.parts);
@@ -674,6 +720,7 @@ async function transcribe(
     const retrying = mode === "dictation" ? requested !== undefined : repair !== undefined;
     const inspectCuts = mode === "dictation" || repair !== undefined;
     const separator = speechSeparator(language);
+    const protectValues = !separator && mode !== "strict" && !repair;
     const dictationLanguage = mode === "dictation" ? language : undefined;
     let firstGap: NoSpeechError | SpeechSectionError | undefined;
 
@@ -901,6 +948,9 @@ async function transcribe(
           if (last && start - last.end < threshold) last.end = end;
           else ranges.push({ start, end });
         }
+      } else if (protectValues) {
+        const first = section.ranges[0], last = section.ranges.at(-1);
+        if (first && last) ranges.push({ start: first.start, end: last.end });
       }
       return { parts: section.parts, ranges,
         untimedStart: section.untimedStart, untimedEnd: section.untimedEnd };
@@ -978,6 +1028,7 @@ async function transcribe(
       for (const [cut, { left, right, gap }] of cuts) {
         if (gap) markBoundary(left, right, cut, gap);
       }
+      if (protectValues) separatePausedValues(requests, VALUE_PAUSE_SECONDS * second - byteTolerance(second, bytes));
       return joinSections(requests);
     }
 

@@ -20,59 +20,45 @@ const katakanaWithMarks = `${katakana.source}${kanaMark.source}*`;
 // An entry made entirely of marks must not split a word either.
 const endsInKatakana = new RegExp(`(?:${katakanaWithMarks}|^${kanaMark.source}+)$`, "u");
 
+// Width matters to a literal match, but not to the edges of an identifier.
+const identifier = /[\wＡ-Ｚａ-ｚ０-９＿]/u;
+const gap = /[\p{Zs}\t]+/u.source;
+// A short group contains a capital and at most one more capital or digit.
+// Longer words such as API and compact dictionary entries stand on their own.
+const group = /(?:[A-ZＡ-Ｚ][A-ZＡ-Ｚ0-9０-９]?|[0-9０-９][A-ZＡ-Ｚ])/u.source;
+const initials = new RegExp(`^(?:[A-ZＡ-Ｚ]|${group}(?:${gap}${group})+)$`, "u");
+
+// Test boundaries before choosing a match. A partial phrase in "VＰN P M"
+// must not consume the start of an independent rule for "P M".
 function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | "mask") {
+  const word = purpose === "replace" ? identifier : /\w/;
+  const start = `(?<!${word.source})`;
+  const end = `(?!${word.source})`;
   return [...phrases].sort((a, b) => b.length - a.length).map((phrase) => {
-    // "API" matches "新APIを" but not "APIs" or "my_API".
-    let left = /^\w/.test(phrase) ? "(?<!\\w)" : "";
-    let right = /\w$/.test(phrase) ? "(?!\\w)" : "";
-    // Keep partial katakana matches private even when substitution skips them.
+    const [first = ""] = phrase;
+    let left = word.test(first) ? start : "";
+    let right = word.test(phrase.slice(-1)) ? end : "";
+    // Keep partial names private even when substitution skips them.
     if (purpose === "replace") {
-      const [first = ""] = phrase;
-      // Only scan back across marks at a matching letter, never at every mark in a run.
+      // Only scan back at a matching letter, never at every gap or mark.
       if (katakana.test(first)) left = `(?=${first})(?<!${katakanaWithMarks})`;
       else if (kanaMark.test(first)) left = `(?<!${katakanaPart})`;
       if (endsInKatakana.test(phrase)) right = `(?!${katakanaPart})`;
+      if (initials.test(phrase)) {
+        left += `(?=${first})(?<!${start}${group}${gap})`;
+        right += `(?!${gap}${group}${end})`;
+      }
     }
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return left + escaped + right;
   }).join("|");
 }
 
-// Both widths count at a boundary. Keep the registered spelling literal.
-const identifierPart = /[\wＡ-Ｚａ-ｚ０-９＿]/u;
-const capital = /[A-ZＡ-Ｚ]/u;
-const groupedInitials = /^[A-ZＡ-Ｚ]{1,2}(?:[\p{Zs}\t]+[A-ZＡ-Ｚ]{1,2})+$/u;
-
-// A recognizer can group two initials in "BN P M". Look only across the
-// adjacent gap and check that the letters aren't part of "OpenAI" or "API".
-function hasAdjacentInitials(text: string, edge: number, step: -1 | 1, allowPair: boolean) {
-  let index = edge;
-  while (/[\p{Zs}\t]/u.test(text.charAt(index))) index += step;
-  const first = text.charAt(index);
-  if (index === edge || !capital.test(first)) return false;
-  const second = text.charAt(index + step);
-  if (!identifierPart.test(second)) return true;
-  if (identifierPart.test(text.charAt(index + 2 * step))) return false;
-  // Also protect an isolated ASCII initial at a width change, as in "１G P M".
-  return (allowPair && capital.test(second)) || (/[A-Z]/.test(first) && !/\w/.test(second));
-}
-
 function dictionary(rules: DictationPreferences["replacements"]) {
   if (!rules.length) return unchanged;
   const entries = new Map(rules.map(({ from, to }) => [from, to]));
   const pattern = new RegExp(dictionaryAlternatives(entries.keys(), "replace"), "gu");
-  return (text: string) => text.replace(pattern, (match, offset: number) => {
-    // Skip the entire match so shorter rules can't replace part of it.
-    // hideDictionary still masks these phrases before filler review.
-    const end = offset + match.length;
-    if ((identifierPart.test(match.charAt(0)) && identifierPart.test(text.charAt(offset - 1))) ||
-        (identifierPart.test(match.charAt(match.length - 1)) && identifierPart.test(text.charAt(end)))) return match;
-    const grouped = groupedInitials.test(match);
-    if (grouped || (match.length === 1 && capital.test(match))) {
-      if (hasAdjacentInitials(text, offset - 1, -1, grouped) || hasAdjacentInitials(text, end, 1, grouped)) return match;
-    }
-    return entries.get(match) ?? match;
-  });
+  return (text: string) => text.replace(pattern, match => entries.get(match) ?? match);
 }
 
 function hideDictionary(text: string, rules: DictationPreferences["replacements"]) {

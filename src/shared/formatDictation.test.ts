@@ -140,9 +140,16 @@ describe("personal dictionary", () => {
       .toBe(words + "。新npmとPM、ＮＰＭ、PM。");
   });
 
-  it("does not expose a shorter rule inside a skipped mixed-width match", () => {
-    const rules = [{ from: "NPM用", to: "for npm" }, { from: "用", to: "for" }];
-    expect(formatDictation("ＴNPM用、NPM用、用", { cleanup: false, replacements: rules })).toBe("ＴNPM用、for npm、for");
+  it.each([true, false])("tries the next whole phrase after a partial identifier with cleanup %s", cleanup => {
+    const rules = [
+      { from: "N P M", to: "npm" }, { from: "P M AB", to: "PMAB" },
+      { from: "NPM用", to: "for npm" }, { from: "用", to: "for" },
+    ];
+    const text = "VPN P M AB、VＰN P M AB、TNPM用、ＴNPM用、NPM用";
+    const expected = "VPN PMAB、VＰN PMAB、TNPMfor、ＴNPMfor、for npm";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
   });
 
   it.each([true, false])("only replaces whole katakana terms with cleanup %s", (cleanup) => {
@@ -267,10 +274,10 @@ describe("personal dictionary", () => {
       .toBe("API BNPM、PMAB API、ABCD");
   });
 
-  it("keeps compact names and words separate across spaces", () => {
+  it("keeps compact names independent and protects single letters inside a run", () => {
     const rules = [{ from: "P", to: "p" }, { from: "NPM", to: "npm" }];
     expect(formatDictation("I NPM install. API P URL. AB P CD.", { cleanup: true, replacements: rules }))
-      .toBe("I npm install. API p URL. AB p CD.");
+      .toBe("I npm install. API p URL. AB P CD.");
   });
 
   it("retains existing single-initial boundaries when the next character changes width", () => {

@@ -23,9 +23,16 @@ let deliveries: [(InsertionRequest, String)] = [(.dictation, "auto:"), (.pasteLa
 for (request, prefix) in deliveries {
     let id = UUID()
     expect(request.pasteToken(for: timerBundle, id: id) == Data((prefix + id.uuidString).utf8),
-           "Only automatic dictation can count as a timed paste")
+           "Keep untimed automatic and retry deliveries distinct")
+    let timed = request == .dictation ? "fn:123456:" : prefix
+    expect(request.pasteToken(for: timerBundle, releaseMicros: "123456", id: id) == Data((timed + id.uuidString).utf8),
+           "Only automatic dictation can carry a release time")
+    for invalid in ["", "0", "-1", "+1", "01", "1.0", " 1", "1\n", "42:3", "9007199254740992"] {
+        expect(request.pasteToken(for: timerBundle, releaseMicros: invalid, id: id) == Data((prefix + id.uuidString).utf8),
+               "Invalid release metadata must still allow a normal paste")
+    }
     for bundle in ["com.apple.TextEdit", "dev.crossrecorder.app", timerBundle + ".other"] {
-        expect(request.pasteToken(for: bundle, id: id) == Data(id.uuidString.utf8),
+        expect(request.pasteToken(for: bundle, releaseMicros: "123456", id: id) == Data(id.uuidString.utf8),
                "All other destinations keep the bare UUID")
     }
 }
@@ -120,8 +127,9 @@ import AppKit
 
 var globe = GlobeGesture(arguments: [])!
 var gestures: [String] = []
-func keyEvent(_ type: CGEventType, _ key: Int64, _ flags: CGEventFlags = [], repeatKey: Bool = false) -> Bool {
-    globe.handle(type, key: key, flags: flags, repeated: repeatKey, send: { gestures.append($0) })
+func keyEvent(_ type: CGEventType, _ key: Int64, _ flags: CGEventFlags = [], repeatKey: Bool = false,
+              timestamp: UInt64 = 0) -> Bool {
+    globe.handle(type, key: key, flags: flags, repeated: repeatKey, timestamp: timestamp, send: { gestures.append($0) })
 }
 expect(!keyEvent(.keyDown, 123, .maskSecondaryFn), "Arrow keys are not Globe")
 expect(!keyEvent(.keyDown, 49, .maskSecondaryFn), "A stray secondaryFn flag cannot lock the default hold")
@@ -133,11 +141,17 @@ expect(!keyEvent(.keyDown, 9, [.maskCommand, .maskSecondaryFn]), "Allow Paste wh
 expect(keyEvent(.flagsChanged, 63), "Release ends a hold")
 expect(keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Start another hold")
 expect(keyEvent(.keyDown, 49, .maskSecondaryFn), "Consume Fn Space")
-expect(keyEvent(.flagsChanged, 63), "Release Fn first")
+expect(keyEvent(.flagsChanged, 63, timestamp: 123456789), "Release Fn first")
 expect(keyEvent(.keyDown, 49, repeatKey: true), "Suppress space repeat after Fn release")
 expect(keyEvent(.keyUp, 49), "Consume matching space release")
 expect(!keyEvent(.keyDown, 49), "Leave subsequent spaces alone")
 expect(gestures == ["down", "up", "down", "lock", "up"], "Forward only the requested gestures")
+gestures.removeAll()
+expect(keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Begin an independent Fn hold after locking")
+expect(keyEvent(.flagsChanged, 63, timestamp: 123456789), "Stop on the physical Fn release")
+expect(keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Begin the next hold")
+expect(keyEvent(.flagsChanged, 63, .maskShift, timestamp: 246812345), "Keep modified releases untimed")
+expect(gestures == ["down", "up:123456", "down", "up"], "Only a clean Fn release carries whole microseconds")
 
 for invalid in [["Fn"], ["Fn", "Fn"], ["Alt+I", "Alt+I"], ["I", "Alt+Space"], ["Shift+F", "F1"],
                 ["Alt+I", "Fn"], ["Alt+Alt+I", "F1"], ["F21", "Fn+Space"], ["F1", "CommandOrControl+V"]] {
@@ -203,7 +217,7 @@ globe = GlobeGesture(arguments: ["Fn+Space", "Alt+I"])!
 gestures.removeAll()
 expect(!keyEvent(.flagsChanged, 63, .maskSecondaryFn), "Fn alone is unassigned")
 expect(keyEvent(.keyDown, 49, .maskSecondaryFn), "Use Fn+Space as a hold")
-expect(!keyEvent(.flagsChanged, 63), "End on Fn release")
+expect(!keyEvent(.flagsChanged, 63, timestamp: 123456789), "End on Fn release")
 expect(keyEvent(.keyUp, 49), "Consume space release")
 expect(gestures == ["down", "up"], "Release either key to stop holding")
 
@@ -1166,7 +1180,7 @@ func checkTemporaryPaste() {
 
     let marker = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
     for (request, _) in deliveries {
-        let token = request.pasteToken(for: timerBundle)
+        let token = request.pasteToken(for: timerBundle, releaseMicros: "123456")
         let prepared = TemporaryPaste.prepare(text, on: board, token: token, validate: {}, wait: { _ in })
         expect(prepared?.owns() == true && board.data(forType: marker) == token && board.string(forType: .string) == text,
                "Keep the delivery marker separate from the promised text")

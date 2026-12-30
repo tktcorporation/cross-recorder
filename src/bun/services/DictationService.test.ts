@@ -952,6 +952,40 @@ it.each([4_999, 5_000, 300_000])("checks %s ms of sleep before copying after an 
   }));
 });
 
+it("keeps the Fn release on one automatic insertion through delayed recognition", async () => {
+  vi.useFakeTimers();
+  const open = vi.fn(() => ({ insert: vi.fn(async () => "paste-sent"), cancel: vi.fn() }));
+  const jobs: Array<(result: TranscriptionResult) => void> = [];
+  const service = new DictationService(open, (_id, _kind, complete) => {
+    jobs.push(complete);
+    return { status: "transcribing" };
+  }, "darwin");
+  const notify = vi.fn();
+  const run = (micros?: number) => {
+    const { token } = service.begin(performance.now(), true);
+    service.requestTranscriptionAndInsertion(token, "clip", notify, undefined, undefined, undefined, undefined, micros);
+  };
+  const result = { status: "done", trackKind: "mic", text: "hello" } as const;
+  run(123);
+  run(456);
+  jobs[0]?.(result);
+  expect(open).not.toHaveBeenCalled();
+  jobs[1]?.(result);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(open).toHaveBeenCalledExactlyOnceWith(undefined, 456);
+  expect(notify.mock.calls[0]?.[0]).not.toHaveProperty("releaseMicros");
+  service.pasteLast();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(open).toHaveBeenLastCalledWith("--paste-last");
+  for (const invalid of [undefined, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    run(invalid);
+    jobs.at(-1)?.(result);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenLastCalledWith(undefined);
+  }
+  service.clearLast();
+});
+
 it("macOS accepts paste-sent only after a write and does not copy or insert again", async () => {
   const mac = macFixture("B");
   mac.insert.mockResolvedValueOnce("paste-sent");

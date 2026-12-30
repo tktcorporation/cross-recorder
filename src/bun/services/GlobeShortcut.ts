@@ -33,7 +33,7 @@ export class GlobeShortcut {
   constructor(
     private readonly preference: string,
     private readonly helper: string | null,
-    private readonly send: (event: GlobeGesture) => void,
+    private readonly send: (event: GlobeGesture, releaseMicros?: number) => void,
   ) {}
 
   get enabled() { return Boolean(this.stop); }
@@ -118,7 +118,7 @@ export class GlobeShortcut {
   private launch(helper: string, keys: Bindings) {
     return new Promise<void>((resolve) => {
       const child = spawn(helper, ["--watch-fn", keys.holdAccelerator, keys.handsFreeAccelerator],
-        { stdio: ["pipe", "pipe", "ignore"] });
+        { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, CROSS_RECORDER_FN_TIMING: "1" } });
       const lines = createInterface({ input: child.stdout });
       const finishStart = () => {
         this.cancelStart = undefined;
@@ -157,6 +157,12 @@ export class GlobeShortcut {
           this.stop = stop;
           this.available = true;
           finishStart();
+        } else if (this.stop === stop && line.startsWith("up:")) {
+          // A missing or malformed timestamp must never leave the microphone running.
+          const micros = Number(line.slice(3));
+          if (keys.holdAccelerator === "Fn" && Number.isSafeInteger(micros) && micros > 0 && line === `up:${micros}`) {
+            this.send("up", micros);
+          } else this.send("up");
         } else if (this.stop === stop && (line === "down" || line === "up" || line === "toggle" ||
             line === "lock" || line === "reset")) {
           this.send(line);

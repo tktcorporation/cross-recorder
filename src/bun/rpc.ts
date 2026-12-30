@@ -109,10 +109,17 @@ function termsFor(sessionId: string) {
 // recording. The renderer never supplies text or a destination to the helper.
 const shortcutLifetimeMs = 2500;
 const rendererHandoffMs = 30_000;
-let shortcut: { at: number; globe?: Exclude<GlobeGesture, "reset">; token?: string; retainForPasteLast: boolean } | undefined;
+let shortcut: {
+  at: number;
+  globe?: Exclude<GlobeGesture, "reset">;
+  token?: string;
+  retainForPasteLast: boolean;
+  fnHold: boolean;
+} | undefined;
 let pending: {
   token: string;
   shortcutAt: number;
+  fnHold?: "held" | number;
   requestAt?: number;
   startupSettled?: Promise<void>;
   sessionId?: string;
@@ -285,8 +292,14 @@ function checkForRestart() {
   if (process.platform === "darwin" && applyingUpdate) throw new Error("Cross Recorder is restarting for an update.");
 }
 
-export function onRecordingShortcut(globe?: GlobeGesture) {
+export function onRecordingShortcut(globe?: GlobeGesture, releaseMicros?: number) {
   if (process.platform === "darwin" && applyingUpdate) return;
+  // Only the first event after an active Fn hold can timestamp its stop.
+  // A lock, another shortcut or a reset permanently disarms this recording.
+  if (pending?.fnHold === "held") {
+    pending.fnHold = globe === "up" && pending.sessionId && !opening.has(pending.sessionId) &&
+      dictation.phase === "recording" ? releaseMicros : undefined;
+  }
   if (globe === "up" || globe === "lock" || globe === "reset") {
     // Release ends the physical hold, but a locked start can still be in flight.
     if (globe !== "reset" && shortcut?.globe === "down") shortcut.globe = globe;
@@ -315,6 +328,7 @@ export function onRecordingShortcut(globe?: GlobeGesture) {
   const token = process.platform === "darwin" ? crypto.randomUUID() : undefined;
   shortcut = {
     at, globe, token,
+    fnHold: process.platform === "darwin" && globe === "down" && controls.holdAccelerator === "Fn" && !dictation.phase,
     retainForPasteLast: controls.pasteLastShortcutEnabled === true,
   };
   rpc.send.toggleRecording({ ...(globe && { globe }), ...(token && { shortcutToken: token }) });
@@ -333,7 +347,10 @@ function beginFromShortcut(token?: string) {
   if (!enabled || performance.now() - press.at > shortcutLifetimeMs || captureBusy()) {
     throw new Error("Start dictation with the global recording shortcut.");
   }
-  pending = { ...dictation.begin(press.at, press.retainForPasteLast, token), shortcutAt: press.at };
+  pending = {
+    ...dictation.begin(press.at, press.retainForPasteLast, token), shortcutAt: press.at,
+    fnHold: press.fnHold && press.globe === "down" ? "held" : undefined,
+  };
   return pending;
 }
 
@@ -367,9 +384,9 @@ export const desktopControls = new DesktopControlsService(undefined, () => {
   if (shortcut) shortcut.retainForPasteLast = false;
   dictation.revokePasteLast();
 }, process.platform === "darwin" ? new GlobeShortcut(
-  join(homedir(), APP_DATA_DIR, "globe-shortcut.enabled"), hostHelperPath(), (globe) => {
+  join(homedir(), APP_DATA_DIR, "globe-shortcut.enabled"), hostHelperPath(), (globe, releaseMicros) => {
     floating?.watchShortcut?.();
-    onRecordingShortcut(globe);
+    onRecordingShortcut(globe, releaseMicros);
   },
 ) : undefined);
 const nativeCaptures = {
@@ -656,6 +673,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         if (!pending?.saved || pending.token !== token || pending.sessionId !== recordingId) {
           throw new Error("This recording does not belong to the current dictation.");
         }
+        const releaseMicros = typeof pending.fnHold === "number" ? pending.fnHold : undefined;
         pending = undefined;
         const accepted = dictation.requestTranscriptionAndInsertion(
           token, recordingId,
@@ -680,6 +698,7 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
           preferences,
           copyDictationText,
           preview.take,
+          releaseMicros,
         );
         if (!accepted) {
           termsFor(recordingId)?.discard();
@@ -833,6 +852,8 @@ export const rpc = BrowserView.defineRPC<CrossRecorderRPC>({
         }
         cancelPreviewStart(params.sessionId);
         const owner = pending?.sessionId === params.sessionId ? pending : undefined;
+        // The renderer alone knows if a click or another stop won the race with key-up.
+        if (owner && (params.holdReleased !== true || owner.fnHold === "held")) owner.fnHold = undefined;
         const terms = owner ? termsFor(params.sessionId) : undefined;
         terms?.stop();
         if (params.meeting || owner) preview.quiesce(params.sessionId);

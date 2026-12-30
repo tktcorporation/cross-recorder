@@ -8,6 +8,9 @@ private final class Receiver: NSTextView {
     var prompt = ""
     private var receiving = false
     private var insertedAt: Double?
+    #if PASTE_TIMER_PREVIEW
+    private(set) var insertionCount = 0
+    #endif
 
     private var automaticShortcut: Bool {
         guard let event = NSApp.currentEvent, event.type == .keyDown, !event.isARepeat,
@@ -18,29 +21,34 @@ private final class Receiver: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        guard let session, !receiving, session.focused, string.isEmpty
-        else { self.session?.rejectInput(); return }
+        guard let session, session.focused else { return }
         let shortcut = automaticShortcut
         session.checkPendingSample()
-        let board = NSPasteboard.general
+        guard let result = receive(from: .general, focused: { session.focused }) else {
+            session.rejectInput()
+            return
+        }
+        session.inserted(result.paste, at: result.end, generation: result.generation, automaticShortcut: shortcut)
+    }
+
+    func receive(from board: NSPasteboard, focused: () -> Bool) -> (paste: Timing.Paste, end: Double, generation: Int)? {
+        guard !receiving, focused(), string.isEmpty else { return nil }
         let type = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
         let generation = board.changeCount
         guard let items = board.pasteboardItems, items.count == 1, let item = items.first,
               item.types.contains(.string),
               let paste = Timing.Paste(generation: generation, marker: item.data(forType: type)),
-              board.changeCount == generation, session.focused
-        else { session.rejectInput(); return }
+              board.changeCount == generation, focused() else { return nil }
 
-        // Keep consuming valid deliveries after Skip, a timeout or loss of
-        // focus followed by a return. Only the timing model selects samples.
+        // Consume valid deliveries even after Skip or a timeout. AppKit reads
+        // the promised text, inserts it and reports the change synchronously.
         insertedAt = nil
         receiving = true
-        super.paste(sender)
+        let pasted = super.readSelection(from: board, type: .string)
         receiving = false
-        let changed = !string.isEmpty
-        clearField()
-        guard let insertedAt, changed else { session.rejectInput(); return }
-        session.inserted(paste, at: insertedAt, generation: board.changeCount, automaticShortcut: shortcut)
+        defer { clearField() }
+        guard pasted, let insertedAt, !string.isEmpty else { return nil }
+        return (paste, insertedAt, board.changeCount)
     }
 
     override func shouldChangeText(in range: NSRange, replacementString: String?) -> Bool {
@@ -53,6 +61,9 @@ private final class Receiver: NSTextView {
         super.didChangeText()
         guard !string.isEmpty else { return }
         if receiving {
+            #if PASTE_TIMER_PREVIEW
+            insertionCount += 1
+            #endif
             insertedAt = now
         } else {
             clearField()
@@ -140,7 +151,7 @@ private final class TimerView: NSView {
         field.insertionPointColor = .clear
         addSubview(field)
 
-        let names = japanese ? ["成功", "除外", "中央値", "95パーセンタイル"] : ["Measured", "Skipped", "Median", "95th percentile"]
+        let names = japanese ? ["成功", "除外", "中央値", "P95"] : ["Measured", "Skipped", "Median", "95th percentile"]
         let column = width / CGFloat(metrics.count)
         for (i, value) in metrics.enumerated() {
             let label = NSTextField(labelWithString: names[i])
@@ -155,7 +166,7 @@ private final class TimerView: NSView {
                 addSubview(item)
             }
         }
-        metrics.last?.toolTip = japanese ? "20 回成功すると表示されます" : "Available after 20 successful pastes"
+        metrics.last?.toolTip = japanese ? "95 パーセンタイルは 20 回成功すると表示されます" : "Available after 20 successful pastes"
         let note = NSTextField(labelWithString: japanese ? "音声と文字起こしは Cross Recorder のライブラリに残ります。"
                                                         : "Cross Recorder saves dictations in Library as usual.")
         note.frame = row(224, 20)
@@ -183,11 +194,11 @@ private final class TimerView: NSView {
         case .timeout:
             return japanese ? "2 分以内に貼り付けられませんでした。" : "No paste arrived within two minutes."
         case .unexpectedInput:
-            return japanese ? "音声入力の自動貼り付けを確認できませんでした。" : "Couldn’t confirm an automatic dictation paste."
+            return japanese ? "Fn を離して終了した音声入力だけを計測します。" : "Only dictations that end on Fn release can be timed."
         case .skipped:
             return japanese ? "音声入力が終わってから再開してください。" : "Wait for dictation to finish before trying again."
-        case .overlap:
-            return japanese ? "前の貼り付けと区別できません。再計測してください。" : "This paste may belong to the skipped test. Try again."
+        case .unmatchedRelease:
+            return japanese ? "今回の Fn 操作と貼り付けが一致しませんでした。" : "This paste didn’t match the most recent Fn release."
         }
     }
 
@@ -196,10 +207,9 @@ private final class TimerView: NSView {
         switch timing.phase {
         case .reset, .ready:
             if let last = timing.times.last {
-                let error = Int(ceil(timing.uncertainty))
                 status.stringValue = "\(Int(last.rounded())) ms"
-                detail.stringValue = japanese ? "Fn を離した時刻の誤差は ±\(error) ms。再計測は Fn 長押し。"
-                                              : "Fn release estimate ±\(error) ms. Hold Fn to measure again."
+                detail.stringValue = japanese ? "もう一度計測するには、Fn を押しながら話してください。"
+                                              : "Hold Fn to measure another dictation."
             } else {
                 status.stringValue = japanese ? "Fn を押しながら話す" : "Hold Fn while you speak"
                 detail.stringValue = japanese ? "音声入力を有効にし、長押しキーを Fn に設定してください。"
@@ -249,6 +259,7 @@ final class PasteTimer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let app = NSApplication.shared
         #if PASTE_TIMER_PREVIEW
         app.setActivationPolicy(.prohibited)
+        TimerView.checkInsertion()
         try TimerView.renderPreviews()
         #else
         let delegate = PasteTimer()
@@ -384,16 +395,58 @@ final class PasteTimer: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 #if PASTE_TIMER_PREVIEW
-// Render synthetic states offscreen. Never activate a field, sample Fn, or
-// access the clipboard, recording devices, services or history.
+// Exercise AppKit offscreen with a private pasteboard and synthetic text.
+// This build never samples Fn, starts a recording or uses the general clipboard.
 private extension TimerView {
+    static func checkInsertion() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let view = TimerView(japanese: false)
+        let window = NSWindow(contentRect: view.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.contentView = nil }
+        let field = view.field
+        let micros = UInt64((ProcessInfo.processInfo.systemUptime - 0.1) * 1_000_000)
+        let release = Double(micros) / 1_000_000
+        var timing = Timing()
+        func sample(_ down: Bool, _ time: Double) {
+            timing.sample(down: down, from: time, to: time, generation: board.changeCount)
+        }
+        sample(false, release - 0.5)
+        for i in 1...40 { sample(true, release - 0.4 + Double(i) / 100) }
+        sample(false, release + 0.004)
+        precondition(timing.phase == .waiting)
+
+        let item = NSPasteboardItem()
+        let type = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+        let marker = Data("fn:\(micros):\(UUID().uuidString)".utf8)
+        board.clearContents()
+        precondition(item.setString("Synthetic text 計測", forType: .string) &&
+                     item.setData(marker, forType: type) && board.writeObjects([item]))
+        let before = ProcessInfo.processInfo.systemUptime
+        guard let result = field.receive(from: board, focused: { true }) else {
+            preconditionFailure("AppKit did not insert the marked text")
+        }
+        precondition(result.end >= before && result.end <= ProcessInfo.processInfo.systemUptime)
+        timing.inserted(result.paste, at: result.end, generation: result.generation, automaticShortcut: true)
+        precondition(field.insertionCount == 1 && timing.times.count == 1 && timing.rejected == 0)
+        precondition(field.string.isEmpty && field.textStorage?.length == 0)
+        precondition(!field.allowsUndo && field.undoManager?.canUndo != true && window.undoManager?.canUndo != true)
+
+        board.clearContents()
+        precondition(board.setString("Unmarked synthetic text", forType: .string))
+        precondition(field.receive(from: board, focused: { true }) == nil)
+        precondition(field.insertionCount == 1 && field.string.isEmpty)
+        print("AppKit paste timer insertion checks passed")
+    }
+
     static func renderPreviews() throws {
         guard CommandLine.arguments.count == 2 else { throw CocoaError(.fileWriteInvalidFileName) }
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let states: [(String, Timing.Phase)] = [
             ("ready", .ready), ("holding", .holding), ("waiting", .waiting),
             ("focus", .rejected(.focus)), ("timeout", .rejected(.timeout)),
-            ("input", .rejected(.unexpectedInput)), ("overlap", .rejected(.overlap)),
+            ("input", .rejected(.unexpectedInput)), ("unmatched", .rejected(.unmatchedRelease)),
             ("skipped", .rejected(.skipped)), ("result", .ready)
         ]
         for language in ["en", "ja"] {

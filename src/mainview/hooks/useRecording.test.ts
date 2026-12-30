@@ -330,6 +330,21 @@ describe("useRecording lifecycle", () => {
       expect(fixtures.manager.start).toHaveBeenCalledOnce();
     });
 
+    it.each(["release", "click", "lock", "toggle", "other"])("reports the actual Mac hold stop (%s)", async mode => {
+      fixtures.request.getPlatform.mockResolvedValueOnce({ platform: "darwin", nativeMicAvailable: true });
+      const actions = mount();
+      const toggle = fixtures.handlers.get("toggle-recording");
+      toggle?.({ globe: "down" });
+      await vi.waitFor(() => expect(useRecordingStore.getState().sessionState.type).toBe("recording"));
+      if (mode === "click") actions.stopRecording();
+      if (mode === "lock" || mode === "toggle") toggle?.({ globe: mode });
+      if (mode === "other") toggle?.({});
+      toggle?.({ globe: "up" });
+      if (mode === "lock" || mode === "toggle" || mode === "other") toggle?.({ globe: "down" });
+      await vi.waitFor(() => expect(fixtures.request.finishDictation).toHaveBeenCalledOnce());
+      expect(fixtures.request.finalizeRecording.mock.calls[0]?.[0].holdReleased).toBe(mode === "release" ? true : undefined);
+    });
+
     it.each([true, false])("saves without insertion when Fn monitoring stops (locked=%s)", async (locked) => {
       vi.stubGlobal("window", new EventTarget());
       try {

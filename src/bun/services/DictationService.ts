@@ -46,13 +46,17 @@ export async function insertionResult(
 // Keyboard pastes continue to resolve the active app in the helper.
 type PasteSelector = "--paste-last" | `--paste-last-pid=${number}`;
 
-function openHostTarget(pasteLast?: PasteSelector): Target | null {
+function openHostTarget(pasteLast?: PasteSelector, releaseMicros?: number): Target | null {
   const helper = hostHelperPath();
   if (!helper) return null;
   const command = process.platform === "linux" ? ["/usr/bin/python3", helper] : [helper];
   if (pasteLast) command.push(pasteLast);
   const child = Bun.spawn(command, {
     stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
+    // Scope the optional release to this helper. Keep argv and transcript bytes unchanged.
+    ...(process.platform === "darwin" && {
+      env: { ...process.env, CROSS_RECORDER_FN_RELEASE_US: releaseMicros?.toString() ?? "" },
+    }),
   });
   // The helper emits one line after taking a focus snapshot, then blocks on
   // stdin. Do not send any transcription until that snapshot is accepted.
@@ -142,6 +146,7 @@ type Deadline = { wall: number; monotonic: number };
 
 type Session = {
   token: string;
+  releaseMicros?: number;
   terms?: DictationTerms;
   fillerRequest?: AbortController;
   target: Target | null;
@@ -434,11 +439,15 @@ export class DictationService {
     preferences?: DictationPreferences,
     copyToClipboard?: (text: string) => boolean,
     takePreview?: TranscriptionOptions["takePreview"],
+    releaseMicros?: number,
   ): boolean {
     const session = this.current;
     if (!session || session.token !== token || session.phase !== "recording") return false;
     session.phase = "transcribing";
     session.recordingId = recordingId;
+    if (this.platform === "darwin" && releaseMicros !== undefined && Number.isSafeInteger(releaseMicros) && releaseMicros > 0) {
+      session.releaseMicros = releaseMicros;
+    }
     const settings = normalizePreferences(preferences);
     // A coalesced Library job may have started before we subscribed.
     let language = "";
@@ -595,7 +604,9 @@ export class DictationService {
     session.bindingDeadline = this.platform === "linux"
       ? operationDeadline(Math.min(LINUX_BIND_TIMEOUT_MS, remaining))
       : session.copyDeadline;
-    const opened = Effect.runSyncExit(Effect.sync(() => this.open(pasteLast)));
+    const opened = Effect.runSyncExit(Effect.sync(() =>
+      session.releaseMicros ? this.open(undefined, session.releaseMicros) : this.open(pasteLast),
+    ));
     session.target = opened._tag === "Success" ? opened.value : null;
     if (session.target?.bindingStatus) {
       void this.bind(session, session.target.bindingStatus).then(write);

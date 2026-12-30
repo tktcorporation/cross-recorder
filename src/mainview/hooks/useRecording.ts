@@ -31,10 +31,10 @@ function needsPickerGesture() {
 type StopIntent =
   | { type: "automatic" }
   | { type: "stop-recording" }
-  | { type: "insert-dictation" }
+  | { type: "insert-dictation"; holdReleased: boolean }
   | { type: "save-dictation-only" };
 
-type Finalization = { meeting?: MeetingNotes; incompleteAudio?: true; recoverInterruptedDictation?: true };
+type Finalization = { meeting?: MeetingNotes; incompleteAudio?: true; recoverInterruptedDictation?: true; holdReleased?: true };
 
 function savedMeetingMatches(snapshot: MeetingNotes, saved: MeetingNotes | undefined) {
   return saved?.startedAtMs === snapshot.startedAtMs &&
@@ -372,6 +372,7 @@ export function useRecording() {
         if (meeting) payload.meeting = meeting;
         const { nativeMicInterrupted, nativeMicAvailable, platform } = useRecordingStore.getState();
         if (nativeMicInterrupted) payload.incompleteAudio = true;
+        if (platform === "darwin" && intent.type === "insert-dictation" && intent.holdReleased) payload.holdReleased = true;
         // The host can detect a gap during the final drain, after live events stop.
         if (!meeting && intent.type === "insert-dictation" && useDictationStore.getState().phase === "recording" &&
             platform === "darwin" && nativeMicAvailable) payload.recoverInterruptedDictation = true;
@@ -616,17 +617,19 @@ export function useRecording() {
     startWithSources("foreground");
   }, [startWithSources]);
 
-  const stopRecording = useCallback(() => {
+  const stopWithIntent = useCallback((holdReleased: boolean) => {
     const session = sessionRef.current;
     const state = session?.getState();
     if (state?.type === "recording" || state?.type === "degraded") {
       stopIntent.current = state.type === "recording" && useDictationStore.getState().phase === "recording"
-        ? { type: "insert-dictation" }
+        ? { type: "insert-dictation", holdReleased }
         : { type: "stop-recording" };
     }
     // While acquiring, STOP cancels startup without finalizing any audio.
     session?.dispatch({ type: "STOP" });
   }, []);
+
+  const stopRecording = useCallback(() => stopWithIntent(false), [stopWithIntent]);
 
   const saveDictationAudioOnly = useCallback(() => {
     const session = sessionRef.current;
@@ -653,7 +656,7 @@ export function useRecording() {
         } else if ((globe === "up" && globeMode.current === "held") ||
           ((globe === "down" || globe === "toggle") && globeMode.current === "locked")) {
           earlyFnRelease.current = globeMode.current === "held" && sessionRef.current?.getState().type === "acquiring";
-          stopRecording();
+          stopWithIntent(globe === "up");
         }
         return;
       }
@@ -718,7 +721,7 @@ export function useRecording() {
         break;
       // The session owns its cleanup until cancellation or saving finishes.
     }
-  }, [request, startWithSources, stopRecording, saveDictationAudioOnly, setRecordingError]);
+  }, [request, startWithSources, stopRecording, stopWithIntent, saveDictationAudioOnly, setRecordingError]);
 
   const recordingState = selectRecordingState(sessionState);
 

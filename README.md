@@ -114,7 +114,7 @@ For a Linux integration check, run `/usr/bin/python3 -B src/native/linux/test_di
 
 Set **Hold** to **Fn** and enable dictation and Accessibility. While idle, Option-click the Cross Recorder menu bar icon and choose **Measure Paste Time…**. Keep the timer in front, hold Fn while saying a short phrase, then release it and wait for the result. Use a non-sensitive phrase. Normal dictation and Library settings still apply.
 
-The timer measures from the estimated Fn release to text appearing in its own field through the automatic paste. The ± value covers the release sampling interval. Other apps may take a different amount of time. The field clears immediately. Skipped attempts do not count toward the median or the 95th percentile, which appears after 20 successful pastes. Close the window to clear the measurements.
+The timer measures from the macOS Fn release event to the first text change in its own field. It clears the text immediately. Hands-free dictation, manual retries and attempts that lose focus are excluded. Other apps may take a different amount of time. The timer shows the median and, after 20 successful pastes, the 95th percentile. Close the window to clear the measurements.
 
 ### Choose a dictation model on Mac
 

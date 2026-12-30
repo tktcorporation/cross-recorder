@@ -3,31 +3,39 @@ import Foundation
 // All timestamps use system uptime in seconds. The timer needs no transcript.
 struct Timing {
     enum Rejection: Equatable {
-        case tooShort, gap, focus, anotherHold, timeout, unexpectedInput, skipped, overlap
+        case tooShort, gap, focus, anotherHold, timeout, unexpectedInput, skipped, unmatchedRelease
     }
 
     enum Phase: Equatable {
         case reset, ready, holding, waiting, rejected(Rejection)
     }
 
-    // The helper marks only this timer's deliveries. Both kinds need to be
-    // pasted so the helper can finish restoring the previous clipboard.
+    // The helper marks every delivery to this field so that even a Paste Last
+    // or hands-free dictation can finish restoring the previous clipboard.
     struct Paste {
-        enum Kind: String { case automatic = "auto", retry = "retry" }
+        enum Kind: Equatable { case fn(UInt64), automatic, retry }
 
         let generation: Int
         let kind: Kind
         let token: UUID
 
         init?(generation: Int, marker: Data?) {
-            guard let marker, marker.count == 41 || marker.count == 42,
-                  let value = String(data: marker, encoding: .ascii),
-                  let separator = value.firstIndex(of: ":"),
-                  let kind = Kind(rawValue: String(value[..<separator])),
-                  let token = UUID(uuidString: String(value[value.index(after: separator)...])),
-                  value == kind.rawValue + ":" + token.uuidString else { return nil }
+            guard let marker, (41...56).contains(marker.count),
+                  let value = String(data: marker, encoding: .ascii) else { return nil }
+            let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+            guard let id = parts.last, id.count == 36,
+                  let token = UUID(uuidString: String(id)), id == token.uuidString else { return nil }
+            switch (parts[0], parts.count) {
+            case ("fn", 3):
+                // The timestamp crosses a JavaScript number boundary in microseconds.
+                guard let micros = UInt64(parts[1]), micros > 0, micros <= 9_007_199_254_740_991,
+                      String(micros) == parts[1] else { return nil }
+                kind = .fn(micros)
+            case ("auto", 2): kind = .automatic
+            case ("retry", 2): kind = .retry
+            default: return nil
+            }
             self.generation = generation
-            self.kind = kind
             self.token = token
         }
     }
@@ -41,15 +49,12 @@ struct Timing {
     private(set) var phase: Phase = .reset
     private(set) var rejected = 0
     private(set) var times: [Double] = []
-    private(set) var uncertainty = 0.0
     private var pressed = 0.0
     private var lastSample = 0.0
     private var lastDownStart = 0.0
     private var released = 0.0
-    private var halfGap = 0.0
     private var generationAtRelease = 0
     private var consumed = Set<UUID>()
-    private var pendingSkip: (generation: Int, deadline: Double)?
 
     mutating func restart() {
         phase = .reset // Require a fresh up → down transition in the focused field.
@@ -57,9 +62,6 @@ struct Timing {
 
     mutating func reject(_ reason: Rejection) {
         guard phase == .holding || phase == .waiting else { return }
-        if phase == .waiting && reason == .skipped {
-            pendingSkip = (generationAtRelease, released + Self.timeout)
-        }
         phase = .rejected(reason)
         rejected += 1
     }
@@ -93,7 +95,6 @@ struct Timing {
                 return
             }
             guard end - pressed >= 0.25 else { reject(.tooShort); return }
-            halfGap = gap * 500
             released = end
             generationAtRelease = generation()
             phase = .waiting
@@ -110,19 +111,16 @@ struct Timing {
     // Remember all delivered tokens so one replay cannot enter a later trial.
     mutating func inserted(_ paste: Paste, at now: Double, generation: Int, automaticShortcut: Bool) {
         guard consumed.insert(paste.token).inserted, generation == paste.generation,
-              paste.kind == .automatic else { reject(.unexpectedInput); return }
-        // A marker identifies the delivery, not the recording. If a new test
-        // overlaps a skipped test, discard just the first ambiguous delivery.
-        if let skipped = pendingSkip, paste.generation > skipped.generation {
-            pendingSkip = nil
-            if now <= skipped.deadline { reject(.overlap); return }
-        }
-        guard phase == .waiting, automaticShortcut,
-              paste.generation > generationAtRelease else { reject(.unexpectedInput); return }
-        guard now.isFinite, now >= lastSample else { reject(.gap); return }
-        guard now - released <= Self.timeout else { reject(.timeout); return }
-        uncertainty = halfGap
-        times.append((now - released) * 1000 + uncertainty)
+              phase == .waiting, automaticShortcut, paste.generation > generationAtRelease,
+              case .fn(let micros) = paste.kind else { reject(.unexpectedInput); return }
+        // The hardware poll corroborates this specific Fn release. Measure
+        // from the actual event that stopped dictation, not a polling estimate.
+        let event = Double(micros) / 1_000_000
+        guard abs(event - released) <= Self.maxReleaseGap else { reject(.unmatchedRelease); return }
+        guard now.isFinite, now >= lastSample, now >= event else { reject(.gap); return }
+        guard event - pressed >= 0.25 else { reject(.tooShort); return }
+        guard now - event <= Self.timeout else { reject(.timeout); return }
+        times.append((now - event) * 1000)
         restart()
     }
 
@@ -148,7 +146,6 @@ extension Timing {
         if case .rejected = phase { timing.rejected = 1 }
         if showResult {
             timing.times = (1...20).map { 250 + Double($0) * 8 }
-            timing.uncertainty = 2
         }
         return timing
     }

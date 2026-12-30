@@ -55,6 +55,12 @@ function englishMention(before: string, right: string, pause: boolean) {
 
   const clause = right.split(/[.!?。！？\r\n\0]/u, 1)[0] ?? "";
   const count = /\b(?:once|twice|thrice|(?:one|\p{Nd}+) time|[\p{L}\p{Nd}-]+ times)\b/iu.exec(clause);
+  // In "heard uh at least twice" the count refers to uh. In "heard uh
+  // my name twice" it refers to a different object.
+  const beforeCount = count && clause.slice(0, count.index).toLowerCase()
+    .replace(/^(?:at (?:least|most)|exactly|only|just|about) /u, "").trim();
+  const directCount = beforeCount !== null &&
+    (!beforeCount || beforeCount === "a" || beforeCount.split(" ").every(word => quantities.has(word)));
 
   // The quantity can determine the cited noun ("heard one um and one
   // uh"), without a frequency adverb after it. Allow a pause opening the
@@ -67,7 +73,7 @@ function englishMention(before: string, right: string, pause: boolean) {
     const nounEnd = /^(?:$|[.!?。！？]|(?:in|and|or|then|from|on|before|after)\b)/iu.test(right);
     if (quantified && nounEnd) return true;
     // Check the verb before a modifier as well ("heard only um twice").
-    if ((quantified || nounEnd || count) && (name.test(prefix) || reporting.test(prefix))) return true;
+    if ((quantified || nounEnd || directCount) && (name.test(prefix) || reporting.test(prefix))) return true;
   }
 
   if (count) {
@@ -75,13 +81,13 @@ function englishMention(before: string, right: string, pause: boolean) {
     // clause. With a reporting verb, allow modifiers before the count.
     const rest = clause.slice(count.index + count[0].length);
     if (!pause && count.index === 0 && /^(?:$|[,、，]| in\b)/iu.test(rest)) return true;
-    if (reporting.test(left) ||
-        /\b(?:said|heard|spoken|counted|used|appears?|occur\w*)\b/i.test(clause)) return true;
+    if (directCount && reporting.test(left)) return true;
   }
 
   // A cited subject has no other subject. Compare "Um is a word",
   // "PNPM um is up to date" and "Um, is the shop open?".
-  if (!/^(?:is|was)\b/i.test(right)) return false;
+  const countedPredicate = count && /^(?:appear(?:s|ed)?|occur(?:s|red)?|(?:has|had) been)\b/i.test(right);
+  if (!countedPredicate && !/^(?:is|was)\b/i.test(right)) return false;
   if (/\b(?:one|a|the|1)$/i.test(left)) return true;
   return /(?:^|[.!?。！？])$/u.test(left) &&
     !/^(?:is|was) (?:there|this|that|it|he|she|anyone)\b/i.test(right) &&

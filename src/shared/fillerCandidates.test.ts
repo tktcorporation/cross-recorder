@@ -187,6 +187,7 @@ describe("planFillerRemoval", () => {
     "えっと、と計2回言いました。", "えっと、とたったの一回言いました。", "えっと、と約二〜三度繰り返した。",
     "I heard uh at least once.", "I heard um exactly twice.", "Count um in this recording.",
     "One uh is enough for the demo.", "The final um marks the edit point.",
+    "Um occurs twice.", "Uh was heard twice.", "Um has been used twice.",
     "Um is counted twice.", "えっと、と、2回言いました。", "えーと、と二、三回つぶやいた。",
     "えー、と ２，３ 回言いました。", "I heard uh, twice.", "I heard uh, three times.",
     "I heard uh at least twice.", "The first word was um in this line.", "I typed uh into the search box.",
@@ -198,6 +199,7 @@ describe("planFillerRemoval", () => {
     "Count every um in the recording.", "An um was missing.", "They wrote uh on the board.",
     "Each uh counts.", "Um means hesitation.", "えっと twice in a row.",
     "I heard uh eleven times.", "I heard uh thirty-seven times.",
+    "I heard uh a few times.", "I heard uh twenty one times.",
     "えっと、と2回言いました。", "えーと、と二回言いました。", "えっと、と 2 回言いました。",
     "あのー、と何度も言いました。", "えっと、えー、と３度繰り返した。", "えっと、を壱回数えました。",
     "I said um twice.", "I heard uh three times.",
@@ -229,6 +231,8 @@ describe("planFillerRemoval", () => {
     "えっと、2回押して", "えっと、今日は2回発表します", "えっと、2回言い直して",
     "えっと、二回言い直しました。", "えっと、今日は2回言いました。", "えっと、2回押してと言いました。",
     "Um, once we finish, go.", "Um once we finish, go.", "I uh once had a dog.", "Um twice a week works.",
+    "Um, I used GitHub twice.", "Um, the error occurs twice.", "The error um occurs twice.",
+    "I heard, uh, my name twice.", "I used um GitHub three times.",
     "Just one uh, small correction.", "えっと、にかい押してください。", "えっと、にど試して。",
   ])(
     "still offers ordinary hesitation in %s", raw => {

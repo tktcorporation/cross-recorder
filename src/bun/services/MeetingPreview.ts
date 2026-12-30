@@ -12,6 +12,9 @@ import {
 } from "./SpeechChunks.js";
 import { pcmWaveHeader, readExactly } from "./PcmWave.js";
 
+const POLL_MS = 5000;
+const MIN_RECHECK_MS = 250;
+
 type Track = { trackKind: TrackKind; channels: number };
 type Entry = { bytes: number; result: SpeechResult; digest: string };
 type Options = {
@@ -57,16 +60,16 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     const rate = config.sampleRate;
     const inputs = tracks.map(({ trackKind, channels }) => ({
       path: join(directory, trackKind + ".wav"), channels, trackKind,
-      offset: 0, cache: new Map<number, Entry>(),
+      offset: 0, lastSize: 0, cache: new Map<number, Entry>(),
     }));
     const controller = new AbortController();
     const { signal } = controller;
-    const timer = setInterval(tick, 5000);
-    timer.unref();
+    const timer = setInterval(tick, POLL_MS).unref();
+    let recheck: ReturnType<typeof setTimeout> | undefined;
     // Saving closes admission immediately. Only a recognizer already running
     // may still publish a result, until finish or discard aborts its signal.
     let accepting = true;
-    const quiesce = () => { accepting = false; clearInterval(timer); };
+    const quiesce = () => { accepting = false; clearInterval(timer); clearTimeout(recheck); };
     const stop = () => { quiesce(); controller.abort(); };
     const getTerms = terms?.get;
     const context = speechTranscriber || getTerms ? { speechTranscriber, getTerms } : undefined;
@@ -90,6 +93,8 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
     async function tick() {
       if (busy || !accepting) return;
       busy = true;
+      clearTimeout(recheck);
+      let nextWindowAt = Infinity;
       // oxlint-disable-next-line effect/prefer-effect-over-trycatch -- speculative work must never interrupt recording
       try {
         for (const input of inputs) {
@@ -99,10 +104,20 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
           const second = frame * rate;
           const file = await open(input.path, "r");
           let pcm: Buffer;
+          let readyAt: number;
           try {
             const position = WAV_HEADER_SIZE + offset;
             const windowBytes = PREVIEW_WINDOW_SECONDS * second;
-            if ((await file.stat()).size < position + windowBytes || !accepting) continue;
+            const { size } = await file.stat();
+            const missing = position + windowBytes - size;
+            readyAt = performance.now() + missing * 1000 / second;
+            const growing = size > input.lastSize;
+            input.lastSize = size;
+            if (missing > 0 || !accepting) {
+              // A stalled writer falls back to the regular poll.
+              if (growing) nextWindowAt = Math.min(nextWindowAt, readyAt);
+              continue;
+            }
             pcm = await readExactly(file, position, windowBytes);
           } finally {
             await file.close();
@@ -110,6 +125,7 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
           if (!accepting) break;
           const bytes = cutAtPause(pcm, CUT_TARGET_SECONDS * second, rate, frame);
           input.offset += bytes;
+          nextWindowAt = Math.min(nextWindowAt, readyAt + bytes * 1000 / second);
           const chunk = pcm.subarray(0, bytes);
           if (nearSilence(chunk)) continue;
           const dir = await mkdtemp(join(tmpdir(), "cross-recorder-preview-"));
@@ -134,6 +150,10 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
         stop();
       } finally {
         busy = false;
+        // Count time spent recognizing either track. Even when a whole
+        // window is already on disk, yield before processing another one.
+        const delay = Math.max(MIN_RECHECK_MS, Math.ceil(nextWindowAt - performance.now()));
+        if (accepting && delay < POLL_MS) recheck = setTimeout(tick, delay).unref();
       }
     }
   }

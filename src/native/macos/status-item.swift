@@ -93,7 +93,7 @@ struct SnapshotLines {
 }
 
 enum MenuCommand: Equatable {
-    case open, history, paste, restart, quit
+    case open, history, paste, restart, quit, pasteTimer
     case microphone(Int)
     case language(Int)
 }
@@ -122,8 +122,17 @@ struct MenuRow {
 }
 
 struct Inspection {
+    enum Purpose {
+        case info, actions, timerMenu, launchTimer
+
+        static func menu(actions: Bool, option: Bool, timerAvailable: Bool) -> Self {
+            if actions { return .actions }
+            return option && timerAvailable ? .timerMenu : .info
+        }
+    }
+
     let id: Int32
-    let actions: Bool
+    let purpose: Purpose
     let deadline = DispatchTime.now() + .milliseconds(250)
     private(set) var pastePID: Int32?
 
@@ -135,17 +144,24 @@ struct Inspection {
         reply.id == id && now < deadline
     }
 
+    func allowsTimer(_ reply: StatusSnapshot?) -> Bool {
+        (purpose == .timerMenu || purpose == .launchTimer) && reply?.id == id && reply?.status == .ready
+    }
+
     func rows(_ reply: StatusSnapshot?) -> [MenuRow] {
+        guard purpose != .launchTimer else { return [] }
         let snapshot = reply?.id == id ? reply : nil
         let open = MenuRow("Open Cross Recorder", .open)
-        if !actions {
-            return [
+        if purpose != .actions {
+            var rows = [
                 MenuRow(snapshot.map { "Cross Recorder \($0.version)" } ?? "Cross Recorder"),
                 MenuRow(snapshot.map { "\($0.status.rawValue.capitalized) · \($0.mode.rawValue.capitalized)" }
                         ?? "Status unavailable"),
                 MenuRow(),
                 open
             ]
+            if allowsTimer(reply) { rows.append(MenuRow("Measure Paste Time…", .pasteTimer)) }
+            return rows
         }
         let idle = snapshot?.status == .ready
         let canPaste = (idle || snapshot?.status == .exporting) && snapshot?.canPaste == true && (pastePID ?? 0) > 0
@@ -170,6 +186,7 @@ struct Inspection {
             row.enabled && (row.command == command || row.children.contains { $0.enabled && $0.command == command })
         }) else { return nil }
         switch command {
+        case .pasteTimer: return nil // Handled locally after a fresh idle check.
         case .open: return #"{"action":"open-recorder"}"#
         case .history: return #"{"action":"open-history"}"#
         case .restart: return #"{"action":"restart-recorder"}"#
@@ -179,6 +196,16 @@ struct Inspection {
         case .language(let index): return #"{"action":"select-language","id":\#(id),"index":\#(index)}"#
         }
     }
+}
+
+// Resolve the running copy even if the user renamed it or installed several copies.
+func pasteTimerURL(executable: String) -> URL? {
+    let suffix = "/Contents/Resources/app/native/status-item"
+    guard executable.hasPrefix("/"), executable.hasSuffix(suffix), !executable.contains("\0") else { return nil }
+    let path = String(executable.dropLast(suffix.count))
+    let app = URL(fileURLWithPath: path, isDirectory: true)
+    guard app.pathExtension == "app", app.standardizedFileURL.path == path else { return nil }
+    return app.appendingPathComponent("Contents/Helpers/Paste Timer.app", isDirectory: true)
 }
 
 struct RestartRequest {
@@ -224,6 +251,7 @@ private func send(_ line: String) {
 @MainActor
 private final class StatusMenu: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let timerURL = executablePath(getpid()).flatMap(pasteTimerURL)
     private var lastID: Int32 = 0
     private var pending: Inspection?
     private var selection: (command: MenuCommand, foreground: Int32?)?
@@ -235,6 +263,7 @@ private final class StatusMenu: NSObject {
         image.isTemplate = true
         button.image = image
         button.toolTip = "Cross Recorder — Right-click for quick actions"
+        if timerURL != nil { button.toolTip?.append(". Option-click when idle for Paste Timer.") }
         button.target = self
         button.action = #selector(clicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -251,7 +280,7 @@ private final class StatusMenu: NSObject {
                 lines.read(data) { reply in
                     DispatchQueue.main.async {
                         guard self.pending?.accepts(reply) == true else { return }
-                        self.show(reply)
+                        self.finishInspection(reply)
                     }
                 }
             }
@@ -268,16 +297,22 @@ private final class StatusMenu: NSObject {
     }
 
     @objc private func clicked() {
-        guard lastID < Int32.max else { exit(1) }
-        lastID += 1
         let event = NSApp.currentEvent
         let actions = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
-        let request = Inspection(id: lastID, actions: actions, pastePID: actions ? foreground : nil)
+        let option = event?.modifierFlags.contains(.option) == true
+        inspect(.menu(actions: actions, option: option, timerAvailable: timerURL != nil))
+    }
+
+    private func inspect(_ purpose: Inspection.Purpose) {
+        guard lastID < Int32.max else { exit(1) }
+        lastID += 1
+        let actions = purpose == .actions
+        let request = Inspection(id: lastID, purpose: purpose, pastePID: actions ? foreground : nil)
         pending = request
         let action = actions ? "inspect" : "info"
         send(#"{"action":"\#(action)","id":\#(request.id)}"#)
         DispatchQueue.main.asyncAfter(deadline: request.deadline) {
-            if self.pending?.id == request.id { self.show(nil) }
+            if self.pending?.id == request.id { self.finishInspection(nil) }
         }
     }
 
@@ -305,10 +340,14 @@ private final class StatusMenu: NSObject {
         return menu
     }
 
-    private func show(_ reply: StatusSnapshot?) {
+    private func finishInspection(_ reply: StatusSnapshot?) {
         guard var request = pending, let button = item.button else { return }
         pending = nil
-        if request.actions { request.checkDestination(foreground) }
+        if request.purpose == .launchTimer {
+            if request.allowsTimer(reply) { openTimer() }
+            return
+        }
+        if request.purpose == .actions { request.checkDestination(foreground) }
         let menu = makeMenu(request.rows(reply))
 
         // popUp tracks synchronously. Keep the destination app active and
@@ -317,11 +356,26 @@ private final class StatusMenu: NSObject {
         let origin = NSPoint(x: button.bounds.minX, y: button.isFlipped ? button.bounds.maxY : button.bounds.minY)
         menu.popUp(positioning: nil, at: origin, in: button)
         guard lastID == request.id, let selection else { return }
+        if selection.command == .pasteTimer, request.allowsTimer(reply) {
+            // Recording may have started while AppKit was tracking the menu.
+            inspect(.launchTimer)
+            return
+        }
         if selection.command == .paste {
             request.checkDestination(selection.foreground)
             request.checkDestination(foreground)
         }
         if let line = request.message(selection.command, reply: reply) { send(line) }
+    }
+
+    private func openTimer() {
+        guard #available(macOS 13.3, *), let url = timerURL, let bundle = Bundle(url: url),
+              bundle.bundleIdentifier == "dev.crossrecorder.app.paste-timer",
+              bundle.executableURL?.resolvingSymlinksInPath().path == url.path + "/Contents/MacOS/PasteTimer"
+        else { NSSound.beep(); return }
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
+            if let error { DispatchQueue.main.async { _ = NSApp.presentError(error) } }
+        }
     }
 }
 

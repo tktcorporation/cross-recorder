@@ -90,6 +90,24 @@ jobs:
               src/mainview/floating.html > "$fixture/floating.html"
           swift scripts/check-floating-bar.swift "$fixture/floating.html"
 
+      - name: Render synthetic Paste Timer previews
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: |
+          MACOSX_DEPLOYMENT_TARGET=13.3 swiftc -parse-as-library -D PASTE_TIMER_PREVIEW \
+            src/native/macos/paste-timer/{PasteTimer,Timing}.swift -framework AppKit -o "$RUNNER_TEMP/preview-timer"
+          mkdir -p "$RUNNER_TEMP/paste-timer-preview"
+          "$RUNNER_TEMP/preview-timer" "$RUNNER_TEMP/paste-timer-preview"
+
+      - name: Upload synthetic Paste Timer previews
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paste-timer-preview
+          path: ${{ runner.temp }}/paste-timer-preview/*.png
+          if-no-files-found: error
+          retention-days: 2
+
   windows:
     name: Build (windows)
     if: *run_build

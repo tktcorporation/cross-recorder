@@ -1,16 +1,19 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
 // Hutch runs this module after assembling the runnable app but before sealing it.
 if (process.platform === "darwin") {
   const dir = process.env.ELECTROBUN_BUILD_DIR;
   const name = process.env.ELECTROBUN_APP_NAME;
+  const version = process.env.ELECTROBUN_APP_VERSION;
   const channel = process.env.ELECTROBUN_BUILD_ENV;
-  if (!dir || !name || !channel || !["dev", "canary", "stable"].includes(channel)) {
+  if (!dir || !name || !version || !channel || !["dev", "canary", "stable"].includes(channel)) {
     throw new Error("Missing macOS bundle context from Electrobun");
   }
   const bundle = channel === "stable" ? name : `${name}-${channel}`;
-  const plist = join(dir, `${bundle}.app`, "Contents", "Info.plist");
+  const contents = join(dir, `${bundle}.app`, "Contents");
+  const plist = join(contents, "Info.plist");
   for (const [key, message] of Object.entries({
     NSMicrophoneUsageDescription: "Cross Recorder uses the microphone to record audio and take dictation.",
     NSScreenCaptureUsageDescription: "Cross Recorder captures system audio during recordings you start.",
@@ -21,5 +24,28 @@ if (process.platform === "darwin") {
       stdio: "ignore",
     }).status === 0;
     execFileSync("/usr/bin/plutil", [exists ? "-replace" : "-insert", key, "-string", message, plist]);
+  }
+
+  // A separate foreground app can receive a real dictation paste.
+  const timer = join(contents, "Helpers", "Paste Timer.app");
+  const macOS = join(timer, "Contents", "MacOS");
+  mkdirSync(macOS, { recursive: true });
+  renameSync(join(contents, "Resources", "app", "native", "PasteTimer"), join(macOS, "PasteTimer"));
+  execFileSync("/usr/bin/plutil", ["-convert", "xml1", "-o", join(timer, "Contents", "Info.plist"), "-"], {
+    input: JSON.stringify({
+      CFBundleName: "Paste Timer",
+      CFBundleIdentifier: "dev.crossrecorder.app.paste-timer",
+      CFBundleExecutable: "PasteTimer",
+      CFBundlePackageType: "APPL",
+      CFBundleVersion: version,
+      CFBundleShortVersionString: version,
+      CFBundleDevelopmentRegion: "en",
+      CFBundleLocalizations: ["en", "ja"],
+      LSMinimumSystemVersion: "13.3",
+    }),
+  });
+  // Hutch signs nested apps before their parent on Developer ID releases.
+  if (process.env.CROSS_SIGN_MAC_RELEASE !== "1") {
+    execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", timer]);
   }
 }

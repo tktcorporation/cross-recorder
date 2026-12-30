@@ -24,9 +24,10 @@ const endsInKatakana = new RegExp(`(?:${katakanaWithMarks}|^${kanaMark.source}+)
 const identifier = /[\wＡ-Ｚａ-ｚ０-９＿]/u;
 const gap = /[\p{Zs}\t]+/u.source;
 // A short group contains a capital and at most one more capital or digit.
-// Longer words such as API and compact dictionary entries stand on their own.
+// Longer words such as API and NPM stand on their own.
 const group = /(?:[A-ZＡ-Ｚ][A-ZＡ-Ｚ0-9０-９]?|[0-9０-９][A-ZＡ-Ｚ])/u.source;
-const initials = new RegExp(`^(?:[A-ZＡ-Ｚ]|${group}(?:${gap}${group})+)$`, "u");
+const startsWithGroup = new RegExp(`^${group}(?!${identifier.source})`, "u");
+const endsWithGroup = new RegExp(`(?<!${identifier.source})${group}$`, "u");
 
 // Test boundaries before choosing a match. A partial phrase in "VＰN P M"
 // must not consume the start of an independent rule for "P M".
@@ -44,10 +45,8 @@ function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | 
       if (katakana.test(first)) left = `(?=${first})(?<!${katakanaWithMarks})`;
       else if (kanaMark.test(first)) left = `(?<!${katakanaPart})`;
       if (endsInKatakana.test(phrase)) right = `(?!${katakanaPart})`;
-      if (initials.test(phrase)) {
-        left += `(?=${first})(?<!${start}${group}${gap})`;
-        right += `(?!${gap}${group}${end})`;
-      }
+      if (startsWithGroup.test(phrase)) left += `(?=${first})(?<!${start}${group}${gap})`;
+      if (endsWithGroup.test(phrase)) right += `(?!${gap}${group}${end})`;
     }
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return left + escaped + right;

@@ -274,6 +274,19 @@ describe("personal dictionary", () => {
       .toBe("API BNPM、PMAB API、ABCD");
   });
 
+  it.each([true, false])("checks each edge of a mixed phrase independently with cleanup %s", cleanup => {
+    const rules = [
+      ...initials, { from: "P M用", to: "PM向け" }, { from: "新P M", to: "new PM" },
+      { from: "ＡB用", to: "AB向け" }, { from: "新ＡB", to: "new AB" },
+    ];
+    const names = "T N P M用、BN P M用、新P M N、新P M 2B、Ｘ ＡB用、新ＡB XY";
+    const text = names + "、API P M用、新P M API、ＡB用、新ＡB";
+    const expected = names + "、API PM向け、new PM API、AB向け、new AB";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
+  });
+
   it("keeps compact names independent and protects single letters inside a run", () => {
     const rules = [{ from: "P", to: "p" }, { from: "NPM", to: "npm" }];
     expect(formatDictation("I NPM install. API P URL. AB P CD.", { cleanup: true, replacements: rules }))

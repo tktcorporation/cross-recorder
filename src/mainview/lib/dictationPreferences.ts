@@ -1,5 +1,5 @@
 import { formatDictation } from "@shared/formatDictation.js";
-import { localSpeechLocale } from "@shared/fileTranscription.js";
+import { fileSpeechLanguage, localSpeechLocale } from "@shared/fileTranscription.js";
 import type { TranscriptionConfig } from "@shared/types.js";
 import {
   defaultPreferences,
@@ -29,21 +29,44 @@ export function notifyCorrectionSettings(change: CorrectionChange) {
   for (const listener of listeners) listener(change);
 }
 
-export function loadPreferences() {
+type PreferenceState = { preferences: DictationPreferences; error: string | null; damaged?: string; unavailable?: true };
+
+export function loadPreferences(): PreferenceState {
   if (typeof window === "undefined") return { preferences: defaultPreferences, error: null };
+  let raw: string | null;
   try {
-    const raw = window.localStorage.getItem(key);
-    return {
-      preferences: raw === null ? defaultPreferences : normalizePreferences(JSON.parse(raw)),
-      error: null,
-    };
+    raw = window.localStorage.getItem(key);
   } catch (error) {
-    if (!(error instanceof SyntaxError || error instanceof DOMException)) throw error;
+    if (!(error instanceof DOMException)) throw error;
+    return { preferences: defaultPreferences, unavailable: true, error: "Couldn’t read the local dictionary. Check local storage and try again." };
+  }
+  if (raw === null) return { preferences: defaultPreferences, error: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     return {
       preferences: defaultPreferences,
-      error: "Couldn’t read the local dictionary. Using default settings.",
+      error: "The local dictionary is damaged. Reset it in Settings to clear saved rules and restore Standard cleanup.",
+      damaged: raw,
     };
   }
+  return { preferences: normalizePreferences(parsed), error: null };
+}
+
+// Only replace the exact unreadable value the user chose to reset.
+export function resetDamagedPreferences(damaged: string): PreferenceState {
+  const current = loadPreferences();
+  if (current.damaged === undefined) {
+    return { ...current, error: current.error ?? "The dictionary changed. Review the latest settings." };
+  }
+  if (current.damaged !== damaged) {
+    return { ...current, error: "The dictionary changed and is still damaged. Resetting clears saved rules and restores Standard cleanup." };
+  }
+  return savePreferences(defaultPreferences)
+    ? { preferences: defaultPreferences, error: null }
+    : { ...current, error: "Couldn’t reset the dictionary. Check local storage and try again." };
 }
 
 export function readPreferences(): DictationPreferences {
@@ -69,8 +92,8 @@ const letterNames: Record<string, string> = {
   V: "ブイ", W: "ダブリュー", X: "エックス", Y: "ワイ", Z: "ゼット",
 };
 
-// Derive spellings from the requested output, then require an exact match
-// with the selection. A correction like DNPM → pnpm tells us no other spellings.
+// Settings can start with only the requested output. A typed or selected
+// source must match exactly: DNPM → pnpm tells us no other spellings.
 export function spellingChoices(from: string, to: string, japanese: boolean) {
   const written = to.trim();
   if (from === written || !/^[A-Za-z]{2,6}$/.test(written)) return [];
@@ -78,7 +101,7 @@ export function spellingChoices(from: string, to: string, japanese: boolean) {
   const letters = [...initials];
   const spellings = [initials, letters.join(" ")];
   if (japanese) spellings.push(letters.map((letter) => letterNames[letter]).join(""));
-  if (!spellings.includes(from)) return [];
+  if (from && !spellings.includes(from)) return [];
   return spellings.filter((value) => value !== from && value !== written);
 }
 
@@ -102,11 +125,54 @@ function ruleLimitError(count: number, spellings: readonly string[]) {
   return null;
 }
 
-export function saveRule(
+type Rule = DictationPreferences["replacements"][number];
+
+// Without a typed phrase the first checked spelling takes its place. Each
+// checked form uses one slot and remains independently editable after saving.
+export function editorRule(
+  preferences: DictationPreferences, draft: Rule, editing: Rule | null, checked: readonly string[], language?: string,
+) {
+  const { replacements } = preferences;
+  const japanese = /^ja(?:-|$)/.test(fileSpeechLanguage(language) ?? "");
+  const spoken = draft.from.trim();
+  const chooseSource = editing === null && draft.from === "";
+  const choices = !chooseSource && !spoken ? [] : spellingChoices(spoken, draft.to, japanese)
+    .filter(value => !replacements.some(rule => rule.from === value));
+  const stale = checked.some(value => !choices.includes(value));
+  const from = chooseSource ? checked[0] ?? "" : draft.from;
+  const spellings = chooseSource ? checked.slice(1) : checked;
+  let preview: DictationPreferences | undefined;
+  let error = null;
+  if (stale) error = "Available spellings changed. Review your choices.";
+  else if (editing && replacements.find(rule => rule.from === editing.from)?.to !== editing.to) {
+    error = "This rule changed. Cancel and reopen it to review the latest version.";
+  } else if (draft.from && !spoken) {
+    error = "Spoken contains only spaces. Clear it or enter a phrase.";
+  } else if (draft.to && !draft.to.trim()) {
+    error = "Written contains only spaces. Enter the text to insert.";
+  } else if (spoken !== editing?.from && replacements.some(rule => rule.from === spoken)) {
+    error = "This spoken phrase already has a rule. Edit it below.";
+  } else if (from.trim() && draft.to.trim()) {
+    const next = planRule(preferences, { from, to: draft.to }, editing?.from ?? null, spellings);
+    error = next.error;
+    if (!error) preview = next.preferences;
+  }
+  return { choices, stale, from, spellings, error, preview };
+}
+
+export function saveEditorRule(draft: Rule, editing: Rule | null, checked: readonly string[], language?: string) {
+  const current = loadPreferences();
+  if (current.error) return current;
+  const { preview, error } = editorRule(current.preferences, draft, editing, checked, language);
+  if (!preview) return { ...current, error: error ?? "Enter or choose a spoken phrase and its written form." };
+  return commitRule(current.preferences, preview);
+}
+
+function planRule(
   preferences: DictationPreferences,
-  draft: DictationPreferences["replacements"][number],
+  draft: Rule,
   editing: string | null,
-  spellings: readonly string[] = [],
+  spellings: readonly string[],
 ) {
   const rules = editing
     ? preferences.replacements.map((rule) => rule.from === editing ? draft : rule)
@@ -118,9 +184,18 @@ export function saveRule(
   if (next.replacements.length !== rules.length) {
     return { preferences, error: "Use a unique spoken phrase and enter 1–80 characters per field without control characters." };
   }
+  return { preferences: next, error: null };
+}
+
+function commitRule(preferences: DictationPreferences, next: DictationPreferences) {
   return savePreferences(next)
     ? { preferences: next, error: null }
     : { preferences, error: "Couldn’t save changes. Check local storage and try again." };
+}
+
+export function saveRule(preferences: DictationPreferences, draft: Rule, editing: string | null, spellings: readonly string[] = []) {
+  const plan = planRule(preferences, draft, editing, spellings);
+  return plan.error ? plan : commitRule(preferences, plan.preferences);
 }
 
 // Check the same draft against live preferences for both preview and save.

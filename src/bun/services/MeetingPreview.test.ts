@@ -121,6 +121,23 @@ async function startDictation(context: TestContext, recognize: (file: string) =>
   return { advance, preview, file: join(dir, "mic.wav") };
 }
 
+it("40秒の定期確認後に44.5秒で音声入力を止めると、停止後に末尾まで一度だけ認識する", async context => {
+  const recognize = vi.fn(async () => "unexpected");
+  const { advance, preview, file } = await startDictation(context, recognize);
+  const second = DEFAULT_SAMPLE_RATE * 2;
+  const pcm = Buffer.alloc(44.5 * second, 7);
+  await writeFile(file, Buffer.concat([pcmWaveHeader(1, DEFAULT_SAMPLE_RATE, pcm.length), pcm.subarray(0, 40 * second)]));
+  await advance(5000);
+  await appendFile(file, pcm.subarray(40 * second));
+  await advance(4500);
+  preview.quiesce("clip");
+  preview.finish("clip");
+  expect(recognize).not.toHaveBeenCalled();
+  const finish = vi.fn(async () => "full text");
+  await transcribeDictationWav(file, "en-US", finish, preview.take("clip", "mic", "en-US"));
+  expect(finish).toHaveBeenCalledExactlyOnceWith(file, expect.anything());
+});
+
 it("次の確認までに止めた音声入力で、確定した区間を再利用し末尾だけ認識する", async context => {
   const second = DEFAULT_SAMPLE_RATE * 2;
   const cut = 361 * second / 10;
@@ -177,10 +194,15 @@ it("会議への切り替えで既に録音された区間を順に追い、保�
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("書き込みが止まった未完成の区間では短い間隔での再確認を続けない", async context => {
-  const recognize = vi.fn(async () => "unexpected");
+it("2区間目の書き込みが止まったら短い間隔での再確認を続けない", async context => {
+  const recognize = vi.fn(async () => "opening");
   const { advance, preview, file } = await startDictation(context, recognize);
-  await writeFile(file, Buffer.alloc(WAV_HEADER_SIZE + 44 * DEFAULT_SAMPLE_RATE * 2 - 2, 7));
+  const second = DEFAULT_SAMPLE_RATE * 2;
+  await writeFile(file, Buffer.alloc(WAV_HEADER_SIZE + 45 * second, 7));
+  await advance(5000);
+  expect(recognize).toHaveBeenCalledOnce();
+  // Flat energy gives a 39.9 s cut. Stop one frame short of 39.9 + 44 s.
+  await appendFile(file, Buffer.alloc(38.9 * second - 2, 7));
   await advance(5000);
   expect(vi.getTimerCount()).toBe(2);
   await advance(1000);
@@ -189,7 +211,7 @@ it("書き込みが止まった未完成の区間では短い間隔での再確�
   expect(vi.getTimerCount()).toBe(1);
   preview.quiesce("clip");
   expect(vi.getTimerCount()).toBe(0);
-  expect(recognize).not.toHaveBeenCalled();
+  expect(recognize).toHaveBeenCalledOnce();
 });
 
 it("aborts an in-flight local request and removes its temporary WAV on stop", async context => {

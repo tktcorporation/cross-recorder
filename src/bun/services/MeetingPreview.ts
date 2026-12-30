@@ -114,8 +114,9 @@ export function createMeetingPreview({ recognize, onRelease }: Options) {
             const growing = size > input.lastSize;
             input.lastSize = size;
             if (missing > 0 || !accepting) {
-              // A stalled writer falls back to the regular poll.
-              if (growing) nextWindowAt = Math.min(nextWindowAt, readyAt);
+              // Keep the regular poll for stalled writers and the first cut.
+              // An audible tail at 44–45 s still needs whole-file recognition.
+              if (offset > 0 && growing) nextWindowAt = Math.min(nextWindowAt, readyAt);
               continue;
             }
             pcm = await readExactly(file, position, windowBytes);

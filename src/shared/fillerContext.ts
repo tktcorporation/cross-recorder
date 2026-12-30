@@ -46,9 +46,10 @@ const quantities = new Set([
 function englishMention(before: string, right: string, pause: boolean) {
   // Unlike Japanese, this side of the match separates words with spaces.
   const left = before.replace(/[、，, ]+/gu, " ").trimEnd();
+  const startsSentence = /(?:^|[.!?。！？])$/u.test(left);
   const name = /\b(?:word(?: (?:is|was))?|named|called|spell(?:ed)?|say|said|typed?|write|wrote|written|uttered|count(?:ed|ing)?|u[hm] (?:and|or))$/iu;
   const reporting = /\b(?:hear|heard|hearing|repeat\w*|mention\w*|record\w*|us(?:e[ds]?|ing)|u[hm],? (?:then|and|or))$/i;
-  const determiner = /\b(?:an|each|every|(?:a|this|that|the|my|your|his|her|our|their) (?:only|single|first|last|final)|count(?:ed)? \w+)$/i;
+  const determiner = /\b(?:an|each|every|(?:a|this|that|the|my|your|his|her|our|their) (?:only|single|first|last|final))$/i;
   if (name.test(left) || determiner.test(left) ||
       /^(?:means?|stands for|sounds like|(?:and|or) u[hm])\b/i.test(right) ||
       (/\buse[ds]?$/i.test(left) && /^as\b/i.test(right))) return true;
@@ -71,16 +72,18 @@ function englishMention(before: string, right: string, pause: boolean) {
     const unit = modifier[1].split("-").at(-1)?.toLowerCase() ?? "";
     const quantified = quantities.has(unit) || /^\p{Nd}+$/u.test(unit);
     const nounEnd = /^(?:$|[.!?。！？]|(?:in|and|or|then|from|on|before|after)\b)/iu.test(right);
-    if (quantified && nounEnd) return true;
-    // Check the verb before a modifier as well ("heard only um twice").
-    if ((quantified || nounEnd || directCount) && (name.test(prefix) || reporting.test(prefix))) return true;
+    if (quantified && (nounEnd || directCount)) return true;
+    // In "heard only um twice", only modifies um. In "heard music um
+    // twice", music is the object of heard.
+    const limited = /^(?:only|just|another|the)$/i.test(modifier[1]) && (nounEnd || directCount);
+    if ((quantified || limited) && (name.test(prefix) || reporting.test(prefix))) return true;
   }
 
   if (count) {
     // A pause before a frequency or "once we finish" can start a new
     // clause. With a reporting verb, allow modifiers before the count.
     const rest = clause.slice(count.index + count[0].length);
-    if (!pause && count.index === 0 && /^(?:$|[,、，]| in\b)/iu.test(rest)) return true;
+    if (startsSentence && !pause && count.index === 0 && /^(?:$|[,、，]| in\b)/iu.test(rest)) return true;
     if (directCount && reporting.test(left)) return true;
   }
 
@@ -89,7 +92,7 @@ function englishMention(before: string, right: string, pause: boolean) {
   const countedPredicate = count && /^(?:appear(?:s|ed)?|occur(?:s|red)?|(?:has|had) been)\b/i.test(right);
   if (!countedPredicate && !/^(?:is|was)\b/i.test(right)) return false;
   if (/\b(?:one|a|the|1)$/i.test(left)) return true;
-  return /(?:^|[.!?。！？])$/u.test(left) &&
+  return startsSentence &&
     !/^(?:is|was) (?:there|this|that|it|he|she|anyone)\b/i.test(right) &&
     !/^[^.!?。！？]*[?？]/u.test(right);
 }

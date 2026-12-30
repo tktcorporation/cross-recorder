@@ -326,6 +326,7 @@ type TranscriptPart = {
   // These checks follow a split response even inside a larger Library repair.
   editOffsets?: number[];
   continuesOriginal?: true;
+  spaceBefore?: true;
 } | AudioRange;
 type Token = { text: string; range: AudioRange; joinsPrevious: boolean; spaceBefore?: boolean };
 type Section = { parts: TranscriptPart[] };
@@ -367,7 +368,7 @@ function transcriptText(separator: string, prefix = "") {
     get text() { return text; },
     append(part: TranscriptPart, gap = "\n") {
       const verbatim = "text" in part && part.verbatim;
-      if (separate && !verbatim) text += separator;
+      if (separate && !verbatim) text += "text" in part && part.spaceBefore ? " " : separator;
       separate = !verbatim && !("text" in part && /\s$/.test(part.text));
       const offset = text.length;
       text += "text" in part ? part.text : gap;
@@ -460,8 +461,7 @@ const numericInfix = /^[.,:/'’．，：／٫٬点點]$/u;
 // letters of a mixed-case name such as OpenAI or XMLParser.
 const leftAcronym = /(?<![\p{Cased}\p{N}])[A-ZＡ-Ｚ]+[\p{Zs}\t]*[A-ZＡ-Ｚ]$/u;
 const rightAcronym = /^[A-ZＡ-Ｚ][\p{Zs}\t]*[A-ZＡ-Ｚ]+(?![\p{Cased}\p{N}])/u;
-function separatesValues(left: string, right: string) {
-  if (leftAcronym.test(left) && rightAcronym.test(right)) return true;
+function separatesNumbers(left: string, right: string) {
   const [, before = "", a = ""] = /(.?)(.)$/su.exec(left) ?? [];
   const [, b = "", after = ""] = /^(.)(.?)/su.exec(right) ?? [];
   if (isSpeechDigit(a) && isSpeechDigit(b)) {
@@ -472,35 +472,47 @@ function separatesValues(left: string, right: string) {
     (numericInfix.test(b) && isSpeechDigit(a) && isSpeechDigit(after));
 }
 
+// Inspect only retained request edges. An edge that used to be a gap is
+// governed by reconcileJoins. The accepted retry may split PM into P | M
+// or XMLParser into XML | Parser. Classify the original name in both cases.
+// Numeric marks need local context: never reach across an internal retry
+// cut that already established a decimal continuation.
+function retainedEdge({ current, original }: Choice, side: 0 | -1) {
+  const part = current.parts.at(side);
+  const source = (original ?? current).parts.at(side);
+  if (!part || !("text" in part) || !source || !("text" in source)) return;
+  const acronym = (side === 0 ? rightAcronym : leftAcronym).test(source.text);
+  return { part, text: part.text, acronym };
+}
+
 // A file cut alone is not a pause. Fall back to the file edges for untimed
 // requests, so only intervening silent audio can separate their values.
 function separatePausedValues(choices: (Choice<TimedSection> & AudioRange)[], minPause: number) {
-  let previous = "";
+  let previous: ReturnType<typeof retainedEdge>;
   let lastEnd = 0;
-  let pausedMark: { text: string } | undefined;
-  for (const { current, original, start, end } of choices) {
-    const first = current.parts[0];
-    if (!first) continue; // Skip silence without losing the previous utterance.
-    // An edge that was a gap is governed by reconcileJoins. An edit
-    // elsewhere must not disable spacing at the opposite, retained edge.
-    const originalParts = (original ?? current).parts;
-    const head = originalParts[0], tail = originalParts.at(-1);
+  let pausedMark: Extract<TranscriptPart, { text: string }> | undefined;
+  for (const choice of choices) {
+    const { current, start, end } = choice;
+    if (!current.parts.length) continue; // Skip silence, but never skip a gap.
+    const first = retainedEdge(choice, 0), last = retainedEdge(choice, -1);
     const onset = current.ranges[0]?.start ?? start;
     const paused = onset - lastEnd >= minPause;
-    if (head && "text" in head && previous && (paused || pausedMark) && "text" in first && separatesValues(previous, first.text)) {
+    if (first && previous && (paused || pausedMark) &&
+        ((previous.acronym && first.acronym) || separatesNumbers(previous.text, first.text))) {
       // If the break came before an isolated point, keep the fractional
       // part together unless it also started after a break.
-      if (pausedMark) pausedMark.text = " " + pausedMark.text;
-      if (paused) first.text = " " + first.text;
+      if (pausedMark) pausedMark.spaceBefore = true;
+      if (paused) first.part.spaceBefore = true;
     }
     lastEnd = current.ranges.at(-1)?.end ?? end;
-    const last = tail && "text" in tail ? current.parts.at(-1) : undefined;
-    const text = last && "text" in last ? last.text : "";
     // A mark can arrive alone (二 | 点 | 五). Keep up to two UTF-16 units
     // for the preceding digit without rescanning the whole transcript.
-    const isolatedMark = last === first && numericInfix.test(text);
-    pausedMark = isolatedMark && paused && "text" in first ? first : undefined;
-    previous = isolatedMark ? previous.slice(-2) + text : text;
+    pausedMark = undefined;
+    if (previous && last && first?.part === last.part && numericInfix.test(last.text)) {
+      if (paused) pausedMark = last.part;
+      last.text = previous.text.slice(-2) + last.text;
+    }
+    previous = last;
   }
 }
 

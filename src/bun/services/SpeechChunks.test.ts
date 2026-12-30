@@ -1859,6 +1859,39 @@ it.each(["dictation", "meeting"])("片側だけを再認識したときも反対
   expect(suffix).toHaveBeenCalledTimes(4);
 });
 
+it.each([
+  ["NPM", "P", "M", "NPM PM"],
+  ["NPM", "XML", "Parser", "NPMXMLParser"],
+  ["NPM", "Ｐ", "Ｍ", "NPM ＰＭ"],
+] as const)("再認識で %s の後の %s と %s が分割されても一語として判定する", async (left, a, b, expected) => {
+  writeRecording(Buffer.alloc(800, 7).fill(0, 390, 410), 1, 5);
+  for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {
+    const recognize = vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce({ text: left, firstWord: 0, lastWordEnd: 39 })
+      .mockResolvedValueOnce({ text: a + b, firstWord: 1, lastWordEnd: 30, words: [[0, 1, 18], [a.length, 20, 30]] })
+      .mockResolvedValueOnce({ text: a, firstWord: 1, lastWordEnd: 18 })
+      .mockResolvedValueOnce({ text: b + "終わり。", firstWord: 0, lastWordEnd: 20, words: [[0, 0, 10], [b.length, 10, 20]] });
+    expect(await transcribe(file, "ja", recognize)).toMatchObject({ text: expected + "終わり。", incomplete: false });
+    expect(recognize).toHaveBeenCalledTimes(4);
+  }
+});
+
+it.each([
+  ["NP", "M", "NPM PM"],
+  ["Open", "AI", "OpenAIPM"],
+] as const)("再認識で %s と %s が分割されても次の発話との区切りを保つ", async (a, b, expected) => {
+  writeRecording(Buffer.alloc(800, 7).fill(0, 390, 410), 1, 5);
+  for (const transcribe of [transcribeDictationWav, transcribeMeetingWav]) {
+    const recognize = vi.fn<() => Promise<SpeechResult>>()
+      .mockResolvedValueOnce({ text: a + b, firstWord: 10, lastWordEnd: 39, words: [[0, 10, 16], [a.length, 20, 39]] })
+      .mockResolvedValueOnce({ text: "前。" + a, firstWord: 0, lastWordEnd: 16, words: [[0, 0, 10], [2, 10, 16]] })
+      .mockResolvedValueOnce({ text: b, firstWord: 0, lastWordEnd: 19 })
+      .mockResolvedValueOnce({ text: "PM", firstWord: 1, lastWordEnd: 40 });
+    expect(await transcribe(file, "ja", recognize)).toMatchObject({ text: "前。" + expected, incomplete: false });
+    expect(recognize).toHaveBeenCalledTimes(4);
+  }
+});
+
 it.each(["dictation", "meeting"])("別々の数字の間に空白を入れても後の未認識区間だけを復旧する（%s）", async mode => {
   writeRecording(Buffer.alloc(1200, 7).fill(0, 390, 410), 1, 5);
   const transcribe = mode === "dictation" ? transcribeDictationWav : transcribeMeetingWav;

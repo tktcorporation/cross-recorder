@@ -1,5 +1,52 @@
 # cross-recorder
 
+## 0.24.0
+
+### Minor Changes
+
+- [#234](https://github.com/tktcorporation/cross-recorder/pull/234) [`c9d908f`](https://github.com/tktcorporation/cross-recorder/commit/c9d908fe521d9d1ac96f3ac8ff469e5d1f955b47) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 履歴から略語を音声入力の表記辞書に登録するとき、同じ略語の別の表記も選んで保存できます。
+  たとえば、日本語の文字起こしで `PNPM` を `pnpm` に直すとき、`P N P M` と `ピーエヌピーエム` も選べます。追加した表記は設定から個別に削除できます。
+
+- [#231](https://github.com/tktcorporation/cross-recorder/pull/231) [`a3d26c7`](https://github.com/tktcorporation/cross-recorder/commit/a3d26c7af3d016b907b260d63f84f0a9af0235c2) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Mac の音声入力で、設定の「Speech recognition」から SpeechTranscriber を選べます。macOS 26 以降で対応する言語のモデルを使い、認識できない区間は従来の方式で端末内で再試行します。既定の設定と会議の認識方式は変わりません。
+
+- [#245](https://github.com/tktcorporation/cross-recorder/pull/245) [`b9d9dd1`](https://github.com/tktcorporation/cross-recorder/commit/b9d9dd1e84243fa4666f71780cf5508582bcb54c) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Mac で Fn を離してから文字が入力されるまでの時間を測れます。録音していないときにメニューバーのアイコンを Option＋クリックし、「Measure Paste Time…」を選んでください。
+
+- [#247](https://github.com/tktcorporation/cross-recorder/pull/247) [`d9877c8`](https://github.com/tktcorporation/cross-recorder/commit/d9877c889a30430f4ed601fa2bbe970358c4c003) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Mac で別のアプリに音声入力すると、停止から ⌘V の送信までの時間を自動で測ります。
+  メニューバーのアイコンを Option＋クリックすると、初回から結果を確認できます。
+  対応する入力欄では、文字数とカーソル位置の変化を検知するまでの時間も表示します。
+
+### Patch Changes
+
+- [#226](https://github.com/tktcorporation/cross-recorder/pull/226) [`fb9f69e`](https://github.com/tktcorporation/cross-recorder/commit/fb9f69edb073c6d84153d1f39764c4f46a6dc712) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 録音中に Apple Speech の端末内認識が一部の区間で失敗しても、その後の音声の処理を続けます。録音後の文字起こしで、失敗した区間の認識を再試行します。
+
+- [#244](https://github.com/tktcorporation/cross-recorder/pull/244) [`6b059bf`](https://github.com/tktcorporation/cross-recorder/commit/6b059bff7d508b5a23f792ca21b59ee097637244) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Mac の Apple Speech で長い音声入力や会議を文字起こしするとき、録音済みの区間を早めに認識し、停止後に処理する音声を減らします。
+
+- [#236](https://github.com/tktcorporation/cross-recorder/pull/236) [`fadf1a8`](https://github.com/tktcorporation/cross-recorder/commit/fadf1a8dd3326af0164834afcdb57f6c04deb906) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力や会議の再認識で一部の発話だけが戻ったとき、未認識の表示が消える問題を修正しました。認識できた言葉を残し、音声が残っている区間を履歴から再試行できます。
+
+- [#238](https://github.com/tktcorporation/cross-recorder/pull/238) [`6c10818`](https://github.com/tktcorporation/cross-recorder/commit/6c10818d8a6800524050c54dec907a0d4ed2a4ec) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力で「えっと、と2回言いました。」のように、言葉そのものを話題にしたときに「えっと」が消える問題を修正しました。
+
+- [#237](https://github.com/tktcorporation/cross-recorder/pull/237) [`f768f82`](https://github.com/tktcorporation/cross-recorder/commit/f768f820d6910c8eb7f7de479308406d7f8d9f96) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Linux で音声入力の準備に時間がかかると、文字が入力欄に挿入されず手動で貼り付ける必要があった問題を改善しました。
+
+- [#230](https://github.com/tktcorporation/cross-recorder/pull/230) [`bcfcb76`](https://github.com/tktcorporation/cross-recorder/commit/bcfcb760e3645c55ec36a444a9fd266ca1e8c55b) Thanks [@tktcorporation](https://github.com/tktcorporation)! - macOS 26 以降で、音声認識ツールが SpeechTranscriber の確定した発言を録音順につなぎ、時刻とともに返せるようになりました。アプリの既定の認識方式は変わりません。
+
+- [#227](https://github.com/tktcorporation/cross-recorder/pull/227) [`34da050`](https://github.com/tktcorporation/cross-recorder/commit/34da0506cc3644e4ec3337a604d888bb069a4f6e) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力で英大文字が1文字ずつ空白で区切られているとき、表記辞書が略語の一部だけを置き換える問題を修正しました。
+  たとえば、`N P M` を `npm` に変換するよう登録しても、`T N P M` はそのまま残ります。
+
+- [#239](https://github.com/tktcorporation/cross-recorder/pull/239) [`112bf7d`](https://github.com/tktcorporation/cross-recorder/commit/112bf7db7d08ba5bd7ed407bbdd6f4a2ac4d287d) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力の表記辞書で、略語の一部だけが置き換わる問題を修正しました。
+  たとえば、`P M` を `PM` に変換するよう登録しても、`BN P M` はそのまま残ります。全角と半角が混ざった `ＴNPM` の中の `NPM` も書き換えません。
+
+- [#233](https://github.com/tktcorporation/cross-recorder/pull/233) [`1dd86ef`](https://github.com/tktcorporation/cross-recorder/commit/1dd86efc0bc31f5faaad15d250acd5fb0f5ff48e) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力の表記辞書がカタカナ語の一部だけを置き換える問題を修正しました。
+  たとえば、`スラック` を `Slack` に変換するよう登録しても、`スラックス` はそのまま残ります。
+
+- [#242](https://github.com/tktcorporation/cross-recorder/pull/242) [`ec57f7e`](https://github.com/tktcorporation/cross-recorder/commit/ec57f7e1b9e31eaa38ea96c8014c81124581d796) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 録音履歴が多いとき、マイクでの音声入力を止めてから認識を開始し、原文を保存するまでの待ち時間を短縮しました。
+
+- [#233](https://github.com/tktcorporation/cross-recorder/pull/233) [`3e3e3fa`](https://github.com/tktcorporation/cross-recorder/commit/3e3e3fad47672b2f01c897c1e2d2c471e1e62284) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 設定画面のバージョン番号と更新状況を、フェードなしですぐに表示します。
+
+- [#240](https://github.com/tktcorporation/cross-recorder/pull/240) [`1555a9c`](https://github.com/tktcorporation/cross-recorder/commit/1555a9c15ece6da104059dcbdecc0c0a982187df) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 音声入力の前に、設定の表記辞書で略語の綴りをまとめて登録できます。
+  たとえば、日本語の音声認識を選び、Written に `pnpm` と入力すると、`PNPM`、`P N P M`、`ピーエヌピーエム` から変換したい表記だけを選んで保存できます。
+
+- [#243](https://github.com/tktcorporation/cross-recorder/pull/243) [`e4a0e78`](https://github.com/tktcorporation/cross-recorder/commit/e4a0e78dd97a3e3c0a2c2a6b9911fb4c290af7ad) Thanks [@tktcorporation](https://github.com/tktcorporation)! - 長い日本語・中国語の音声入力や会議で、録音を分けて認識したときに、長い間を挟んだ数字や大文字の略語がつながる問題を修正しました。たとえば「15」と「0」の発話が2秒以上離れていれば「15 0」と区切ります。
+
 ## 0.23.0
 
 ### Minor Changes

@@ -25,14 +25,21 @@ const identifier = /[\wＡ-Ｚａ-ｚ０-９＿]/u;
 const gap = /[\p{Zs}\t]+/u.source;
 // A short group contains a capital and at most one more capital or digit.
 // Longer words such as API and NPM stand on their own.
-const group = /(?:[A-ZＡ-Ｚ][A-ZＡ-Ｚ0-9０-９]?|[0-9０-９][A-ZＡ-Ｚ])/u.source;
+const letter = /[A-ZＡ-Ｚ]/u.source;
+const pair = /(?:[A-ZＡ-Ｚ][A-ZＡ-Ｚ0-9０-９]|[0-9０-９][A-ZＡ-Ｚ])/u.source;
+const group = `(?:${letter}|${pair})`;
 // Apply extra spacing guards to spelled initials and their Japanese
 // compounds. Compact names ("UI") and literal phrases ("C++", "C drive")
 // still stand on their own, even beside another short word.
-const japanese = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u.source;
-const singleInitial = /^[A-ZＡ-Ｚ]$/u;
-const startsWithGroup = new RegExp(`^${group}(?:${japanese}|${gap}${group}(?!${identifier.source}))`, "u");
-const endsWithGroup = new RegExp(`(?:${japanese}|(?<!${identifier.source})${group}${gap})${group}$`, "u");
+const japanese = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}ーｰ]/u.source;
+const fullRun = new RegExp(`^(?:${letter}|${group}(?:${gap}${group})+)$`, "u");
+const startsWithRun = new RegExp(`^${group}(?:${gap}${group})*${japanese}`, "u");
+const endsWithRun = new RegExp(`${japanese}${group}(?:${gap}${group})*$`, "u");
+// Continue to protect a single initial even after a label like "A:T".
+// A pair needs a prose boundary, so neither end of CI/CD counts.
+const boundary = /[\s\0\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}.,!?，。！？、…'"]/u.source;
+const previous = `(?<!(?:(?<!${identifier.source})${letter}|(?<=^|${boundary})${pair})${gap})`;
+const following = `(?!${gap}(?:${letter}(?!${identifier.source})|${pair}(?=$|${boundary})))`;
 
 // Test boundaries before choosing a match. A partial phrase in "VＰN P M"
 // must not consume the start of an independent rule for "P M".
@@ -50,8 +57,9 @@ function dictionaryAlternatives(phrases: Iterable<string>, purpose: "replace" | 
       if (katakana.test(first)) left = `(?=${first})(?<!${katakanaWithMarks})`;
       else if (kanaMark.test(first)) left = `(?<!${katakanaPart})`;
       if (endsInKatakana.test(phrase)) right = `(?!${katakanaPart})`;
-      if (singleInitial.test(phrase) || startsWithGroup.test(phrase)) left += `(?=${first})(?<!${start}${group}${gap})`;
-      if (singleInitial.test(phrase) || endsWithGroup.test(phrase)) right += `(?!${gap}${group}${end})`;
+      const run = fullRun.test(phrase);
+      if (run || startsWithRun.test(phrase)) left += `(?=${first})${previous}`;
+      if (run || endsWithRun.test(phrase)) right += following;
     }
     const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return left + escaped + right;

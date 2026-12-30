@@ -336,6 +336,18 @@ describe("personal dictionary", () => {
     expect(prepared.restore(prepared.text)).toBe(text);
   });
 
+  it.each([true, false])("keeps compound names outside a run of initials with cleanup %s", cleanup => {
+    const rules = [
+      { from: "A P I", to: "API" }, { from: "UK AI-based", to: "British AI-based" },
+      { from: "AI", to: "artificial intelligence" }, { from: "AI-based UK", to: "AI-based British" },
+    ];
+    const text = "Use the CI/CD A P I. A P I CI/CD. A UK AI-based platform. AI-based UK TV.";
+    const expected = "Use the CI/CD API. API CI/CD. A British AI-based platform. AI-based British TV.";
+    expect(formatDictation(text, { cleanup, replacements: rules })).toBe(expected);
+    const prepared = prepareFillerText(text, rules);
+    expect(prepared.restore(prepared.text)).toBe(expected);
+  });
+
   it.each([true, false])("keeps initials intact on either side of a label with cleanup %s", cleanup => {
     const text = "サーバーA：T N P M、N P M X：OK、A:T N P M、N P M X:OK";
     expect(formatDictation(text, { cleanup, replacements: initials })).toBe(text);

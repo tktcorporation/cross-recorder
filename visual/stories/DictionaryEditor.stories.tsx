@@ -191,17 +191,41 @@ export const ChangedChoices: Story = {
     await userEvent.click(canvas.getByText("Personal dictionary"));
     await userEvent.type(canvas.getByLabelText("Written"), "pnpm");
     await userEvent.click(canvas.getByRole("checkbox", kana));
+    await userEvent.click(canvas.getByRole("checkbox", spaced));
     window.dispatchEvent(new CustomEvent("resident-language-changed", { detail: { language: "en" } }));
     await expect(await canvas.findByRole("alert")).toHaveTextContent(/spellings changed/);
     await expect(canvas.queryByRole("checkbox", kana)).not.toBeInTheDocument();
+    await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
     await userEvent.click(canvas.getByRole("checkbox", compact));
     const existing = { from: "PNPM", to: "other" };
     savePreferences({ cleanup: false, replacements: [existing] });
     await waitFor(() => expect(canvas.queryByRole("checkbox", compact)).not.toBeInTheDocument());
-    await expect(canvas.getByRole("button", { name: "Add rule" })).toBeDisabled();
-    await userEvent.click(canvas.getByRole("checkbox", spaced));
-    await userEvent.click(canvas.getByRole("button", { name: "Add rule" }));
+    await expect(canvas.getByRole("checkbox", spaced)).toBeChecked();
+    await userEvent.click(await canvas.findByRole("button", { name: "Add rule" }));
     await expect(readPreferences()).toEqual({ cleanup: false, replacements: [existing, { from: spaced.name, to: "pnpm" }] });
+  },
+};
+
+export const RetryReadWhileEditing: Story = {
+  beforeEach() { savePreferences({ cleanup: true, replacements: [rule] }); },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByText("Personal dictionary"));
+    await userEvent.click(canvas.getByRole("button", { name: "Edit notes" }));
+    await userEvent.type(canvas.getByLabelText("Written"), " today");
+    const save = canvas.getByRole("button", { name: "Save rule" });
+    const read = spyOn(localStorage, "getItem").mockImplementationOnce(() => {
+      throw new DOMException("Blocked", "SecurityError");
+    });
+    try {
+      await userEvent.click(save);
+      await expect(canvas.getByRole("alert")).toHaveTextContent(/Couldn’t read/);
+      await expect(save).toBeEnabled();
+      await expect(readPreferences().replacements).toEqual([rule]);
+    } finally {
+      read.mockRestore();
+    }
+    await userEvent.click(save);
+    await expect(readPreferences().replacements).toEqual([{ ...rule, to: "minutes today" }]);
   },
 };
 
@@ -221,6 +245,19 @@ export const RuleLimit: Story = {
     await expect(second).toHaveAccessibleDescription(/fewer spellings.*50/);
     await expect(canvas.getByRole("button", { name: "Add 2 rules" })).toBeDisabled();
     await expect(readPreferences().replacements).toHaveLength(49);
+    const write = spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    try {
+      await userEvent.click(canvas.getByRole("button", { name: "Remove phrase 0" }));
+      await expect(canvas.getByRole("alert")).toHaveTextContent(/Couldn’t save/);
+      await expect(readPreferences().replacements).toHaveLength(49);
+    } finally {
+      write.mockRestore();
+    }
+    await userEvent.click(second);
+    await userEvent.click(second);
+    await expect(second).toHaveAccessibleDescription(/fewer spellings.*50/);
   },
 };
 

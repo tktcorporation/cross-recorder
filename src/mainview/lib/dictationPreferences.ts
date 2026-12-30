@@ -29,7 +29,7 @@ export function notifyCorrectionSettings(change: CorrectionChange) {
   for (const listener of listeners) listener(change);
 }
 
-type PreferenceState = { preferences: DictationPreferences; error: string | null; damaged?: string };
+type PreferenceState = { preferences: DictationPreferences; error: string | null; damaged?: string; unavailable?: true };
 
 export function loadPreferences(): PreferenceState {
   if (typeof window === "undefined") return { preferences: defaultPreferences, error: null };
@@ -38,7 +38,7 @@ export function loadPreferences(): PreferenceState {
     raw = window.localStorage.getItem(key);
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
-    return { preferences: defaultPreferences, error: "Couldn’t read the local dictionary. Using default settings." };
+    return { preferences: defaultPreferences, unavailable: true, error: "Couldn’t read the local dictionary. Check local storage and try again." };
   }
   if (raw === null) return { preferences: defaultPreferences, error: null };
   let parsed: unknown;

@@ -66,7 +66,7 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
   const check = editorRule(preferences, draft, editing, checked, language);
   const preview = damaged === undefined ? check.preview : undefined;
   const canSave = Boolean(preview);
-  const message = damaged !== undefined ? error : check.error || error;
+  const message = error ?? check.error;
   const errorId = useId();
   const [sample, setSample] = useState({ text: "Um, send the notes.", custom: false });
   const sampleText = preview && !sample.custom ? check.from.trim() : sample.text;
@@ -81,14 +81,20 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
   }), []);
   useEffect(() => {
     if (!check.stale) return;
-    setChecked([]);
-    setDraftError(check.error);
-  }, [check.stale, check.error]);
+    setChecked(current => current.filter(value => check.choices.includes(value)));
+    setState(current => current.error ? current : { ...current, error: check.error });
+  }, [check.stale, check.error, check.choices]);
+
+  // A failed read says nothing about whether the rule being edited still
+  // exists. Keep the last readable values and recheck storage on retry.
+  function showResult(result: ReturnType<typeof loadPreferences>) {
+    setState(current => result.unavailable ? { ...current, error: result.error } : result);
+  }
 
   function save(update: (current: DictationPreferences) => DictationPreferences | null) {
     const current = loadPreferences();
     if (current.error) {
-      setState(current);
+      showResult(current);
       return false;
     }
     const next = update(current.preferences);
@@ -104,14 +110,10 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
     return true;
   }
 
-  function setDraftError(error: string | null) {
-    setState(current => current.damaged === undefined ? { ...current, error } : current);
-  }
-
   function change(next: typeof empty, selected: string[] = []) {
     setDraft(next);
     setChecked(selected);
-    setDraftError(null);
+    setState(current => current.damaged === undefined && !current.unavailable ? { ...current, error: null } : current);
   }
 
   function edit(rule = empty) {
@@ -123,7 +125,7 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
   function submit() {
     if (!canSave) return;
     const result = saveEditorRule(draft, editing, checked, language);
-    setState(result);
+    showResult(result);
     if (result.error) return;
     if (!sample.custom) setSample({ text: check.from.trim(), custom: false });
     edit();
@@ -213,9 +215,9 @@ export function DictionaryEditor({ language: savedLanguage }: { language?: strin
             {damaged !== undefined && (
               <Button type="button" variant="link" size="sm" aria-describedby={errorId} onClick={() => {
                 const next = resetDamagedPreferences(damaged);
-                setState(next);
+                showResult(next);
                 if (!next.error) setEditing(null);
-                if (next.damaged === undefined) written.current?.focus();
+                if (next.damaged === undefined && !next.unavailable) written.current?.focus();
               }}>Reset dictionary</Button>
             )}
           </div>

@@ -28,12 +28,13 @@ const gap = /[\p{Zs}\t]+/u.source;
 const group = /(?:[A-ZＡ-Ｚ][A-ZＡ-Ｚ0-9０-９]?|[0-9０-９][A-ZＡ-Ｚ])/u.source;
 // Only a whole group, a run of initials, or a group touching Japanese
 // text extends an abbreviation. The C in "C++" or "C drive" does not.
-const japanese = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u.source;
-// Check the whole neighboring token as well. Sentence breaks delimit
-// initials, but the C of Objective-C or C++ is part of a longer name.
-const boundary = /[\s\p{Ps}\p{Pe}\p{Pi}\p{Pf}、。，,！？!?；;…]/u.source;
-const groupStart = `(?:^|${boundary}|${japanese}|(?<!${identifier.source})[.．:：])`;
-const groupEnd = `(?:$|${boundary}|${japanese}|[.．:：](?!${identifier.source}))`;
+const japanese = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u.source;
+// Keep code-name suffixes (C++, F#) and links between letters (Objective-C,
+// X/Y) attached. Prose and placeholders around a run leave its initials intact.
+const suffix = /[+#＋＃]/u.source;
+const connector = /[.．:：/／&＆－-]/u.source;
+const groupStart = `(?<!${identifier.source}|${identifier.source}${connector})`;
+const groupEnd = `(?!${identifier.source}|${suffix}|${connector}${identifier.source})`;
 const startsWithGroup = new RegExp(`^${group}(?:$|${japanese}|${gap}${group}${groupEnd})`, "u");
 const endsWithGroup = new RegExp(`(?:^|${japanese}|${groupStart}${group}${gap})${group}$`, "u");
 

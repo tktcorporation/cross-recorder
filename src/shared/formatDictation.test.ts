@@ -328,6 +328,14 @@ describe("personal dictionary", () => {
     expect(formatDictation(text, { cleanup: false, replacements: initials })).toBe(text);
   });
 
+  it.each([true, false])("preserves neighboring initials across prose, quotes and protected code with cleanup %s", cleanup => {
+    const text = "サーバーT N P M、次か\u3099T N P M、N P M X・確認、Check N P M X's status. " +
+      "Use this—T N P M。\n「商品」T N P M、N P M X「商品」、`abc`T N P M、N P M T`end`";
+    expect(formatDictation(text, { cleanup, replacements: initials })).toBe(text);
+    const prepared = prepareFillerText(text, initials);
+    expect(prepared.restore(prepared.text)).toBe(text);
+  });
+
   it.each([true, false])("looks past mixed widths in longer words with cleanup %s", cleanup => {
     const rules = [{ from: "Ｐ Ｍ", to: "PM" }, { from: "P M", to: "PM" }, { from: "P", to: "p" }];
     expect(formatDictation("OpenＡI Ｐ Ｍ、Ｐ Ｍ AＰI、ＡＢC P M、P M LＬＭ、API P AＰI", { cleanup, replacements: rules }))

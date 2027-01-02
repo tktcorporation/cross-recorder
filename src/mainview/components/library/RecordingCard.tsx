@@ -34,7 +34,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand, partia
     <div
       className={cn(
         "grid grid-cols-[minmax(0,1fr)_2.75rem] items-center rounded-xl px-2 transition-colors sm:px-3",
-        isExpanded ? "surface-panel" : "hover:bg-secondary",
+        isExpanded ? "surface-panel ring-1 ring-border" : "hover:bg-secondary/60",
       )}
     >
       <button

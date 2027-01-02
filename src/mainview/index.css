@@ -6,6 +6,7 @@
 
 @theme inline {
   --inset-shadow-silver: var(--material-silver-rim);
+  --shadow-panel: var(--material-panel-shadow);
 }
 
 @theme {
@@ -100,7 +101,8 @@
 @utility surface-panel {
   background-image: var(--material-panel-fill);
   border-color: var(--material-panel-border);
-  box-shadow: var(--material-panel-shadow);
+  /* shadow の層に載せ、フォーカスの輪と重ねても光る縁と影が残るようにする。 */
+  @apply shadow-panel;
 }
 @utility surface-silver {
   background-image: var(--material-silver-fill);

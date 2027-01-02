@@ -9,8 +9,9 @@
   width: min(calc(100% - 40px), 704px);
   margin: 20px auto 0;
   padding: 14px 20px;
-  background: hsl(var(--surface));
-  border: 1px solid hsl(var(--border));
+  background: var(--material-panel-fill);
+  border: 1px solid var(--material-panel-border);
+  box-shadow: var(--material-panel-shadow);
   border-radius: 18px;
 }
 .capture-stage[data-meeting="true"] { --signal: var(--playback); }
@@ -83,7 +84,7 @@
 .capture-modes [aria-pressed="true"] {
   background: hsl(var(--foreground) / 0.105);
   color: hsl(var(--foreground));
-  box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.055), 0 2px 5px hsl(var(--shadow-ink) / 0.1333);
+  box-shadow: var(--material-selected-rim);
 }
 .capture-modes [aria-pressed="true"] svg {
   color: hsl(var(--signal));
@@ -189,8 +190,8 @@
   width: var(--control-size);
   aspect-ratio: 1;
   color: hsl(var(--background));
-  background: hsl(var(--signal));
-  box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.23);
+  background: var(--material-silver-orb);
+  box-shadow: var(--material-silver-rim), var(--material-silver-glow);
   transition: transform 0.16s, filter 0.16s;
 }
 .capture-button:enabled:hover {

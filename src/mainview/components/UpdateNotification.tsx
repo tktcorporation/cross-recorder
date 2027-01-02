@@ -155,7 +155,7 @@ export function UpdateNotification() {
       return (
         <span
           key="up-to-date"
-          className="text-xs text-success"
+          className="text-xs text-muted-foreground"
         >
           Up to date (v{currentVersion})
         </span>
@@ -167,7 +167,7 @@ export function UpdateNotification() {
         <button
           key="available"
           onClick={handleDownload}
-          className="rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground hover:bg-playback/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="surface-silver rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground hover:bg-playback/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           Update available
         </button>
@@ -199,7 +199,7 @@ export function UpdateNotification() {
           <button
             disabled={busy}
             onClick={handleApply}
-            className="rounded bg-success-solid px-2 py-0.5 text-xs text-foreground enabled:hover:bg-success-solid-hover disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="surface-silver rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground enabled:hover:brightness-110 disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             Restart to update
           </button>
@@ -216,7 +216,7 @@ export function UpdateNotification() {
       return (
         <span
           key="applying"
-          className="text-xs text-progress"
+          className="text-xs text-foreground"
         >
           Updating…
         </span>

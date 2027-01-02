@@ -7,10 +7,6 @@
 @theme {
   --color-warning: var(--warning);
   --color-warning-strong: var(--warning-strong);
-  --color-success: var(--success);
-  --color-success-solid: var(--success-solid);
-  --color-success-solid-hover: var(--success-solid-hover);
-  --color-progress: var(--progress);
   --color-switch-thumb: var(--switch-thumb);
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
@@ -93,6 +89,20 @@
       opacity: 0.3;
     }
   }
+}
+
+/* 質感は tokens.css の --material- を、この名前で当てる。 */
+@utility app-backdrop {
+  background-image: var(--material-backdrop);
+}
+@utility surface-panel {
+  background-image: var(--material-panel-fill);
+  border-color: var(--material-panel-border);
+  box-shadow: var(--material-panel-shadow);
+}
+@utility surface-silver {
+  background-image: var(--material-silver-fill);
+  box-shadow: var(--material-silver-rim);
 }
 
 /*

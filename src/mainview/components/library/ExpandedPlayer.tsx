@@ -458,7 +458,7 @@ export function ExpandedPlayer({ entry, search, initialJump, onJumpHandled }: Pr
             {sources.length > 1 && (
               <select
                 aria-label="Transcription source"
-                className="h-8 max-w-full rounded-md border border-border bg-card px-2 text-xs"
+                className="surface-panel h-8 max-w-full rounded-md border bg-card px-2 text-xs"
                 value={source}
                 disabled={isTranscribing}
                 onChange={(event) => {

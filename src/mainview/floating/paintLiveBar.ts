@@ -2,7 +2,8 @@ import type { FloatingState } from "@shared/floating.js";
 
 export type FloatingColors = {
   surface: string;
-  border: string;
+  surfaceEnd: string;
+  rim: readonly [string, string, string];
   shadow: string;
   text: string;
   recording: string;
@@ -15,7 +16,8 @@ export function readFloatingColors(element: Element): FloatingColors {
   const token = (name: string) => style.getPropertyValue(`--floating-${name}`).trim();
   return {
     surface: token("surface"),
-    border: token("border"),
+    surfaceEnd: token("surface-end"),
+    rim: [token("rim"), token("rim-middle"), token("rim-end")],
     shadow: token("shadow"),
     text: token("text"),
     recording: token("recording"),
@@ -44,10 +46,18 @@ export function paintLiveBar(
   ctx.shadowColor = colors.shadow;
   ctx.shadowBlur = 4 * dpr;
   ctx.shadowOffsetY = dpr;
-  ctx.fillStyle = colors.surface;
+  const glass = ctx.createLinearGradient(0, 10, 0, 44);
+  glass.addColorStop(0, colors.surface);
+  glass.addColorStop(1, colors.surfaceEnd);
+  ctx.fillStyle = glass;
   ctx.fill();
   ctx.restore();
-  ctx.strokeStyle = colors.border;
+  // The rim catches light from above, like the app icon's edge.
+  const rim = ctx.createLinearGradient(0, 10, 0, 44);
+  rim.addColorStop(0, colors.rim[0]);
+  rim.addColorStop(0.45, colors.rim[1]);
+  rim.addColorStop(1, colors.rim[2]);
+  ctx.strokeStyle = rim;
   ctx.lineWidth = 1;
   ctx.stroke();
 

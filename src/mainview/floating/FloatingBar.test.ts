@@ -121,7 +121,7 @@ it("遅れて保存した結果をエラーや貼り付け成功と区別して�
 });
 
 const colors = {
-  surface: "surface", border: "border", shadow: "shadow",
+  surface: "surface", surfaceEnd: "surface-end", rim: ["rim", "rim-middle", "rim-end"] as const, shadow: "shadow",
   text: "text", recording: "recording", meeting: "meeting",
 };
 
@@ -132,6 +132,10 @@ function drawingContext() {
     save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(),
     fill: vi.fn(), stroke: vi.fn(), arc: vi.fn(),
     moveTo: vi.fn(), lineTo: vi.fn(), fillText: vi.fn(),
+    createLinearGradient: vi.fn(() => {
+      const stops: string[] = [];
+      return { stops, addColorStop: (_offset: number, color: string) => { stops.push(color); } };
+    }),
   };
 }
 
@@ -157,10 +161,10 @@ it.each([1, 2])("redraws the complete live surface on consecutive samples at %ix
 
 it.each([["meeting", "meeting"], ["dictation", "recording"]] as const)("paints the %s waveform with the %s color", (mode, wave) => {
   const ctx = drawingContext();
-  const painted: string[] = [];
-  ctx.stroke.mockImplementation(() => painted.push((ctx as unknown as { strokeStyle: string }).strokeStyle));
+  const painted: unknown[] = [];
+  ctx.stroke.mockImplementation(() => painted.push((ctx as unknown as { strokeStyle: unknown }).strokeStyle));
   paintLiveBar(ctx as unknown as CanvasRenderingContext2D, 1, mode, "00:16", [1], false, colors);
-  expect(painted).toEqual([colors.border, colors[wave]]);
+  expect(painted).toEqual([expect.objectContaining({ stops: [...colors.rim] }), colors[wave]]);
 });
 
 it.each(["meeting", "dictation"] as const)("keeps the dot and clock when reduced motion hides the compact %s waveform", (mode) => {

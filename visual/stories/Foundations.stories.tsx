@@ -20,10 +20,10 @@ function readColorTokens() {
   };
   for (const sheet of document.styleSheets) visit(sheet.cssRules);
   const root = getComputedStyle(document.documentElement);
-  return [...names].flatMap((name) => {
+  names.delete("--radius");
+  return [...names].map((name) => {
     const value = root.getPropertyValue(name).trim();
-    const color = /^[\d.]+ [\d.]+% [\d.]+%$/.test(value) ? `hsl(${value})` : value;
-    return CSS.supports("color", color) ? [{ name: name.slice(2), color }] : [];
+    return { name: name.slice(2), color: /^[\d.]+ [\d.]+% [\d.]+%$/.test(value) ? `hsl(${value})` : value };
   });
 }
 
@@ -34,7 +34,7 @@ function Colors() {
     <ul aria-label="Color tokens" style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12, padding: 24, margin: 0, listStyle: "none" }}>
       {tokens.map(({ name, color }) => (
         <li key={name} style={{ fontSize: 11 }}>
-          <div style={{ height: 52, borderRadius: 8, background: color, border: "1px solid hsl(var(--foreground) / 0.16)" }} />
+          <div data-color={color} style={{ height: 52, borderRadius: 8, background: color, border: "1px solid hsl(var(--foreground) / 0.16)" }} />
           <p style={{ margin: "6px 0 0" }}>{name}</p>
         </li>
       ))}
@@ -92,6 +92,10 @@ export const ColorTokens: Story = {
   play: async ({ canvas }) => {
     await expect(await canvas.findByText("recording")).toBeVisible();
     await expect(canvas.getByText("floating-surface")).toBeVisible();
+    const colors = canvas.getByRole("list").querySelectorAll("[data-color]");
+    for (const swatch of colors) {
+      await expect(CSS.supports("color", swatch.getAttribute("data-color") ?? "")).toBe(true);
+    }
   },
 };
 

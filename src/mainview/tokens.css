@@ -5,8 +5,6 @@
   HSL の3値で持つものは hsl(var(--x) / 不透明度) の形で使う。
 */
 :root {
-  color-scheme: dark;
-
   /* primitive: HSL の3値 */
   --primitive-charcoal-900: 220 8.57% 6.86%;
   --primitive-charcoal-800: 220 6% 9.8%;

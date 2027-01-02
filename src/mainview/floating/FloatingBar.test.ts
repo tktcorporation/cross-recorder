@@ -155,6 +155,14 @@ it.each([1, 2])("redraws the complete live surface on consecutive samples at %ix
   expect(ctx.fillText.mock.calls.map(([clock]) => clock)).toEqual(["00:16", "00:16"]);
 });
 
+it.each([["meeting", "meeting"], ["dictation", "recording"]] as const)("paints the %s waveform with the %s color", (mode, wave) => {
+  const ctx = drawingContext();
+  const painted: string[] = [];
+  ctx.stroke.mockImplementation(() => painted.push((ctx as unknown as { strokeStyle: string }).strokeStyle));
+  paintLiveBar(ctx as unknown as CanvasRenderingContext2D, 1, mode, "00:16", [1], false, colors);
+  expect(painted).toEqual([colors.border, colors[wave]]);
+});
+
 it.each(["meeting", "dictation"] as const)("keeps the dot and clock when reduced motion hides the compact %s waveform", (mode) => {
   const ctx = drawingContext();
   const context = ctx as unknown as CanvasRenderingContext2D;

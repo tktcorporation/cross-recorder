@@ -3,29 +3,37 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const utilities = "bg|text|border|ring|ring-offset|outline|fill|stroke|from|via|to|shadow|decoration|accent|caret|divide|placeholder";
+const utilities = "bg|text|border(?:-[trblxyse])?|ring|ring-offset|inset-ring|outline|fill|stroke|from|via|to|shadow|inset-shadow|drop-shadow|text-shadow|decoration|accent|caret|divide|placeholder";
 const palette = "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
 
 const rules = [
-  { name: "hex color", pattern: /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/g },
-  { name: "literal color function", pattern: /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(\s*[\d.]/g },
+  // `&#160;`, `url(#fade)` and `href="#add"` are not colors.
+  { name: "hex color", pattern: /(?<!&|url\(["']?|href=["'])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/g },
+  { name: "literal color function", pattern: /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(\s*(?:[\d.]|$)|\bcolor\(\s*[a-z]/gi },
+  { name: "named color", pattern: /(?:(?<![\w-])(?:color|background(?:-color)?|fill|stroke|border(?:-color)?)\s*:\s*|\b(?:fill|stroke|color)=["'])(?:white|black|red)\b/g },
   { name: "Tailwind palette class", pattern: new RegExp(`(?<![\\w-])(?:${utilities})-(?:(?:${palette})-\\d{2,3}|white|black)(?![\\w-])`, "g") },
+  { name: "primitive token", pattern: /--primitive-[\w-]+/g },
 ];
 
-/** Comments and mask declarations never paint a color, so blank them while keeping line numbers. */
-function blank(source, pattern) {
-  return source.replace(pattern, (match) => match.replace(/[^\n]/g, " "));
+/** Blank matches while keeping line numbers. */
+function blank(text) {
+  return text.replace(/[^\n]/g, " ");
+}
+
+/** Comments and mask declarations never paint a color. Strings are matched first so `"audio/*"` opens no comment. */
+function stripUnpainted(source, isCss) {
+  const strings = String.raw`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60`;
+  const comments = isCss ? String.raw`\/\*[\s\S]*?\*\/` : String.raw`\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/.*$`;
+  const code = source.replace(new RegExp(`(${strings})|${comments}`, "gm"),
+    (match, string) => string ?? blank(match));
+  return isCss ? code.replace(/(?<![\w-])(?:-webkit-)?mask(?:-image)?\s*:[^;{}]*/g, blank) : code;
 }
 
 export function findHardcodedColors(source, isCss) {
-  let code = blank(source, /\/\*[\s\S]*?\*\//g);
-  code = isCss
-    ? blank(code, /(?<![\w-])(?:-webkit-)?mask(?:-image)?\s*:[^;{}]*/g)
-    : blank(code, /(?<=^|\s)\/\/.*$/gm);
   const found = [];
-  code.split("\n").forEach((text, index) => {
+  stripUnpainted(source, isCss).split("\n").forEach((text, index) => {
     for (const { name, pattern } of rules) {
-      for (const [value] of text.matchAll(pattern)) found.push({ line: index + 1, name, value });
+      for (const [value] of text.matchAll(pattern)) found.push({ line: index + 1, name, value: value.trim() });
     }
   });
   return found;

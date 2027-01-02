@@ -12,7 +12,16 @@ test("reports literal colors and palette classes", () => {
     ["#fff", "#0002", "hsl(2"]);
 });
 
+test("reports side utilities, named colors, primitives and code after a string holding a comment opener", () => {
+  assert.deepEqual(values('<p className="border-t-red-500 drop-shadow-black" /><path fill="white" />'),
+    ['fill="white', "border-t-red-500", "drop-shadow-black"]);
+  assert.deepEqual(values("a { color: white; background: color(display-p3 1 0 0); }", true), ["color(d", "color: white"]);
+  assert.deepEqual(values('<p className="bg-[var(--primitive-white)]" />'), ["--primitive-white"]);
+  assert.deepEqual(values('<input accept="audio/*" /><p className="text-red-500">{/* x */}</p>'), ["text-red-500"]);
+});
+
 test("accepts tokens, masks, comments and anchors", () => {
+  assert.deepEqual(values('<a href="#add">&#160;</a><rect fill="url(#fade)" stroke="currentColor" />'), []);
   assert.deepEqual(values('<p className="text-warning bg-switch-thumb" aria-controls="recorder" />'), []);
   assert.deepEqual(values("const a = `hsl(${played})`; // was #fff"), []);
   assert.deepEqual(values("a { color: hsl(var(--foreground) / 0.5); /* #fff */ }", true), []);

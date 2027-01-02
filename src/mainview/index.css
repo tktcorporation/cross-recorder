@@ -119,6 +119,7 @@
 
 @layer base {
   :root {
+    color-scheme: dark;
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
       "Segoe UI", system-ui, "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP",
       "Noto Sans CJK JP", sans-serif;

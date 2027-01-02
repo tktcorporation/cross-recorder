@@ -2,7 +2,8 @@ import type { FloatingState } from "@shared/floating.js";
 
 export type FloatingColors = {
   surface: string;
-  border: string;
+  surfaceEnd: string;
+  rim: readonly [string, string, string];
   shadow: string;
   text: string;
   recording: string;
@@ -15,7 +16,8 @@ export function readFloatingColors(element: Element): FloatingColors {
   const token = (name: string) => style.getPropertyValue(`--floating-${name}`).trim();
   return {
     surface: token("surface"),
-    border: token("border"),
+    surfaceEnd: token("surface-end"),
+    rim: [token("rim"), token("rim-middle"), token("rim-end")],
     shadow: token("shadow"),
     text: token("text"),
     recording: token("recording"),
@@ -44,10 +46,18 @@ export function paintLiveBar(
   ctx.shadowColor = colors.shadow;
   ctx.shadowBlur = 4 * dpr;
   ctx.shadowOffsetY = dpr;
-  ctx.fillStyle = colors.surface;
+  const glass = ctx.createLinearGradient(0, 10, 0, 44);
+  glass.addColorStop(0, colors.surface);
+  glass.addColorStop(1, colors.surfaceEnd);
+  ctx.fillStyle = glass;
   ctx.fill();
   ctx.restore();
-  ctx.strokeStyle = colors.border;
+  // The rim catches light from above, like the app icon's edge.
+  const rim = ctx.createLinearGradient(0, 10, 0, 44);
+  rim.addColorStop(0, colors.rim[0]);
+  rim.addColorStop(0.45, colors.rim[1]);
+  rim.addColorStop(1, colors.rim[2]);
+  ctx.strokeStyle = rim;
   ctx.lineWidth = 1;
   ctx.stroke();
 
@@ -56,10 +66,18 @@ export function paintLiveBar(
   const clockWidth = compact ? Math.min(80, 60 + (clock.length - 8) * 8) : 36;
   // Center the 7px recording dot, optional wave and timer with 11px gaps.
   const left = (176 - 18 - (waveWidth ? waveWidth + 11 : 0) - clockWidth) / 2;
+  // A meeting is marked by a ring, dictation and voice by a solid dot.
   ctx.beginPath();
-  ctx.arc(left + 3.5, 27, 3.5, 0, Math.PI * 2);
-  ctx.fillStyle = colors.recording;
-  ctx.fill();
+  if (mode === "meeting") {
+    ctx.arc(left + 3.5, 27, 3, 0, Math.PI * 2);
+    ctx.strokeStyle = colors.recording;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else {
+    ctx.arc(left + 3.5, 27, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = colors.recording;
+    ctx.fill();
+  }
 
   if (waveWidth) {
     const center = compact ? 3 : 6;

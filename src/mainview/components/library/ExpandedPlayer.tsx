@@ -332,7 +332,7 @@ export function ExpandedPlayer({ entry, search, initialJump, onJumpHandled }: Pr
   const play = (
     <Button
       type="button"
-      variant="default"
+      variant="secondary"
       size="icon"
       onClick={playPause}
       disabled={playbackDisabled}
@@ -345,7 +345,7 @@ export function ExpandedPlayer({ entry, search, initialJump, onJumpHandled }: Pr
   );
   const speed = (
     <select
-      className="ml-auto h-8 w-12 cursor-pointer appearance-none rounded-lg bg-elevated text-center text-xs font-medium tabular-nums hover:text-playback focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+      className="ml-auto h-8 w-12 cursor-pointer appearance-none rounded-lg bg-elevated text-center text-xs font-medium tabular-nums enabled:hover:bg-playback/25 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
       title="Playback speed"
       aria-label="Playback speed"
       disabled={playbackDisabled}
@@ -458,7 +458,7 @@ export function ExpandedPlayer({ entry, search, initialJump, onJumpHandled }: Pr
             {sources.length > 1 && (
               <select
                 aria-label="Transcription source"
-                className="h-8 max-w-full rounded-md border border-border bg-card px-2 text-xs"
+                className="surface-panel h-8 max-w-full rounded-md border bg-card px-2 text-xs"
                 value={source}
                 disabled={isTranscribing}
                 onChange={(event) => {

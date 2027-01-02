@@ -23,9 +23,9 @@
 }
 
 .fb-pill:not([data-live]) {
-  background: var(--floating-surface);
+  background: linear-gradient(180deg, var(--floating-surface), var(--floating-surface-end));
   border: 1px solid var(--floating-border);
-  box-shadow: 0 0.1em 0.4em var(--floating-shadow);
+  box-shadow: inset 0 1px 0 var(--floating-rim), 0 0.1em 0.4em var(--floating-shadow);
 }
 
 .fb-pill:active { cursor: grabbing; }

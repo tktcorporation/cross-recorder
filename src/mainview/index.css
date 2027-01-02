@@ -4,13 +4,14 @@
 @import "./tokens.css";
 @source "./";
 
+@theme inline {
+  --inset-shadow-silver: var(--material-silver-rim);
+  --shadow-panel: var(--material-panel-shadow);
+}
+
 @theme {
   --color-warning: var(--warning);
   --color-warning-strong: var(--warning-strong);
-  --color-success: var(--success);
-  --color-success-solid: var(--success-solid);
-  --color-success-solid-hover: var(--success-solid-hover);
-  --color-progress: var(--progress);
   --color-switch-thumb: var(--switch-thumb);
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
@@ -49,8 +50,6 @@
   --radius-md: calc(var(--radius) - 4px);
   --radius-sm: calc(var(--radius) - 6px);
 
-  /* カード面と同じ色の影で、カードの下端に 1px の淡い縁を出す。 */
-  --shadow-card: 0 1px 2px 0 hsl(var(--card)), 0 1px 1px 0 hsl(var(--card));
   --shadow-card-hover:
     0 8px 24px -6px hsl(var(--shadow-ink) / 0.5), 0 2px 6px -2px hsl(var(--shadow-ink) / 0.4);
   --shadow-glow-recording:
@@ -92,6 +91,26 @@
     50% {
       opacity: 0.3;
     }
+  }
+}
+
+/* 質感は tokens.css の --material- を、この名前で当てる。 */
+@utility app-backdrop {
+  background-image: var(--material-backdrop);
+}
+@utility surface-panel {
+  background-image: var(--material-panel-fill);
+  border-color: var(--material-panel-border);
+  /* shadow の層に載せ、フォーカスの輪と重ねても光る縁と影が残るようにする。 */
+  @apply shadow-panel;
+}
+@utility surface-silver {
+  background-image: var(--material-silver-fill);
+  /* inset-shadow の層に載せ、影やフォーカスの輪と重ねても光る縁が残るようにする。 */
+  @apply inset-shadow-silver;
+  /* グラデーションが地の色を覆うので、押せることは明るさで示す。 */
+  &:hover:not(:disabled) {
+    filter: brightness(1.08);
   }
 }
 

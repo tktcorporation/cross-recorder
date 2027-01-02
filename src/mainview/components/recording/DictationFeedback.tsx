@@ -126,7 +126,7 @@ export function DictationFeedback({
     <section
       aria-label="Dictation result"
       className={library
-        ? "mb-6 rounded-xl border border-border bg-surface px-4 py-3"
+        ? "surface-panel mb-6 rounded-xl border px-4 py-3"
         : "w-full"}
     >
       <ResultHeader key={result.recordingId} result={result} label={library ? "Copy all" : "Copy text"} />

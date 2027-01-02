@@ -64,7 +64,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-screen flex-col overflow-hidden bg-background">
+      <div className="app-backdrop flex h-screen flex-col overflow-hidden bg-background">
         <header className="app-bar">
           <div className="app-brand">
             <BrandMark />

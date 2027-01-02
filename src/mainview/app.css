@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: 1fr auto auto;
   gap: 16px;
-  border-bottom: 1px solid hsl(var(--foreground) / .07);
+  border-bottom: 1px solid var(--material-header-border);
   align-items: center;
   height: 64px;
   flex: none;
@@ -48,6 +48,9 @@
 }
 .app-bar nav button:is([aria-current],:hover) {
   background: hsl(var(--foreground) / .075);
+}
+.app-bar nav button[aria-current] {
+  box-shadow: var(--material-selected-rim);
 }
 .app-actions { justify-self: end; gap: 4px; }
 .app-actions button { position: relative; width: 36px; }

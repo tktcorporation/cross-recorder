@@ -20,10 +20,9 @@ function readColorTokens() {
   };
   for (const sheet of document.styleSheets) visit(sheet.cssRules);
   const root = getComputedStyle(document.documentElement);
-  names.delete("--radius");
-  return [...names].map((name) => {
+  return [...names].filter((name) => name !== "--radius" && !name.startsWith("--material-")).map((name) => {
     const value = root.getPropertyValue(name).trim();
-    return { name: name.slice(2), color: /^[\d.]+ [\d.]+% [\d.]+%$/.test(value) ? `hsl(${value})` : value };
+    return { name: name.slice(2), color: /^[\d.]+ [\d.]+% [\d.]+%( \/ [\d.]+)?$/.test(value) ? `hsl(${value})` : value };
   });
 }
 
@@ -43,6 +42,26 @@ function Colors() {
 }
 
 const row = { display: "flex", alignItems: "center", gap: 12 } as const;
+
+const materials = [
+  ["panel", { background: "var(--material-panel-fill)", border: "1px solid var(--material-panel-border)", boxShadow: "var(--material-panel-shadow)" }],
+  ["selected", { background: "hsl(var(--foreground) / 0.075)", boxShadow: "var(--material-selected-rim)" }],
+  ["silver-fill", { background: "var(--material-silver-fill)", boxShadow: "var(--material-silver-rim)" }],
+  ["silver-orb", { background: "var(--material-silver-orb)", boxShadow: "var(--material-silver-rim), var(--material-silver-glow)" }],
+] as const;
+
+function Materials() {
+  return (
+    <ul aria-label="Materials" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 24, minHeight: "100vh", alignContent: "start", padding: 24, margin: 0, listStyle: "none", backgroundImage: "var(--material-backdrop)" }}>
+      {materials.map(([name, style]) => (
+        <li key={name} style={{ fontSize: 11 }}>
+          <div data-material={name} style={{ height: 96, borderRadius: 18, ...style }} />
+          <p style={{ margin: "10px 0 0" }}>{name}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function Components() {
   return (
@@ -95,6 +114,28 @@ export const ColorTokens: Story = {
     const colors = canvas.getByRole("list").querySelectorAll("[data-color]");
     for (const swatch of colors) {
       await expect(CSS.supports("color", swatch.getAttribute("data-color") ?? "")).toBe(true);
+    }
+  },
+};
+
+export const MaterialTokens: Story = {
+  render: () => <Materials />,
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("silver-orb")).toBeVisible();
+    // A missing or invalid material token leaves the computed style at "none".
+    const painted = [
+      ["panel", ["backgroundImage", "boxShadow"]],
+      ["selected", ["boxShadow"]],
+      ["silver-fill", ["backgroundImage", "boxShadow"]],
+      ["silver-orb", ["backgroundImage", "boxShadow"]],
+    ] as const;
+    const list = canvas.getByRole("list", { name: "Materials" });
+    await expect(getComputedStyle(list).backgroundImage).not.toBe("none");
+    for (const [name, properties] of painted) {
+      const swatch = list.querySelector(`[data-material="${name}"]`)!;
+      for (const property of properties) {
+        await expect(getComputedStyle(swatch)[property]).not.toBe("none");
+      }
     }
   },
 };

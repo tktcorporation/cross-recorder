@@ -278,7 +278,7 @@ export function LibrarySidebar({
       {recordings.length > 0 && (
         <>
           <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <label className="flex min-w-0 flex-[1_1_14rem] items-center gap-2 rounded-lg border border-border bg-surface px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
+            <label className="flex min-w-0 flex-[1_1_14rem] items-center surface-panel gap-2 rounded-lg border px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
               <svg
                 aria-hidden
                 viewBox="0 0 24 24"

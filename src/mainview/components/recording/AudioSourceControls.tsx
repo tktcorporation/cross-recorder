@@ -127,7 +127,7 @@ export function AudioSourceControls({
         )}
       </section>
       {!disabled && needsAccess && (
-        <button type="button" onClick={() => void refresh()} className="text-xs text-playback hover:underline">
+        <button type="button" onClick={() => void refresh()} className="text-xs text-playback underline decoration-playback/40 underline-offset-4 hover:decoration-playback">
           Allow access to list microphones
         </button>
       )}

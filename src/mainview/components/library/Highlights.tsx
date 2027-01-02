@@ -5,7 +5,7 @@ export function Highlights({ parts }: { parts: Fragment[] }) {
     <>
       {parts.map(({ text, hit }, i) =>
         hit ? (
-          <mark key={i} className="rounded-sm bg-playback/20 text-playback">
+          <mark key={i} className="rounded-sm bg-playback text-playback-foreground selection:bg-background selection:text-foreground">
             {text}
           </mark>
         ) : (

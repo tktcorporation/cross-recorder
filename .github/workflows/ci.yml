@@ -51,6 +51,9 @@ jobs:
                github.event.pull_request.stack.position < github.event.pull_request.stack.size) }}
         run: pnpm test
 
+      - name: Test the minimum macOS version check
+        run: node --test scripts/check-macos-min-version.test.mjs
+
       - name: Test macOS updater manifest and archive integrity checks
         run: node --test scripts/macos-update-integrity.test.mjs
 

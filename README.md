@@ -248,8 +248,8 @@ Download the latest release for your platform:
 
 ### Requirements
 
-- macOS 13.3+ (Ventura). The UI is styled with Tailwind CSS 4, which needs the WebKit that ships with macOS 13.3 or later (Safari 16.4); system audio capture through ScreenCaptureKit itself works from 13.0
-- Windows 10+
+- macOS 14 (Sonoma) or later on Apple Silicon
+- Windows 11 (x64)
 
 ## 🛠️ Development
 

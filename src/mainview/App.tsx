@@ -4,6 +4,7 @@ import { useDictationStore } from "./stores/dictationStore.js";
 import { MotionConfig } from "framer-motion";
 import { useDesktopControls } from "./hooks/useDesktopControls.js";
 import { useResidentInputs } from "./hooks/useResidentInputs.js";
+import { BrandMark } from "./components/BrandMark.js";
 import { SettingsIcon } from "./components/ui/icons.js";
 import { FileTranscription } from "./components/FileTranscription.js";
 import { UpdateNotification } from "./components/UpdateNotification.js";
@@ -66,10 +67,7 @@ export default function App() {
       <div className="flex h-screen flex-col overflow-hidden bg-background">
         <header className="app-bar">
           <div className="app-brand">
-            <svg width="24" height="24" aria-hidden viewBox="0 0 24 24" fill="none"
-              stroke="currentColor" strokeWidth="3.2" strokeLinecap="round">
-              <path d="M2.4 10v4M7.2 6v12M12 2.5v19M16.8 8v8M21.6 10.5v3" />
-            </svg>
+            <BrandMark />
             <h1>Cross Recorder</h1>
           </div>
           <nav aria-label="Workspace">

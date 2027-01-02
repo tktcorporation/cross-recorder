@@ -1,24 +1,36 @@
 #!/usr/bin/env bash
-# Regenerate the platform icons from assets/icons/icon.svg and commit the results.
+# Regenerate the platform icons from the SVG sources in assets/icons and commit the results.
 # Needs rsvg-convert (librsvg) and ImageMagick.
+# Up to 64px the icons use the small drawings: their water is more opaque, because the thin
+# rim line of the large drawing disappears at those sizes.
 set -euo pipefail
 
-cd "$(dirname "$0")/../assets/icons"
-set_dir=AppIcon.iconset
-mkdir -p "$set_dir"
-for size in 16 32 128 256 512; do
-  rsvg-convert -w "$size" -h "$size" icon.svg -o "$set_dir/icon_${size}x${size}.png"
-  rsvg-convert -w "$((size * 2))" -h "$((size * 2))" icon.svg -o "$set_dir/icon_${size}x${size}@2x.png"
-done
-
-# Windows and Linux do not pad their icons, so crop the canvas to the tile.
+cd "$(dirname "$0")/.."
+icons=assets/icons
+set_dir="$icons/AppIcon.iconset"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-sed 's/viewBox="0 0 1024 1024"/viewBox="100 100 824 824"/' icon.svg > "$tmp/tile.svg"
-images=()
-for size in 16 24 32 48 64 128 256; do
-  rsvg-convert -w "$size" -h "$size" "$tmp/tile.svg" -o "$tmp/$size.png"
-  images+=("$tmp/$size.png")
+
+render() { rsvg-convert -w "$2" -h "$2" "$icons/$1.svg" -o "$3"; }
+
+# macOS: the tile sits inside a transparent margin.
+mkdir -p "$set_dir"
+render icon-small16 16 "$set_dir/icon_16x16.png"
+render icon-small16 32 "$set_dir/icon_16x16@2x.png"
+render icon-small 32 "$set_dir/icon_32x32.png"
+render icon-small 64 "$set_dir/icon_32x32@2x.png"
+for size in 128 256 512; do
+  render icon "$size" "$set_dir/icon_${size}x${size}.png"
+  render icon "$((size * 2))" "$set_dir/icon_${size}x${size}@2x.png"
 done
-convert "${images[@]}" app.ico
-rsvg-convert -w 512 -h 512 "$tmp/tile.svg" -o app.png
+
+# Windows and Linux do not pad their icons, and the dark taskbar needs a lighter sky.
+render icon-tray 16 "$tmp/16.png"
+for size in 20 24 32 48 64; do render icon-win-small "$size" "$tmp/$size.png"; done
+for size in 128 256; do render icon-win "$size" "$tmp/$size.png"; done
+convert "$tmp"/{16,20,24,32,48,64,128,256}.png "$icons/app.ico"
+render icon-win 512 "$icons/app.png"
+
+# The tray icons the app loads at run time.
+convert "$tmp"/{16,20,24,32}.png src/bun/services/tray.ico
+render icon-win-small 48 src/bun/services/tray.png

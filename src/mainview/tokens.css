@@ -34,6 +34,10 @@
   --primitive-pill-coral: #ff705b;
   --primitive-pill-teal: #86e4cd;
   --primitive-pill-amber: #ffcf86;
+  --primitive-icon-night-top: #131418;
+  --primitive-icon-night-bottom: #474b57;
+  --primitive-icon-silver-top: #d1d2d8;
+  --primitive-icon-silver-bottom: #838896;
 
   /* semantic: 面と文字 */
   --background: var(--primitive-charcoal-900);
@@ -80,6 +84,11 @@
   --floating-recording: var(--primitive-pill-coral);
   --floating-meeting: var(--primitive-pill-teal);
   --floating-warning: var(--primitive-pill-amber);
+  --brand-sky-top: var(--primitive-icon-night-top);
+  --brand-sky-bottom: var(--primitive-icon-night-bottom);
+  --brand-water-top: var(--primitive-icon-silver-top);
+  --brand-water-bottom: var(--primitive-icon-silver-bottom);
+  --brand-rim: var(--primitive-white);
 
   /* 形 */
   --radius: 0.875rem;

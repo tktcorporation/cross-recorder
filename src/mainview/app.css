@@ -51,7 +51,16 @@
   background: hsl(var(--foreground) / .075);
 }
 .app-actions { justify-self: end; gap: 4px; }
-.app-actions button { width: 36px; }
+.app-actions button { position: relative; width: 36px; }
+.app-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: hsl(var(--playback));
+}
 .app-actions svg { width: 18px; height: 18px; }
 .app-actions button:is(:enabled:hover, [aria-current]) {
   background-color: hsl(var(--foreground) / .065);

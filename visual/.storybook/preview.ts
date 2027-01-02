@@ -7,6 +7,7 @@ import { resetRpc, unexpectedRpc } from "../stories/electrobun-view";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useMeetingStore } from "../../src/mainview/stores/meetingStore";
+import { useUpdateStore } from "../../src/mainview/stores/updateStore";
 
 const preview: Preview = {
   parameters: {
@@ -22,6 +23,7 @@ const preview: Preview = {
     useRecordingStore.setState(useRecordingStore.getInitialState(), true);
     useDictationStore.setState({ ...useDictationStore.getInitialState(), enabled: false }, true);
     useMeetingStore.setState(useMeetingStore.getInitialState(), true);
+    useUpdateStore.setState(useUpdateStore.getInitialState(), true);
     const realDate = Date;
     const timestamp = Date.parse(fixedTime);
     globalThis.Date = new Proxy(realDate, {

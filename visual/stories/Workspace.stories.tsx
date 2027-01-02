@@ -3,6 +3,7 @@ import { expect, fn, spyOn, waitFor } from "storybook/test";
 import App from "../../src/mainview/App";
 import { useDictationStore } from "../../src/mainview/stores/dictationStore";
 import { useRecordingStore } from "../../src/mainview/stores/recordingStore";
+import { useUpdateStore } from "../../src/mainview/stores/updateStore";
 import { resetRpc, savedSpeech } from "./electrobun-view";
 import { dictation, expiredRecording, incompleteResult, longDictation, meeting, partialRecording, recording, shortDictation } from "./fixtures";
 
@@ -24,6 +25,19 @@ export const LibraryEmpty: Story = {
 export const LibraryHistory: Story = {
   beforeEach() { resetRpc([recording, expiredRecording]); },
   play: async ({ canvas }) => {
+    await expect(await canvas.findByRole("button", { name: /next rehearsal/ })).toBeVisible();
+  },
+};
+
+export const LibraryUpdateAvailable: Story = {
+  beforeEach() {
+    resetRpc([recording]);
+    useUpdateStore.setState({ updateStatus: "available" });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Settings, update available" }));
+    await expect(await canvas.findByRole("button", { name: "Update available" })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Settings, update available" }));
     await expect(await canvas.findByRole("button", { name: /next rehearsal/ })).toBeVisible();
   },
 };

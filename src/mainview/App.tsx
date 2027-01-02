@@ -10,6 +10,7 @@ import { UpdateNotification } from "./components/UpdateNotification.js";
 import { RecordingView } from "./views/RecordingView.js";
 import { LibrarySidebar } from "./views/LibrarySidebar.js";
 import { useRecordingStore } from "./stores/recordingStore.js";
+import { useUpdateStore } from "./stores/updateStore.js";
 import { formatClock } from "./lib/format.js";
 import "./app.css";
 
@@ -22,6 +23,9 @@ export default function App() {
   const desktop = useDesktopControls();
   const platform = useRecordingStore((s) => s.platform);
   const dictationEnabled = useDictationStore((s) => s.enabled);
+  // The update controls sit in Settings, so mark the way there.
+  const updateWaiting = useUpdateStore((s) =>
+    s.updateStatus === "available" || s.updateStatus === "downloading" || s.updateStatus === "ready");
   const workspace = page === "library" || page === "record";
   useResidentInputs(workspace && platform === "darwin");
   const setup = useRecorderSetup(
@@ -77,10 +81,12 @@ export default function App() {
             </button>
           </nav>
           <div className="app-actions">
-            <button type="button" aria-label="Settings" title="Settings"
+            <button type="button" aria-label={updateWaiting ? "Settings, update available" : "Settings"}
+              title={updateWaiting ? "Update available" : "Settings"}
               aria-current={page === "settings" || page === "setup" ? "page" : undefined}
               onClick={() => navigate(page === "settings" ? "library" : "settings")}>
               <SettingsIcon aria-hidden />
+              {updateWaiting && <span aria-hidden className="app-badge" />}
             </button>
           </div>
         </header>

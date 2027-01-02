@@ -4,6 +4,10 @@
 @import "./tokens.css";
 @source "./";
 
+@theme inline {
+  --inset-shadow-silver: var(--material-silver-rim);
+}
+
 @theme {
   --color-warning: var(--warning);
   --color-warning-strong: var(--warning-strong);
@@ -100,9 +104,10 @@
 }
 @utility surface-silver {
   background-image: var(--material-silver-fill);
-  box-shadow: var(--material-silver-rim);
+  /* inset-shadow の層に載せ、影やフォーカスの輪と重ねても光る縁が残るようにする。 */
+  @apply inset-shadow-silver;
   /* グラデーションが地の色を覆うので、押せることは明るさで示す。 */
-  &:enabled:hover {
+  &:hover:not(:disabled) {
     filter: brightness(1.08);
   }
 }

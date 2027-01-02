@@ -7,7 +7,7 @@ export function BrandMark() {
           <stop offset="0" stopColor="#131418" />
           <stop offset="1" stopColor="#474b57" />
         </linearGradient>
-        <linearGradient id="brand-water" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id="brand-water" gradientUnits="userSpaceOnUse" x1="2" y1="11.98" x2="2" y2="30">
           <stop offset="0" stopColor="#d1d2d8" stopOpacity="0.9" />
           <stop offset="1" stopColor="#838896" stopOpacity="0.55" />
         </linearGradient>

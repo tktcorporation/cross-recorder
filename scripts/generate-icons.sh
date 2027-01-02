@@ -3,6 +3,8 @@
 # Needs rsvg-convert (librsvg) and ImageMagick.
 # Up to 64px the icons use the small drawings: their water is more opaque, because the thin
 # rim line of the large drawing disappears at those sizes.
+# Redraw these copies by hand when the artwork changes: the app bar mark (BrandMark.tsx),
+# the favicon (src/mainview/index.html) and the menu bar glyph (status-item.swift).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

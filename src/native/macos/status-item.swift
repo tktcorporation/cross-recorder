@@ -357,8 +357,8 @@ private func menuBarGlyph() -> NSImage {
                         controlPoint1: NSPoint(x: curves[i], y: curves[i + 1]),
                         controlPoint2: NSPoint(x: curves[i + 2], y: curves[i + 3]))
         }
-        water.line(to: NSPoint(x: 37, y: 26.5))
-        water.line(to: NSPoint(x: -1, y: 26.5))
+        water.line(to: NSPoint(x: 37, y: 26))
+        water.line(to: NSPoint(x: -1, y: 26))
         water.close()
         NSColor.black.setFill()
         water.fill()

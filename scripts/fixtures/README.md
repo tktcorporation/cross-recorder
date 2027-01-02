@@ -2,7 +2,7 @@
 
 [2分間の音声](./long-ja.m4a) と [読み上げ原稿](./long-ja.txt) を使う。先頭は「東京駅」、中盤に「図書館」があり、最後は「青い空です」で終わる。
 
-macOS 13 以降で日本語のオンデバイス音声認識を利用できる環境と、Xcode Command Line Tools、Bun が必要。リポジトリのルートで次を実行する。
+macOS 14 以降で日本語のオンデバイス音声認識を利用できる環境と、Xcode Command Line Tools、Bun が必要。リポジトリのルートで次を実行する。
 
 ```sh
 bash scripts/build-native.sh
@@ -26,7 +26,7 @@ bun scripts/check-long-speech.ts --pauses three-lines.txt
 
 ## 書き出した録音を Mac 上で文字起こしする
 
-macOS 13 以降で `bash scripts/build-native.sh` を実行し、音声認識の許可と対象言語のオンデバイス認識を確認しておく。
+macOS 14 以降で `bash scripts/build-native.sh` を実行し、音声認識の許可と対象言語のオンデバイス認識を確認しておく。
 次のコマンドは MP3、M4A、16 ビット PCM の WAV に対応し、言語を省略すると日本語を使う。
 
 ```sh

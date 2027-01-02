@@ -247,7 +247,7 @@ Enable **Meeting shortcut** in Settings to switch without leaving your app. The 
 - **macOS**: Open the disk image and drag **Cross Recorder** to **Applications**. Open it from there.
 - **Windows**: Extract the whole zip, then run **Cross Recorder-Setup.exe**. The installer is not code-signed yet, so Windows may show **Windows protected your PC**. Choose **More info → Run anyway** only if you downloaded it from this repository.
 
-Older versions and release notes are on [Releases](https://github.com/tktcorporation/cross-recorder/releases). The other files there serve the in-app updater.
+Older versions and release notes are on [Releases](https://github.com/tktcorporation/cross-recorder/releases). The other files there are for the in-app updater, plus archives of the app without an installer.
 
 ### Update
 
@@ -256,7 +256,7 @@ Cross Recorder checks GitHub Releases for a new version when it starts. Open **S
 ### Uninstall
 
 - **macOS**: Choose **Quit Cross Recorder Completely** from the menu bar icon, then move **Cross Recorder** from **Applications** to the Trash.
-- **Windows**: Quit the app, then remove it in **Settings → Apps → Installed apps**. The uninstaller asks whether to remove **App** or **App and Data**. Neither choice removes the `cross-recorder` folder described below.
+- **Windows**: Quit the app, then remove it in **Settings → Apps → Installed apps**. The uninstaller asks whether to remove **App** or **App and Data**. Neither choice removes the `cross-recorder` folder described below. If you ran a copy extracted from `CrossRecorder-<version>-windows-x64.zip`, quit it and delete that extracted folder instead.
 
 Removing the app keeps the `cross-recorder` folder in your home directory. It holds your recordings, transcripts and transcription settings, including any API key in plain text. Delete it too if you no longer need them. Microphone choices, shortcuts for dictation and the personal dictionary are kept in the app’s web view storage and can remain on your computer.
 

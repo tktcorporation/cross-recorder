@@ -45,6 +45,7 @@ async function setup(t) {
     }
     if (args[0] === "release" && args[1] === "create") {
       assert.ok(args.includes("--draft") && args.includes("--verify-tag"));
+      assert.equal(args[args.indexOf("--notes") + 1], downloadNotes("example/cross-recorder", tag));
       state.changes.push("draft");
       state.releases.push({ ...draft });
       return "";

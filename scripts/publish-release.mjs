@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-// Release pages list updater files next to the installers, so lead with the two to download.
+// Release pages list updater files and bare app archives too, so lead with the two installers.
 export function downloadNotes(repo, tag) {
   const { macosMinimumVersion } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const base = `https://github.com/${repo}/releases/download/${tag}`;

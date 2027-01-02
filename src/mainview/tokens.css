@@ -12,9 +12,7 @@
   --primitive-night-950: 228 10% 7%;
   --primitive-night-900: 228 11% 10%;
   --primitive-night-850: 227 12% 11.5%;
-  --primitive-night-650: 226 11% 20%;
   --primitive-night-600: 226 11% 23%;
-  --primitive-night-550: 226 11% 26%;
   --primitive-mist-400: 223 10% 69%;
   --primitive-mist-50: 220 20% 97%;
   --primitive-silver-200: 220 25% 93%;
@@ -54,8 +52,9 @@
   --muted-foreground: var(--primitive-mist-400);
   --accent: var(--elevated);
   --accent-foreground: var(--foreground);
-  --border: var(--primitive-night-650);
-  --input: var(--primitive-night-550);
+  /* 枠線も半分透ける白にして、下へ行くほど明るい地でも同じ強さで見せる。 */
+  --border: 0 0% 100% / 0.12;
+  --input: 0 0% 100% / 0.18;
   --shadow-ink: var(--primitive-black);
 
   /* semantic: 状態 */

@@ -3,8 +3,9 @@
 # Needs rsvg-convert (librsvg) and ImageMagick.
 # Up to 64px the icons use the small drawings: their water is more opaque, because the thin
 # rim line of the large drawing disappears at those sizes.
-# Redraw these copies by hand when the artwork changes: the app bar mark (BrandMark.tsx),
-# the favicon (src/mainview/index.html) and the menu bar glyph (status-item.swift).
+# The wave is drawn separately in each SVG. When the artwork changes, redraw all six and the
+# hand-made copies: the app bar mark (BrandMark.tsx), the favicon (src/mainview/index.html)
+# and the menu bar glyph (status-item.swift).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -29,9 +30,13 @@ done
 # Windows and Linux do not pad their icons, and the dark taskbar needs a lighter sky.
 render icon-tray 16 "$tmp/16.png"
 for size in 20 24 32 48 64; do render icon-win-small "$size" "$tmp/$size.png"; done
-for size in 128 256; do render icon-win "$size" "$tmp/$size.png"; done
+# The large drawing keeps its canvas margin, so render it whole and crop to the tile:
+# cropping with the viewBox would fade its blurred glow at the left and right edges.
+render icon-win 2048 "$tmp/win.png"
+tile() { convert "$tmp/win.png" -crop 1648x1648+200+200 +repage -resize "$1x$1" "$2"; }
+for size in 128 256; do tile "$size" "$tmp/$size.png"; done
 convert "$tmp"/{16,20,24,32,48,64,128,256}.png "$icons/app.ico"
-render icon-win 512 "$icons/app.png"
+tile 512 "$icons/app.png"
 
 # The tray icons the app loads at run time.
 convert "$tmp"/{16,20,24,32}.png src/bun/services/tray.ico

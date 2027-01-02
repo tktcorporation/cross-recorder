@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { collectAssets, publishRelease } from "./publish-release.mjs";
+import { collectAssets, downloadNotes, publishRelease } from "./publish-release.mjs";
 
 const version = "0.17.1";
 const tag = "v" + version;
@@ -222,4 +222,13 @@ test("the main push detects a version without publishing it before both builds",
   assert.match(publisher, /needs: \[changesets, build, build-macos\]/);
   assert.match(publisher, /if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
   assert.match(publisher, /run: node scripts\/publish-release\.mjs artifacts "\$VERSION"/);
+});
+
+test("release notes lead with links to the installers that are uploaded", async (t) => {
+  const { root } = await setup(t);
+  const uploaded = (await collectAssets(root, version));
+  const linked = [...downloadNotes("example/cross-recorder", tag).matchAll(/\/releases\/download\/v[\d.]+\/([\w.-]+)\)/g)]
+    .map((match) => match[1]);
+  assert.deepEqual(linked, ["macos-arm64-CrossRecorder.dmg", "win-x64-CrossRecorder-Setup.zip"]);
+  for (const name of linked) assert.ok(uploaded.has(name), name);
 });

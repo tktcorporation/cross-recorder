@@ -239,17 +239,32 @@ Enable **Meeting shortcut** in Settings to switch without leaving your app. The 
 
 ## 📦 Installation
 
-Download the latest release for your platform:
+| Platform | Download | Requirements |
+|----------|----------|--------------|
+| **macOS** | [macos-arm64-CrossRecorder.dmg](https://github.com/tktcorporation/cross-recorder/releases/latest/download/macos-arm64-CrossRecorder.dmg) | macOS 14 (Sonoma) or later, Apple Silicon |
+| **Windows** | [win-x64-CrossRecorder-Setup.zip](https://github.com/tktcorporation/cross-recorder/releases/latest/download/win-x64-CrossRecorder-Setup.zip) | Windows 11, x64 |
 
-**[→ Download from Releases](https://github.com/tktcorporation/cross-recorder/releases/latest)**
+- **macOS**: Open the disk image and drag **Cross Recorder** to **Applications**. Open it from there.
+- **Windows**: Extract the whole zip, then run **Cross Recorder-Setup.exe**. The installer is not code-signed yet, so Windows may show **Windows protected your PC**. Choose **More info → Run anyway** only if you downloaded it from this repository.
 
-- **macOS**: `.tar.gz` (extract and move to Applications)
-- **Windows**: `.zip` (extract and run)
+Older versions and release notes are on [Releases](https://github.com/tktcorporation/cross-recorder/releases). The other files there serve the in-app updater.
 
-### Requirements
+### Update
 
-- macOS 14 (Sonoma) or later on Apple Silicon
-- Windows 11 (x64)
+Cross Recorder checks GitHub Releases for a new version when it starts. Open **Settings** and use the version number at the bottom to check again, download the update and restart.
+
+### Uninstall
+
+- **macOS**: Choose **Quit Cross Recorder Completely** from the menu bar icon, then move **Cross Recorder** from **Applications** to the Trash.
+- **Windows**: Quit the app, then remove it in **Settings → Apps → Installed apps**.
+
+Removing the app keeps your recordings, transcripts and recording settings in the `cross-recorder` folder in your home directory. Delete that folder too if you no longer need them.
+
+## 🔒 Data and privacy
+
+- Recordings and transcripts are stored on your computer, in the `cross-recorder` folder in your home directory.
+- Apple Speech transcribes on your Mac. Audio leaves your computer only when you select a transcription API, and goes to the service you configure there.
+- The app contacts GitHub to check for updates. It includes no usage analytics.
 
 ## 🛠️ Development
 

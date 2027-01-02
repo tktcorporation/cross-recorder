@@ -1,5 +1,17 @@
 # cross-recorder
 
+## 0.25.0
+
+### Minor Changes
+
+- [#248](https://github.com/tktcorporation/cross-recorder/pull/248) [`24fe531`](https://github.com/tktcorporation/cross-recorder/commit/24fe531d4b37a358f4d85b5708eb0052dc11beaf) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Require macOS 26 or later. The bundled helpers for system audio, dictation, transcription and the menu bar already needed it, and the app now says so.
+
+### Patch Changes
+
+- [#248](https://github.com/tktcorporation/cross-recorder/pull/248) [`35c9b7d`](https://github.com/tktcorporation/cross-recorder/commit/35c9b7d1588c865943a84568e322a2cc0a5dc76e) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Give the app and installers their own icon on macOS and Windows.
+
+- [#248](https://github.com/tktcorporation/cross-recorder/pull/248) [`7fddc3f`](https://github.com/tktcorporation/cross-recorder/commit/7fddc3f733759ac8e542aad376170a3e19624fa3) Thanks [@tktcorporation](https://github.com/tktcorporation)! - Mark the Settings button when an update is waiting, so you can find it without opening Settings first.
+
 ## 0.24.0
 
 ### Minor Changes

@@ -24,8 +24,10 @@ export default function App() {
   const platform = useRecordingStore((s) => s.platform);
   const dictationEnabled = useDictationStore((s) => s.enabled);
   // The update controls sit in Settings, so mark the way there.
-  const updateWaiting = useUpdateStore((s) =>
-    s.updateStatus === "available" || s.updateStatus === "downloading" || s.updateStatus === "ready");
+  const updateHint = useUpdateStore((s) =>
+    s.updateStatus === "ready" ? "Restart to update"
+    : s.updateStatus === "available" || s.updateStatus === "downloading" ? "Update available"
+    : null);
   const workspace = page === "library" || page === "record";
   useResidentInputs(workspace && platform === "darwin");
   const setup = useRecorderSetup(
@@ -82,11 +84,11 @@ export default function App() {
           </nav>
           <div className="app-actions">
             <button type="button" aria-label="Settings"
-              title={updateWaiting ? "Update available" : "Settings"}
+              title={updateHint ?? "Settings"}
               aria-current={page === "settings" || page === "setup" ? "page" : undefined}
               onClick={() => navigate(page === "settings" ? "library" : "settings")}>
               <SettingsIcon aria-hidden />
-              {updateWaiting && <span aria-hidden className="app-badge" />}
+              {updateHint && <span aria-hidden className="app-badge" />}
             </button>
           </div>
         </header>

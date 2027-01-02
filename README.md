@@ -36,7 +36,7 @@ Built with [Electrobun](https://electrobun.dev), React, and native audio APIs.
 - In **Settings** (top right), enable **Global shortcut** to start or stop from another app. On macOS with dictation on, look for this shortcut under **Hands-free**. The default is **Cmd+Shift+R** on macOS or **Ctrl+Shift+R** on Windows and Linux. This shortcut is off by default. When enabled, it can override another app’s shortcut.
 - Expand a saved recording and choose **Transcribe**. For a meeting, select **Both sources** to transcribe the microphone and system audio together. The app processes each track separately and combines timed turns into one conversation. Choose **Copy minutes** or **Export minutes** to save the notes and conversation. Export writes a UTF-8 text file to Downloads. Labels identify the audio source, not individual participants. If earlier transcripts lack timing, transcribe both tracks again with Apple Speech or whisper-1 while audio is still available. If only one succeeds, the missing track is selected for retry. You can close the card while recognition runs. When API transcription is selected, the app sends each requested track to the configured service.
 
-With Apple Speech selected and already authorized on macOS 13 or later, Cross Recorder can recognize completed sections locally while you record a meeting. This also works when you switch from shortcut dictation to Meeting. It never uploads audio for this step. Request transcription in Library within ten minutes of stopping to reuse matching sections. The original WAV may stay on disk during that window before compression. The temporary results are kept in memory and lost on quit. You can still transcribe the saved audio later.
+With Apple Speech selected and already authorized on macOS, Cross Recorder can recognize completed sections locally while you record a meeting. This also works when you switch from shortcut dictation to Meeting. It never uploads audio for this step. Request transcription in Library within ten minutes of stopping to reuse matching sections. The original WAV may stay on disk during that window before compression. The temporary results are kept in memory and lost on quit. You can still transcribe the saved audio later.
 
 The Vite browser preview keeps recordings in memory until reload. The floating bar, global shortcuts and transcription require the desktop app.
 
@@ -143,15 +143,15 @@ On Windows and Linux, save your API settings to select the transcription service
 
 If the spelling differs only in capitalization, add the exact result and your preferred spelling to the [personal dictionary](#personal-dictionary). For example, use `PNPM` → `pnpm` and `NPM` → `npm`. These rules leave `PM` and `TNPM` intact.
 
-On macOS 13 or later, select Apple Speech in **Settings**, turn on **Use window title hints** and save. This option is off by default. With Accessibility access, Cross Recorder checks the active window title once when you start dictating. It picks up to three short terms, such as `pnpm` or `TypeScript`, for on-device recognition. A hint can influence spelling, including when the title is unrelated to what you say. Turn it off if names in the title distract the recognizer.
+On macOS, select Apple Speech in **Settings**, turn on **Use window title hints** and save. This option is off by default. With Accessibility access, Cross Recorder checks the active window title once when you start dictating. It picks up to three short terms, such as `pnpm` or `TypeScript`, for on-device recognition. A hint can influence spelling, including when the title is unrelated to what you say. Turn it off if names in the title distract the recognizer.
 
 For example, a window named `pnpm-lock.yaml` can suggest `pnpm` without a dictionary entry. Names containing digits or symbols must match a short list that includes `C++`, `C#`, `k8s` and `OAuth2`. Cross Recorder skips titles with recognizable paths, addresses or credential labels, but cannot tell whether every name is private. It takes no screenshot and reads no field text for hints. It never saves the title or the list of hints or sends them to a transcription API. If a hint is unavailable, dictation continues. Meetings, Library retries and the fallback from SpeechTranscriber to Standard use no window hints.
 
 ### Longer dictations
 
-With Apple Speech selected and already authorized on macOS 13 or later, shortcut dictation can start recognizing completed sections on-device once 44 seconds of audio are available. This step never uploads audio or touches the clipboard. After you stop, Cross Recorder reuses matching sections, checks the rest and attempts to paste the complete text once. Switching to Meeting cancels automatic paste. Only matching sections recognized without window hints can be reused in Library.
+With Apple Speech selected and already authorized on macOS, shortcut dictation can start recognizing completed sections on-device once 44 seconds of audio are available. This step never uploads audio or touches the clipboard. After you stop, Cross Recorder reuses matching sections, checks the rest and attempts to paste the complete text once. Switching to Meeting cancels automatic paste. Only matching sections recognized without window hints can be reused in Library.
 
-On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio and keeps separate utterances returned for each section. On macOS 13 or later, the app uses available word timings to check for missed speech at the beginning or end of each section.
+On macOS, Apple Speech processes long recordings in order, in sections of up to 45 seconds. The app looks for quiet places to split the audio and keeps separate utterances returned for each section. The app uses available word timings to check for missed speech at the beginning or end of each section.
 
 For dictation, the app also checks for gaps of at least eight seconds between words with valid timings. Both checks look for sustained audio comparable in volume to the recognized speech. Brief volume spikes in the recognized speech carry less weight in this comparison, making quieter omissions easier to detect. Brief, isolated sounds such as keystrokes during a pause are less likely to trigger a retry. Prolonged noise can still trigger one, and some omissions may go undetected.
 
@@ -213,7 +213,7 @@ On macOS, the app saves formatted dictations with the recording. Session-only re
 
 ### Transcribe a saved audio file on Mac
 
-On macOS 13 or later, choose **File → Transcribe Audio File…**. Confirm the language, then click **Choose audio…** and select an MP3, M4A or 16-bit PCM WAV file. You need Speech Recognition permission and an on-device Apple Speech model for the selected language. This command uses local recognition even when your dictation settings use an API.
+On macOS, choose **File → Transcribe Audio File…**. Confirm the language, then click **Choose audio…** and select an MP3, M4A or 16-bit PCM WAV file. You need Speech Recognition permission and an on-device Apple Speech model for the selected language. This command uses local recognition even when your dictation settings use an API.
 
 The app saves a UTF-8 text file in **Downloads**. Choose **Show in Finder** to locate it. If a section could not be recognized, the file lists gap times after the transcript. Your audio, existing files, Library, clipboard and dictation settings stay unchanged. For an existing Library recording, retry from its row to update that recording instead.
 
@@ -258,7 +258,7 @@ Cross Recorder checks GitHub Releases for a new version when it starts. Open **S
 - **macOS**: Choose **Quit Cross Recorder Completely** from the menu bar icon, then move **Cross Recorder** from **Applications** to the Trash.
 - **Windows**: Quit the app, then remove it in **Settings → Apps → Installed apps**.
 
-Removing the app keeps your recordings, transcripts and recording settings in the `cross-recorder` folder in your home directory. Delete that folder too if you no longer need them.
+Removing the app keeps the `cross-recorder` folder in your home directory. It holds your recordings, transcripts and transcription settings, including any API key in plain text. Delete it too if you no longer need them. Microphone choices, shortcuts for dictation and the personal dictionary are kept in the app’s web view storage and can remain on your computer.
 
 ## 🔒 Data and privacy
 

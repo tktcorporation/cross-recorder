@@ -79,6 +79,13 @@ jobs:
         shell: bash
         run: bash scripts/verify-macos-release.sh --layout-only
 
+      - name: Verify Windows application and installer icons
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath 'artifacts/win-x64-CrossRecorder-Setup.zip' -DestinationPath "$env:RUNNER_TEMP/setup"
+          node scripts/check-windows-icon.mjs 'build/stable-win-x64/CrossRecorder/bin/launcher.exe' "$env:RUNNER_TEMP/setup/Cross Recorder-Setup.exe"
+
       - name: Check floating bar pixels in a transparent WebKit panel
         if: runner.os == 'macOS'
         timeout-minutes: 3

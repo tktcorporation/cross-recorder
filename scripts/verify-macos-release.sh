@@ -25,6 +25,7 @@ verify_layout() {
   [[ -f "$timer/Contents/MacOS/PasteTimer" && -x "$timer/Contents/MacOS/PasteTimer" ]]
   [[ ! -e "$path/Contents/Resources/app/native/PasteTimer" ]]
   /usr/bin/codesign --verify --strict "$timer"
+  test -s "$path/Contents/Resources/AppIcon.icns"
   [[ "$(/usr/bin/plutil -extract LSMinimumSystemVersion raw -o - "$path/Contents/Info.plist")" == "$(node -p "require('./package.json').macosMinimumVersion")" ]]
   node scripts/check-macos-min-version.mjs "$path"
 }

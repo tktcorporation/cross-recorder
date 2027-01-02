@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The 824 tile inside 1024 follows the macOS icon grid. The mark matches the favicon. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#121417"/>
+  <path transform="translate(174 174) scale(26)" d="M3 11v4m5-9v14M13 3v20m5-15v10m5-7v4"
+        stroke="#ff746b" stroke-width="3" stroke-linecap="round" fill="none"/>
+</svg>

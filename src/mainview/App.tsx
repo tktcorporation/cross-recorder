@@ -81,7 +81,7 @@ export default function App() {
             </button>
           </nav>
           <div className="app-actions">
-            <button type="button" aria-label={updateWaiting ? "Settings, update available" : "Settings"}
+            <button type="button" aria-label="Settings"
               title={updateWaiting ? "Update available" : "Settings"}
               aria-current={page === "settings" || page === "setup" ? "page" : undefined}
               onClick={() => navigate(page === "settings" ? "library" : "settings")}>

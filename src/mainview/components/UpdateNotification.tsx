@@ -167,7 +167,7 @@ export function UpdateNotification() {
         <button
           key="available"
           onClick={handleDownload}
-          className="surface-silver rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground hover:bg-playback/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="surface-silver rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           Update available
         </button>
@@ -199,7 +199,7 @@ export function UpdateNotification() {
           <button
             disabled={busy}
             onClick={handleApply}
-            className="surface-silver rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground enabled:hover:brightness-110 disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="surface-silver rounded bg-playback px-2 py-0.5 text-xs text-playback-foreground disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             Restart to update
           </button>

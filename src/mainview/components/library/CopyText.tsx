@@ -39,11 +39,11 @@ export function CopyText({ label, text, primary, compact, dictation }: Props) {
   return (
     <>
       <Button
-        variant={primary ? "default" : "ghost"}
+        variant={primary ? "silver" : "ghost"}
         size={compact ? "icon" : "sm"}
         title={action}
         aria-label={compact ? action : undefined}
-        className={primary ? "surface-silver bg-playback px-2.5 text-playback-foreground hover:bg-playback/90" : compact ? "justify-self-end" : "h-7 px-2 text-playback"}
+        className={primary ? "px-2.5" : compact ? "justify-self-end" : "h-7 px-2 text-playback"}
         onClick={copy}
       >
         {(compact || primary) && (

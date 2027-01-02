@@ -106,7 +106,7 @@ export function MeetingMinutes({
         </div>
       )}
       {moments.length > 0 && (
-        <div ref={navigation} className="sticky top-0 z-10 flex flex-wrap bg-surface items-center gap-1 text-xs tabular-nums text-muted-foreground">
+        <div ref={navigation} className="sticky top-0 z-10 flex flex-wrap bg-surface/70 backdrop-blur-md items-center gap-1 text-xs tabular-nums text-muted-foreground">
           <span role="status" className="mr-auto">
             {current < 0
               ? `${moments.length} matching ${moments.length === 1 ? "note" : "notes"}`

@@ -159,12 +159,13 @@ it.each([1, 2])("redraws the complete live surface on consecutive samples at %ix
   expect(ctx.fillText.mock.calls.map(([clock]) => clock)).toEqual(["00:16", "00:16"]);
 });
 
-it.each([["meeting", "meeting"], ["dictation", "recording"]] as const)("paints the %s waveform with the %s color", (mode, wave) => {
+it.each([["meeting", ["recording", "meeting"]], ["dictation", ["recording"]]] as const)("marks the %s bar with its own shape and colors", (mode, strokes) => {
   const ctx = drawingContext();
   const painted: unknown[] = [];
   ctx.stroke.mockImplementation(() => painted.push((ctx as unknown as { strokeStyle: unknown }).strokeStyle));
   paintLiveBar(ctx as unknown as CanvasRenderingContext2D, 1, mode, "00:16", [1], false, colors);
-  expect(painted).toEqual([expect.objectContaining({ stops: [...colors.rim] }), colors[wave]]);
+  // A meeting adds a ring stroke before the waveform; dictation fills its dot instead.
+  expect(painted).toEqual([expect.objectContaining({ stops: [...colors.rim] }), ...strokes.map((name) => colors[name])]);
 });
 
 it.each(["meeting", "dictation"] as const)("keeps the dot and clock when reduced motion hides the compact %s waveform", (mode) => {

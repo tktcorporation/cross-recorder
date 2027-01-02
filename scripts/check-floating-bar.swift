@@ -82,10 +82,10 @@ final class Check: NSObject, WKNavigationDelegate {
                 fail("Unexpected background at \(time), pixel \(x), \(y) was \(color)")
             }
         }
-        // Only the white clock has bright blue components on the right half of the bar.
+        // The waveform ends left of x = 100, so bright pixels from x = 105 belong to the clock.
         var ink = [Bool]()
         for y in 18...35 {
-            for x in 90...150 { ink.append(pixel(x, y).blueComponent > 0.6) }
+            for x in 105...150 { ink.append(pixel(x, y).blueComponent > 0.6) }
         }
         guard ink.contains(true) else { fail("Missing timer at \(time)") }
         return ink

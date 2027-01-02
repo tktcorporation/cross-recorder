@@ -55,7 +55,7 @@ function Materials() {
     <ul aria-label="Materials" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 24, minHeight: "100vh", alignContent: "start", padding: 24, margin: 0, listStyle: "none", backgroundImage: "var(--material-backdrop)" }}>
       {materials.map(([name, style]) => (
         <li key={name} style={{ fontSize: 11 }}>
-          <div style={{ height: 96, borderRadius: 18, ...style }} />
+          <div data-material={name} style={{ height: 96, borderRadius: 18, ...style }} />
           <p style={{ margin: "10px 0 0" }}>{name}</p>
         </li>
       ))}
@@ -72,6 +72,7 @@ function Components() {
         <Button variant="outline">Outline</Button>
         <Button variant="ghost">Ghost</Button>
         <Button variant="link">Link</Button>
+        <Button variant="silver">Silver</Button>
         <Button variant="destructive">Destructive</Button>
       </div>
       <div style={row}>
@@ -122,6 +123,21 @@ export const MaterialTokens: Story = {
   render: () => <Materials />,
   play: async ({ canvas }) => {
     await expect(canvas.getByText("silver-orb")).toBeVisible();
+    // A missing or invalid material token leaves the computed style at "none".
+    const painted = [
+      ["panel", ["backgroundImage", "boxShadow"]],
+      ["selected", ["boxShadow"]],
+      ["silver-fill", ["backgroundImage", "boxShadow"]],
+      ["silver-orb", ["backgroundImage", "boxShadow"]],
+    ] as const;
+    const list = canvas.getByRole("list", { name: "Materials" });
+    await expect(getComputedStyle(list).backgroundImage).not.toBe("none");
+    for (const [name, properties] of painted) {
+      const swatch = list.querySelector(`[data-material="${name}"]`)!;
+      for (const property of properties) {
+        await expect(getComputedStyle(swatch)[property]).not.toBe("none");
+      }
+    }
   },
 };
 

@@ -66,10 +66,18 @@ export function paintLiveBar(
   const clockWidth = compact ? Math.min(80, 60 + (clock.length - 8) * 8) : 36;
   // Center the 7px recording dot, optional wave and timer with 11px gaps.
   const left = (176 - 18 - (waveWidth ? waveWidth + 11 : 0) - clockWidth) / 2;
+  // A meeting is marked by a ring, dictation and voice by a solid dot.
   ctx.beginPath();
-  ctx.arc(left + 3.5, 27, 3.5, 0, Math.PI * 2);
-  ctx.fillStyle = colors.recording;
-  ctx.fill();
+  if (mode === "meeting") {
+    ctx.arc(left + 3.5, 27, 3, 0, Math.PI * 2);
+    ctx.strokeStyle = colors.recording;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else {
+    ctx.arc(left + 3.5, 27, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = colors.recording;
+    ctx.fill();
+  }
 
   if (waveWidth) {
     const center = compact ? 3 : 6;

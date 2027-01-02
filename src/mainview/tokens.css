@@ -12,7 +12,6 @@
   --primitive-night-950: 228 10% 7%;
   --primitive-night-900: 228 11% 10%;
   --primitive-night-850: 227 12% 11.5%;
-  --primitive-night-600: 226 11% 23%;
   --primitive-mist-400: 223 10% 69%;
   --primitive-mist-50: 220 20% 97%;
   --primitive-silver-200: 220 25% 93%;
@@ -25,7 +24,7 @@
   --primitive-amber-300: #fcd34d;
   --primitive-amber-400: oklch(82.8% 0.189 84.429);
   --primitive-pill-900: #15161c;
-  --primitive-pill-700: #30343f;
+  --primitive-pill-700: #262932;
   --primitive-pill-600: #3f4350;
   --primitive-pill-50: #fafafa;
   --primitive-pill-silver-200: #eceef3;
@@ -40,7 +39,7 @@
   --background: var(--primitive-night-950);
   --surface: var(--primitive-night-900);
   --card: var(--primitive-night-850);
-  --elevated: var(--primitive-night-600);
+  --elevated: 0 0% 100% / 0.13;
   --foreground: var(--primitive-mist-50);
   --card-foreground: var(--foreground);
   --primary: var(--foreground);

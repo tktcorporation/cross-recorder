@@ -1,6 +1,7 @@
 // Fails when a Windows executable has no icon resource, which Explorer shows as a blank app.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 const RT_GROUP_ICON = 14;
 
@@ -26,8 +27,8 @@ export function hasIconResource(data) {
   return false;
 }
 
-const paths = process.argv.slice(2);
-if (process.argv[1]?.endsWith("check-windows-icon.mjs")) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const paths = process.argv.slice(2);
   assert.ok(paths.length > 0, "Pass the executables to check");
   const missing = paths.filter((path) => !hasIconResource(readFileSync(path)));
   assert.equal(missing.length, 0, `No icon in: ${missing.join(", ")}`);

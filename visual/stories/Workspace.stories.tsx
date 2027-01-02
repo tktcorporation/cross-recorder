@@ -36,7 +36,7 @@ export const LibraryUpdateAvailable: Story = {
   },
   play: async ({ canvas, userEvent }) => {
     const settings = await canvas.findByRole("button", { name: "Settings" });
-    await expect(settings).toHaveAccessibleDescription("Update available");
+    await expect(settings).toHaveAccessibleDescription("Settings · Update available");
     await userEvent.click(settings);
     await expect(await canvas.findByRole("button", { name: "Update available" })).toBeVisible();
     await userEvent.click(settings);

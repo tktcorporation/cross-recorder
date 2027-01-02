@@ -84,7 +84,7 @@ export default function App() {
           </nav>
           <div className="app-actions">
             <button type="button" aria-label="Settings"
-              title={updateHint ?? "Settings"}
+              title={updateHint ? `Settings · ${updateHint}` : "Settings"}
               aria-current={page === "settings" || page === "setup" ? "page" : undefined}
               onClick={() => navigate(page === "settings" ? "library" : "settings")}>
               <SettingsIcon aria-hidden />

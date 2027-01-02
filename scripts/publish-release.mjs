@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,10 +8,11 @@ import { setTimeout as delay } from "node:timers/promises";
 
 // Release pages list updater files next to the installers, so lead with the two to download.
 export function downloadNotes(repo, tag) {
+  const { macosMinimumVersion } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const base = `https://github.com/${repo}/releases/download/${tag}`;
   return [
     "## Download",
-    `- macOS 14 or later (Apple Silicon): [macos-arm64-CrossRecorder.dmg](${base}/macos-arm64-CrossRecorder.dmg)`,
+    `- macOS ${macosMinimumVersion.replace(/\.0$/, "")} or later (Apple Silicon): [macos-arm64-CrossRecorder.dmg](${base}/macos-arm64-CrossRecorder.dmg)`,
     `- Windows 11 (x64): [win-x64-CrossRecorder-Setup.zip](${base}/win-x64-CrossRecorder-Setup.zip)`,
     "",
   ].join("\n");

@@ -256,7 +256,7 @@ Cross Recorder checks GitHub Releases for a new version when it starts. Open **S
 ### Uninstall
 
 - **macOS**: Choose **Quit Cross Recorder Completely** from the menu bar icon, then move **Cross Recorder** from **Applications** to the Trash.
-- **Windows**: Quit the app, then remove it in **Settings → Apps → Installed apps**.
+- **Windows**: Quit the app, then remove it in **Settings → Apps → Installed apps**. The uninstaller asks whether to remove **App** or **App and Data**. Neither choice removes the `cross-recorder` folder described below.
 
 Removing the app keeps the `cross-recorder` folder in your home directory. It holds your recordings, transcripts and transcription settings, including any API key in plain text. Delete it too if you no longer need them. Microphone choices, shortcuts for dictation and the personal dictionary are kept in the app’s web view storage and can remain on your computer.
 

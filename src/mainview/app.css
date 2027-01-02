@@ -15,7 +15,6 @@
 }
 
 .app-brand { gap: 10px; }
-.app-brand svg { color: hsl(var(--recording)); }
 .app-brand h1 {
   font-size: 14px;
   font-weight: 600;

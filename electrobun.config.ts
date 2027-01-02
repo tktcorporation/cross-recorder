@@ -19,7 +19,7 @@ export default {
   },
   build: {
     mainProcess: "bun",
-    // Generated from assets/icons/icon.svg by scripts/generate-icons.sh.
+    // Generated from the SVGs in assets/icons by scripts/generate-icons.sh.
     win: {
       icon: "assets/icons/app.ico",
     },

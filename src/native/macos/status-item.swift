@@ -316,6 +316,59 @@ private func send(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
 }
 
+// The icon's water surface on a 36-point grid, as a template so macOS tints it for the menu bar.
+private func menuBarGlyph() -> NSImage {
+    let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+        let scale = NSAffineTransform()
+        scale.scale(by: 0.5)
+        scale.concat()
+        NSBezierPath(rect: NSRect(x: 3, y: 0, width: 30, height: 36)).addClip()
+        let water = NSBezierPath()
+        water.move(to: NSPoint(x: -1, y: 21.489))
+        // Six numbers per curve: both control points, then the end point.
+        let curves: [CGFloat] = [
+            -0.399, 21.133, 0.179, 20.735, 0.683, 20.253,
+            1.188, 19.771, 1.63, 19.226, 2.019, 18.647,
+            2.407, 18.067, 2.741, 17.451, 3.032, 16.818,
+            3.324, 16.184, 3.572, 15.53, 3.858, 14.894,
+            4.143, 14.257, 4.467, 13.635, 4.868, 13.064,
+            5.27, 12.494, 5.751, 11.972, 6.328, 11.58,
+            6.905, 11.187, 7.585, 10.933, 8.282, 10.915,
+            8.98, 10.898, 9.673, 11.121, 10.263, 11.492,
+            10.853, 11.864, 11.349, 12.374, 11.761, 12.937,
+            12.173, 13.5, 12.503, 14.12, 12.782, 14.759,
+            13.062, 15.399, 13.289, 16.06, 13.524, 16.716,
+            13.759, 17.373, 14.007, 18.026, 14.299, 18.66,
+            14.591, 19.294, 14.924, 19.91, 15.311, 20.49,
+            15.698, 21.071, 16.138, 21.618, 16.64, 22.102,
+            17.142, 22.587, 17.707, 23.01, 18.329, 23.326,
+            18.952, 23.641, 19.633, 23.844, 20.329, 23.899,
+            21.024, 23.953, 21.722, 23.847, 22.403, 23.693,
+            23.084, 23.54, 23.765, 23.389, 24.455, 23.279,
+            25.144, 23.169, 25.838, 23.091, 26.534, 23.047,
+            27.231, 23.003, 27.929, 23, 28.627, 23,
+            29.324, 23, 30.022, 23, 30.72, 23,
+            31.418, 23, 32.116, 23, 32.813, 23,
+            33.511, 23, 34.209, 23, 34.907, 23,
+            35.604, 23, 36.302, 23, 37, 23
+        ]
+        for i in stride(from: 0, to: curves.count, by: 6) {
+            water.curve(to: NSPoint(x: curves[i + 4], y: curves[i + 5]),
+                        controlPoint1: NSPoint(x: curves[i], y: curves[i + 1]),
+                        controlPoint2: NSPoint(x: curves[i + 2], y: curves[i + 3]))
+        }
+        water.line(to: NSPoint(x: 37, y: 26))
+        water.line(to: NSPoint(x: -1, y: 26))
+        water.close()
+        NSColor.black.setFill()
+        water.fill()
+        return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = "Cross Recorder"
+    return image
+}
+
 @MainActor
 private final class StatusMenu: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -331,11 +384,8 @@ private final class StatusMenu: NSObject {
     private var selection: (command: MenuCommand, foreground: Int32?)?
 
     func run() {
-        guard #available(macOS 11, *), let button = item.button,
-              let image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Cross Recorder")
-        else { exit(1) }
-        image.isTemplate = true
-        button.image = image
+        guard let button = item.button else { exit(1) }
+        button.image = menuBarGlyph()
         button.toolTip = "Cross Recorder — Right-click for quick actions. Option-click for dictation timings."
         button.target = self
         button.action = #selector(clicked)

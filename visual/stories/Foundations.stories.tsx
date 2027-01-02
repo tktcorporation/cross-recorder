@@ -72,7 +72,6 @@ function Components() {
         <Button variant="outline">Outline</Button>
         <Button variant="ghost">Ghost</Button>
         <Button variant="link">Link</Button>
-        <Button variant="silver">Silver</Button>
         <Button variant="destructive">Destructive</Button>
       </div>
       <div style={row}>

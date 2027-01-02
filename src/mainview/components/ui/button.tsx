@@ -9,9 +9,8 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
-        // No shadow utility here: surface-silver draws the lit rim with box-shadow.
-        silver: "surface-silver bg-playback text-playback-foreground",
+          // No shadow utility here: surface-silver draws the lit rim with box-shadow.
+          "surface-silver bg-primary text-primary-foreground",
         destructive:
           "bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90",
         outline:

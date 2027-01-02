@@ -332,7 +332,7 @@ export function ExpandedPlayer({ entry, search, initialJump, onJumpHandled }: Pr
   const play = (
     <Button
       type="button"
-      variant="default"
+      variant="secondary"
       size="icon"
       onClick={playPause}
       disabled={playbackDisabled}

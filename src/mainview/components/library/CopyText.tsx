@@ -39,7 +39,7 @@ export function CopyText({ label, text, primary, compact, dictation }: Props) {
   return (
     <>
       <Button
-        variant={primary ? "silver" : "ghost"}
+        variant={primary ? "default" : "ghost"}
         size={compact ? "icon" : "sm"}
         title={action}
         aria-label={compact ? action : undefined}

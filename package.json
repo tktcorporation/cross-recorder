@@ -1,7 +1,7 @@
 {
   "name": "cross-recorder",
   "version": "0.24.0",
-  "macosMinimumVersion": "14.0",
+  "macosMinimumVersion": "26.0",
   "description": "Cross-platform desktop audio recorder built with Electrobun",
   "private": true,
   "type": "module",

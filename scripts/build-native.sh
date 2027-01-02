@@ -14,8 +14,8 @@ mkdir -p "$OUTPUT_DIR"
 
 case "$(uname -s)" in
   Darwin)
-    # Without -target, swiftc requires the build machine's macOS and the helpers
-    # do not launch on anything older.
+    # Without -target, swiftc requires whatever macOS the build machine runs, so
+    # the supported version would change with the runner.
     MACOS_MIN="$(node -p "require('$PROJECT_ROOT/package.json').macosMinimumVersion")"
     SWIFT_TARGET="$(uname -m)-apple-macosx$MACOS_MIN"
 
@@ -97,13 +97,8 @@ case "$(uname -s)" in
       cat "$SWIFT_SRC" "$SCRIPT_DIR/check-dictation-fillers.swift" | swift -D DICTATION_FILLERS_TEST -
     fi
 
-    # Swift auto-links FoundationModels only when the SDK includes it. Link it
-    # weakly so the helper still launches on macOS versions without it.
-    FILLER_LINK=()
-    if [[ -d "$(xcrun --show-sdk-path)/System/Library/Frameworks/FoundationModels.framework" ]]; then
-      FILLER_LINK=(-Xlinker -weak_framework -Xlinker FoundationModels)
-    fi
-    swiftc -target "$SWIFT_TARGET" -O -o "$OUTPUT" -framework Foundation ${FILLER_LINK[@]+"${FILLER_LINK[@]}"} \
+    # Swift auto-links FoundationModels only when the SDK includes it.
+    swiftc -target "$SWIFT_TARGET" -O -o "$OUTPUT" -framework Foundation \
       -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
       -Xlinker "$PROJECT_ROOT/src/native/macos/dictation-fillers-info.plist" \
       "$SWIFT_SRC"

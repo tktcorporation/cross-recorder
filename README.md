@@ -241,7 +241,7 @@ Enable **Meeting shortcut** in Settings to switch without leaving your app. The 
 
 | Platform | Download | Requirements |
 |----------|----------|--------------|
-| **macOS** | [macos-arm64-CrossRecorder.dmg](https://github.com/tktcorporation/cross-recorder/releases/latest/download/macos-arm64-CrossRecorder.dmg) | macOS 14 (Sonoma) or later, Apple Silicon |
+| **macOS** | [macos-arm64-CrossRecorder.dmg](https://github.com/tktcorporation/cross-recorder/releases/latest/download/macos-arm64-CrossRecorder.dmg) | macOS 26 (Tahoe) or later, Apple Silicon |
 | **Windows** | [win-x64-CrossRecorder-Setup.zip](https://github.com/tktcorporation/cross-recorder/releases/latest/download/win-x64-CrossRecorder-Setup.zip) | Windows 11, x64 |
 
 - **macOS**: Open the disk image and drag **Cross Recorder** to **Applications**. Open it from there.

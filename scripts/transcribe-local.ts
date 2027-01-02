@@ -9,7 +9,7 @@ async function main() {
     return 1;
   }
   if (process.platform !== "darwin") {
-    console.error("Local speech recognition requires macOS 14 or later.");
+    console.error("Local speech recognition requires macOS 26 or later.");
     return 1;
   }
 

@@ -120,7 +120,7 @@ script=docs/research/ja-en-asr/synthesize.py
 "$work/venv/bin/python" "$script" /path/to/vits-piper-en_US-ljspeech-medium "$work/main"
 ```
 
-macOS 14 以降で音声認識が許可済みなら、上で作った同じ WAV を Apple Speech で比較できる。リポジトリのルートでネイティブヘルパーをビルドし、候補なし、関連語、別の略語、無関係な語の順で試す。実際のウィンドウは読まない。
+macOS 26 以降で音声認識が許可済みなら、上で作った同じ WAV を Apple Speech で比較できる。リポジトリのルートでネイティブヘルパーをビルドし、候補なし、関連語、別の略語、無関係な語の順で試す。実際のウィンドウは読まない。
 
 ```sh
 bash scripts/build-native.sh

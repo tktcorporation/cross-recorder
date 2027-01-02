@@ -19,7 +19,15 @@ export default {
   },
   build: {
     mainProcess: "bun",
+    // Generated from assets/icons/icon.svg by scripts/generate-icons.sh.
+    win: {
+      icon: "assets/icons/app.ico",
+    },
+    linux: {
+      icon: "assets/icons/app.png",
+    },
     mac: {
+      icons: "assets/icons/AppIcon.iconset",
       // Hutch signs and staples the runnable app before generating update archives.
       bundleMode: "expanded",
       codesign: signedMacRelease,

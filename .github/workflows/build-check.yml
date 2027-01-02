@@ -79,6 +79,18 @@ jobs:
         shell: bash
         run: bash scripts/verify-macos-release.sh --layout-only
 
+      # The installed launcher is inside the installer's compressed payload.
+      - name: Verify Windows installer and installed launcher icons
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP/setup"
+          Expand-Archive -LiteralPath 'artifacts/win-x64-CrossRecorder-Setup.zip' -DestinationPath $setup
+          $payload = (Get-ChildItem "$setup/.installer/*.tar.zst").FullName
+          node -e "const fs = require('fs'); fs.writeFileSync(process.argv[2], require('zlib').zstdDecompressSync(fs.readFileSync(process.argv[1])))" $payload "$setup/payload.tar"
+          tar -xf "$setup/payload.tar" -C $setup
+          node scripts/check-windows-icon.mjs "$setup/Cross Recorder-Setup.exe" "$setup/CrossRecorder/bin/launcher.exe"
+
       - name: Check floating bar pixels in a transparent WebKit panel
         if: runner.os == 'macOS'
         timeout-minutes: 3
@@ -95,7 +107,8 @@ jobs:
         if: runner.os == 'macOS'
         timeout-minutes: 3
         run: |
-          MACOSX_DEPLOYMENT_TARGET=13.3 swiftc -parse-as-library -D PASTE_TIMER_PREVIEW \
+          swiftc -target "arm64-apple-macosx$(node -p "require('./package.json').macosMinimumVersion")" \
+            -parse-as-library -D PASTE_TIMER_PREVIEW \
             src/native/macos/paste-timer/{PasteTimer,Timing}.swift -framework AppKit -o "$RUNNER_TEMP/preview-timer"
           mkdir -p "$RUNNER_TEMP/paste-timer-preview"
           "$RUNNER_TEMP/preview-timer" "$RUNNER_TEMP/paste-timer-preview"

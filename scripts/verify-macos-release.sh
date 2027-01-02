@@ -9,22 +9,26 @@ bundle="build/$prefix/$app"
 mode="${1:-}"
 [[ "$mode" == --layout-only || "$mode" == --signed ]] || exit 2
 
+# macOS ships bash 3.2, where set -e ignores a failed [[ ]], so each check returns.
 verify_layout() {
   local path="$1" timer="$1/Contents/Helpers/Paste Timer.app" helper key
-  [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$path/Contents/Info.plist")" == dev.crossrecorder.app ]]
+  [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$path/Contents/Info.plist")" == dev.crossrecorder.app ]] || return 1
   for key in NSMicrophoneUsageDescription NSScreenCaptureUsageDescription NSSpeechRecognitionUsageDescription; do
-    [[ -n "$(/usr/bin/plutil -extract "$key" raw -expect string -o - "$path/Contents/Info.plist")" ]]
+    [[ -n "$(/usr/bin/plutil -extract "$key" raw -expect string -o - "$path/Contents/Info.plist")" ]] || return 1
   done
   for helper in Contents/MacOS/{launcher,bun} \
     Contents/Resources/app/native/{dictation-target,dictation-fillers,capture-system-audio,transcribe-audio,status-item}; do
     test -f "$path/$helper" && test -x "$path/$helper" || return 1
   done
-  [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$timer/Contents/Info.plist")" == dev.crossrecorder.app.paste-timer ]]
-  [[ "$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$timer/Contents/Info.plist")" == PasteTimer ]]
-  [[ "$(/usr/bin/plutil -extract CFBundlePackageType raw -o - "$timer/Contents/Info.plist")" == APPL ]]
-  [[ -f "$timer/Contents/MacOS/PasteTimer" && -x "$timer/Contents/MacOS/PasteTimer" ]]
-  [[ ! -e "$path/Contents/Resources/app/native/PasteTimer" ]]
-  /usr/bin/codesign --verify --strict "$timer"
+  [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$timer/Contents/Info.plist")" == dev.crossrecorder.app.paste-timer ]] || return 1
+  [[ "$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$timer/Contents/Info.plist")" == PasteTimer ]] || return 1
+  [[ "$(/usr/bin/plutil -extract CFBundlePackageType raw -o - "$timer/Contents/Info.plist")" == APPL ]] || return 1
+  [[ -f "$timer/Contents/MacOS/PasteTimer" && -x "$timer/Contents/MacOS/PasteTimer" ]] || return 1
+  [[ ! -e "$path/Contents/Resources/app/native/PasteTimer" ]] || return 1
+  /usr/bin/codesign --verify --strict "$timer" || return 1
+  test -s "$path/Contents/Resources/AppIcon.icns" || return 1
+  [[ "$(/usr/bin/plutil -extract LSMinimumSystemVersion raw -o - "$path/Contents/Info.plist")" == "$(node -p "require('./package.json').macosMinimumVersion")" ]] || return 1
+  node scripts/check-macos-min-version.mjs "$path"
 }
 verify_layout "$bundle"
 node scripts/macos-update-integrity.mjs

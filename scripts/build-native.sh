@@ -14,6 +14,11 @@ mkdir -p "$OUTPUT_DIR"
 
 case "$(uname -s)" in
   Darwin)
+    # Without -target, swiftc requires whatever macOS the build machine runs, so
+    # the supported version would change with the runner.
+    MACOS_MIN="$(node -p "require('$PROJECT_ROOT/package.json').macosMinimumVersion")"
+    SWIFT_TARGET="$(uname -m)-apple-macosx$MACOS_MIN"
+
     echo "Building macOS native microphone and system audio capture..."
 
     SWIFT_SRC="$PROJECT_ROOT/src/native/macos/capture-system-audio.swift"
@@ -24,6 +29,7 @@ case "$(uname -s)" in
     fi
 
     swiftc \
+      -target "$SWIFT_TARGET" \
       -O \
       -o "$OUTPUT" \
       -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
@@ -56,6 +62,7 @@ case "$(uname -s)" in
     fi
 
     swiftc \
+      -target "$SWIFT_TARGET" \
       -O \
       -o "$OUTPUT" \
       -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
@@ -76,7 +83,7 @@ case "$(uname -s)" in
       cat "$SWIFT_SRC" "$SCRIPT_DIR/check-dictation-target.swift" | swift -D DICTATION_TARGET_TEST -
     fi
 
-    swiftc -O -o "$OUTPUT" -framework Foundation -framework ApplicationServices -framework AppKit \
+    swiftc -target "$SWIFT_TARGET" -O -o "$OUTPUT" -framework Foundation -framework ApplicationServices -framework AppKit \
       -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
       -Xlinker "$PROJECT_ROOT/src/native/macos/dictation-info.plist" \
       "$SWIFT_SRC"
@@ -91,7 +98,7 @@ case "$(uname -s)" in
     fi
 
     # Swift auto-links FoundationModels only when the SDK includes it.
-    swiftc -O -o "$OUTPUT" -framework Foundation \
+    swiftc -target "$SWIFT_TARGET" -O -o "$OUTPUT" -framework Foundation \
       -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
       -Xlinker "$PROJECT_ROOT/src/native/macos/dictation-fillers-info.plist" \
       "$SWIFT_SRC"
@@ -110,7 +117,7 @@ case "$(uname -s)" in
       cat "$SWIFT_SRC" "$SCRIPT_DIR/check-status-item.swift" | swift -D STATUS_ITEM_TEST -
     fi
 
-    swiftc -O -o "$OUTPUT" -framework Foundation -framework AppKit \
+    swiftc -target "$SWIFT_TARGET" -O -o "$OUTPUT" -framework Foundation -framework AppKit \
       -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
       -Xlinker "$PROJECT_ROOT/src/native/macos/status-info.plist" \
       "$SWIFT_SRC"
@@ -131,7 +138,7 @@ case "$(uname -s)" in
     fi
     # The macOS postBuild hook moves the packaged binary into its own app bundle.
     OUTPUT="$OUTPUT_DIR/PasteTimer"
-    MACOSX_DEPLOYMENT_TARGET=13.3 swiftc -O -parse-as-library -framework AppKit \
+    swiftc -target "$SWIFT_TARGET" -O -parse-as-library -framework AppKit \
       "$TIMER_SRC/PasteTimer.swift" "$TIMER_SRC/Timing.swift" -o "$OUTPUT"
     chmod +x "$OUTPUT"
     echo "Built: $OUTPUT"

@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import pkg from "../package.json" with { type: "json" };
 
 // Hutch runs this module after assembling the runnable app but before sealing it.
 if (process.platform === "darwin") {
@@ -14,7 +15,10 @@ if (process.platform === "darwin") {
   const bundle = channel === "stable" ? name : `${name}-${channel}`;
   const contents = join(dir, `${bundle}.app`, "Contents");
   const plist = join(contents, "Info.plist");
-  for (const [key, message] of Object.entries({
+  for (const [key, value] of Object.entries({
+    CFBundleShortVersionString: version,
+    LSMinimumSystemVersion: pkg.macosMinimumVersion,
+    LSApplicationCategoryType: "public.app-category.productivity",
     NSMicrophoneUsageDescription: "Cross Recorder uses the microphone to record audio and take dictation.",
     NSScreenCaptureUsageDescription: "Cross Recorder captures system audio during recordings you start.",
     NSSpeechRecognitionUsageDescription: "Cross Recorder transcribes recordings and dictation with Apple Speech.",
@@ -23,7 +27,7 @@ if (process.platform === "darwin") {
     const exists = spawnSync("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist], {
       stdio: "ignore",
     }).status === 0;
-    execFileSync("/usr/bin/plutil", [exists ? "-replace" : "-insert", key, "-string", message, plist]);
+    execFileSync("/usr/bin/plutil", [exists ? "-replace" : "-insert", key, "-string", value, plist]);
   }
 
   // A separate foreground app can receive a real dictation paste.
@@ -41,7 +45,7 @@ if (process.platform === "darwin") {
       CFBundleShortVersionString: version,
       CFBundleDevelopmentRegion: "en",
       CFBundleLocalizations: ["en", "ja"],
-      LSMinimumSystemVersion: "13.3",
+      LSMinimumSystemVersion: pkg.macosMinimumVersion,
     }),
   });
   // Hutch signs nested apps before their parent on Developer ID releases.

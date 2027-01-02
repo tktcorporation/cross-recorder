@@ -1,10 +1,22 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+
+// Release pages list updater files and bare app archives too, so lead with the two installers.
+export function downloadNotes(repo, tag) {
+  const { macosMinimumVersion } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const base = `https://github.com/${repo}/releases/download/${tag}`;
+  return [
+    "## Download",
+    `- macOS ${macosMinimumVersion.replace(/\.0$/, "")} or later (Apple Silicon): [macos-arm64-CrossRecorder.dmg](${base}/macos-arm64-CrossRecorder.dmg)`,
+    `- Windows 11 (x64): [win-x64-CrossRecorder-Setup.zip](${base}/win-x64-CrossRecorder-Setup.zip)`,
+    "",
+  ].join("\n");
+}
 
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -108,7 +120,7 @@ export async function publishRelease({ repo, sha, version, root, run, wait = del
       verifyTag();
     }
     gh("release", "create", tag, "--repo", repository, "--draft", "--verify-tag", "--generate-notes",
-      "--title", `Cross Recorder ${tag}`);
+      "--notes", downloadNotes(repo, tag), "--title", `Cross Recorder ${tag}`);
     ({ release, newer } = findRelease());
     // An accepted draft create can take time to appear in the release list.
     // Retry only the read, and stop immediately if a conflicting release appears.

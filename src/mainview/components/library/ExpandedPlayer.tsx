@@ -345,7 +345,7 @@ export function ExpandedPlayer({ entry, search, initialJump, onJumpHandled }: Pr
   );
   const speed = (
     <select
-      className="ml-auto h-8 w-12 cursor-pointer appearance-none rounded-lg bg-elevated text-center text-xs font-medium tabular-nums hover:text-playback focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+      className="ml-auto h-8 w-12 cursor-pointer appearance-none rounded-lg bg-elevated text-center text-xs font-medium tabular-nums enabled:hover:bg-playback/25 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
       title="Playback speed"
       aria-label="Playback speed"
       disabled={playbackDisabled}

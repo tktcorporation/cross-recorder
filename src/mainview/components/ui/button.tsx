@@ -18,7 +18,8 @@ const buttonVariants = cva(
           "bg-secondary text-secondary-foreground hover:bg-elevated",
         ghost:
           "text-muted-foreground hover:bg-elevated/70 hover:text-foreground",
-        link: "text-playback underline-offset-4 hover:underline",
+        /* 銀の文字は色だけでは押せると分からないので、下線を常に出す。 */
+        link: "text-playback underline decoration-playback/40 underline-offset-4 hover:decoration-playback",
       },
       size: {
         default: "h-9 px-4 py-2",

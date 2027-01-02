@@ -120,6 +120,11 @@ it("遅れて保存した結果をエラーや貼り付け成功と区別して�
   expect(html).not.toMatch(/alert|error|fb-progress|Copied|Paste sent|button|tabindex/i);
 });
 
+const colors = {
+  surface: "surface", border: "border", shadow: "shadow",
+  text: "text", recording: "recording", meeting: "meeting",
+};
+
 function drawingContext() {
   return {
     canvas: { width: 0, height: 0 },
@@ -133,8 +138,8 @@ function drawingContext() {
 it.each([1, 2])("redraws the complete live surface on consecutive samples at %ix", (dpr) => {
   const ctx = drawingContext();
   const context = ctx as unknown as CanvasRenderingContext2D;
-  paintLiveBar(context, dpr, "dictation", "00:16", [0], false);
-  paintLiveBar(context, dpr, "dictation", "00:16", [1], false);
+  paintLiveBar(context, dpr, "dictation", "00:16", [0], false, colors);
+  paintLiveBar(context, dpr, "dictation", "00:16", [1], false, colors);
 
   expect(ctx.canvas).toEqual({ width: 176 * dpr, height: 54 * dpr });
   expect(ctx.setTransform).toHaveBeenLastCalledWith(dpr, 0, 0, dpr, 0, 0);
@@ -153,9 +158,9 @@ it.each([1, 2])("redraws the complete live surface on consecutive samples at %ix
 it.each(["meeting", "dictation"] as const)("keeps the dot and clock when reduced motion hides the compact %s waveform", (mode) => {
   const ctx = drawingContext();
   const context = ctx as unknown as CanvasRenderingContext2D;
-  paintLiveBar(context, 2, mode, "100:00:00", [1], false);
+  paintLiveBar(context, 2, mode, "100:00:00", [1], false, colors);
   expect(ctx.moveTo).toHaveBeenCalledTimes(7);
-  paintLiveBar(context, 2, mode, "100:00:01", [1], true);
+  paintLiveBar(context, 2, mode, "100:00:01", [1], true, colors);
   expect(ctx.moveTo).toHaveBeenCalledTimes(7);
   expect(ctx.arc).toHaveBeenCalledTimes(2);
   expect(ctx.fillText.mock.calls.at(-1)?.[0]).toBe("100:00:01");

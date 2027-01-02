@@ -1,10 +1,10 @@
+@import "../tokens.css";
+
 .fb-frame {
-  --fb-warning: #ffcf86;
-  --fb-coral: #ff705b;
   /* The client area can be smaller than the requested window. Fit the
      156 × 34 pill plus 8px for its shadow on each side, at most 10px per em. */
   font: 500 min(10px, 100vw / 17.2, 100vh / 5) / 1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #fafafa;
+  color: var(--floating-text);
   user-select: none;
   transform: translateZ(0);
 }
@@ -23,9 +23,9 @@
 }
 
 .fb-pill:not([data-live]) {
-  background: #101113;
-  border: 1px solid #38393c;
-  box-shadow: 0 0.1em 0.4em rgb(0 0 0 / 20%);
+  background: var(--floating-surface);
+  border: 1px solid var(--floating-border);
+  box-shadow: 0 0.1em 0.4em var(--floating-shadow);
 }
 
 .fb-pill:active { cursor: grabbing; }
@@ -38,13 +38,13 @@
   pointer-events: none;
 }
 
-.fb-warning { color: var(--fb-warning); }
+.fb-warning { color: var(--floating-warning); }
 .fb-saved { white-space: normal; text-align: center; text-wrap: balance; }
 .fb-progress {
   width: 1.8em;
   height: 1.8em;
   fill: none;
-  stroke: var(--fb-coral);
+  stroke: var(--floating-recording);
   stroke-width: 2.5;
   pointer-events: none;
 }

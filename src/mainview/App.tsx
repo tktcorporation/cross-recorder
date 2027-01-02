@@ -129,7 +129,7 @@ function RecorderLink({ current }: { current: boolean }) {
     : "Recorder";
   return (
     <span className="inline-flex items-center gap-2 tabular-nums">
-      <span aria-hidden className={`size-2 rounded-full ${error ? "bg-amber-300" : active ? "bg-recording" : "border-[1.5px] border-recording"}`} />
+      <span aria-hidden className={`size-2 rounded-full ${error ? "bg-warning" : active ? "bg-recording" : "border-[1.5px] border-recording"}`} />
       {label}
     </span>
   );

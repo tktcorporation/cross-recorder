@@ -1,17 +1,17 @@
 /* 走査をこのディレクトリ（画面のコード）に限る。既定ではリポジトリ全体の .gitignore 外のファイルを
    走査し、docs などに書かれたクラス名まで CSS に入る。 */
 @import 'tailwindcss' source(none);
+@import "./tokens.css";
 @source "./";
 
 @theme {
-  /* 画面で使う既定パレットの色は、Tailwind 3 と同じ値に固定する。Tailwind 4 の既定パレットは
-     oklch で定義され、同じ名前でも色相と彩度がわずかにずれる。 */
-  --color-green-400: #4ade80;
-  --color-green-500: #22c55e;
-  --color-green-600: #16a34a;
-  --color-yellow-400: #facc15;
-  --color-amber-300: #fcd34d;
-  --color-amber-500: #f59e0b;
+  --color-warning: var(--warning);
+  --color-warning-strong: var(--warning-strong);
+  --color-success: var(--success);
+  --color-success-solid: var(--success-solid);
+  --color-success-solid-hover: var(--success-solid-hover);
+  --color-progress: var(--progress);
+  --color-switch-thumb: var(--switch-thumb);
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
@@ -52,7 +52,7 @@
   /* カード面と同じ色の影で、カードの下端に 1px の淡い縁を出す。 */
   --shadow-card: 0 1px 2px 0 hsl(var(--card)), 0 1px 1px 0 hsl(var(--card));
   --shadow-card-hover:
-    0 8px 24px -6px hsl(0 0% 0% / 0.5), 0 2px 6px -2px hsl(0 0% 0% / 0.4);
+    0 8px 24px -6px hsl(var(--shadow-ink) / 0.5), 0 2px 6px -2px hsl(var(--shadow-ink) / 0.4);
   --shadow-glow-recording:
     0 0 0 1px hsl(var(--recording) / 0.5),
     0 8px 36px -4px hsl(var(--recording) / 0.55);
@@ -119,34 +119,6 @@
 
 @layer base {
   :root {
-    /* ベース面と段階的な elevation。録音という「集中させたい」用途に合わせ、
-       彩度を抑えたチャコールで奥行きを作る。 */
-    color-scheme: dark;
-    --background: 220 8.57% 6.86%;
-    --surface: 220 6% 9.8%;
-    --foreground: 40 10% 96%;
-    --card: 220 5% 12%;
-    --card-foreground: var(--foreground);
-    --elevated: 220 4% 21%;
-    --primary: var(--foreground);
-    --primary-foreground: var(--background);
-    --secondary: 220 5% 17%;
-    --secondary-foreground: var(--foreground);
-    --muted: var(--secondary);
-    --muted-foreground: 220 5% 68%;
-    --accent: var(--elevated);
-    --accent-foreground: var(--foreground);
-    --destructive: 6 90% 73%;
-    --destructive-foreground: var(--background);
-    --border: 220 5% 20%;
-    --input: 220 5% 24%;
-    --ring: var(--playback);
-    --radius: 0.875rem;
-    --recording: 8.52 100% 65.49%;
-    --recording-foreground: var(--background);
-    --playback: 169 55% 62%;
-    --playback-foreground: var(--background);
-
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
       "Segoe UI", system-ui, "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP",
       "Noto Sans CJK JP", sans-serif;

@@ -228,7 +228,7 @@ export function MeetingNotesRecovery() {
 
   return (
     <section aria-label="Unsaved meeting notes" className="w-full max-w-lg space-y-2">
-      <p role="alert" className="text-sm text-amber-300">
+      <p role="alert" className="text-sm text-warning">
         Meeting notes weren’t saved. Copy them before closing the app.
       </p>
       <div className="max-h-48 divide-y divide-border overflow-y-auto">

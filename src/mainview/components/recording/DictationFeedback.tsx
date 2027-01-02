@@ -65,7 +65,7 @@ function ResultHeader({ result, label }: { result: DictationFeedbackResult; labe
             </svg>
           </span>
         )}
-        <span className={inserted ? "sr-only" : partial ? "text-amber-300" : undefined} role="status">{heading}</span>
+        <span className={inserted ? "sr-only" : partial ? "text-warning" : undefined} role="status">{heading}</span>
       </h3>
       {!partial && text && (
         <Button
@@ -91,7 +91,7 @@ function ResultHeader({ result, label }: { result: DictationFeedbackResult; labe
         </svg>
       </Button>
       {feedback === "failed" && (
-        <span role="alert" className="w-full text-xs text-amber-300">
+        <span role="alert" className="w-full text-xs text-warning">
           Select the text below and copy it manually.
         </span>
       )}
@@ -131,7 +131,7 @@ export function DictationFeedback({
     >
       <ResultHeader key={result.recordingId} result={result} label={library ? "Copy all" : "Copy text"} />
       {status === "copy" && reason && reasons[reason] && (
-        <p className={`mt-1 text-xs leading-relaxed ${warn ? "text-amber-300" : "text-muted-foreground"}`}>
+        <p className={`mt-1 text-xs leading-relaxed ${warn ? "text-warning" : "text-muted-foreground"}`}>
           {reasons[reason]}
         </p>
       )}

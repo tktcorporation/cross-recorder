@@ -1,0 +1,88 @@
+/*
+  画面の色の値は、このファイルにだけ置く。
+  primitive（--color 名を持たない素の値）→ semantic（用途の名前）の2段で、
+  画面のコードは semantic だけを参照する。
+  HSL の3値で持つものは hsl(var(--x) / 不透明度) の形で使う。
+*/
+:root {
+  color-scheme: dark;
+
+  /* primitive: HSL の3値 */
+  --primitive-charcoal-900: 220 8.57% 6.86%;
+  --primitive-charcoal-800: 220 6% 9.8%;
+  --primitive-charcoal-750: 220 5% 12%;
+  --primitive-charcoal-700: 220 5% 17%;
+  --primitive-charcoal-600: 220 5% 20%;
+  --primitive-charcoal-550: 220 4% 21%;
+  --primitive-charcoal-500: 220 5% 24%;
+  --primitive-gray-300: 220 5% 68%;
+  --primitive-paper-50: 40 10% 96%;
+  --primitive-coral-500: 8.52 100% 65.49%;
+  --primitive-red-300: 6 90% 73%;
+  --primitive-teal-400: 169 55% 62%;
+  --primitive-black: 0 0% 0%;
+
+  /* primitive: 色そのもの */
+  --primitive-white: #fff;
+  --primitive-amber-300: #fcd34d;
+  --primitive-amber-400: oklch(82.8% 0.189 84.429);
+  --primitive-yellow-400: #facc15;
+  --primitive-green-400: #4ade80;
+  --primitive-green-500: #22c55e;
+  --primitive-green-600: #16a34a;
+  --primitive-pill-900: #101113;
+  --primitive-pill-600: #38393c;
+  --primitive-pill-50: #fafafa;
+  --primitive-pill-coral: #ff705b;
+  --primitive-pill-teal: #86e4cd;
+  --primitive-pill-amber: #ffcf86;
+
+  /* semantic: 面と文字 */
+  --background: var(--primitive-charcoal-900);
+  --surface: var(--primitive-charcoal-800);
+  --card: var(--primitive-charcoal-750);
+  --elevated: var(--primitive-charcoal-550);
+  --foreground: var(--primitive-paper-50);
+  --card-foreground: var(--foreground);
+  --primary: var(--foreground);
+  --primary-foreground: var(--background);
+  --secondary: var(--primitive-charcoal-700);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: var(--primitive-gray-300);
+  --accent: var(--elevated);
+  --accent-foreground: var(--foreground);
+  --border: var(--primitive-charcoal-600);
+  --input: var(--primitive-charcoal-500);
+  --shadow-ink: var(--primitive-black);
+
+  /* semantic: 状態 */
+  --recording: var(--primitive-coral-500);
+  --recording-foreground: var(--background);
+  --playback: var(--primitive-teal-400);
+  --playback-foreground: var(--background);
+  --ring: var(--playback);
+  --destructive: var(--primitive-red-300);
+  --destructive-foreground: var(--background);
+  --warning: var(--primitive-amber-300);
+  --warning-strong: var(--primitive-amber-400);
+  --success: var(--primitive-green-400);
+  --success-solid: var(--primitive-green-600);
+  --success-solid-hover: var(--primitive-green-500);
+  --progress: var(--primitive-yellow-400);
+
+  /* semantic: 部品 */
+  --switch-thumb: var(--primitive-white);
+  --waveform-played: var(--playback);
+  --waveform-idle: var(--border);
+  --floating-surface: var(--primitive-pill-900);
+  --floating-border: var(--primitive-pill-600);
+  --floating-shadow: hsl(var(--shadow-ink) / 0.2);
+  --floating-text: var(--primitive-pill-50);
+  --floating-recording: var(--primitive-pill-coral);
+  --floating-meeting: var(--primitive-pill-teal);
+  --floating-warning: var(--primitive-pill-amber);
+
+  /* 形 */
+  --radius: 0.875rem;
+}

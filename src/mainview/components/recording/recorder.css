@@ -83,7 +83,7 @@
 .capture-modes [aria-pressed="true"] {
   background: hsl(var(--foreground) / 0.105);
   color: hsl(var(--foreground));
-  box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.055), 0 2px 5px #0002;
+  box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.055), 0 2px 5px hsl(var(--shadow-ink) / 0.1333);
 }
 .capture-modes [aria-pressed="true"] svg {
   color: hsl(var(--signal));
@@ -120,7 +120,7 @@
   text-align: inherit;
 }
 .capture-stage[data-live="false"] [role="timer"] { display: none; }
-.capture-status.is-live:not(.text-amber-300) {
+.capture-status.is-live:not(.text-warning) {
   color: hsl(var(--signal));
 }
 .capture-stage[data-live="true"] [role="timer"]::before {

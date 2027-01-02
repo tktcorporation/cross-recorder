@@ -64,7 +64,7 @@ export function AudioSourceControls({
           <Microphone className="size-[18px] shrink-0" />
           {!disabled ? (
             <label className="relative flex min-w-0 items-center gap-1 rounded-sm focus-within:ring-2 focus-within:ring-ring">
-              <span className={missing && devices.length ? "truncate text-amber-300" : "truncate"} aria-hidden>
+              <span className={missing && devices.length ? "truncate text-warning" : "truncate"} aria-hidden>
                 {deviceName}
               </span>
               <ChevronDownIcon className="size-3.5 shrink-0" />

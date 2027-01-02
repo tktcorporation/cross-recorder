@@ -1,7 +1,7 @@
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
 import { SAVED_DICTATION_MESSAGE, shouldShowFloatingBar, usesCaptureMeter, type FloatingState } from "@shared/floating.js";
 import { formatClock } from "../lib/format.js";
-import { paintLiveBar } from "./paintLiveBar.js";
+import { paintLiveBar, readFloatingColors } from "./paintLiveBar.js";
 import { CaptureWave } from "./captureWave.js";
 import "./FloatingBar.css";
 
@@ -42,7 +42,10 @@ function LiveBar({ state, clock }: { state: FloatingState; clock: string }) {
       if (document.hidden) return;
     }
     const ctx = canvas.current?.getContext("2d");
-    if (ctx) paintLiveBar(ctx, window.devicePixelRatio, state.mode, clock, history.current, reducedMotion);
+    if (ctx) {
+      paintLiveBar(ctx, window.devicePixelRatio, state.mode, clock, history.current, reducedMotion,
+        readFloatingColors(ctx.canvas));
+    }
   });
 
   useLayoutEffect(() => {

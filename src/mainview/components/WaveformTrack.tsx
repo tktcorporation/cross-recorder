@@ -7,10 +7,6 @@ const BAR_WIDTH = 2;
 const BAR_GAP = 1;
 const MIN_BAR_HEIGHT = 2;
 
-/** CSS変数が取得できなかった場合のフォールバック値 */
-const FALLBACK_PLAYED_COLOR = "hsl(217, 91%, 60%)";
-const FALLBACK_UNPLAYED_COLOR = "hsl(217, 33%, 20%)";
-
 type Props = {
   label: string;
   bars: number[];
@@ -25,17 +21,17 @@ type Props = {
 export function WaveformTrack({ label, bars, progress, height, duration, onSeek, onSkip, onPlayPause }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const playedColorRef = useRef(FALLBACK_PLAYED_COLOR);
-  const unplayedColorRef = useRef(FALLBACK_UNPLAYED_COLOR);
+  const playedColorRef = useRef("");
+  const unplayedColorRef = useRef("");
 
   /** CSS変数から再生済み・未再生の色を取得する */
   const resolveColors = useCallback(() => {
     const root = document.documentElement;
     const style = getComputedStyle(root);
-    const playback = style.getPropertyValue("--playback").trim();
-    const border = style.getPropertyValue("--border").trim();
-    if (playback) playedColorRef.current = `hsl(${playback})`;
-    if (border) unplayedColorRef.current = `hsl(${border})`;
+    const played = style.getPropertyValue("--waveform-played").trim();
+    const idle = style.getPropertyValue("--waveform-idle").trim();
+    if (played) playedColorRef.current = `hsl(${played})`;
+    if (idle) unplayedColorRef.current = `hsl(${idle})`;
   }, []);
 
   const draw = useCallback(() => {

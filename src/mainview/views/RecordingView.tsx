@@ -291,7 +291,7 @@ export function RecordingView({
             "capture-status",
             sessionState.type === "recording" && !dictating && !meetingLive && "sr-only",
             isRecording && "is-live",
-            (sessionState.type === "degraded" || micInterrupted) && "text-amber-300",
+            (sessionState.type === "degraded" || micInterrupted) && "text-warning",
           )}
         >
           {status}
@@ -469,7 +469,7 @@ export function RecordingView({
         </p>
       )}
       {recordingLimitTracks.length > 0 && (
-        <p className="capture-alert text-amber-300" role="alert">
+        <p className="capture-alert text-warning" role="alert">
           {recordingLimitTracks
             .map((track) => (track === "mic" ? "Microphone" : "System audio"))
             .join(" + ")}
@@ -477,7 +477,7 @@ export function RecordingView({
         </p>
       )}
       {micInterrupted && (
-        <p className="capture-alert text-amber-300" role="alert">
+        <p className="capture-alert text-warning" role="alert">
           {dictating
             ? nativeMicReceiveState === "gap"
               ? "Check your microphone connection."
@@ -490,7 +490,7 @@ export function RecordingView({
       {nativeSystemReceiveState === "gap" &&
         isRecording &&
         sessionState.activeTracks.includes("system") && (
-          <p className="capture-alert text-amber-300" role="status">
+          <p className="capture-alert text-warning" role="status">
             No system audio received. Check the source if sound is playing.
           </p>
         )}

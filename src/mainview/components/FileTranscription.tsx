@@ -97,7 +97,7 @@ function FileTranscriptionBar({ state }: { state: FileTranscriptionState }) {
     <section aria-label="Transcribe audio file"
       className="grid [-webkit-app-region:no-drag] max-h-[50vh] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 overflow-y-auto border-b border-border bg-surface px-4 py-3 wrap-anywhere sm:px-[clamp(16px,3vw,32px)] md:grid-cols-[minmax(0,1fr)_auto_auto]">
       <div role="status" className="min-w-0 text-xs leading-5 text-muted-foreground">
-        <h2 className={`text-sm font-medium ${phase === "partial" ? "text-amber-300" : "text-foreground"}`}>{title}</h2>
+        <h2 className={`text-sm font-medium ${phase === "partial" ? "text-warning" : "text-foreground"}`}>{title}</h2>
         {saved ? (
           <p>
             <bdi>{outputName}</bdi>
@@ -105,7 +105,7 @@ function FileTranscriptionBar({ state }: { state: FileTranscriptionState }) {
           </p>
         ) : phase === "working" ? <p>TXT in Downloads when complete</p> : <p>On this Mac · TXT in Downloads</p>}
         {choose && hint && <p id="file-hint">{hint}</p>}
-        {error && <p className="text-amber-300">{errors[error]}</p>}
+        {error && <p className="text-warning">{errors[error]}</p>}
         {failed === revision && <p className="text-destructive">Couldn’t complete that action. Try again.</p>}
       </div>
       {choose && (

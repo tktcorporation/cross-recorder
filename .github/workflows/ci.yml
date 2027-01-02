@@ -63,6 +63,9 @@ jobs:
       - name: Test draft release and updater publication
         run: node --test scripts/publish-release.test.mjs
 
+      - name: Test the design token check
+        run: node --test scripts/check-design-tokens.test.mjs
+
       - name: Test native Linux capture script
         run: pnpm test:bats
 

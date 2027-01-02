@@ -19,7 +19,7 @@
     "build": "bash scripts/ci-free-disk.sh && pnpm sdk:sync && pnpm build:native && vite build && electrobun build --env=stable",
     "build:vite": "vite build",
     "typecheck": "tsc --noEmit --skipLibCheck",
-    "lint": "oxlint -c oxlint.config.mjs",
+    "lint": "oxlint -c oxlint.config.mjs && node scripts/check-design-tokens.mjs",
     "test": "bun run --bun vitest run",
     "test:watch": "bun run --bun vitest",
     "test:bats": "bats src/native/linux/capture-system-audio.bats",

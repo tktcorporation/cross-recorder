@@ -192,7 +192,7 @@ export function LibrarySidebar({
     <div className="self-center">
       {activity || attention || armed ? (
         <Button size="sm" variant="ghost" onClick={onRecorder}
-          className={attention ? "text-amber-300" : "text-foreground"}>
+          className={attention ? "text-warning" : "text-foreground"}>
           {attention ?? (activity ? "Show controls" : "Meeting ready")}
           <ArrowRightIcon className="size-4" />
         </Button>

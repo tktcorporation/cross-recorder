@@ -96,7 +96,7 @@ export function PermissionHelp({
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         Permissions &amp; shortcut help
         <span aria-live="polite" className="ml-auto text-right text-xs font-normal text-muted-foreground">
-          {warnings ? <span className="text-amber-400">{warnings} to review</span> : unknown ? "Check access" : null}
+          {warnings ? <span className="text-warning-strong">{warnings} to review</span> : unknown ? "Check access" : null}
         </span>
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" />
       </summary>
@@ -106,7 +106,7 @@ export function PermissionHelp({
             <div className="min-w-0 flex-[1_1_12rem]">
               <h3 className="flex flex-wrap items-baseline gap-x-3 font-medium text-foreground">
                 {label}
-                <span aria-live="polite" className={`text-xs ${tone === "ready" ? "text-playback" : tone === "warning" ? "text-amber-400" : "text-muted-foreground"}`}>{settings && opening === settings ? "Opening…" : rowAction && action === rowAction ? "Checking…" : status}</span>
+                <span aria-live="polite" className={`text-xs ${tone === "ready" ? "text-playback" : tone === "warning" ? "text-warning-strong" : "text-muted-foreground"}`}>{settings && opening === settings ? "Opening…" : rowAction && action === rowAction ? "Checking…" : status}</span>
               </h3>
               {rowAction === "request" && requestHint
                 ? <p role="status">{requestHint}</p>

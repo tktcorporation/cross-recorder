@@ -84,7 +84,7 @@ export function RecordingCard({ entry, query, isExpanded, onToggleExpand, partia
             <span>·</span>
             <span>{formatDurationMs(recording.durationMs)}</span>
             {(partial || interrupted) && !partialNoticeShown && (
-              <span className="text-amber-300">{interrupted ? "Incomplete audio" : "Partial transcript"}</span>
+              <span className="text-warning">{interrupted ? "Incomplete audio" : "Partial transcript"}</span>
             )}
             {isExpanded && unrecognized && (
               <span className="wrap-anywhere">{unrecognized.length === 1 ? "Gap" : "Gaps"} {unrecognized.join(", ")}</span>
